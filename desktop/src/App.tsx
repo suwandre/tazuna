@@ -37,6 +37,7 @@ import type { Turn } from "./components/Receipt";
 import { PanelEdge, Rail, UserPanel, WorkCtx, openUsage, type Work } from "./components/Rail";
 import { Guard, Slot, slots } from "./lib/slots";
 import { SubOpen, SubPart } from "./lib/subs";
+import { PlanPill } from "./components/Plan";
 import { FOCUSABLE } from "./lib/dialog";
 import { copyId, Sidebar, age, copyPath, macOverlay, standing, stopsOf, type Open as SidebarOpen, type Spot } from "./components/Sidebar";
 import { Coming, SWAP_OFF, Transcript } from "./components/Transcript";
@@ -1314,7 +1315,7 @@ export default function App() {
     openPr: inTauri && folderHere ? () => setShowPr(true) : undefined,
     commit: inTauri && folderHere ? () => toCommit() : undefined, newPr: inTauri && folderHere ? () => toCommit("branch") : undefined,
     ask: inTauri ? (text) => say(text) : undefined,
-    view, active, statsAsk,
+    view, active, statsAsk, openSub: side ? undefined : (id) => openSubs(id),
   };
   // the tab's count, live: the files the finished turns changed and those the running reply has edited so far (it said
   // "Changes 0" while the fold said "Edited main.rs": a turn's changes come from git when it ends)
@@ -2470,8 +2471,11 @@ export default function App() {
           )}
           {/* the subagents since your last message (S1 a of mockups/v15.html): centred over the box, in the flow; it stays
               until the next message goes */}
-          {batch.length > 0 && !fresh && !failed && <Guard id="window: subagents" source="tazuna"><Suspense fallback={null}><SubPart part="SubPill" subs={batch} all={subs.length} onOpen={side ? undefined : openSubs} onAll={side ? undefined : () => openSubs(null)}
+          {(batch.length > 0 || !!view?.plan?.length) && !fresh && !failed && <div className="mx-auto mb-2 flex w-[calc(100%-56px)] max-w-[700px] justify-center gap-2">
+            {!!view?.plan?.length && <PlanPill plan={view.plan} subs={subs} live={busy} onSub={side ? undefined : openSubs} />}
+            {batch.length > 0 && <Guard id="window: subagents" source="tazuna"><Suspense fallback={null}><SubPart part="SubPill" subs={batch} all={subs.length} onOpen={side ? undefined : openSubs} onAll={side ? undefined : () => openSubs(null)}
             onStop={(id) => { core.taskStopIn(active, id).catch(() => {}); }} /></Suspense></Guard>}
+          </div>}
           {view?.asking && !reviewing && !pcShut && <Part name="The question" note="tazuna waits for your answer."><Approval tid={active} on={pcHere ? shortName(pcHere.name) : undefined} asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always, view.asking?.id)} onChoices={(answers) => core.answerWith(answers, view.asking?.id)}
             onShow={() => { setOverlay(null); setKeyFocus(null); setShowPr(false); setManageServers(false); setBestOf(null); setShowLanes(false); setPeek(null); setNavOpen(false); }} /></Part>}
           {laterHere.length > 0 && <Later list={laterHere} onNow={(a) => { core.automationRemove(a.id).then(() => deliver(active, a.prompt, { draft: { text: a.prompt }, prompts: null })).catch(notSent); }}

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>tazuna in the terminal</title>
+<style>
+:root{--bg:#f6f4ef;--text:#23221e;--ink2:#3f3c35;--dim:#5b574f;--faint:#69655d;--accent:#1d5f86;--ok:#347045;--border:#d8d2c5;--surface:#fffefb}
+.dark{--bg:#171613;--text:#f5f1e9;--ink2:#d8d3c9;--dim:#aaa499;--faint:#9a9489;--accent:#86b9db;--ok:#7cc08f;--border:#3c3933;--surface:#1f1e1a}
+html,body{height:100%;margin:0;background:var(--bg)}
+body{display:grid;place-items:center;color:var(--text)}
+#t{width:min(118ch,96vw);font:13px/1.55 "SF Mono",Menlo,"Cascadia Mono",Consolas,monospace;white-space:pre-wrap;padding:20px 0}
+.l{display:flex;gap:1ch;padding:0 1ch;min-height:1.55em}.l.c{cursor:pointer}.l.c:hover{background:var(--surface)}.r{margin-left:auto;padding-left:2ch;flex:none}
+.d{color:var(--dim)}.f{color:var(--faint)}.a{color:var(--accent)}.o{color:var(--ok)}.i{color:var(--ink2)}.b{font-weight:600}
+.box{border:1px solid var(--border);border-radius:6px;margin:4px 0;padding:3px 0}
+</style></head><body><div id="t"></div>
+<script>
+const STEPS = [["Find where requests are counted and how errors are answered", "16s"], ["Add a limit per API key, refilled every second", "41s"], ["Answer 429 with Retry-After when a key is over it", "12s"], ["Cover it with tests", "58s", "worker"], ["Describe the limits in docs/api.md", "26s", "worker"], ["Read both changes and run the whole suite", "23s"]];
+const AT = { plan: "dttttt", readers: "dttttt", workers: "xxxddt", checking: "xxxxxd", done: "xxxxxx" };
+const RUN = { readers: [["reader", "Find where requests are counted", "9s   8.2k tokens   4 tool calls", "Searching for usage.record in src"], ["reader", "See how errors are answered", "6s   6.1k tokens   3 tool calls", "Reading tests/problem.test.ts"]],
+  workers: [["worker", "Cover the limits with tests", "33s   17.8k tokens   5 tool calls", "Running npm test -- limits"], ["worker", "Describe the limits in the API docs", "18s   11.2k tokens   3 tool calls", "Editing docs/api.md"]] };
+const SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"; let n = 0, m = "workers", open = false;
+const line = (h, more = "") => `<div class="l ${more}">${h}</div>`, s = (c, t) => `<span class="${c}">${t}</span>`;
+function show(when = m, theme) {
+  m = when; if (theme) document.documentElement.classList.toggle("dark", theme === "dark");
+  const st = AT[m], done = [...st].filter((x) => x === "x").length, at = STEPS.filter((_, i) => st[i] === "d"), run = RUN[m] ?? [], spin = SPIN[n % SPIN.length];
+  let h = line(s("a b", "❯") + s("", "Give every API key a rate limit, 100 requests a minute by default. Over it, answer 429 with Retry-After. With tests, and describe it in the API docs.")) + line("");
+  h += line(s("", "I'll look at how requests are counted and how errors are answered first, side by side."));
+  if (["workers", "checking", "done"].includes(m)) h += line(s("d", "▸ asked 2 readers   wrote src/middleware/limit.ts   edited src/server.ts")) + line("") + line(s("", "The limit is in. Tests and docs touch different files, so two workers do them at the same time."));
+  if (m === "checking") h += line(s("d", "▸ asked 2 workers   edited src/middleware/limit.ts")) + line(s("a", spin) + s("d", "npm test"));
+  if (m === "done") h += line(s("d", "▸ asked 2 workers   ran 2 commands   edited src/middleware/limit.ts")) + line("") + line(s("", "Every API key now has a limit of 100 requests a minute. Over it the service answers 429 with Retry-After, in the same error format as before. All 148 tests pass, six of them new."));
+  if (run.length) { h += line("") + line(s("a", `${spin} 2 subagents`) + s("f", "click one to open it   ctrl-b: all of them")); for (const [who, what, facts, doing] of run) h += line(s("d", `  ${who}   ${what}   ${facts}`), "c") + line(s("f", `    └ ${doing}`)); }
+  h += line("");
+  const head = (done === 6 ? s("o", "☑") + s("b", "All 6 done") : s("a", "◐") + s("b", `${done} of 6`) + s("d", at.map((x) => x[0]).join("   "))) + s("f r", open ? "ctrl-t: close" : "ctrl-t: the plan");
+  if (open) { h += `<div class="box">` + line(s("b", "Plan") + s("d", `${done} of 6`) + s("f r", "ctrl-t: close"), "c p");
+    STEPS.forEach(([t, secs, by], i) => { const k = st[i]; h += line((k === "x" ? s("o", "☑") + s("d", t) : k === "d" ? s("a", "◐") + s("b", t) : s("f", "☐") + s("i", t)) + s("f r", by && k !== "t" ? by : k === "x" ? secs : "")); }); h += `</div>`; }
+  else h += line(head, "c p");
+  h += `<div class="box">` + line(s("f", m === "done" ? "Message tazuna" : "Message (goes to the agent at its next step)")) + `</div>` + line(s("d", "deepseek-v4.1-flash   high   auto") + s("f r", "$0.03   38k of 1M"));
+  document.getElementById("t").innerHTML = h;
+}
+document.addEventListener("click", (e) => { if (e.target.closest(".p")) { open = !open; show(); } });
+document.addEventListener("keydown", (e) => { if (e.ctrlKey && e.key === "t") { e.preventDefault(); open = !open; show(); } });
+setInterval(() => { n++; if (m !== "done") show(); }, 110); show();
+</script></body></html>

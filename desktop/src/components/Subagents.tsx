@@ -109,7 +109,7 @@ export function SubPill({ subs, all, onOpen, onAll, onStop }: { subs: Sub[]; all
   if (n("failed")) parts.push(<span key="f" className="flex-none text-bad">{n("failed")} failed</span>);
   if (n("stopped")) parts.push(<span key="s" className="flex-none">{n("stopped")} stopped</span>);
   return (
-    <div ref={box} className="relative mx-auto mb-2 flex w-[calc(100%-56px)] max-w-[700px] justify-center">
+    <div ref={box} className="relative flex min-w-0 justify-center">
       <button ref={button} onClick={() => setPop(!pop)} aria-expanded={pop} aria-haspopup="dialog" title={live ? `${live.title}: ${short(live.step![2])}` : "Subagents since your last message"}
         className={`flex h-8 min-w-0 max-w-full items-center gap-[9px] rounded-full border bg-card pl-[7px] pr-2.5 text-[12.5px] tabular-nums text-muted [--ring:var(--card)] hover:border-faint ${pop ? "border-faint" : "border-line-strong"}`}>
         <Stack subs={list} />
@@ -181,7 +181,7 @@ export function SubsTab({ subs, full, open, onOpen, onRead, onStop, onTranscript
 
 /** A row of the tab: one button for the whole row (its detail), its Stop beside it at the top right, never inside it. */
 function Row({ s, now, cwd, onOpen, onStop }: { s: Sub; now: number; cwd?: string; onOpen: () => void; onStop: (id: string) => void }) {
-  const meta = [s.type || "subagent", dur(secsOf(s, now)), s.tokens ? `${tok(s.tokens)} tokens` : "", `${s.tools} tool${s.tools === 1 ? "" : "s"}`].filter(Boolean);
+  const meta = [s.type || "subagent", modelLabel(s.model), dur(secsOf(s, now)), s.tokens ? `${tok(s.tokens)} tokens` : "", `${s.tools} tool${s.tools === 1 ? "" : "s"}`].filter(Boolean);
   const run = s.status === "running";
   return (
     <div className="relative rounded-lg hover:bg-hover hover:[--ring:var(--hover)]">

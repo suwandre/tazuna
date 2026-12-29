@@ -1,4 +1,4 @@
-import { Blocks, ChevronRight, ExternalLink, Info, KeyRound, LoaderCircle, Palette, RefreshCw, Search, Shield, SlidersHorizontal, Smartphone, X } from "lucide-react";
+import { Blocks, ChevronRight, ExternalLink, Info, KeyRound, LoaderCircle, Palette, RefreshCw, Search, Shield, SlidersHorizontal, Smartphone, Users, X } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { useDialog } from "../lib/dialog";
@@ -16,6 +16,7 @@ import { SyncSettings } from "./SyncSettings";
 import { CopyMark, useCopy } from "./Copied";
 import { accentButton, Segmented, Swatches, dialogShell, quietButton, Switch } from "./Controls";
 import { EarsRow } from "./Ears";
+import { SubagentSettings } from "./SubagentSettings";
 import { ClaudeButtons, ClaudeNote, useClaude } from "./Setup";
 import { ShortcutKeys } from "./ShortcutKeys";
 import { PICK_MODEL } from "./Composer";
@@ -42,6 +43,7 @@ const SETTINGS_TABS = [
   ["General", SlidersHorizontal],
   ["Appearance", Palette],
   ["Providers", KeyRound],
+  ["Subagents", Users],
   ["Phone", Smartphone],
   ["Sync", RefreshCw],
   ["Privacy & spend", Shield],
@@ -54,6 +56,7 @@ function normalizeTab(raw: string | null): string {
   switch (raw) {
     case "General": case "Quick chat": case "After each turn": return "General";
     case "Appearance": return "Appearance";
+    case "Subagents": return "Subagents";
     case "Providers": return "Providers";
     case "Privacy & spend": case "Privacy and routing": case "Paid API spend": return "Privacy & spend";
     case "Tools & plugins": case "Tools from MCP servers": case "Panels and plugins": return "Tools & plugins";
@@ -524,6 +527,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
         </div>
         <div key={tab} className="tz-tiles flex-1 overflow-auto bg-main px-6 pb-7 pt-5">
           <TabCtx.Provider value={tab}>
+          {tab === "Subagents" && <SubagentSettings />}
           {tab === "Phone" && <PhoneSettings />}
           {tab === "Sync" && <SyncSettings />}
           {tab === "Appearance" && <div className="mb-4 flex items-center gap-3 rounded-lg border border-line bg-card px-3.5 py-3">
