@@ -2066,7 +2066,7 @@ impl std::io::Write for Answer<'_> {
 }
 
 /// What a window may ask of its tazuna, by name; anything else is left out.
-const OPS: [&str; 76] = ["phone", "sync", "computers", "pic", "alone", "allow_checks", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "seller_costs", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
+const OPS: [&str; 77] = ["phone", "sync", "computers", "pic", "alone", "allow_checks", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "seller_costs", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "chats", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
     "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "git", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall",
     "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_restore", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
 
@@ -2513,8 +2513,11 @@ fn app_server(a: &Args) -> Result<()> {
                         // an earlier conversation of this folder, continued (claude only, as /resume)
                         Some("resume") => {
                             let id = cmd["id"].as_str().unwrap_or_default();
-                            // by any of its sessions' ids (the window may know it by an earlier one)
-                            match sessions_of(&labels::dir()?, &cwd).into_iter().find(|e| e.ids.iter().any(|i| i == id)) {
+                            // by any of its sessions' ids (the window may know it by an earlier one); one taken off the
+                            // lists too: a message can still name it (chats.rs)
+                            let (base, dir) = (labels::dir()?, [session_folder(&cwd)]);
+                            let one = |removed| sessions_by_folder(&base, &dir, removed).remove(dir[0].as_path())?.into_iter().find(|e| e.ids.iter().any(|i| i == id));
+                            match one(false).or_else(|| one(true)) {
                                 Some(e) => {
                                     // in the mode it was left in: this core started in its own
                                     if let Some(m) = continuity::mode_left(&e, cmd["mode"].as_str(), live::in_git_repo(), live.profile) {

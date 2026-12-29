@@ -12,7 +12,7 @@ import { ReviewView } from "./components/ReviewView";
 import { MAYS, mayOf, nameFrom, whenOf, whenWords, type AutoRun, type Automation, type Automations, type Draft, type When } from "./lib/automations";
 import { Palette, Shortcuts, type Action } from "./components/Palette";
 import { OPEN_EARLIER, type OpenEarlier } from "./components/Earlier";
-import { ChatsCtx, type ChatRef } from "./lib/chats";
+import { ask, ChatsCtx, useAsked, type ChatRef } from "./lib/chats";
 import { messageAt } from "./lib/earlier";
 import { creatorMessage, dryRun, summary, widgetData, widgetId, widgets, type UserWidget } from "./lib/widgets";
 import { footprint, load, onPaletteChange, pluginActions, safeMode, setActions, setData, unload } from "./lib/plugins";
@@ -1522,8 +1522,8 @@ export default function App() {
   if (view) try { own = viewMessages(view, refused); } catch (e) { unread = e; }
   const messages: Message[] = [...own, ...onWay, ...held.map((text) => ({ role: "user" as const, text, queued: true, held: true, hold: onHold }))];
   // a conversation the agent looked up (components/Earlier.tsx), opened at the message it was about. It is named as the tool
-  // names it; one older than the list goes back to is asked for with all of its folder's, and found once they are here. Also one
-  // found by ⌘K's search inside messages
+  // names it; one that stands in no list is asked for by its ID (lib/chats.tsx). Also one found by ⌘K's search inside messages
+  const byId = useAsked();
   const [lookBack, setLookBack] = useState<(OpenEarlier & { id?: string; at: number }) | null>(null);
   useEffect(() => {
     const on = (e: Event) => setLookBack({ ...(e as CustomEvent<OpenEarlier>).detail, at: Date.now() });
@@ -1533,11 +1533,12 @@ export default function App() {
   useEffect(() => {
     if (!lookBack) return;
     if (lookBack.id == null) {
-      const hit = Object.entries(sessions).flatMap(([dir, rows]) => rows.map((r) => ({ dir, id: r.id, handle: r.handle }))).find((r) => r.handle === lookBack.handle) ?? pinned.find((r) => r.handle === lookBack.handle);
+      const hit = Object.entries(sessions).flatMap(([dir, rows]) => rows.map((r) => ({ dir, id: r.id, handle: r.handle }))).find((r) => r.handle === lookBack.handle) ?? pinned.find((r) => r.handle === lookBack.handle) ?? byId.found.get(lookBack.handle);
       if (hit) { open(hit.dir === home ? null : hit.dir, hit.id); setLookBack({ ...lookBack, id: hit.id }); return; }
-      const dir = folder ?? home;
-      if (dir) setFull((f) => (f.includes(dir) ? f : [...f, dir]));
-      const t = setTimeout(() => { setLookBack(null); toast("That conversation is not in your list any more", { kind: "error" }); }, 4000);
+      const gone = () => { setLookBack(null); toast("That conversation is not on this computer any more", { kind: "error" }); };
+      if (byId.none.has(lookBack.handle)) { gone(); return; }
+      ask([lookBack.handle]);
+      const t = setTimeout(gone, 4000);
       return () => clearTimeout(t);
     }
     // (gone elsewhere meanwhile: it does not jump the next time it is opened)
@@ -1546,7 +1547,7 @@ export default function App() {
     const at = lookBack.n ? messageAt(messages, lookBack.n, lookBack.asked) : -1;
     if (at >= 0) window.dispatchEvent(new CustomEvent("tazuna-jump", { detail: at }));
     setLookBack(null);
-  }, [lookBack, sessions, pinned, active, messages.length]);
+  }, [lookBack, sessions, pinned, byId, active, messages.length]);
   /** Stop: the reply ends, and what waited behind it goes back into the box (it went to the agent at once). */
   // your Stop or Send now, until the reply ends: "Stopping…" at once, not only once the core's view says so (a stop of
   // 8.7 s looked like clicks that did nothing, 2026-12-12)
@@ -1664,7 +1665,8 @@ export default function App() {
   const folderNamed = useMemo(() => folderNames(projects), [projects]),
     farNamed = useMemo(() => new Map((pcs?.list ?? []).map((c) => [c.id, folderNames(c.folders)])), [pcs]),
     placeName = (dir: string) => (farHome(dir) ? "chat" : (farNamed.get(farOf(dir) ?? "") ?? folderNamed).get(dir)?.place ?? base(dir));
-  // every chat of the lists by its ID (lib/chats.tsx), a removed one too: words of yours or of the agent's name it
+  // every chat of the lists by its ID (lib/chats.tsx), a removed one too, and those asked for: words of yours or of the agent's
+  // name it
   const chats = useMemo(() => {
     const all = new Map<string, ChatRef>(), add = (dir: string, rows: SessionRow[]) => { for (const r of rows) if (r.handle && !all.has(r.handle)) {
       const far = farOf(dir), w = age(r.last_at);
@@ -1673,8 +1675,9 @@ export default function App() {
     for (const [dir, rows] of Object.entries(sessions)) add(dir, rows);
     for (const r of pinned) add(r.dir, [r]);
     for (const [dir, rows] of Object.entries(removed)) add(dir, rows);
+    for (const r of byId.found.values()) add(r.dir, [r]);
     return all;
-  }, [sessions, pinned, removed, folderNamed, farNamed, home]);
+  }, [sessions, pinned, removed, byId, folderNamed, farNamed, home]);
   // the other computer the conversation on screen is on: named in its header, on its questions and where nothing can be sent
   // (one that is not linked any more is still named by what it was, while its conversation is on screen)
   const pcWas = useRef<Computer | null>(null), pcHere = farOf(folder) ? pcs?.list.find((c) => !c.here && c.id === farOf(folder)) ?? (pcWas.current?.id === farOf(folder) ? { ...pcWas.current!, may: "off" as const, on: false } : null) : null;

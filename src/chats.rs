@@ -139,7 +139,7 @@ pub fn missing_in(text: &str) -> Option<String> {
     if all.is_empty() || text.len() > LONG {
         return None;
     }
-    places(text).into_iter().find(|(_, id, named)| *named && id.bytes().any(|b| b.is_ascii_digit()) && all.get(id).is_some_and(|k| k.0.is_none())).map(|p| p.1)
+    places(text).into_iter().find(|(_, id, named)| *named && id.bytes().any(|b| b.is_ascii_digit()) && id.bytes().any(|b| b.is_ascii_alphabetic()) && all.get(id).is_some_and(|k| k.0.is_none())).map(|p| p.1)
 }
 
 /// The chat whose ID this is ("k7m2p", "chat k7m2p"), for `--resume` and `/resume`.
@@ -436,5 +436,47 @@ pub mod tests {
         let v: Value = json!(r.chats.iter().map(Chat::json).collect::<Vec<_>>());
         assert_eq!(Chat::all(&v), r.chats);
         std::fs::remove_dir_all(&base).ok();
+    }
+}
+
+#[cfg(test)]
+mod measure {
+    /// On the log of the machine it runs on, read only: `cargo test --release --features page -- --ignored named_chats_on_this_machine --nocapture`.
+    /// Prints times and sizes alone, never a title.
+    #[test]
+    #[ignore]
+    fn named_chats_on_this_machine() {
+        use super::*;
+        let base = crate::platform::home().unwrap().join(".local/share/tazuna");
+        let mut firsts: Vec<(String, String, usize)> = vec![];
+        let folders: HashSet<PathBuf> = runlog::rows::<runlog::Row>(&base.join("runs.jsonl")).filter_map(|r| r.meta.cwd).map(|c| crate::session_folder(Path::new(&c))).collect();
+        let folders: Vec<PathBuf> = folders.into_iter().collect();
+        for (_, list) in crate::sessions_by_folder(&base, &folders, false) {
+            firsts.extend(list.iter().filter(|e| !e.recordings.is_empty()).map(|e| (handle(first_id(e)), e.id.clone(), e.recordings.iter().map(|p| crate::rec::size(p) as usize).sum())));
+        }
+        let all: HashSet<&str> = firsts.iter().map(|f| f.0.as_str()).collect();
+        println!("{} chats in {} folders, {} IDs, {} without a digit", firsts.len(), folders.len(), all.len(), all.iter().filter(|h| !h.bytes().any(|b| b.is_ascii_digit())).count());
+        let cwd = std::env::temp_dir();
+        let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
+        let t = Instant::now();
+        (0..1000).for_each(|_| assert!(named_in("please look at the parser again and fix the test that fails").is_empty()));
+        println!("a message without an ID: {:.4} ms", ms(t) / 1000.0);
+        let one = [firsts[0].0.clone()];
+        (0..3).for_each(|_| { let t = Instant::now(); assert_eq!(find(&base, &one, &cwd).len(), 1); println!("find one: {:.0} ms", ms(t)); });
+        let t = Instant::now();
+        assert!(find(&base, &["22222".into()], &cwd).is_empty());
+        println!("find none: {:.0} ms", ms(t));
+        firsts.sort_by_key(|f| f.2);
+        let mut rows = vec![];
+        for k in 0..40 {
+            let f = &firsts[(firsts.len() - 1) * k / 39];
+            let t = Instant::now();
+            let r = tell(&base, &cwd, std::slice::from_ref(&f.0), &[], |_| None, false, true).unwrap();
+            rows.push((ms(t), f.2 as f64 / 1e6, r.text.chars().count(), r.chats[0].messages));
+        }
+        for (t, mb, n, m) in &rows { println!("{t:6.0} ms  {mb:7.1} MB recorded  {m:4} messages  {n:6} characters, about {} tokens", n.div_ceil(4)); }
+        let mut by: Vec<f64> = rows.iter().map(|r| r.0).collect();
+        by.sort_by(f64::total_cmp);
+        println!("a summary: median {:.0} ms, most {:.0} ms", by[20], by[39]);
     }
 }

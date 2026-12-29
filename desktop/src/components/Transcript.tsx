@@ -1,4 +1,4 @@
-import { ArrowDown, Check, ChevronRight, CircleAlert, FileText, GitFork, Info, LoaderCircle, MessageCircle, Minus, Pencil, RotateCcw, Square, SquareMousePointer, SquareTerminal, X } from "lucide-react";
+import { ArrowDown, Check, ChevronRight, CircleAlert, CornerDownRight, FileText, GitFork, Info, LoaderCircle, MessageCircle, Minus, Pencil, RotateCcw, Square, SquareMousePointer, SquareTerminal, X } from "lucide-react";
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Slot } from "../lib/slots";
 import { CopyWords, useCopy } from "./Copied";
@@ -21,7 +21,7 @@ import { Mark } from "./Mark";
 import { Tokens } from "./Stats";
 import type { Live } from "../lib/live";
 import type { ModelChoice } from "../lib/tazuna";
-import { mayName, Named } from "../lib/chats";
+import { ask, ChatsCtx, mayName, Named } from "../lib/chats";
 import { useFollow } from "../lib/follow";
 import { leaves } from "../lib/glide";
 
@@ -607,6 +607,7 @@ export function UserMessage({ message: m }: { message: Message }) {
           {onPage.picks.length > 0 && <div className="mt-1.5 flex flex-wrap gap-1.5">{onPage.picks.map((p, i) => <span key={i} title={p.line} className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-field px-2 py-1 text-[12px] text-ink-2">
             <SquareMousePointer size={13} strokeWidth={1.5} className="flex-none text-muted" aria-hidden="true" /><span className="truncate">{p.name}</span><span className="flex-none font-mono text-[11px] text-faint">{p.tag}</span></span>)}</div>}
           {m.earlier && <EarlierCard earlier={m.earlier} />}
+          {m.named && <NamedSent named={m.named} />}
         </div>
         {/* Reserve exact width of Edit + Fork buttons (50 px when both offered, 24 px when Edit alone) so long messages never reflow when busy ends (review 25, P1). */}
         {onEdit && (busy || !m.edit) && <span aria-hidden="true" className={`mt-1.5 flex-none ${onFork ? "w-[50px]" : "w-6"}`} />}
@@ -643,6 +644,25 @@ function EarlierCard({ earlier: e }: { earlier: NonNullable<Extract<Message, { r
         <button onClick={() => setOpen(!open)} aria-expanded={open} className={`flex-none ${textAction}`}>{open ? "Hide" : "Show what was sent"}</button>
       </div>
       {open && <pre className="mt-2 max-h-[320px] select-text overflow-auto whitespace-pre-wrap break-words font-mono text-[11.5px] text-ink-2">{e.text}</pre>}
+    </div>
+  );
+}
+
+/** What went along for the chats a message names by their IDs. Their titles are in the message already: one quiet line, and the
+ * summaries themselves, exactly as the model got them, on a click. */
+function NamedSent({ named: n }: { named: NonNullable<Extract<Message, { role: "user" }>["named"]> }) {
+  const [open, setOpen] = useState(false), known = useContext(ChatsCtx), many = n.chats.length;
+  // (one that stands alone in the words, without "chat", and in none of the lists)
+  useEffect(() => { ask(n.chats.filter((id) => !known.has(id))); }, [n.chats.join(), known]);
+  return (
+    <div className="mt-1 max-w-full text-[12px]">
+      <button onClick={() => setOpen(!open)} aria-expanded={open} title={open ? "Hide what was sent" : "Show what was sent"} className="-ml-1.5 inline-flex min-h-6 max-w-full items-center gap-1.5 rounded px-1.5 text-muted hover:bg-hover hover:text-ink">
+        <CornerDownRight size={12} strokeWidth={1.5} className="flex-none text-faint" aria-hidden="true" />
+        <span className="truncate">With a summary of {many > 1 ? `those ${many} chats` : "that chat"}</span>
+        <span className="flex-none text-faint">about {short(n.tokens)} tokens</span>
+        <ChevronRight size={12} strokeWidth={1.5} className={`flex-none text-faint transition-transform duration-150 ${open ? "rotate-90" : ""}`} aria-hidden="true" />
+      </button>
+      {open && <pre className="tz-fade mt-1.5 max-h-[320px] select-text overflow-auto whitespace-pre-wrap break-words rounded-lg border border-line px-3 py-2 font-mono text-[11.5px] text-ink-2">{n.text}</pre>}
     </div>
   );
 }

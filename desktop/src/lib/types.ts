@@ -127,6 +127,8 @@ export type Message =
   | { role: "user"; text: string; queued?: boolean; edit?: { cp: number; block: number };
       /** the earlier conversation's summary that went in front of it (`@`, "Continue from…"): its card */
       earlier?: { title: string; text: string; tokens: number };
+      /** the summaries of the chats it names by their IDs, which went in front of it too (lib/chats.tsx) */
+      named?: { chats: string[]; text: string; tokens: number };
       /** waiting in the window behind the reply (App's queue): "Send now" can stop the reply and send it at once */
       held?: boolean;
       /** the queue does not go on by itself, and why ("the last reply failed") */

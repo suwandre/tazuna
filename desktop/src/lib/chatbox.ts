@@ -6,7 +6,7 @@ import { chatsIn, idText, type ChatRef } from "./chats";
 
 /** One chat: where it is in the box's words (`from`, `to`), and where its ID is in the message (`a`, `b`). `label`: as shown. */
 export type Piece = { from: number; to: number; a: number; b: number; label: string; chat: ChatRef };
-/** The box's words for a message. `missing`: IDs that no chat here has, in the box's words. */
+/** The box's words for a message. `missing`: IDs that are no chat's, in the box's words. */
 export type Shown = { value: string; text: string; pieces: Piece[]; missing: { from: number; to: number; handle: string }[] };
 
 // spaces that do not break keep a title on one line; the first six leave room for its sign
@@ -19,13 +19,14 @@ function labelOf(c: ChatRef, known: ReadonlyMap<string, ChatRef>): string {
   return ROOM + (twin ? `${t} ${c.handle}` : t).replaceAll(" ", NB) + NB;
 }
 
-export function shown(text: string, known: ReadonlyMap<string, ChatRef>): Shown {
+/** `none`: the IDs the core was asked for and found no chat of; one not asked for yet just stands there as it was written. */
+export function shown(text: string, known: ReadonlyMap<string, ChatRef>, none: ReadonlySet<string>): Shown {
   const v: Shown = { value: "", text, pieces: [], missing: [] };
   let at = 0;
   for (const x of chatsIn(text, known)) {
     v.value += text.slice(at, x.from); at = x.to;
     const from = v.value.length;
-    if (!x.chat) { v.value += text.slice(x.from, x.to); v.missing.push({ from, to: v.value.length, handle: x.handle }); continue; }
+    if (!x.chat) { v.value += text.slice(x.from, x.to); if (none.has(x.handle)) v.missing.push({ from, to: v.value.length, handle: x.handle }); continue; }
     const label = labelOf(x.chat, known); v.value += label;
     v.pieces.push({ from, to: v.value.length, a: x.from, b: x.to, label, chat: x.chat });
   }
@@ -78,11 +79,13 @@ export function snapped(v: Shown, s: number, e: number, was: [number, number]): 
 export function demo() {
   const c = (handle: string, title: string): [string, ChatRef] => [handle, { handle, id: handle, title, place: "x", when: "now" }];
   const known = new Map([c("k7m2p", "Fix the retry"), c("9xw3t", "Refund"), c("aa222", "Same"), c("bb333", "Same")]), A = `${ROOM}Fix${NB}the${NB}retry${NB}`, R = `${ROOM}Refund${NB}`;
+  const none = new Set(["q8w3z"]);
   const is = (what: string, got: unknown, want: unknown) => { if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}, wanted ${JSON.stringify(want)}`); };
-  const v = shown("as in chat k7m2p, not 9xw3t.", known), end = v.pieces[0].to;
+  const v = shown("as in chat k7m2p, not 9xw3t.", known, none), end = v.pieces[0].to;
   is("words", v.value, `as in ${A}, not ${R}.`);
-  is("twins", shown("chat aa222", known).value, `${ROOM}Same${NB}aa222${NB}`);
-  is("missing", shown("chat q8w3z", known).missing, [{ from: 0, to: 10, handle: "q8w3z" }]);
+  is("twins", shown("chat aa222", known, none).value, `${ROOM}Same${NB}aa222${NB}`);
+  is("missing", shown("chat q8w3z", known, none).missing, [{ from: 0, to: 10, handle: "q8w3z" }]);
+  is("not asked for yet", shown("chat q9w3z", known, none), { value: "chat q9w3z", text: "chat q9w3z", pieces: [], missing: [] });
   for (let i = 0; i <= v.text.length; i++) if (!(i > 6 && i < 16) && !(i > 22 && i < 27)) is(`there and back ${i}`, toText(v, toShown(v, i)), i);
   // an edit as the browser makes it: `n` characters before the caret go, `put` comes
   const edit = (from: Shown, caret: number, n: number, put = "", ...more: [Map<string, string>?, boolean?]) => { const r = edited(from, from.value.slice(0, caret - n) + put + from.value.slice(caret), caret - n + put.length, ...more); return `${r.text.slice(0, r.at)}|${r.text.slice(r.at)}`; };
@@ -93,11 +96,11 @@ export function demo() {
   is("a stop after a name", edit(v, end, 0, "."), "as in chat k7m2p.|, not 9xw3t.");
   is("elsewhere", edit(v, 2, 2, "just as"), "just as| in chat k7m2p, not 9xw3t.");
   is("everything", edit(v, v.value.length, v.value.length, "x"), "x|");
-  is("the space after a name", edit(shown("chat k7m2p so", known), A.length + 1, 1), "chat k7m2p| so");
-  is("pasted", edit(shown("like ", known), 5, 0, "chat k7m2p", undefined, true), "like chat k7m2p |");
-  is("pasted before a stop", edit(shown("like .", known), 5, 0, "chat k7m2p", undefined, true), "like chat k7m2p|.");
-  is("pasted after a name", edit(shown("chat k7m2p", known), A.length, 0, "chat 9xw3t", undefined, true), "chat k7m2p chat 9xw3t |");
-  is("dragged within the box", edit(shown("so ", known), 3, 0, A, new Map([[A, "k7m2p"]])), "so chat k7m2p|");
+  is("the space after a name", edit(shown("chat k7m2p so", known, none), A.length + 1, 1), "chat k7m2p| so");
+  is("pasted", edit(shown("like ", known, none), 5, 0, "chat k7m2p", undefined, true), "like chat k7m2p |");
+  is("pasted before a stop", edit(shown("like .", known, none), 5, 0, "chat k7m2p", undefined, true), "like chat k7m2p|.");
+  is("pasted after a name", edit(shown("chat k7m2p", known, none), A.length, 0, "chat 9xw3t", undefined, true), "chat k7m2p chat 9xw3t |");
+  is("dragged within the box", edit(shown("so ", known, none), 3, 0, A, new Map([[A, "k7m2p"]])), "so chat k7m2p|");
   is("arrow right into a name", snapped(v, 7, 7, [6, 6]), [end, end]);
   is("arrow left into a name", snapped(v, end - 1, end - 1, [end, end]), [6, 6]);
   is("a selection grows", snapped(v, 6, 7, [6, 6]), [6, end]);

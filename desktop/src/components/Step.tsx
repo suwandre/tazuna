@@ -3,7 +3,7 @@ import { BROWSE, browser, useTaken } from "../lib/browser";
 import { BROWSED_NOW, BROWSED_WAIT, isBrowser } from "../lib/onpage";
 import { EARLIER_NOW, EARLIER_WAIT, isEarlier } from "../lib/earlier";
 import { langOf, Markdown } from "../lib/markdown";
-import { ChatsCtx } from "../lib/chats";
+import { ask, ChatsCtx } from "../lib/chats";
 import { OnCtx } from "../lib/computers";
 import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { tenths, type Change, type ToolStep } from "../lib/types";
@@ -357,8 +357,9 @@ export function Step({ t, solo }: { t: ToolStep;
   const paged = !thinking && isBrowser(t.name ?? "") && !t.declined;
   // (it goes no further while you have the page: said here too, with the way back)
   const held = taken && paged && t.running && !t.waiting ? taken : null;
-  const handle = past && typeof t.input?.conversation === "string" ? t.input.conversation.replace(/^\[|\]$/g, "") : null;
+  const handle = past && typeof t.input?.conversation === "string" ? t.input.conversation.trim().replace(/^(?:chat )?\[?|\]$/gi, "").toLowerCase() : null;
   const chat = handle ? chats.get(handle) : undefined;
+  useEffect(() => { if (handle && t.ok && !chat) ask([handle]); }, [handle, t.ok, chat]);
   // a read's row says which file already: its details are the file's lines alone
   const read = !thinking && /^(Read|read)$/.test(bare(t.name ?? "")), given = !read && !!t.input && Object.keys(t.input).length > 0, whole = thinking ? null : oneBox(t);
   const more = past ? !!t.result : thinking ? !!t.text?.trim() : given || !!t.result || !!t.why;

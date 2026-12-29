@@ -1,6 +1,6 @@
 import { ArrowUp, Check, ChevronDown, Clock, FileText, FolderOpen, Gauge, GitBranch, LoaderCircle, MessageCircle, MessageCircleOff, Paperclip, Plus, Shield, Square, SquareMousePointer, Store, X, Zap } from "lucide-react";
 import type { Picked } from "../lib/onpage";
-import { ChatsCtx, idText, openEarlier, type ChatRef } from "../lib/chats";
+import { ask as askFor, chatsIn, ChatsCtx, idsIn, idText, openEarlier, useAsked, type ChatRef } from "../lib/chats";
 import { edited, shown, snapped, toShown, toText, type Piece, type Shown } from "../lib/chatbox";
 import { OnCtx } from "../lib/computers";
 import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -209,7 +209,17 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
   // the earlier conversation the message continues from (`@`, "Continue from…"): a chip over the text (persisted with draft)
   const [from, setFrom] = useState<Earlier | null>(() => draftKey ? draftFrom(draftKey) : null);
   // a chat the message names by its ID is its title in the box, in one piece (lib/chatbox.ts); `text` keeps the ID
-  const known = useContext(ChatsCtx), view = useMemo(() => shown(text, known), [text, known]);
+  // (in a chat of another computer they stand as written: the agent there has that computer's chats, not these)
+  const chats = useContext(ChatsCtx), { none } = useAsked(), there = useContext(OnCtx), known = there ? NO_CHATS : chats, view = useMemo(() => shown(text, known, none), [text, known, none]);
+  const notThere = useMemo(() => (there ? chatsIn(text, chats).filter((x) => x.chat).map((x) => x.handle) : []), [text, there, chats]);
+  // the lists have the newest: any other is asked for once you rest
+  useEffect(() => {
+    if (there || text.length > 200_000) return;
+    const ids = idsIn(text).filter((id) => !known.has(id));
+    if (!ids.length) return;
+    const t = setTimeout(() => askFor(ids, true), 200);
+    return () => clearTimeout(t);
+  }, [text, there, known]);
   const names = useRef(new Map<string, string>());
   for (const p of view.pieces) names.current.set(p.label, p.chat.handle);
   // the selection in the box's words; one chat's name selected alone has a card over it
@@ -476,6 +486,7 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
           </div>
         )}
         {view.missing.length > 0 && <p role="status" className="tz-fade mb-2 flex items-center gap-1.5 text-[12px] text-muted"><MessageCircleOff size={13} strokeWidth={1.5} className="flex-none text-faint" />No {[...new Set(view.missing.map((m) => idText(m.handle)))].join(", ")} on this computer</p>}
+        {notThere.length > 0 && <p role="status" className="tz-fade mb-2 flex items-center gap-1.5 text-[12px] text-muted"><MessageCircleOff size={13} strokeWidth={1.5} className="flex-none text-faint" />{notThere.map((id, i) => (i ? idText(id) : `C${idText(id).slice(1)}`)).join(", ")} {notThere.length > 1 ? "are" : "is"} on this computer, not on {there}</p>}
         {!!picks?.length && (
           <div role="group" aria-label="Picked on the page" className="mb-2 flex flex-wrap gap-1.5">
             {picks.map((p) => <span key={p.id} title={`${p.tag}, ${p.size[0]} × ${p.size[1]} px, on ${p.url}`} className="tz-fade inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-field py-1 pl-2 pr-1 text-[12px] text-ink-2">
@@ -499,7 +510,7 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
             if (draftKey) typed(draftKey, next.text);
             setText(next.text); setCaret(next.at); setShut(false); setRange([at, at]);
             // (the box's words are other ones than were typed: an ID became a title, or a title went)
-            if (shown(next.text, known).value !== value) { put(next.at); nudge((n) => n + 1); }
+            if (shown(next.text, known, none).value !== value) { put(next.at); nudge((n) => n + 1); }
           }}
           onSelect={(e) => {
             const el = e.currentTarget, { selectionStart: s, selectionEnd: t } = el, to = snapped(view, s, t, range);
@@ -605,6 +616,7 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
   );
 }
 
+const NO_CHATS: ReadonlyMap<string, ChatRef> = new Map();
 const whereOf = (c: ChatRef) => [c.pc ? `on ${c.pc}` : c.place, c.when].filter(Boolean).join(", ");
 
 /** The box's words again, unseen, with the chats' names marked: they lie behind the box's own. */
