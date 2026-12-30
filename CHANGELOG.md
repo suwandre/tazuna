@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Not released: menus stay beside the work panel
+## 0.30.3 (2026-12-30): menus stay beside the work panel
 
 Fixed (desktop): in a conversation with the work panel open, the Antseed seller table ran under the panel and was cut off, by up to 296 px in a window 1440 px wide. Menus at the message box took the whole window for their room there; now it is the conversation's own frame. In a low window the model picker and the seller table also stood out 4 px at the top.
 
