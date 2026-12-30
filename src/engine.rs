@@ -841,20 +841,35 @@ fn drop_thinking(msgs: &mut [Value]) -> bool {
 }
 
 /// The summary call's instruction (own-loop compaction, 2026-11-27; out/review-14/compaction-design.md): what the work needs
-/// to go on without the turns it replaces.
+/// to go on without the turns it replaces. Fuller since 2026-12-30: it said "at most about 2,000 words", and the summaries
+/// had 1,201 (median of 21) where claude's have 3,561, 29% of that lists of files; 1,000 tokens more cost $0.003 over
+/// the next 100 steps on GPT-6.3 Astra, 47k tokens read again $0.09. What the user typed is not its job (`typed_before`).
+/// `summary_ask` adds how long it may get.
 const SUMMARY_PROMPT: &str = "The conversation is about to be replaced by a summary, because the context is nearly full. \
-Write that summary now, so the work can continue from it alone. Do not call any tools: answer with the summary only, in \
-these sections:\n\
-1. Requests: each request of the user, verbatim when it is short, else its exact points.\n\
-2. Decisions: what was decided, and why.\n\
-3. Files: every path read, and every path changed with what changed in it.\n\
-4. State: what is done and works now, what is half done.\n\
-5. Errors: each error seen, what was tried for it, and the outcome.\n\
-6. Open: what is still to do.\n\
-7. Next step: exactly what to do next.\n\
-Be specific (paths, names, commands, numbers) and leave out what no longer matters. When the conversation begins with an \
-earlier summary, carry over what it says that still holds: its requests, decisions and changed files are this work's too \
-(a change you find in a file may be one you made). At most about 2,000 words.";
+Write that summary now, so the work can continue from it alone. Do not call any tools: answer with the summary only. \
+What the user typed is kept word for word beside your summary, so do not repeat it. Where a short answer of theirs (\"yes\", \
+\"the second one\") only makes sense with what you had said before it, say what it meant. Write these sections:\n\
+1. Requests: for each one what came of it: done, changed later, put off and until when, or dropped.\n\
+2. Rules and decisions: everything agreed or decided that still holds, and why; what is only for a time, and what ends it.\n\
+3. Findings: what you found out about the code, the tools and the problem that would take a search to find again: \
+places (path:line), causes, how things behave, commands that work, numbers.\n\
+4. Changed files: each path you changed and what is in it now: its functions, types, options with their defaults, and what \
+its tests cover. No list of files that were only read.\n\
+5. State: what works and how that was last checked (command and result), what is half done.\n\
+6. Errors: each error seen, what was tried for it, and the outcome.\n\
+7. Open and next: what is still to do, and exactly what to do next.\n\
+Be specific (paths, names, commands, numbers) and complete: a detail you leave out has to be found again, which costs far \
+more than the words for it. Leave out only what no longer matters. When the conversation begins with an earlier summary, \
+carry over all it says that still holds: its rules, decisions, findings and changed files are this work's too (a change you \
+find in a file may be one you made).";
+
+/// `SUMMARY_PROMPT` with the room it has: a fortieth of the context in words, 600 to 4,000 (a summary of 4,000 words
+/// would fill a third of a 16k window), and the focus of a typed `/compact`.
+fn summary_ask(room: Option<u64>, focus: &str) -> String {
+    let words = (room.unwrap_or(64_000) / 40).clamp(600, 4_000) / 100 * 100;
+    let focus = if focus.is_empty() { String::new() } else { format!("\nThe user asks the summary to focus on: {focus}") };
+    format!("{SUMMARY_PROMPT} Take the room it needs, at most about {words} words.{focus}")
+}
 
 /// The summary call's system prompt when it gets the conversation as text (`transcript`).
 const SUMMARY_SYSTEM: &str = "You summarise a coding agent's conversation with its user, so the agent can continue the work from the summary alone.";
@@ -864,6 +879,14 @@ const SUMMARY_HEAD: &str = "[A summary of the earlier conversation: the context 
 
 /// In the summary's turn, over what the user sent while the run works (`Compaction::added`).
 const ADDED_HEAD: &str = "[The user sent this while you worked on the request below. It counts as much as the request, and more where the two differ:]";
+
+/// In the summary's turn, over what the user typed before it (`typed_before`), and over each of the messages.
+const TYPED_HEAD: &str = "[What the user typed so far, word for word, oldest first. The summary above says what came of each; where two differ, the later one counts:]";
+const TYPED_ONE: &str = "[User message]";
+
+/// How much of what the user typed goes along with a summary, in characters: one message, and all of them (the latter less
+/// in a small context, `fit_typed`). In the user's chats it was 100 to 2,000 tokens in all, 12,600 once with pastes.
+const TYPED_MAX: (usize, usize) = (12_000, 48_000);
 
 /// After the summary when the compaction came inside a run.
 const SUMMARY_GO_ON: &str = "[The task is still running: continue it from the next step above. Read a file again before you change it.]";
@@ -880,6 +903,66 @@ static HIDE_TEXT: AtomicBool = AtomicBool::new(false);
 /// The compacted history's summary turn.
 fn summary_turn(m: &Value) -> bool {
     m["role"] == "user" && m["content"].as_str().is_some_and(|c| c.starts_with(SUMMARY_HEAD))
+}
+
+/// The first and last `n` characters of a text that is longer than both.
+fn clip(s: &str, n: usize) -> String {
+    let len = s.chars().count();
+    if len <= 2 * n {
+        return s.to_string();
+    }
+    let head: String = s.chars().take(n).collect();
+    let tail: String = s.chars().skip(len - n).collect();
+    format!("{head}\n[... {} characters left out ...]\n{tail}", len - 2 * n)
+}
+
+/// What the user typed in the turns a summary is about to replace, word for word and oldest first: a third of the messages
+/// in the user's chats had lost over half of their words in the summaries (2026-12-30), and a rule said once is what a
+/// long task goes wrong on. `old`: those turns; `marks`: where typed messages begin in them; `kept`: the run's own message,
+/// which stays a turn of its own; `added`: what stands under `ADDED_HEAD` after this summary. An earlier summary's own
+/// lists come first, so nothing is lost however often a conversation is compacted.
+fn typed_before(old: &[Value], marks: &[(String, usize)], kept: Option<usize>, added: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    if let Some(t) = old.first().filter(|m| summary_turn(m)).and_then(|m| m["content"].as_str()) {
+        let (rest, late) = t.rsplit_once(&format!("\n\n{ADDED_HEAD}\n\n")).map_or((t, None), |(a, b)| (a, Some(b)));
+        if let Some((_, list)) = rest.rsplit_once(TYPED_HEAD) {
+            out.extend(list.split(&format!("\n\n{TYPED_ONE}\n")).map(|m| m.trim().to_string()));
+        }
+        let late = late.map(|l| l.strip_suffix(&format!("\n\n{SUMMARY_GO_ON}")).unwrap_or(l));
+        // the run's own message stood after the summary, without a mark, and what was added to it came later
+        if let Some(own) = old.get(2).filter(|_| kept != Some(2)).map(|m| text_of(&m["content"])).as_deref().and_then(|c| c.strip_suffix(&format!("\n\n{SUMMARY_GO_ON}"))) {
+            out.push(own.to_string());
+        }
+        out.extend(late.filter(|l| !added.join("\n\n").starts_with(l)).map(String::from));
+    }
+    let typed = marks.iter().filter(|(_, i)| Some(*i) != kept).filter_map(|(_, i)| old.get(*i)).filter(|m| m["role"] == "user" && !summary_turn(m)).map(|m| text_of(&m["content"]));
+    out.extend(typed.filter(|t| !added.contains(t)));
+    out.retain(|t| !t.trim().is_empty());
+    out
+}
+
+/// What the user typed, cut to what may go along (`TYPED_MAX`, about an eighth of a context of `room` tokens): one long
+/// message keeps its two ends; over the whole, the oldest but the first (the task) are shortened, then left out.
+fn fit_typed(mut typed: Vec<String>, room: Option<u64>) -> Vec<String> {
+    let all = (room.unwrap_or(64_000) as usize / 2).clamp(1_000, TYPED_MAX.1);
+    for t in &mut typed {
+        *t = clip(t, TYPED_MAX.0.min(all / 2) / 2);
+    }
+    let size = |t: &[String]| t.iter().map(|t| t.chars().count()).sum::<usize>();
+    for i in 1..typed.len() {
+        if size(&typed) <= all {
+            break;
+        }
+        typed[i] = clip(&typed[i], 200);
+    }
+    let n = typed.len();
+    while size(&typed) > all && typed.len() > 1 {
+        typed.remove(1);
+    }
+    if typed.len() < n {
+        typed.insert(1, format!("[... {} older messages left out ...]", n - typed.len()));
+    }
+    typed
 }
 
 /// Context-length refusals as the providers word them (OpenAI and vLLM-style servers, DeepSeek, OpenRouter, Mistral,
@@ -964,15 +1047,6 @@ fn reply_text(r: &Value, api: Api) -> String {
 /// API's shape; tool calls and results cut to their first and last `cut` characters; words whole up to thirty times that
 /// at each end (a pasted spec, an earlier summary: never cut); no thinking or reasoning.
 fn transcript(msgs: &[Value], cut: usize) -> Vec<String> {
-    let clip = |s: &str, n: usize| -> String {
-        let len = s.chars().count();
-        if len <= 2 * n {
-            return s.to_string();
-        }
-        let head: String = s.chars().take(n).collect();
-        let tail: String = s.chars().skip(len - n).collect();
-        format!("{head}\n[... {} characters left out ...]\n{tail}", len - 2 * n)
-    };
     let args = |a: &Value| a.as_str().map_or_else(|| a.to_string(), String::from);
     let mut out = vec![];
     for m in msgs {
@@ -2008,7 +2082,8 @@ impl Loop {
         }
         self.as_text.base = None; // the history it points into is replaced
         let pre = self.comp.last_input;
-        let ask = if focus.is_empty() { SUMMARY_PROMPT.to_string() } else { format!("{SUMMARY_PROMPT}\nThe user asks the summary to focus on: {focus}") };
+        let room = self.comp.at.into_iter().chain(self.comp.window.map(|w| w.0)).min();
+        let ask = summary_ask(room, focus);
         (self.out)(&json!({"type": "system", "subtype": "status", "status": "compacting"}));
         let mut msgs = if self.api == Api::Chat { self.chat_messages() } else { json!(self.msgs) };
         msgs.as_array_mut().expect("a history is a list").push(json!({"role": "user", "content": ask}));
@@ -2057,6 +2132,14 @@ impl Loop {
         let summary = summary.ok_or("the model wrote no summary that can stand (a tool call, or cut off)")?;
         let old = self.msgs.split_off(skip);
         let mut turn = format!("{SUMMARY_HEAD}\n\n{}", summary.trim());
+        let added: &[String] = if go_on { &self.comp.added } else { &[] };
+        let typed = fit_typed(typed_before(&old, &self.marks, kept.map(|k| k - skip), added), room);
+        if !typed.is_empty() {
+            turn = format!("{turn}\n\n{TYPED_HEAD}");
+            for t in &typed {
+                turn = format!("{turn}\n\n{TYPED_ONE}\n{}", t.trim());
+            }
+        }
         // what the user added while the run works stands as it was typed, like the run's own message: a correction is short,
         // and a summary that drops it brings the old way back
         if go_on && !self.comp.added.is_empty() {
@@ -8632,6 +8715,11 @@ session: "s".into(),
     /// A loop for the compaction tests: canned replies (an `Err` is a provider's error text), the requests it sent and the
     /// events it put out; the read tool and a.txt in a scratch folder.
     #[allow(clippy::type_complexity)]
+    /// The summary's turn as it stands after a compaction: the summary, then what the user typed before it.
+    fn with_typed(summary: &str, typed: &[&str]) -> String {
+        format!("{SUMMARY_HEAD}\n\n{summary}\n\n{TYPED_HEAD}") + &typed.iter().map(|t| format!("\n\n{TYPED_ONE}\n{t}")).collect::<String>()
+    }
+
     fn compact_loop(api: Api, replies: Vec<Result<Value, String>>, dir: &std::path::Path) -> (Loop, Rc<RefCell<Vec<Value>>>, Rc<RefCell<Vec<Value>>>) {
         std::fs::create_dir_all(dir).unwrap();
         std::fs::write(dir.join("a.txt"), "hello\n").unwrap();
@@ -8750,7 +8838,7 @@ session: "s".into(),
             l.run(&json!("what is in a.txt?"), false, &rx);
             let (sent, events) = (sent.borrow(), events.borrow());
             assert_eq!(sent.len(), 4, "{api:?} {window:?}");
-            assert_eq!(history(&sent[2]).last().unwrap()["content"].as_str(), Some(SUMMARY_PROMPT));
+            assert!(history(&sent[2]).last().unwrap()["content"].as_str().unwrap().starts_with(SUMMARY_PROMPT));
             let last = history(&sent[3]).last().unwrap().clone();
             assert_eq!(last, json!({"role": "user", "content": format!("what is in a.txt?\n\n{SUMMARY_GO_ON}")}), "{api:?}: the run's own message, to go on with");
             assert_eq!((boundaries(&events).len(), failures(&events).len()), (1, 0), "{api:?}");
@@ -9103,6 +9191,63 @@ session: "s".into(),
         assert_eq!([compact_command("/compacted"), compact_command("please /compact"), compact_command("/clear")], [None, None, None]);
     }
 
+    /// What the user typed stays word for word through every summary: messages before the first one, the run's own message of
+    /// that time, what was sent while it worked, and what came since; nothing of tazuna's, nothing twice, and not the message
+    /// that stands as a turn of its own.
+    #[test]
+    fn what_the_user_typed_outlives_every_summary() {
+        for api in [Api::Chat, Api::Responses, Api::Messages] {
+            let dir = std::env::temp_dir().join(format!("tazuna-typed-{api:?}-{}", std::process::id()));
+            let replies = vec![Ok(read_reply(api, 100)), Ok(read_reply(api, 200_000)), Ok(say_reply(api, "S1", 1100)), Ok(say_reply(api, "it says hello", 300)), Ok(say_reply(api, "S2", 900)), Ok(say_reply(api, "S3", 900))];
+            let (mut l, _sent, events) = compact_loop(api, replies, &dir);
+            l.comp.at = Some(150_000);
+            let turn = |r: &str, t: &str| json!({"role": r, "content": t});
+            l.msgs.extend([turn("user", "never log a value\n\nand no `any`"), turn("assistant", "ok"), turn("user", "You stopped without changing any file."), turn("assistant", "right"), turn("user", "the second one"), turn("assistant", "fine")]);
+            l.marks = vec![("u1".into(), 0), ("u2".into(), 4), ("u3".into(), 6)];
+            let (tx, rx) = std::sync::mpsc::channel();
+            tx.send(json!({"type": "user", "uuid": "u4", "message": {"role": "user", "content": "in capitals"}})).unwrap();
+            l.run(&json!("what is in a.txt?"), false, &rx);
+            assert_eq!(boundaries(&events.borrow()).len(), 1, "{api:?}");
+            let skip = l.skip();
+            let one = |t: &str| format!("\n\n{TYPED_ONE}\n{t}");
+            let first = one("never log a value\n\nand no `any`") + &one("the second one");
+            assert_eq!(l.msgs[skip]["content"], json!(format!("{SUMMARY_HEAD}\n\nS1\n\n{TYPED_HEAD}{first}\n\n{ADDED_HEAD}\n\nin capitals")), "{api:?}");
+            assert_eq!(l.msgs[skip + 2]["content"], json!(format!("what is in a.txt?\n\n{SUMMARY_GO_ON}")), "{api:?}: a turn of its own");
+            // typed twice more, compacted between the runs each time
+            for (n, s) in ["S2", "S3"].iter().enumerate() {
+                l.msgs.extend([turn("user", &format!("more {n}")), turn("assistant", "yes")]);
+                l.marks.push((format!("m{n}"), l.msgs.len() - 2 - skip));
+                l.run(&json!("/compact"), false, &rx);
+                let mut all = first.clone() + &one("what is in a.txt?") + &one("in capitals");
+                (0..=n).for_each(|k| all += &one(&format!("more {k}")));
+                assert_eq!(l.msgs[skip]["content"], json!(format!("{SUMMARY_HEAD}\n\n{s}\n\n{TYPED_HEAD}{all}")), "{api:?}");
+                assert_eq!((l.msgs.len(), l.marks.len()), (skip + 2, 0));
+            }
+            std::fs::remove_dir_all(&dir).ok();
+        }
+    }
+
+    /// What goes along of it has a limit: a long paste keeps its two ends; over the whole, the oldest messages but the task are
+    /// shortened, then left out; a small context takes less, and gets a shorter summary.
+    #[test]
+    fn what_goes_along_with_a_summary_has_a_limit() {
+        let paste = format!("BEGIN{}END", "é".repeat(20_000));
+        let got = fit_typed(vec!["task".into(), paste.clone(), "last".into()], Some(200_000));
+        assert_eq!((got[0].as_str(), got[2].as_str()), ("task", "last"));
+        assert!(got[1].starts_with("BEGIN") && got[1].ends_with("END") && got[1].contains("8008 characters left out") && got[1].chars().count() < 12_100, "{}", got[1].chars().count());
+        let many: Vec<String> = (0..12).map(|i| format!("{i}:{}", "x".repeat(8_000))).collect();
+        let got = fit_typed(many.clone(), Some(200_000));
+        assert!(got.len() == 12 && got[0] == many[0] && got[11] == many[11] && got[1].starts_with("1:x") && got[1].len() < 500);
+        assert!(got.iter().map(|t| t.chars().count()).sum::<usize>() <= TYPED_MAX.1);
+        let small = fit_typed((0..200).map(|i| format!("{i}:{}", "x".repeat(300))).collect(), Some(16_000));
+        assert!(small[0].starts_with("0:") && small[1].contains("older messages left out") && small.last().unwrap().starts_with("199:"), "{small:?}");
+        assert!(small.iter().map(|t| t.chars().count()).sum::<usize>() <= 8_100);
+        assert!(fit_typed(vec![], None).is_empty());
+        let words = |room| summary_ask(room, "").rsplit("at most about ").next().unwrap().to_string();
+        assert_eq!([Some(16_000), Some(64_000), Some(945_000), None].map(words), ["600 words.", "1600 words.", "4000 words.", "1600 words."]);
+        assert!(summary_ask(None, "the tests").ends_with("1600 words.\nThe user asks the summary to focus on: the tests"));
+    }
+
     /// Auto-compaction inside a run, on each API: the summary call is the request as it went with the instruction after
     /// it, no tool to call on Chat (not said on Messages and Responses, where it drops the cached conversation), its output
     /// capped; the next call has the system prompt and tools as before, the summary, the acknowledgement, and the run's own
@@ -9125,7 +9270,7 @@ session: "s".into(),
             assert_eq!(sent.len(), 4, "{api:?}");
             let (first, summary, next) = (&sent[0], &sent[1], &sent[2]);
             let asked = history(summary);
-            assert_eq!(asked.last().unwrap()["content"].as_str(), Some(SUMMARY_PROMPT), "{api:?}");
+            assert_eq!(asked.last().unwrap()["content"].as_str(), Some(summary_ask(Some(500), "").as_str()), "{api:?}");
             let was = history(first);
             assert!(asked.len() > was.len() + 1 && asked[..was.len()] == was[..], "{api:?}: the conversation as it went, the cached prefix");
             assert_eq!(summary[if api == Api::Responses { "max_output_tokens" } else { "max_tokens" }], json!(SUMMARY_MAX_OUT), "{api:?}");
@@ -9180,7 +9325,7 @@ session: "s".into(),
         assert_eq!(boundaries(&events.borrow()).len(), 3);
         let last = sent.borrow().last().unwrap()["messages"].clone();
         assert_eq!(last[3], json!({"role": "user", "content": format!("what is in a.txt?\n\n{SUMMARY_GO_ON}")}), "{last}");
-        assert!(last[1]["content"].as_str().unwrap().ends_with("S2") && l.marks.is_empty());
+        assert_eq!((&last[1]["content"], l.marks.len()), (&json!(with_typed("S2", &["earlier"])), 0), "the run's message once, as a turn of its own");
         // "edit from here" on the run's message: the history before it, not the summary of it and its progress
         l.save();
         let mut h = super::load_history(&id, Api::Chat).unwrap();
@@ -9277,7 +9422,7 @@ session: "s".into(),
         let text = b["messages"][1]["content"].as_str().unwrap();
         assert!(text.starts_with(SUMMARY_PROMPT) && text.contains(&format!("User: {spec}")) && text.contains("Tool call read: {\"path\":\"p.go\"}")
             && text.contains("characters left out") && text.contains("User: now the tests") && !text.contains("think"), "{text}");
-        assert_eq!(sent[3]["messages"], json!([{"role": "system", "content": "sys"}, {"role": "user", "content": format!("{SUMMARY_HEAD}\n\nRequests: fix the parser")},
+        assert_eq!(sent[3]["messages"], json!([{"role": "system", "content": "sys"}, {"role": "user", "content": with_typed("Requests: fix the parser", &[spec.trim()])},
             {"role": "assistant", "content": SUMMARY_ACK}, {"role": "user", "content": "now the tests"}]));
         assert_eq!((&l.marks, &before_of(&l)["marks"]), (&vec![], &json!([["u1", 0], ["u2", 4]])));
         let events = events.borrow();
@@ -9368,7 +9513,7 @@ session: "s".into(),
         l.comp.at = Some(1000);
         let (_tx, rx) = std::sync::mpsc::channel();
         l.run(&json!("what is in a.txt?"), false, &rx);
-        let roles: Vec<&str> = sent.borrow().iter().map(|b| if b["messages"].as_array().unwrap().last().unwrap()["content"] == SUMMARY_PROMPT { "A" }
+        let roles: Vec<&str> = sent.borrow().iter().map(|b| if b["messages"].as_array().unwrap().last().unwrap()["content"].as_str().is_some_and(|c| c.starts_with(SUMMARY_PROMPT) && !c.contains("<conversation>")) { "A" }
             else if b.get("tools").is_none() { "B" } else { "call" }).collect();
         assert_eq!(roles, ["call", "A", "B", "call", "call", "A", "call"], "no attempt at 1050, one at 1100");
         let events = events.borrow();
@@ -9602,7 +9747,7 @@ session: "s".into(),
         l.run(&json!("next task"), false, &rx);
         let sent = sent.borrow();
         assert!(!sent[0].to_string().contains("next task"), "the summary is of the conversation before it");
-        assert_eq!(sent[1]["messages"], json!([{"role": "system", "content": "sys"}, {"role": "user", "content": format!("{SUMMARY_HEAD}\n\nS")},
+        assert_eq!(sent[1]["messages"], json!([{"role": "system", "content": "sys"}, {"role": "user", "content": with_typed("S", &["fix it"])},
             {"role": "assistant", "content": SUMMARY_ACK}, {"role": "user", "content": "next task"}]));
         assert_eq!((&l.marks, &before_of(&l)["marks"]), (&vec![("u2".to_string(), 2)], &json!([["u1", 0]])));
         assert_eq!((boundaries(&events.borrow())[0]["trigger"].as_str(), l.comp.last_input), (Some("auto"), 800));
@@ -9634,8 +9779,8 @@ session: "s".into(),
         l.run(&json!("/compact keep the API notes"), false, &rx);
         assert_eq!(sent.borrow().len(), 1);
         assert!(!sent.borrow()[0].to_string().contains("/compact"), "{}", sent.borrow()[0]);
-        assert_eq!(history(&sent.borrow()[0]).last().unwrap()["content"], json!(format!("{SUMMARY_PROMPT}\nThe user asks the summary to focus on: keep the API notes")));
-        assert_eq!(l.msgs, vec![json!({"role": "system", "content": "sys"}), json!({"role": "user", "content": format!("{SUMMARY_HEAD}\n\nS")}), json!({"role": "assistant", "content": SUMMARY_ACK})]);
+        assert_eq!(history(&sent.borrow()[0]).last().unwrap()["content"], json!(summary_ask(Some(5), "keep the API notes")));
+        assert_eq!(l.msgs, vec![json!({"role": "system", "content": "sys"}), json!({"role": "user", "content": with_typed("S", &["fix it"])}), json!({"role": "assistant", "content": SUMMARY_ACK})]);
         assert!(l.marks.is_empty());
         assert_eq!(before_of(&l)["marks"], json!([["u1", 0], ["u2", 2]]));
         {
@@ -9743,11 +9888,11 @@ session: "s".into(),
         let main: Value = serde_json::from_str(&std::fs::read_to_string(super::history_file(&id).unwrap()).unwrap()).unwrap();
         assert!(main["before"].as_str().is_some_and(|b| b.starts_with(&id)), "{main}");
         let h = super::load_history(&id, Api::Chat).unwrap();
-        assert_eq!(h.msgs, vec![json!({"role": "user", "content": format!("{SUMMARY_HEAD}\n\nS2")}), json!({"role": "assistant", "content": SUMMARY_ACK})], "a resume goes on from the summary");
+        assert_eq!(h.msgs, vec![json!({"role": "user", "content": with_typed("S2", &["one", "two"])}), json!({"role": "assistant", "content": SUMMARY_ACK})], "a resume goes on from the summary");
         let cut = |uuid: &str| {
             let mut h = History { msgs: h.msgs.clone(), marks: h.marks.clone(), before: h.before.clone() };
             let found = h.cut_before(uuid);
-            (found, h.msgs.iter().map(|m| m["content"].as_str().unwrap().replace(SUMMARY_HEAD, "").replace(SUMMARY_ACK, "ack").trim().to_string()).collect::<Vec<_>>())
+            (found, h.msgs.iter().map(|m| m["content"].as_str().unwrap().split(TYPED_HEAD).next().unwrap().replace(SUMMARY_HEAD, "").replace(SUMMARY_ACK, "ack").trim().to_string()).collect::<Vec<_>>())
         };
         assert_eq!(cut("u4"), (true, vec!["S1".to_string(), "ack".into(), "two".into(), "2".into()]));
         assert_eq!(cut("u3"), (true, vec!["S1".to_string(), "ack".into()]));
