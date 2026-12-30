@@ -2013,8 +2013,10 @@ impl Loop {
         let mut msgs = if self.api == Api::Chat { self.chat_messages() } else { json!(self.msgs) };
         msgs.as_array_mut().expect("a history is a list").push(json!({"role": "user", "content": ask}));
         let mut body = self.request(msgs, &self.system, &self.tools);
-        // no call wanted; not on Messages, where a changed tool_choice drops the cached messages
-        if matches!(self.api, Api::Chat | Api::Responses) && !self.tools.is_empty() {
+        // no call wanted; not on Messages and Responses, where a changed tool_choice drops the cached conversation: GPT-6.3
+        // Astra on Mortera read all of it anew in 6 of 6 probes with it and in none of 3 without (2026-12-30), and in 6 of
+        // the 11 summaries in the user's chats. The instruction asks for no call, and one all the same is no summary
+        if self.api == Api::Chat && !self.tools.is_empty() {
             body["tool_choice"] = json!("none");
         }
         self.cap_summary(&mut body, self.next_input() + 1000);
@@ -9101,7 +9103,7 @@ session: "s".into(),
     }
 
     /// Auto-compaction inside a run, on each API: the summary call is the request as it went with the instruction after
-    /// it, no tool to call on Chat and Responses (none sent on Messages, where it drops the cached messages), its output
+    /// it, no tool to call on Chat (not said on Messages and Responses, where it drops the cached conversation), its output
     /// capped; the next call has the system prompt and tools as before, the summary, the acknowledgement, and the run's own
     /// message as typed with the line to go on, nothing of the old turns (no thinking, no reasoning items). A "compacting"
     /// status around it, the event, the call's role, the old history in its own file with the marks, the run's mark on its
@@ -9126,7 +9128,7 @@ session: "s".into(),
             let was = history(first);
             assert!(asked.len() > was.len() + 1 && asked[..was.len()] == was[..], "{api:?}: the conversation as it went, the cached prefix");
             assert_eq!(summary[if api == Api::Responses { "max_output_tokens" } else { "max_tokens" }], json!(SUMMARY_MAX_OUT), "{api:?}");
-            assert_eq!(summary.get("tool_choice").cloned(), (api != Api::Messages).then(|| json!("none")), "{api:?}");
+            assert_eq!(summary.get("tool_choice").cloned(), (api == Api::Chat).then(|| json!("none")), "{api:?}: only where it leaves the cache alone");
             assert_eq!((&summary["tools"], &next["tools"]), (&first["tools"], &first["tools"]), "{api:?}: tools untouched");
             let turns: Vec<Value> = history(next).into_iter().filter(|m| m["role"] != "system").collect();
             assert_eq!(turns, vec![json!({"role": "user", "content": format!("{SUMMARY_HEAD}\n\nRequests: read a.txt")}), json!({"role": "assistant", "content": SUMMARY_ACK}),
