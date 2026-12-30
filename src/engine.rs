@@ -2014,8 +2014,9 @@ impl Loop {
         msgs.as_array_mut().expect("a history is a list").push(json!({"role": "user", "content": ask}));
         let mut body = self.request(msgs, &self.system, &self.tools);
         // no call wanted; not on Messages and Responses, where a changed tool_choice drops the cached conversation: GPT-6.3
-        // Astra on Mortera read all of it anew in 6 of 6 probes with it and in none of 3 without (2026-12-30), and in 6 of
-        // the 11 summaries in the user's chats. The instruction asks for no call, and one all the same is no summary
+        // Astra on Mortera read all of it anew in 6 of 6 probes with it and in 2 of 13 without, as often as at ordinary
+        // steps (2026-12-30), and in 6 of the 11 summaries in the user's chats. The instruction asks for no call, and one all the
+        // same is no summary
         if self.api == Api::Chat && !self.tools.is_empty() {
             body["tool_choice"] = json!("none");
         }

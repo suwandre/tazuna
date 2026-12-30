@@ -31,7 +31,7 @@ GPT-6.3 Astra on Mortera, cache lost:
 
 | | before | now |
 |---|---:|---:|
-| The summary call, on made-up text | 6 of 6 | 0 of 3 |
+| The summary call (short made-up chats, where ordinary steps lost it 12 of 88 times) | 6 of 6 | 2 of 13 |
 | Steps of a long chat | 6 of 152 | 0 of 152 |
 
 In our own chats 6 of 11 summaries had lost it, the largest at 836k tokens.
