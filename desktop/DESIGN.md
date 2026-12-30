@@ -778,7 +778,7 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
 ## Components we own
 Segmented (a raised key, `key`, on a `field` track, lighter than it in both themes; the `selected` fill is only a list's
 selected row; a radio group: one Tab stop, the arrows, Home and End choose), `quietButton` (every bordered button that is
-not the accent one: Cancel, Later, Diff, Review, Retry), `accentButton` and `dialogShell` (420, 600, 780 or 860 px wide, never past the window less 5 rem, the
+not the accent one: Cancel, Later, Diff, Review, Retry), `accentButton` and `dialogShell` (420, 600, 780, 860 or, for the sellers' table alone, 1200 px wide, never past the window less 5 rem, the
 `pop` shadow; its body is `main`, its groups are `card` with a hairline; the command palette alone keeps its own
 geometry: 560 px near the window's top, at most 60% of its height), Swatches (the accent's: round, a radio group with
 Segmented's keys, the chosen one ringed in ink), CheckRow (several that can be on together: a drawn 14 px box, the accent
