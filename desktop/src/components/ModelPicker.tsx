@@ -22,7 +22,9 @@ export function usePlace(box: RefObject<HTMLElement | null>, want = 420, { width
     if (!el || !anchor) return;
     const card = anchor.closest("[data-composer], [data-commit]") ?? anchor;
     let clip: Element | null = card.parentElement;
-    while (clip && clip !== document.body && !/auto|scroll|hidden/.test(getComputedStyle(clip).overflowY)) clip = clip.parentElement;
+    // (.tz-frame: the window's own frames cut by `clip`. Without them a conversation's box, in no scroller, took the window for its room;
+    // any `clip` would be too much, as what glides open has it for a moment)
+    while (clip && clip !== document.body && !clip.matches(".tz-frame") && !/auto|scroll|hidden/.test(getComputedStyle(clip).overflowY)) clip = clip.parentElement;
     const boundary = clip ?? document.body;
     const measure = () => {
       // (not placed yet, it may stand out on the right, and taking the focus there scrolled the page sideways: Chromium)

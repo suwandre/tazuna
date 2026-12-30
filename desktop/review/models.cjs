@@ -36,7 +36,7 @@ const core = `(() => {
   window.__said = (light) => (light ? raw(window.__tid(), { type: "model_lists", catalogs: S.catalogs }) : models(window.__tid()));
   const cur = () => S.choices.find((c) => c.current);
   const view = (tid) => { const c = cur(); raw(tid, { type: "view", from: 0, model: c.model, effort: c.effort, cwd: S.cwd ?? "/Users/x", profile: S.cwd ? "repo" : "chat", session_id: S.id ?? null, mode: "auto", cost: 0, usage: { input: 0, cache_write: 0, cache_read: 0, output: 0 }, turns: 0, context: 0,
-    context_window: 200000, changes: [], edit_points: [], calls: [], limits: null, balance: 1, activity: "Ready", blocks: [] }); };
+    context_window: 200000, changes: [], edit_points: [], calls: [], limits: null, balance: 1, activity: "Ready", blocks: S.blocks ?? [] }); };
   window.__view = () => view(window.__tid());
   T.invoke = async (cmd, args, o) => {
     if (cmd !== "op" || !S.choices) return inv(cmd, args, o);
@@ -338,6 +338,29 @@ const parts = {
     await menu.getByText('Any seller', { exact: true }).click(); await t.wait(200);
     same('unpin', (await t.sent('model')).at(-1)?.model, model);
   },
+  // the work panel open beside it: no menu of the message box goes under it, on the start page or in a conversation, where the box is at
+  // the foot and in no scroller (0.26.0: the sellers' table did there, and was cut off)
+  async beside(t) {
+    await t.core(() => {
+      const S = window.__core, c = S.choices.find((r) => r.current), model = 'deepseek-v4.1-flash-1214', price = '0.0025 / 0.0005 / 0.01';
+      Object.assign(c, { model, label: model, provider: 'Antseed', url: 'https://gateway.example/v1', key_env: 'ANTSEED_API_KEY', price, sellers: Array.from({ length: 16 }, (_, i) => ({ model: `${String(i).padStart(40, '0')}@${model}`, name: `Seller ${i + 1}`, price, prices: [0.0025, 0.0005, 0.01], success: 0.97, tps: 120, trust: 55 })) });
+      S.facts = { audited: false, sellers: {} };
+    });
+    await t.p.getByTitle(/^Open the work panel/).first().click(); await t.wait(500);
+    const pills = t.p.locator('[data-composer] button[aria-haspopup]:enabled'), pop = t.p.locator('[data-composer] .tz-pop');
+    for (const page of ['start', 'conversation']) for (const [w, h] of [[1720, 1000], [1440, 900], [1280, 800], [1180, 760], [960, 600]]) {
+      if (page === 'conversation' && w === 1720) { await t.core(() => { window.__core.blocks = [{ kind: 'prompt', text: 'What is my computer called?' }, { kind: 'text', text: 'It is called tower.', live: false }]; }); await t.p.evaluate(() => window.__view()); await t.p.getByText('It is called tower.').waitFor(); }
+      await t.p.setViewportSize({ width: w, height: h }); await t.wait(400); const out = [], seen = [];
+      for (let i = 0; i < await pills.count(); i++) {
+        const name = await pills.nth(i).getAttribute('title') ?? await pills.nth(i).innerText(); await pills.nth(i).click(); await t.wait(200); if (!(await pop.count())) continue; seen.push(name);
+        const by = await pop.first().evaluate((e) => { const r = e.getBoundingClientRect(), m = e.closest('main').getBoundingClientRect(); return [m.left - r.left, r.right - m.right, m.top - r.top, r.bottom - m.bottom].map((n) => Math.max(0, Math.round(n))); });
+        if (by.some(Boolean)) out.push(`${name}: ${by.join(', ')} px out (left, right, top, bottom)`);
+        if (process.env.SHOTS && /seller/.test(name)) await t.p.screenshot({ path: path.join(process.env.SHOTS, `beside-${page}-${w}-${engine}.png`) });
+        await t.p.keyboard.press('Escape'); await t.wait(120);
+      }
+      check(`${page}, ${w} x ${h}: every menu stays beside the panel`, !out.length && seen.length >= 3 && seen.includes('Antseed seller'), out.length ? out : seen);
+    }
+  },
   // narrow, dark, and by the keyboard alone
   async small(t) {
     await t.open(); for (const q of ['', 'glm 5.4', 'deepseek']) { await t.find(q); const o = await t.picker.evaluate((e) => { const r = e.getBoundingClientRect(); return [[...e.querySelectorAll('[data-row]')].filter((x) => { const b = x.getBoundingClientRect(); return b.right > r.right + 1 || x.scrollWidth > x.clientWidth + 1; }).length, r.left >= 0 && r.right <= innerWidth]; }); same(`“${q}” fits the picker`, o, [0, true]); }
@@ -348,7 +371,7 @@ const PINS = [row('Mortera', 'glm-5.4'), row('OpenRouter', 'z-ai/glm-5.4'), row(
 const pinned = { 'tazuna.pinned-models': PINS.map(key) };
 const opus = on('OpenRouter', 'anthropic/claude-opus-5.6', '5 / 0.5 / 25');
 const setups = { many: { change: (d) => { d.choices = [on('Overflow', 'twin-o', '1 / 0.1 / 2'), ...fill('Overflow', 319), ...d.choices, opus, on('SubRouter', 'twin-o', '1 / 0.1 / 2')]; } },
-  broken: { change: (d) => { d.choices.push(opus, off('Groq', 'no-price', null)); } }, pins: { keys: pinned }, moved: { keys: pinned }, compare: { change: (d) => { d.choices.find((c) => c.model === 'z-ai/glm-5.4').effort = 'low'; }, keys: pinned, cwd: '/Users/x/api-gateway', resume: 'Fix the flaky retry test' }, small: { w: 700, h: 620, keys: { ...pinned, 'tazuna.theme': 'dark' } } };
+  broken: { change: (d) => { d.choices.push(opus, off('Groq', 'no-price', null)); } }, pins: { keys: pinned }, moved: { keys: pinned }, compare: { change: (d) => { d.choices.find((c) => c.model === 'z-ai/glm-5.4').effort = 'low'; }, keys: pinned, cwd: '/Users/x/api-gateway', resume: 'Fix the flaky retry test' }, beside: { cwd: '/Users/x/api-gateway', resume: 'Fix the flaky retry test' }, small: { w: 700, h: 620, keys: { ...pinned, 'tazuna.theme': 'dark' } } };
 
 module.exports = { open, on, off, claude, LIST, LISTS, PINS, key, setups, NOW };
 if (require.main === module) (async () => {

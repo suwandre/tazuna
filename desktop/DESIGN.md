@@ -791,7 +791,7 @@ a hairline in `line-strong` on hover and focus, the first one's icon where the b
 the mode pill tinted by the freedom it gives: full warn, with a 55% warn border, a 12% warn ground, a filled shield and
 "Full, never asks" where the row has 520 px, plan `live`, the others plain, design review 13, D4) and send, their menus placed by
 one rule (usePlace: above the whole box where it fits, else below it, else from its button over the box; its left edge
-on its button's; where that leaves a strip of under 260 px, over the button too, as tall as the window lets it; one menu
+on its button's; where that leaves a strip of under 260 px, over the button too, as tall as the window lets it; its room is the scroller around the box or the frame, `.tz-frame`, never the window; one menu
 at a time, and a second click on its button shuts it); completion menu and attachment chip (Composer), a picture in an answer and the viewer (`Figure`, `Viewer`, components/Pictures.tsx), a diagram (`Diagram`), a table with its row and its chart (`AnswerTable`), jump to latest, tooltip (`.tz-tip`: every `title` shows
 in it, lib/chrome.ts, only after the pointer really moves onto its element: a row that slides under a still pointer gets
 none); answer copy; error card (the provider's message in words, with a capital, its error codes left to the raw reply, said once even when the answer repeats it; Retry runs
