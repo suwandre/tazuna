@@ -9479,15 +9479,16 @@ impl SellerOrder {
             if self.facts["live"].is_u64() {
                 let (n, now) = (of["live"]["h24"].as_u64().unwrap_or(0), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()));
                 let last = of["live"]["last"].as_u64().map_or(String::new(), |t| format!(", last {} ago", match now.saturating_sub(t) / 60 { m if m < 60 => format!("{m} min"), m => format!("{} h", m / 60) }));
-                said.push(if n == 0 { "not used in 24 h".into() } else { format!("{n}{} calls in 24 h{last}", if self.facts["more"] == true { "+" } else { "" }) });
+                said.push(if n == 0 { "not used in 24 h".into() } else { format!("{n}{} call{} in 24 h{last}", if self.facts["more"] == true { "+" } else { "" }, if n == 1 { "" } else { "s" }) });
             }
             let free = &of["free"];
             if free.is_object() {
                 let per = match free["ms"].as_u64().unwrap_or(0) / 3_600_000 { 24 => "a day".to_string(), h if h % 24 == 0 && h > 0 => format!("in {} days", h / 24), h => format!("in {} h", h.max(1)) };
-                let tier = free["tiers"][0].as_array().map(|t| format!("{} ANTS staked there for a year: {}", t[0], t[1].as_u64().map_or("no limit".into(), |n| format!("{n} {per}"))));
+                let tier = free["tiers"][0].as_array().map(|t| format!("{} ANTS staked there for a year: {}", accounts::grouped(t[0].as_f64().unwrap_or(0.0).ceil()), t[1].as_u64().map_or("no limit".into(), |n| format!("{n} {per}"))));
+                let calls = |n: u64| format!("{n} free call{} {per}", if n == 1 { "" } else { "s" });
                 said.push(match (free["calls"].as_u64(), tier) {
-                    (Some(n), Some(t)) => format!("{n} free calls {per} ({t})"),
-                    (Some(n), None) => format!("{n} free calls {per}"),
+                    (Some(n), Some(t)) => format!("{} ({t})", calls(n)),
+                    (Some(n), None) => calls(n),
                     (None, t) => format!("free calls for stakers only{}", t.map_or(String::new(), |t| format!(" ({t})"))),
                 });
             }
@@ -11685,9 +11686,9 @@ mod tests {
         order.facts["sellers"][&pins[3].model]["live"] = json!({"h24": 1891, "last": null});
         assert_eq!(walk(&order), [4, 3, 1, 2]);
         assert!(order.detail(&pins, 4).contains(", 1891 calls in 24 h, ") && order.detail(&pins, 3).contains("40 calls in 24 h, last ") && order.detail(&pins, 1).contains("not used in 24 h"));
-        order.facts["sellers"][&pins[0].model]["free"] = json!({"calls": 50, "ms": 86_400_000, "tiers": [[250, 500], [1000, null]]});
-        order.facts["sellers"][&pins[1].model]["free"] = json!({"calls": null, "stakers": true, "ms": 2_592_000_000u64, "tiers": [[200, null]]});
-        assert!(order.detail(&pins, 1).contains("50 free calls a day (250 ANTS staked there for a year: 500 a day)"), "{}", order.detail(&pins, 1));
+        order.facts["sellers"][&pins[0].model]["free"] = json!({"calls": 1, "ms": 86_400_000, "tiers": [[2500.0, 500], [10_000.0, null]]});
+        order.facts["sellers"][&pins[1].model]["free"] = json!({"calls": null, "stakers": true, "ms": 2_592_000_000u64, "tiers": [[200.0, null]]});
+        assert!(order.detail(&pins, 1).contains("1 free call a day (2,500 ANTS staked there for a year: 500 a day)"), "{}", order.detail(&pins, 1));
         assert!(order.detail(&pins, 2).contains("free calls for stakers only (200 ANTS staked there for a year: no limit)"), "{}", order.detail(&pins, 2));
         let cs = [row.clone()];
         // the window's seller menu sends the seller's id on the row's provider: the row pinned to it; Auto, the row
