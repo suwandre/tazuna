@@ -16,6 +16,14 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.30.2 (2026-12-30): the week's reset over New Year
+
+What changes for you:
+
+- **The countdown to your Claude week's reset is right again.** When the week resets in the new year, claude writes the year into the date ("Jan 2, 2027 at 3am"). The desktop app did not know that form and counted down to the next 3am instead, days too early. How much of the week is used was right all along.
+- **A date the app can't read no longer becomes a wrong countdown.** The status bar then shows none, and its card shows the date in claude's own words.
+- In the terminal, `/usage` says such a reset like any other ("Sat 3am"); until now it showed claude's text.
+
 ## 0.30.1 (2026-12-30): a message that came as JSON reads as the message
 
 What changes for you:
