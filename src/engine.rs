@@ -1110,8 +1110,43 @@ fn empty_reply(reply: &Value, api: Api) -> bool {
 /// space, 2026-12-24): `trim` leaves them, so an empty answer was not seen as empty and `<think>` not as its start.
 const UNSEEN: [char; 3] = ['\u{200b}', '\u{2060}', '\u{feff}'];
 
-/// A reply without the unseen characters before its text, in any API's shape.
+/// The text in a Responses text that is its content blocks written out as JSON; None for any other text. GPT-6.3 Astra on
+/// Mortera narrated once as `{"text":"The prototype builds.","type":"text"}` in the stream and the same in `[ ]` in the
+/// closing event: two wrappings of one text, so its gateway wrote them, not the model (the user, 2026-12-30; 1 of about 900
+/// stored Responses texts). Whole texts of nothing but such blocks, each with those two fields alone.
+fn written_out(text: &str) -> Option<String> {
+    if !text.trim_start().starts_with(['[', '{']) {
+        return None;
+    }
+    let mut out = String::new();
+    for v in serde_json::Deserializer::from_str(text).into_iter::<Value>() {
+        let v = v.ok()?;
+        for b in v.as_array().map_or(std::slice::from_ref(&v), Vec::as_slice) {
+            let b = b.as_object().filter(|b| b.len() == 2 && matches!(b.get("type").and_then(Value::as_str), Some("text" | "output_text")))?;
+            out.push_str(b.get("text")?.as_str()?);
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// Whether a text that begins like this may turn out `written_out`: its stream is held until the part ends.
+fn maybe_written_out(start: &str) -> bool {
+    let s: String = start.chars().filter(|c| !c.is_whitespace()).take(24).collect();
+    let s = s.strip_prefix('[').unwrap_or(&s);
+    ["{\"text\":\"", "{\"type\":\"text\"", "{\"type\":\"output_text\""].iter().any(|o| o.starts_with(s) || s.starts_with(o))
+}
+
+/// A reply without the unseen characters before its text, in any API's shape, and without `written_out` blocks.
 fn seen(mut reply: Value, api: Api) -> Value {
+    if api == Api::Responses {
+        for m in reply.get_mut("output").and_then(Value::as_array_mut).into_iter().flatten().filter(|i| i["type"] == "message") {
+            for t in m.get_mut("content").and_then(Value::as_array_mut).into_iter().flatten().filter_map(|c| c.get_mut("text")) {
+                if let Some(plain) = t.as_str().and_then(written_out) {
+                    *t = json!(plain);
+                }
+            }
+        }
+    }
     let content = match api {
         Api::Chat | Api::Gemini => reply.pointer_mut("/choices/0/message/content"),
         Api::Messages => reply.get_mut("content"),
@@ -3995,6 +4030,8 @@ fn read_streaming(reader: impl std::io::Read, api: Api, stall: Duration, out: &m
     let (mut open, mut pending): (Option<&'static str>, String) = (None, String::new());
     let send = stream_piece;
     let (mut texted, mut part_break) = (false, false);
+    // a Responses part's start held back while it may be `written_out`, and whether the part is on the screen already
+    let (mut part, mut part_shown) = (String::new(), false);
     let mut tags = ThinkTags::default();
     // whether text has come (before it, `UNSEEN` is dropped), and an end held back that may be a lost call's tag (`cut_tag`)
     let (mut begun, mut held) = (false, String::new());
@@ -4038,22 +4075,24 @@ fn read_streaming(reader: impl std::io::Read, api: Api, stall: Duration, out: &m
             }
             // a reply in several message parts (GPT on Mortera narrates, then answers): a paragraph break between parts, or
             // "…the experiences.I'm locating…" ran together on screen (2026-11-30)
-            Api::Responses => match d["type"].as_str() {
-                Some("response.output_text.delta") => {
-                    let piece = d["delta"].as_str().unwrap_or_default();
-                    let lead = if part_break && texted && !piece.is_empty() { "\n\n" } else { "" };
-                    if !piece.is_empty() {
-                        (texted, part_break) = (true, false);
-                    }
-                    (Some(format!("{lead}{piece}")), None)
+            Api::Responses => {
+                let (kind, delta) = (d["type"].as_str().unwrap_or_default(), d["delta"].as_str().unwrap_or_default());
+                let ended = matches!(kind, "response.output_text.done" | "response.content_part.done");
+                if kind == "response.output_text.delta" {
+                    part.push_str(delta);
                 }
-                Some("response.output_text.done" | "response.content_part.done") => {
-                    part_break = true;
-                    (None, None)
+                let piece = if !ended && !part_shown && maybe_written_out(&part) { String::new() } else { std::mem::take(&mut part) };
+                let piece = if part_shown { piece } else { written_out(&piece).unwrap_or(piece) };
+                let gap = if part_break && texted && !piece.is_empty() { "\n\n" } else { "" };
+                if !piece.is_empty() {
+                    (texted, part_break, part_shown) = (true, false, true);
                 }
-                Some("response.reasoning_summary_text.delta" | "response.reasoning_text.delta") => (None, d["delta"].as_str().map(String::from)),
-                _ => (None, None),
-            },
+                if ended {
+                    (part_break, part_shown) = (true, false);
+                }
+                let thinking = matches!(kind, "response.reasoning_summary_text.delta" | "response.reasoning_text.delta").then(|| delta.to_string());
+                (Some(format!("{gap}{piece}")), thinking)
+            }
             Api::Messages => match (d["type"].as_str(), d["delta"]["type"].as_str()) {
                 (Some("content_block_delta"), Some("text_delta")) => (d["delta"]["text"].as_str().map(String::from), None),
                 (Some("content_block_delta"), Some("thinking_delta")) => (None, d["delta"]["thinking"].as_str().map(String::from)),
@@ -4071,6 +4110,11 @@ fn read_streaming(reader: impl std::io::Read, api: Api, stall: Duration, out: &m
         if let Some(t) = text {
             send(out, "text", &if api == Api::Chat { t } else { lead(t) }, &mut open);
         }
+    }
+    // a part held to the end of a stream that never said it was done
+    if !part.is_empty() {
+        let gap = if part_break && texted { "\n\n" } else { "" };
+        send(out, "text", &lead(format!("{gap}{}", written_out(&part).unwrap_or(part))), &mut open);
     }
     let (text, thinking) = tags.finish();
     send(out, "thinking", &thinking, &mut open);
@@ -6081,6 +6125,58 @@ session: "s".into(),
             if let Some(t) = e["event"]["delta"]["text"].as_str() { text.push_str(t); }
         }).unwrap();
         assert_eq!(text, "I will look.\n\nFound it.");
+    }
+
+    #[test]
+    fn a_text_sent_as_its_blocks_written_out_is_the_text() {
+        use super::{read_streaming, seen, written_out, Api};
+        // as Mortera sent it on 2026-12-30: bare in the stream, in brackets in the closing event
+        let bare = r#"{"text":"The prototype builds. I\u2019ll now test \"two\" rooms.\nThen six.","type":"text"}"#;
+        let plain = "The prototype builds. I\u{2019}ll now test \"two\" rooms.\nThen six.";
+        for t in [bare.to_string(), format!("[{bare}]"), format!(" [ {bare} ]\n"), format!("{}", json!([{"type": "output_text", "text": plain}]))] {
+            assert_eq!(written_out(&t).as_deref(), Some(plain), "{t}");
+        }
+        assert_eq!(written_out(r#"[{"type":"text","text":"a "},{"type":"text","text":"b"}]"#).as_deref(), Some("a b"));
+        // an answer in JSON of its own stays as it is, and so does one with words around such a block
+        let own = ["", "[", "[]", "{}", "[1]", "[docs](https://example.com)", r#"{"text":"hi"}"#, r#"{"text":"hi","type":"note"}"#, r#"{"text":"hi","type":"text","id":1}"#,
+            r#"{"text":1,"type":"text"}"#, r#"{"text":"cut of"#, r#"{"text":"hi","type":"text"} is a block"#, r#"Send {"text":"hi","type":"text"}"#];
+        for t in own {
+            assert_eq!(written_out(t), None, "{t}");
+        }
+        // the reply kept (shown on reopening, sent back to the model): every message's text, nothing else
+        let msg = |t: &str| json!({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": t}]});
+        let call = json!({"type": "function_call", "call_id": "c1", "name": "write", "arguments": bare});
+        let r = seen(json!({"output": [msg("First."), msg(&format!("[{bare}]")), call]}), Api::Responses);
+        assert_eq!(r, json!({"output": [msg("First."), msg(plain), call]}));
+
+        // the screen, whatever pieces it comes in, with and without the part's end said
+        let shown = |parts: &[(&str, usize)], done: bool| {
+            let mut sse = String::new();
+            for (t, size) in parts {
+                for p in t.chars().collect::<Vec<_>>().chunks(*size) {
+                    sse += &format!("data: {}\n\n", json!({"type": "response.output_text.delta", "delta": p.iter().collect::<String>()}));
+                }
+                if done {
+                    sse += "data: {\"type\":\"response.output_text.done\"}\n\ndata: {\"type\":\"response.content_part.done\"}\n\n";
+                }
+            }
+            let mut pieces = vec![];
+            read_streaming(sse.as_bytes(), Api::Responses, std::time::Duration::from_secs(60), &mut |e: &Value| {
+                pieces.extend(e["event"]["delta"]["text"].as_str().map(String::from));
+            }).unwrap();
+            pieces
+        };
+        for size in [1, 7, 4000] {
+            for done in [true, false] {
+                assert_eq!(shown(&[(bare, size)], done).concat(), plain, "{size} {done}");
+                for t in own {
+                    assert_eq!(shown(&[(t, size)], done).concat(), t, "{size} {done}");
+                }
+            }
+            assert_eq!(shown(&[("I look.", size), (bare, size), ("Done.", size)], true).concat(), format!("I look.\n\n{plain}\n\nDone."));
+        }
+        // any other text is not held: a piece on the screen for each that came, a bracket or a block inside it too
+        assert_eq!(shown(&[("See [a] {\"text\":\"", 1)], true).len(), 17);
     }
 
     #[test]
