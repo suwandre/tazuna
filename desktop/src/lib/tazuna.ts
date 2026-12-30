@@ -297,14 +297,22 @@ export type ModelChoice = {
 /** An Antseed seller as its gateway reports it: trust 0-100, success 0-1, median first token (ms) and tokens a second. */
 export type Seller = { model: string; name: string; price: string; /** $ per M: input, cached, output */ prices?: [number, number | null, number]; trust: number | null; success: number | null; first_token_ms: number | null; tps: number | null; health: string; context_window?: number | null };
 /** What the gateway expects of an answer of 400 tokens at a seller, by the id that pins it: Antseed's score (`costs`, its "$/answer") and what
- * that is made of (`waits`; `guess`: nobody reported this seller's speed). */
-export type SellerCosts = { costs: Record<string, number>; waits: Record<string, { price: number | null; seconds: number; success: number | null; guess: boolean }> };
+ * that is made of (`waits`; `guess`: nobody reported this seller's speed; `first_ms`, `tps`: as the gateway measured it, else as the seller reports; `own`:
+ * when the gateway's own calls there last worked and failed). */
+export type SellerCosts = { costs: Record<string, number>; waits: Record<string, { price: number | null; seconds: number; success: number | null; guess: boolean; first_ms?: number | null; tps?: number | null; own?: { worked: number | null; failed: number | null } | null }> };
 /** What Antseed's public explorer says of a model's sellers (core `antseed::facts`), by the id that pins each: whether auditors found the model it
  * names ("tokens": only its count of tokens is off), the audit that is from (test answers `wrong` of `asked`, and how many the real model gets wrong
  * at most), the share of input its cache served over seven days and the calls that is from (null: too little to tell), and what an agent's call
  * costs there per M of input (`guess`: at the other sellers' usual cache rate; `pending`: its rate is still being asked for). `audited`: whether
- * anybody checks this model at all; `rates`: while they are asked for, how many sellers of how many have answered. */
-export type SellerFacts = { audited: boolean | null; rates?: [number, number] | null; sellers: Record<string, { check: "same" | "diff" | "tokens" | null; audit?: { state: string | null; asked: number | null; wrong: number | null; usual: number | null; at: number | null } | null; cached: number | null; calls: number | null; per_m: number | null; guess: boolean; pending?: boolean }> };
+ * anybody checks this model at all; `rates`: while they are asked for, how many sellers of how many have answered; `live`: how much each is used is
+ * known (`more`: at least so much); `gone`: the explorer answered nothing, what there is is from earlier. */
+export type SellerFacts = { audited: boolean | null; rates?: [number, number] | null; live?: number | null; more?: boolean | null; gone?: boolean; sellers: Record<string, { check: "same" | "diff" | "tokens" | null; audit?: { state: string | null; asked: number | null; wrong: number | null; usual: number | null; at: number | null } | null; cached: number | null; calls: number | null; per_m: number | null; guess: boolean; pending?: boolean; days?: number | null; reported?: number | null;
+  /** its free calls: `calls` in `ms` for whoever comes (null: `stakers` only), `each` buyer's and one `ip`'s limit, and the ANTS that staked for a year give so many instead (null: no limit) */
+  free?: { calls: number | null; each: number | null; ip: number | null; ms: number; stakers: boolean; tiers: [number, number | null][] } | null;
+  /** its calls of this model in the last hour and 24 (`free` of them), the latest settled; its buyers, for all models */
+  live?: { h1: number; h24: number; free: number; last: number | null; buyers: number | null; since: number | null } | null;
+  /** what Antseed's trust score is made of, in points; of its audited models, how many are the `right` one */
+  trust?: { score: number | null; stake: number | null; use: number | null; identity: number | null; kind: string | null; free: number | null; checks?: number | null; right?: number | null; wrong?: number | null; wash: boolean } | null }> };
 export type ModelServer = { name: string; url: string; count: number; has_key: boolean; efforts?: string[] };
 export type ModelServerResult = { req: number; ok: boolean; text: string };
 export type Accounts = {
@@ -760,19 +768,19 @@ export const core = {
         if (from === tid && m.req === req) end(m.costs && { costs: m.costs, waits: m.waits ?? {} });
       });
       const end = (costs: SellerCosts | null) => { clearTimeout(late); off.then((u) => u(), () => {}); resolve(costs); };
-      const late = setTimeout(() => end(null), 16_000);
+      const late = setTimeout(() => end(null), 60_000); // (a gateway elsewhere: up to 13 s seen)
       off.then(() => invoke("op", { tid, msg: { op: "seller_costs", model, url, req } })).catch(() => end(null));
     });
   },
-  /** Told in steps, as they come: what was kept, the checks, the cache rates (null: none to be had). Returns the stop; an older core never replies. */
-  sellerFacts: (model: string, url: string, say: (facts: SellerFacts | null, done: boolean) => void) => {
+  /** Told in steps, as they come: what was kept, the checks, how much each is used, the cache rates (null: none to be had, `error` why). Returns the stop; an older core never replies. */
+  sellerFacts: (model: string, url: string, say: (facts: SellerFacts | null, done: boolean, error?: string) => void) => {
     const tid = current, req = ++asks;
     if (!inTauri) { say(null, true); return () => {}; }
-    const off = on<{ req: number; facts: SellerFacts | null; done: boolean }>("seller_facts", (m, from) => {
-      if (from === tid && m.req === req) { say(m.facts, m.done); if (m.done) end(); }
+    const off = on<{ req: number; facts: SellerFacts | null; done: boolean; error?: string }>("seller_facts", (m, from) => {
+      if (from === tid && m.req === req) { say(m.facts, m.done, m.error); if (m.done) end(); }
     });
     const end = () => { clearTimeout(late); off.then((u) => u(), () => {}); };
-    const late = setTimeout(() => { say(null, true); end(); }, 45_000);
+    const late = setTimeout(() => { say(null, true); end(); }, 60_000);
     off.then(() => invoke("op", { tid, msg: { op: "seller_facts", model, url, req } })).catch(() => { say(null, true); end(); });
     return end;
   },

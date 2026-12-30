@@ -99,11 +99,11 @@ export const word = "tz-word cursor-pointer whitespace-nowrap", wordAt = "relati
 /** The one accent button of a dialog or a bar. */
 export const accentButton = `rounded-md border border-accent bg-accent px-2.5 py-[3px] text-[12.5px] font-medium text-on-accent disabled:bg-field ${flat}`;
 
-/** A dialog's frame: one of four widths (420 for a question or a short sheet), never wider or taller than the window less
+/** A dialog's frame: one of five widths (420 for a question or a short sheet, 1200 for a table to compare by), never wider or taller than the window less
  * its margin, the pop shadow; its body is the sheet's fill (`main`), its groups are cards with a hairline. The command
  * palette alone keeps a geometry of its own (560 px, near the window's top, at most 60% of its height). */
-export const dialogShell = (width: 420 | 600 | 780 | 860) =>
-  `tz-dialog flex max-h-[calc(100vh-5rem)] max-w-[calc(100vw-5rem)] flex-col overflow-hidden rounded-xl border border-line-strong bg-main ${width === 420 ? "w-[420px]" : width === 600 ? "w-[600px]" : width === 780 ? "w-[780px]" : "w-[860px]"}`;
+export const dialogShell = (width: 420 | 600 | 780 | 860 | 1200) =>
+  `tz-dialog flex max-h-[calc(100vh-5rem)] max-w-[calc(100vw-5rem)] flex-col overflow-hidden rounded-xl border border-line-strong bg-main ${width === 420 ? "w-[420px]" : width === 600 ? "w-[600px]" : width === 780 ? "w-[780px]" : width === 860 ? "w-[860px]" : "w-[1200px]"}`;
 
 /** On or off, told apart by shape as well as colour (review 29): on, a filled track with a full knob in the accent's own ink
  * (white on a dark theme's pale accent was 1.7-2.6:1); off, an outline with a smaller one. `busy` while its change is being

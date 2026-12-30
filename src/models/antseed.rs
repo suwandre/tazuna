@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 /// The eligible sellers' estimates by the exact id the picker pins, not by display name or rank: `costs`, the score, and
 /// `waits`, what it is made of (`price`, `seconds`, `success`; `guess`: nobody reported this seller's speed; `first_ms`,
-/// `tps`; `own`: how this gateway's own calls there went). Keep full
+/// `tps`; `own`: when this gateway's own calls there last worked and failed). Keep full
 /// precision for sorting. An absent price is not zero, and an unavailable preview must not prevent picking a seller.
 fn estimates(preview: &Value, model: &str) -> Value {
     let (mut costs, mut waits) = (serde_json::Map::new(), serde_json::Map::new());
@@ -24,10 +24,10 @@ fn estimates(preview: &Value, model: &str) -> Value {
                 // (what this gateway measured itself, else what the seller reports)
                 let known = |own: &str, reported: &str| n(&of[own]).or(n(&of["reported"][reported]));
                 let (first, tps) = (known("firstTokenMs", "firstTokenMsP50"), known("tokensPerSecond", "tokensPerSecondP50"));
-                let tried = n(&of["observations"]).filter(|x| *x > 0.0);
+                let own = ["lastSuccessAt", "lastFailureAt"].map(|k| n(&of[k]));
                 waits.insert(format!("{id}@{model}"), json!({"price": n(&of["expectedPriceUsd"]), "seconds": seconds, "success": n(&of["successRate"]),
                     "guess": first.is_none() || tps.is_none(), "first_ms": first, "tps": tps,
-                    "own": tried.map(|x| json!({"calls": x, "worked": n(&of["lastSuccessAt"]), "failed": n(&of["lastFailureAt"])}))}));
+                    "own": own.iter().any(Option::is_some).then(|| json!({"worked": own[0], "failed": own[1]}))}));
             }
         }
     }
@@ -223,14 +223,16 @@ fn lately(page: &Value, now: u64) -> Option<Value> {
 }
 
 /// What each seller's trust score is made of, in points: `stake` (its share of all staked ANTS, up to 70), `use` (of last
-/// week's paid use, up to 30), whether it proved who it is (up to 20) and serves a model for free (5), and `wash`: caught
-/// buying from itself, which scores 0.
+/// week's paid use, up to 30), whether it proved who it is (up to 20) and serves a model for free (5), `checks`: more or less
+/// for how many of its models auditors found to be the `right` one or a `wrong` one; and `wash`: caught buying from itself,
+/// which scores 0. The gateway's own score leaves out what it could not look up (a proven GitHub account, 2026-12-30).
 fn trusts(page: &Value, now: u64) -> Option<Value> {
     let rows = page["sellers"].as_array()?.iter().filter(|r| r["trust"].is_object()).filter_map(|r| {
         let t = &r["trust"];
         let points = |k: &str| t[k]["score"].as_f64().map(f64::round);
         Some((r["peerId"].as_str()?.to_lowercase(), json!({"score": t["score"].as_f64().map(f64::round), "stake": points("power"), "use": points("usage"), "identity": points("identity"),
-            "kind": t["identity"]["kind"], "free": points("freeModels"), "wash": t["washFlagged"] == true})))
+            "kind": t["identity"]["kind"], "free": points("freeModels"),
+            "checks": t["verification"]["change"].as_f64().map(f64::round), "right": t["verification"]["sameCount"], "wrong": t["verification"]["diffCount"], "wash": t["washFlagged"] == true})))
     });
     Some(json!({"at": now, "sellers": rows.collect::<serde_json::Map<_, _>>()}))
 }
@@ -530,7 +532,7 @@ mod tests {
         let usage = json!({"models": [{"name": "GPT-6.2-sol", "requestCount": "40", "inputTokens": "4000000", "cachedInputTokens": "3000000"}, {"name": null, "requestCount": "1"}]}).to_string();
         let bad = format!("{:040x}", 2);
         let day = json!({"data": {"p0": {"pageInfo": {"hasNextPage": false}, "items": [{"seller": format!("0x{one}"), "timestamp": 999_000, "deltaRequestCount": "3", "deltaInputTokens": "30", "deltaCachedInputTokens": "10"}]}}}).to_string();
-        let trust = json!({"sellers": [{"peerId": one.to_uppercase(), "trust": {"score": 41.2, "power": {"score": 35.6}, "usage": {"score": 0.4}, "identity": {"score": 5, "kind": "domain"}, "freeModels": null, "washFlagged": false}}]}).to_string();
+        let trust = json!({"sellers": [{"peerId": one.to_uppercase(), "trust": {"score": 41.2, "power": {"score": 35.6}, "usage": {"score": 0.4}, "identity": {"score": 5, "kind": "domain"}, "freeModels": null, "washFlagged": false, "verification": {"sameCount": 12, "diffCount": 1, "change": 6.9}}}]}).to_string();
         let (at, asked) = explorer(move |p| if p == "/graphql" { (200, day.clone()) } else if p.starts_with("/trust") { (200, trust.clone()) } else if p.contains("/verifications/") { if p.ends_with("/gpt-6-2-sol") { (200, page.clone()) } else { (404, "{}".into()) } }
             else if p.contains(&bad) { (503, "down".into()) } else { (200, usage.clone()) });
         let mut told = vec![];
@@ -545,7 +547,7 @@ mod tests {
         assert_eq!((of(&end_of.0, 1, "pending"), of(&end_of.0, 2, "pending"), &end_of.0["rates"]), (json!(false), json!(false), &Value::Null));
         assert_eq!((of(&end_of.0, 1, "check"), of(&end_of.0, 1, "cached"), of(&end_of.0, 2, "cached")), (json!("same"), json!(0.75), Value::Null));
         assert_eq!((of(&end_of.0, 1, "live")["h24"].as_u64(), of(&end_of.0, 3, "live").is_null(), &end_of.0["live"], &end_of.0["gone"]), (Some(3), true, &json!(1_000_000), &json!(false)));
-        assert_eq!(of(&end_of.0, 1, "trust"), json!({"score": 41.0, "stake": 36.0, "use": 0.0, "identity": 5.0, "kind": "domain", "free": null, "wash": false}));
+        assert_eq!(of(&end_of.0, 1, "trust"), json!({"score": 41.0, "stake": 36.0, "use": 0.0, "identity": 5.0, "kind": "domain", "free": null, "checks": 7.0, "right": 12, "wrong": 1, "wash": false}));
         // opened again: only what did not answer is asked for
         facts_from(&at, &dir, &list, "gpt-6.2-sol", 1_000_060, &mut |v, last| told.push((v, last)));
         assert!(told.len() >= first + 2 && told[first..].iter().all(|t| of(&t.0, 1, "cached") == json!(0.75) && of(&t.0, 1, "pending") == false));

@@ -44,8 +44,9 @@ const core = `(() => {
     if (["models", "model", "effort", "seller_costs", "seller_facts", "refresh_model_list", "worktree_new"].includes(m.op)) window.__SENT__.push([cmd, args]);
     if (m.op === "seller_facts") {
       raw(tid, { type: "seller_facts", req: m.req - 1, facts: { audited: false, sellers: {} }, done: true });
-      raw(tid, { type: "seller_facts", req: m.req, facts: S.facts ?? null, done: !S.later });
+      raw(tid, { type: "seller_facts", req: m.req, facts: S.facts ?? null, done: !S.later, error: S.why });
       if (S.later) window.__later = () => raw(tid, { type: "seller_facts", req: m.req, facts: S.later, done: true });
+      return null;
     }
     if (m.op === "seller_costs") {
       raw(tid, { type: "seller_costs", req: m.req - 1, costs: {} });
@@ -243,103 +244,124 @@ const parts = {
     same('the message is untouched', await box.inputValue(), 'half a message');
     check('the error is the one made here', t.errors.length > 0 && t.errors.every((e) => /startsWith/.test(e)), t.errors); t.errors.length = 0;
   },
+  // an Antseed model's sellers in a window of their own: every number an order, what is on its way, the chosen one in words
   async sellers(t) {
-    const model = 'deepseek-v4.1-flash-1214', id = (c) => c.repeat(40) + '@' + model;
-    await t.core(({ model, ids }) => {
-      const seller = (i, name, price) => ({ model: ids[i], name, price, prices: price.split(' / ').map(Number), context_window: i === 2 ? 1050000 : null, success: 0.97, tps: 120, trust: 55 });
+    const model = 'deepseek-v4.1-flash-1214', id = (c) => c.repeat(40) + '@' + model, now = NOW();
+    await t.core(({ model, ids, now }) => {
+      const seller = (i, name, price, more) => ({ model: ids[i], name, price, prices: price.split(' / ').map(Number), context_window: i === 2 ? 1050000 : null, success: 0.97, tps: 120, trust: 55, first_token_ms: null, ...more });
       const S = window.__core, c = S.choices.find((r) => r.current);
       Object.assign(c, { model, label: model, provider: 'Antseed', url: 'https://gateway.example/v1', key_env: 'ANTSEED_API_KEY', price: '0.0025 / 0.0005 / 0.01', sellers: [
-        seller(0, 'Token', '0.0025 / 0.0005 / 0.01'), seller(1, 'Unknown', '0.01 / 0.01 / 0.02'), seller(2, 'Best', '0.01 / 0.0097 / 0.014'), seller(3, 'Tie', '1 / 0.1 / 3') ] });
+        seller(0, 'Token', '0.0025 / 0.0005 / 0.01'), seller(1, 'Unknown', '0.01 / 0.01 / 0.02', { success: null, tps: null, trust: null }), seller(2, 'Best', '0.01 / 0.0097 / 0.014', { first_token_ms: 2210, trust: 38 }), seller(3, 'Tie', '1 / 0.1 / 3', { success: 0.5 }) ] });
       S.costs = { [ids[0]]: 0.0036, [ids[2]]: 0.0016, [ids[3]]: 0.0016 };
-      const wait = (seconds, guess) => ({ price: 0.00003, seconds, success: 0.95, guess });
-      S.waits = { [ids[0]]: wait(17.1, true), [ids[2]]: wait(6.2, false), [ids[3]]: wait(6.2, false) };
-      const audit = (state, wrong) => ({ state, asked: 100, wrong, usual: 6, at: 1798413423 }), fact = (check, cached, calls, per_m, audit = null) => ({ check, audit, cached, calls, per_m, guess: cached == null });
-      const sellers = { [ids[0]]: fact('diff', 0.4, 60, 0.0017, audit('diff', 26)), [ids[1]]: fact(null, null, null, 0.0101, { state: 'expired', asked: null }), [ids[2]]: fact('same', 0.954, 3207, 0.00981, audit('verified', 1)), [ids[3]]: fact('tokens', 0.77, 132, 0.31, audit('diff', 1)) };
+      const wait = (first_ms, tps, own = null) => ({ price: 0.00003, seconds: 6.2, success: 0.95, guess: first_ms == null, first_ms, tps, own });
+      S.waits = { [ids[0]]: wait(null, null), [ids[2]]: wait(620, 55, { worked: (now - 7200) * 1000, failed: null }), [ids[3]]: wait(8100, 9, { worked: null, failed: (now - 600) * 1000 }) };
+      const audit = (state, wrong) => ({ state, asked: 100, wrong, usual: 6, at: 1798413423 }), fact = (check, cached, calls, per_m, audit = null, more = {}) => ({ check, audit, cached, calls, days: 7, per_m, guess: cached == null, free: null, live: null, trust: null, ...more });
+      const free = (calls, tiers, more = {}) => ({ calls, each: calls ?? 100, ip: 3 * (calls ?? 100), ms: 86400000, stakers: calls == null, tiers, ...more });
+      const trust = (more) => ({ score: 42, stake: 14, use: 5, identity: 9, kind: 'github', free: 5, checks: 9, right: 10, wrong: 1, wash: false, ...more });
+      const sellers = { [ids[0]]: fact('diff', 0.4, 60, 0.0017, audit('diff', 26), { trust: trust({ wash: true, score: 0 }) }),
+        [ids[1]]: fact(null, null, null, 0.0101, { state: 'expired', asked: null }, { free: free(null, [[250, 100], [2500, null]]) }),
+        [ids[2]]: fact('same', 0.954, 3207, 0.00981, audit('verified', 1), { free: free(50, [[250, 500], [1924, 1000], [100000, null]]), trust: trust(), live: { h1: 12, h24: 1891, free: 40, last: now - 720, buyers: 113, since: 1789505105 }, reported: 41 }),
+        [ids[3]]: fact('tokens', 0.77, 132, 0.31, audit('diff', 1), { live: { h1: 0, h24: 1, free: 0, last: now - 40000, buyers: 1, since: null }, free: free(200, [], { ms: 2592000000 }) }) };
       // the first of four has answered; the others are on their way
       const waits = { ...fact(null, null, null, 0.01), pending: true };
-      S.facts = { audited: true, rates: [1, 4], sellers: { [ids[0]]: sellers[ids[0]], [ids[1]]: waits, [ids[2]]: { ...waits, check: 'same' }, [ids[3]]: waits } }; S.later = { audited: true, sellers };
-    }, { model, ids: ['a', 'b', 'c', 'd'].map(id) });
-    const menu = t.p.getByRole('menu'), rows = menu.locator('[data-seller]'), said = menu.locator('dl');
-    const order = async () => (await rows.allTextContents()).map((r) => r.match(/Token(?! count)|Unknown|Best|Tie/)[0]);
-    const by = (s) => menu.getByRole('menuitemradio', { name: s, exact: true });
-    const original = ['Token', 'Unknown', 'Best', 'Tie'], numbers = (col) => rows.locator(`[data-col=${col}]`).allTextContents();
-    const asks = async () => [(await t.sent('seller_costs')).length, (await t.sent('seller_facts')).length];
+      S.facts = { audited: true, rates: [1, 4], live: null, sellers: { [ids[0]]: sellers[ids[0]], [ids[1]]: waits, [ids[2]]: { ...waits, check: 'same' }, [ids[3]]: waits } }; S.later = { audited: true, live: now, more: true, gone: false, sellers };
+    }, { model, ids: ['a', 'b', 'c', 'd'].map(id), now });
+    const box = t.p.getByRole('dialog', { name: 'Sellers' }), rows = box.locator('[data-seller]').filter({ has: t.p.locator('[data-name]') }), said = box.locator('dl');
+    const order = () => rows.locator('[data-name]').allTextContents(), numbers = (col) => rows.locator(`[data-col=${col}]`).allTextContents();
+    const by = (s) => box.getByRole('group', { name: 'Sort sellers' }).getByRole('button', { name: s, exact: true }), use = box.getByRole('button', { name: /^Use / }), show = async () => { await t.p.mouse.move(4, 4); await t.wait(120); await t.p.getByTitle('Antseed seller').first().click(); await box.waitFor(); await t.wait(250); };
+    const original = ['Token', 'Unknown', 'Best', 'Tie'], asks = async () => [(await t.sent('seller_costs')).length, (await t.sent('seller_facts')).length];
+    await t.p.setViewportSize({ width: 1440, height: 900 }); await t.wait(150);
     same('nothing asked on catalog load', await asks(), [0, 0]);
-    await t.p.getByText('any seller', { exact: true }).first().click();
-    await menu.getByText('Reading cache rates: 1 of 4 sellers').waitFor();
+    await show(); await box.getByText('Reading cache rates: 1 of 4 sellers').waitFor();
+    check('a window, not a menu: it covers the rest, and the search has the keyboard', await box.getAttribute('aria-modal') === 'true' && await t.p.evaluate(() => document.activeElement?.getAttribute('aria-label')) === 'Search sellers');
     const bones = () => rows.evaluateAll((all) => all.map((r) => [...r.querySelectorAll('.tz-bone')].map((b) => b.parentElement.dataset.col ?? 'check')));
-    same('what is on its way is a bar in its place, what is known stands', [await bones(), await numbers('cached')], [[[], ['cached', 'rate'], ['cached', 'rate'], ['cached', 'rate']], ['$0.0017', '', '', '']]);
-    const line = menu.getByRole('progressbar', { includeHidden: true }), far = async () => [await line.getAttribute('aria-valuenow'), await line.getAttribute('aria-valuemax'), await line.getAttribute('aria-hidden'), Math.round(await line.evaluate((e) => 100 * (parseFloat(e.firstElementChild?.style.width) || 0) / 100))];
-    same('how far it is', await far(), ['1', '4', 'false', 25]);
-    await t.wait(300); // (the menu's own opening is a scale)
-    const steady = await rows.evaluateAll((all) => all.map((r) => Math.round(r.getBoundingClientRect().top)));
-    same('the core’s order until the cache rates are there', await order(), original);
-    // what arrives under the pointer waits for it to leave: a click must not land on another seller
-    await rows.nth(1).hover(); await t.p.evaluate(() => window.__later()); await t.wait(150);
-    same('all there: no bar, no line, nothing jumped', [(await bones()).flat(), (await far())[2], await rows.evaluateAll((all) => all.map((r) => Math.round(r.getBoundingClientRect().top)))], [[], 'true', steady]);
-    same('no row moves under the pointer', await order(), original);
-    await by('Agent call').hover(); await t.wait(100);
-    same('an agent’s call at each seller’s own rate, a guess marked', [await order(), await numbers('cached')], [['Token', 'Best', 'Unknown', 'Tie'], ['$0.0017', '$0.00981', '~$0.0101', '$0.31']]);
+    const due = ['call', 'rate', 'h1', 'h24', 'last'];
+    same('what is on its way is a bar in its place, what is known stands', [await bones(), await numbers('call')], [[['h1', 'h24', 'last'], due, due, due], ['$0.0017', '', '', '']]);
+    const line = box.getByRole('progressbar', { includeHidden: true }), far = async () => [await line.getAttribute('aria-valuenow'), await line.getAttribute('aria-valuemax'), await line.getAttribute('aria-hidden')];
+    same('how far it is', await far(), ['1', '4', 'false']);
+    same('the core’s order until the numbers are there', await order(), original);
+    // the numbers come while the mouse is over the list: it sorts once, when most is there
+    await rows.nth(1).hover(); await t.p.mouse.move(700, 330); await t.p.evaluate(() => window.__later()); await t.wait(200);
+    same('all there: no bar, no line, sorted by what an agent’s call costs, a guess marked', [(await bones()).flat(), (await far())[2], await order(), await numbers('call')], [[], 'true', ['Token', 'Best', 'Unknown', 'Tie'], ['$0.0017', '$0.00981', '~$0.0101', '$0.31']]);
     same('stickers: another model, the one it names, none, only its count of tokens', (await rows.allTextContents()).map((r) => r.match(/Verified model|Different model|Token count off/)?.[0] ?? ''), ['Different model', 'Verified model', '', 'Token count off']);
-    check('a column says what it means', /own cache rate/.test(await menu.textContent()));
-    await by('Wait').hover(); check('also one that is only pointed at', await menu.getByText(/open a payment channel\. ~ is a guess/).count() === 1 && await by('Agent call').getAttribute('aria-checked') === 'true');
-    const tell = async (name) => { await rows.filter({ hasText: name }).hover(); await t.wait(60); return said.textContent(); };
-    const best = await tell(/^Best/), token = await tell(/^Token/);
-    check('a seller in words: its check, what its call is made of', /Verified: 1 of 100 test answers wrong, the real model gets up to 6, checked Dec 2[78]\./.test(best) && /95% of it cached \(3,207 calls in 7 days\): \$0\.0097 cached, \$0\.01 new, \$0\.014 output/.test(best), best);
-    check('and its $/answer as the sum it is', /\$0\.0016 = \(\$0\.00003 price \+ 6 s × \$0\.0002\) ÷ 95%/.test(best) && /1,050,000 context/.test(best), best);
-    check('another model, and a speed nobody knows', /Very likely another model than it names: 26 of 100/.test(token) && /~17 s for 400 tokens, a guess/.test(token), token);
-    check('only the count of tokens', /Answers like the model it names, but counts input tokens differently/.test(await tell(/^Tie/)));
-    const unknown = await tell(/^Unknown/); check('an old check, too few calls', /Its last check has expired/.test(unknown) && /too few calls to tell/.test(unknown), unknown);
-    await by('Input').click(); same('by input', [await order(), (await numbers('input'))[0]], [['Token', 'Unknown', 'Best', 'Tie'], '$0.0025']);
-    await by('Cached').click(); same('by cached input', [await order(), (await numbers('read'))[1]], [['Token', 'Best', 'Unknown', 'Tie'], '$0.0097']);
-    await by('Output').click(); same('by output', [await order(), (await numbers('output'))[1]], [['Token', 'Best', 'Unknown', 'Tie'], '$0.014']);
-    await by('Cache rate').click(); same('by cache rate, unknown last', [await order(), await numbers('rate')], [['Best', 'Tie', 'Token', 'Unknown'], ['95%', '77%', '40%', '—']]);
-    await by('Wait').click(); same('by the wait: ascending, stable, unknown last', [await order(), await numbers('wait')], [['Best', 'Tie', 'Token', 'Unknown'], ['6 s', '6 s', '~17 s', '—']]);
-    same('sorting did not pin', (await t.sent('model')).length, 0);
-    // headers over their numbers, all inside, and only the list scrolls; also where columns are left out
-    const fits = () => menu.evaluate((e) => { const r = e.getBoundingClientRect(), seen = (x) => x.getClientRects().length > 0, right = (x) => Math.round(x.getBoundingClientRect().right), heads = [...e.querySelectorAll('[role=group] button')].filter(seen), cells = [...e.querySelector('[data-seller]').querySelectorAll('[data-col]')].filter(seen);
-      return [heads.length, heads.length === cells.length && heads.every((h, i) => Math.abs(right(h) - 4 - right(cells[i])) <= 1), r.left >= 0 && r.right <= innerWidth && right(heads.at(-1)) <= r.right, e.scrollHeight <= e.clientHeight + 1]; });
-    same('heads over their columns, inside the menu', await fits(), [6, true, true, true]);
-    // little room: the list gives way first, the words below only once it is down to three sellers
-    const room = (px) => menu.evaluate((e, px) => { const was = e.style.maxHeight; e.style.maxHeight = `${px}px`; const h = (x) => Math.round(x.getBoundingClientRect().height), list = e.querySelector('[data-seller]').parentElement, got = [h(list), h(list.nextElementSibling)]; e.style.maxHeight = was; return got; }, px);
-    const [tall, low, least] = [await room(600), await room(345), await room(290)];
-    same('the list gives way before the words', [tall[1], low[1], low[0] < tall[0], least[0], least[1] < 136], [136, 136, true, 96, true]);
+    // every column: its numbers, and its order
+    const sorted = async (name, col, want, cells) => { await by(name).click(); await t.wait(60); same(`by ${name}`, [await order(), await numbers(col), await by(name).getAttribute('aria-pressed')], [want, cells, 'true']); };
+    await sorted('Input', 'input', original, ['$0.0025', '$0.01', '$0.01', '$1']);
+    await sorted('Cached', 'read', ['Token', 'Best', 'Unknown', 'Tie'], ['$0.0005', '$0.0097', '$0.01', '$0.1']);
+    await sorted('Output', 'output', ['Token', 'Best', 'Unknown', 'Tie'], ['$0.01', '$0.014', '$0.02', '$3']);
+    await sorted('Cache rate', 'rate', ['Best', 'Tie', 'Token', 'Unknown'], ['95%', '77%', '40%', '—']);
+    await sorted('TTFT', 'ttft', ['Best', 'Tie', 'Token', 'Unknown'], ['0.6 s', '8.1 s', '—', '—']);
+    await sorted('Tokens/s', 'tps', ['Token', 'Best', 'Tie', 'Unknown'], ['120', '55', '9', '—']);
+    await sorted('Success', 'success', ['Token', 'Best', 'Tie', 'Unknown'], ['97%', '97%', '50%', '—']);
+    await sorted('Trust', 'trust', ['Tie', 'Best', 'Token', 'Unknown'], ['55', '42', '0', '—']);
+    await sorted('1 h', 'h1', ['Best', 'Token', 'Unknown', 'Tie'], ['12', '0', '0', '0']);
+    await sorted('24 h', 'h24', ['Best', 'Tie', 'Token', 'Unknown'], ['1,891+', '1+', '0', '0']);
+    await sorted('Last served', 'last', ['Best', 'Tie', 'Token', 'Unknown'], ['12 min', '11 h', '—', '—']);
+    await sorted('Free/day', 'free', ['Best', 'Tie', 'Unknown', 'Token'], ['50', '200*', 'Stakers', '—']);
+    same('sorting did not pick', (await t.sent('model')).length, 0);
+    for (const [name, words] of [['TTFT', /Time to first token/], ['Last served', /settled on Antseed’s chain/], ['Free/day', /what a stake adds/]]) { await by(name).hover(); await t.wait(60); check(`${name} says what it means`, words.test(await box.textContent())); }
     if (process.env.SHOTS) await t.p.screenshot({ path: path.join(process.env.SHOTS, `sellers-${engine}.png`) });
-    // its own width decides: the table, the sticker as a sign, then a card a seller; every order stays, no name is lost
-    const size = t.p.viewportSize(), narrow = () => menu.evaluate((e) => { const v = e.getBoundingClientRect(), seen = (x) => x.getClientRects().length > 0 && getComputedStyle(x).clipPath === 'none' && x.getBoundingClientRect().width > 1, heads = [...e.querySelectorAll('[role=group] button')].filter(seen), rows = [...e.querySelectorAll('[data-seller]')];
-      const box = (x) => { const q = document.createRange(); q.selectNodeContents(x); return q.getBoundingClientRect(); }, hit = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > .5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > .5;
-      const apart = rows.every((r) => { const c = [r.children[1].getBoundingClientRect(), ...[...r.querySelectorAll('[data-col]')].filter(seen).map(box)]; return c.every((a, i) => a.right <= v.right && c.every((b, j) => j <= i || !hit(a, b))); });
-      return [heads.length, v.left >= 0 && v.right <= innerWidth && v.top >= 0 && v.bottom <= innerHeight && heads.every((h) => h.getBoundingClientRect().right <= v.right), e.scrollWidth <= e.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth, apart, Math.min(...rows.map((r) => r.children[1].getBoundingClientRect().width)) >= 110, [...rows[0].querySelectorAll('[data-col]')].filter(seen).length, Math.max(...rows.map((r) => r.getBoundingClientRect().height)) <= 48]; });
-    for (const [w, h, cols] of [[960, 600, 6], [768, 480, 6], [700, 760, 6], [500, 700, 1], [390, 844, 1], [320, 568, 1]]) {
+    // the first click tells of a seller, and takes nothing
+    const tell = async (name) => { await rows.filter({ hasText: name }).click(); await t.p.mouse.move(4, 4); await t.wait(80); return (await said.innerText()).replace(/\s+/g, ' '); };
+    const best = await tell(/^Best/), token = await tell(/^Token(?! count)/), tie = await tell(/^Tie/), unknown = await tell(/^Unknown/);
+    check('a seller in words: its check, what its call is made of', /Verified: 1 of 100 test answers wrong, the real model gets up to 6, checked Dec 2[78]\./.test(best) && /95% of it cached \(3,207 calls in 7 days\): \$0\.0097 cached, \$0\.01 new, \$0\.014 output/.test(best) && /1,050,000 tokens of context/.test(best), best);
+    check('its speed, by whom, and what one’s own gateway saw', /0\.6 s to the first token\. 55 tokens a second\./.test(best) && /97% of 41 calls worked in the last hour, it reports\./.test(best) && /last answered your gateway 2 h ago/.test(best) && /It failed your gateway 10 min ago/.test(tie), [best, tie]);
+    check('its use, and its trust as the sum it is', /1,891\+ calls in 24 hours, 12 in the last one, 40 free\. 113 buyers for all its models since Sep 2026\./.test(best) && /Trust 42 of 100: 14 for staked ANTS, 5 for paid use last week, 9 for a proven GitHub account, 5 for a free model, 9 for passed checks\. Your gateway counts 38\./.test(best) && /Of its 11 checked models 10 are what they say, 1 is not\./.test(best), best);
+    check('one call, one buyer', /1\+ call in 24 hours/.test(tie) && /1 buyer for all/.test(tie), tie);
+    check('its free calls, and what a stake adds', /50 a day for you, 150 for all who share your internet address, then you pay\. More with ANTS staked on it for a year, calls a day: 250 ANTS 500 1,924 ANTS 1,000 100,000 ANTS no limit Half as many if locked for two years/.test(best), best);
+    check('free for stakers alone, or in another time', /Only for who stakes ANTS on it; others pay\. ANTS staked for a year, calls a day: 250 ANTS 100 2,500 ANTS no limit/.test(unknown) && /200 in 30 days for you/.test(tie), [unknown, tie]);
+    check('another model, one that buys from itself', /Very likely another model than it names: 26 of 100/.test(token) && /Trust 0: Antseed caught it buying from itself/.test(token) && /No calls of this model in 24 hours/.test(token), token);
+    check('only the count of tokens', /Answers like the model it names, but counts input tokens differently/.test(tie), tie);
+    check('an old check, too few calls, a speed nobody measured', /Its last check has expired/.test(unknown) && /too few calls to tell/.test(unknown) && /Nobody has measured it yet/.test(unknown), unknown);
+    same('looking took nothing', [(await t.sent('model')).length, await box.count()], [0, 1]);
+    // the search and the filters
+    await box.getByLabel('Search sellers').fill('t'); same('found by name', await order(), ['Best', 'Tie', 'Token']); await box.getByLabel('Search sellers').fill('');
+    const filter = (s) => box.getByRole('button', { name: s, exact: true, pressed: undefined }).first();
+    await filter('Verified').click(); same('only the verified', await order(), ['Best']); await filter('Free calls').click(); same('that also give free calls', await order(), ['Best']); await filter('Verified').click(); same('all that give some', await order(), ['Best', 'Tie', 'Unknown']); await filter('Used today').click(); same('and were used', await order(), ['Best', 'Tie']);
+    await box.getByLabel('Search sellers').fill('zzz'); await box.getByText('No seller fits.').waitFor(); await box.getByRole('button', { name: 'Show all' }).click(); same('and all again', (await order()).length, 4);
+    // the keyboard: down from the search, the arrows tell, Enter takes
+    await by('Agent call').click(); await box.getByLabel('Search sellers').focus(); for (let i = 0; i < 3; i++) await t.k.press('ArrowDown'); await t.wait(60);
+    check('the arrows tell', /95% of it cached/.test(await said.textContent()) && (await t.sent('model')).length === 0);
+    // numbers under their heads, nothing cut off, only the list scrolls: at every size, down to a phone's
+    const fits = () => box.evaluate((e) => { const v = e.getBoundingClientRect(), seen = (x) => x.getClientRects().length > 0 && getComputedStyle(x).clipPath === 'none' && x.getBoundingClientRect().width > 1, heads = [...e.querySelectorAll('[aria-label="Sort sellers"] button')].filter(seen), rows = [...e.querySelectorAll('[data-seller]')].filter((r) => r.querySelector('[data-name]'));
+      const ink = (x) => { const q = document.createRange(); q.selectNodeContents(x); return q.getBoundingClientRect(); }, hit = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > .5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > .5;
+      const cells = (r) => [...r.querySelectorAll('[data-col]')].filter(seen), apart = rows.every((r) => { const c = [r.querySelector('[data-name]').getBoundingClientRect(), ...cells(r).map(ink)]; return c.every((a, i) => a.right <= v.right && c.every((b, j) => j <= i || !hit(a, b))); });
+      const right = (x) => ink(x).right, table = cells(rows[0]).length > 1, foot = e.querySelector('button.bg-accent, button[disabled].bg-accent').getBoundingClientRect(), list = rows[0].parentElement.getBoundingClientRect();
+      return { heads: heads.length, cells: cells(rows[0]).length, inside: v.left >= 0 && v.right <= innerWidth && v.top >= 0 && v.bottom <= innerHeight && heads.every((h) => h.getBoundingClientRect().right <= v.right), under: !table || heads.every((h, i) => Math.abs(right(h) - right(cells(rows[0])[i])) <= 1.5),
+        flat: e.scrollWidth <= e.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth, apart, names: Math.min(...rows.map((r) => r.querySelector('[data-name]').getBoundingClientRect().width)) >= 110, foot: foot.bottom <= v.bottom, list: list.height >= 96 }; });
+    for (const [w, h, heads, cells] of [[1720, 1000, 13, 13], [1440, 900, 13, 13], [1280, 800, 13, 13], [1180, 760, 5, 5], [960, 600, 5, 5], [768, 480, 5, 5], [700, 760, 5, 5], [500, 700, 5, 1], [390, 844, 5, 1], [320, 568, 5, 1]]) {
       await t.p.setViewportSize({ width: w, height: h }); await t.wait(200);
-      same(`${w} x ${h}: whole, every order, names readable`, await narrow(), [6, true, true, true, true, cols, true]);
+      same(`${w} x ${h}: whole, numbers under their heads, names readable`, await fits(), { heads, cells, inside: true, under: true, flat: true, apart: true, names: true, foot: true, list: true });
       if (process.env.SHOTS) await t.p.screenshot({ path: path.join(process.env.SHOTS, `sellers-${w}-${engine}.png`) });
+      if (heads === 5) { for (const g of ['Speed and trust', 'Calls', 'Price']) { await box.getByRole('radio', { name: g, exact: true }).click(); await t.wait(60); const f = await fits(); check(`${w}: ${g}`, f.heads === 5 && f.inside && f.under && f.apart && f.flat, f); } }
     }
-    // a finger: the first tap tells, and picks nothing
-    const touch = (r) => r.evaluate((e) => { for (const n of ['pointerover', 'pointerdown', 'pointerup', 'pointerout']) e.dispatchEvent(new PointerEvent(n, { bubbles: true, pointerType: 'touch' })); e.click(); });
-    await touch(rows.nth(1)); await t.wait(80);
-    check('the first tap tells of the seller', /only|counts input tokens differently/.test(await said.textContent()) && (await t.sent('model')).length === 0 && await menu.count() === 1);
-    await t.p.setViewportSize(size); await t.wait(250);
-    await by('Wait').click(); await t.p.keyboard.press('End'); await t.wait(60); check('the keyboard is told the same', /too few calls to tell/.test(await said.textContent()));
-    // the list scrolls by itself under a resting mouse: the words stay with the seller in focus
-    await menu.evaluate((e) => { e.style.maxHeight = '290px'; }); await by('Wait').click(); await rows.nth(1).hover(); await t.wait(60); await t.p.keyboard.press('End'); await t.wait(200);
-    check('a resting mouse does not talk over the keyboard', /too few calls to tell/.test(await said.textContent()) && await rows.last().evaluate((e) => e === document.activeElement));
-    await menu.evaluate((e) => { e.style.maxHeight = ''; });
-    await touch(rows.first()); await t.wait(60); await touch(rows.first()); await t.wait(250);
-    same('pin the right peer, never its position', (await t.sent('model')).at(-1)?.model, id('c'));
-    await t.core(() => { Object.assign(window.__core, { costs: null, waits: null, facts: null, later: null }); });
-    await t.p.getByText('Best', { exact: true }).first().click(); await t.p.mouse.move(2, 2);
-    await by('Agent call').hover(); await menu.getByText(/explorer didn’t answer/).waitFor();
-    same('nothing told keeps all sellers', await order(), original);
-    check('what is not known cannot be sorted by, pin checked', await by('Wait').isDisabled() && await by('Cache rate').isDisabled() && await by('Input').isEnabled() && await rows.nth(2).getAttribute('aria-checked') === 'true');
-    await t.p.keyboard.press('Escape'); await t.core(() => { window.__core.facts = { audited: false, sellers: {} }; });
-    await t.p.getByText('Best', { exact: true }).first().click(); await by('Input').hover(); await menu.getByText(/don’t check this model yet/).waitFor();
-    check('no sticker where nobody checks', await menu.getByText('Verified model').count() === 0);
-    await menu.getByText('Any seller', { exact: true }).click(); await t.wait(200);
-    same('unpin', (await t.sent('model')).at(-1)?.model, model);
+    await t.p.setViewportSize({ width: 1440, height: 900 }); await t.wait(200);
+    // two clicks on one seller, or the button, take it; never its place in the list
+    await t.core(() => { const S = window.__core; S.facts = S.later; S.later = null; });
+    await rows.filter({ hasText: /^Tie/ }).click(); await rows.filter({ hasText: /^Best/ }).click(); await t.wait(60); same('two different ones take nothing', (await t.sent('model')).length, 0);
+    await use.click(); await t.wait(250); same('the button takes the one in words', [(await t.sent('model')).at(-1)?.model, await box.count()], [id('c'), 0]);
+    await show(); check('the one in use is marked, and told of at once', await rows.filter({ hasText: /^Best/ }).getAttribute('aria-checked') === 'true' && /95% of it cached/.test(await said.textContent()) && await use.isDisabled());
+    await rows.filter({ hasText: /^Tie/ }).dblclick(); await t.wait(250); same('a double click', [(await t.sent('model')).at(-1)?.model, await box.count()], [id('d'), 0]);
+    await show(); await t.k.press('ArrowDown'); await t.k.press('ArrowDown'); await t.k.press('Enter'); await t.wait(250); same('Enter', (await t.sent('model')).at(-1)?.model, id('a'));
+    await show(); await t.k.press('Escape'); await t.wait(200); same('Esc shuts it and takes nothing', [await box.count(), (await t.sent('model')).length], [0, 3]);
+    // nothing came: said as it is, and asked again
+    await t.core(() => { Object.assign(window.__core, { costs: null, waits: null, facts: null, later: null }); }); await show();
+    await box.getByText('No answer about these sellers.').waitFor(); same('nothing told keeps all sellers', await order(), original);
+    check('what is not known cannot be sorted by', await by('TTFT').isEnabled() && await by('Cache rate').isDisabled() && await by('24 h').isDisabled() && await by('Input').isEnabled());
+    const before = await asks(); await t.core(() => { window.__core.facts = { audited: false, live: null, gone: true, sellers: {} }; }); await box.getByRole('button', { name: 'Try again' }).click();
+    await box.getByText('Antseed’s explorer didn’t answer.').waitFor(); same('asked again', await asks(), before.map((n) => n + 1));
+    await t.core(() => { window.__core.why = 'PC 1 cannot tell yet what is known of its sellers. Update tazuna there.'; window.__core.facts = null; }); await box.getByRole('button', { name: 'Try again' }).click();
+    await box.getByText('Update tazuna there.').waitFor(); await t.core(() => { delete window.__core.why; });
+    // nobody checks this model: how its sellers' others did stands there, and no filter for what nobody has
+    await t.k.press('Escape'); await t.core(({ ids, now }) => { const of = (right, wrong) => ({ check: null, cached: null, calls: null, per_m: 1, guess: true, trust: { right, wrong, score: 5, wash: false } }); window.__core.facts = { audited: false, live: now, sellers: { [ids[0]]: of(0, 4), [ids[2]]: of(12, 0), [ids[3]]: of(1, 0) } }; }, { ids: ['a', 'b', 'c', 'd'].map(id), now }); await show();
+    same('no check of the model: how the others did', [await box.getByText('Verified', { exact: true }).count(), (await rows.allTextContents()).map((r) => r.match(/\d+ of \d+ right/)?.[0] ?? '')], [0, ['0 of 4 right', '12 of 12 right', '1 of 1 right', '']]);
+    check('and in words', /None of its 4 checked models is what it says\./.test(await tell(/^Token/)) && /All 12 of its checked models are what they say\./.test(await tell(/^Best/)) && /The one model of its that was checked is what it says\./.test(await tell(/^Tie/)));
+    await rows.filter({ hasText: /^Token/ }).dblclick(); same('the one in use is looked at, not taken again', [await box.count(), (await t.sent('model')).length], [1, 3]);
+    await box.getByRole('radio', { name: 'Any seller' }).click(); await box.getByText(/stays with this conversation’s last one/).waitFor(); await use.click(); await t.wait(250);
+    same('any again', (await t.sent('model')).at(-1)?.model, model);
   },
   // the work panel open beside it: no menu of the message box goes under it, on the start page or in a conversation, where the box is at
-  // the foot and in no scroller (0.26.0: the sellers' table did there, and was cut off)
+  // the foot and in no scroller (0.26.0: the sellers' table did there, and was cut off); the sellers' window covers both
   async beside(t) {
     await t.core(() => {
       const S = window.__core, c = S.choices.find((r) => r.current), model = 'deepseek-v4.1-flash-1214', price = '0.0025 / 0.0005 / 0.01';
@@ -352,10 +374,11 @@ const parts = {
       if (page === 'conversation' && w === 1720) { await t.core(() => { window.__core.blocks = [{ kind: 'prompt', text: 'What is my computer called?' }, { kind: 'text', text: 'It is called tower.', live: false }]; }); await t.p.evaluate(() => window.__view()); await t.p.getByText('It is called tower.').waitFor(); }
       await t.p.setViewportSize({ width: w, height: h }); await t.wait(400); const out = [], seen = [];
       for (let i = 0; i < await pills.count(); i++) {
-        const name = await pills.nth(i).getAttribute('title') ?? await pills.nth(i).innerText(); await pills.nth(i).click(); await t.wait(200); if (!(await pop.count())) continue; seen.push(name);
+        const name = await pills.nth(i).getAttribute('title') ?? await pills.nth(i).innerText(); await pills.nth(i).click(); await t.wait(200);
+        if (/seller/.test(name)) { const r = await t.p.getByRole('dialog', { name: 'Sellers' }).boundingBox(); seen.push(name); if (!r || r.x < 0 || r.y < 0 || r.x + r.width > w || r.y + r.height > h) out.push(`${name}: ${JSON.stringify(r)}`); if (process.env.SHOTS) await t.p.screenshot({ path: path.join(process.env.SHOTS, `beside-${page}-${w}-${engine}.png`) }); await t.p.keyboard.press('Escape'); await t.wait(200); continue; }
+        if (!(await pop.count())) continue; seen.push(name);
         const by = await pop.first().evaluate((e) => { const r = e.getBoundingClientRect(), m = e.closest('main').getBoundingClientRect(); return [m.left - r.left, r.right - m.right, m.top - r.top, r.bottom - m.bottom].map((n) => Math.max(0, Math.round(n))); });
         if (by.some(Boolean)) out.push(`${name}: ${by.join(', ')} px out (left, right, top, bottom)`);
-        if (process.env.SHOTS && /seller/.test(name)) await t.p.screenshot({ path: path.join(process.env.SHOTS, `beside-${page}-${w}-${engine}.png`) });
         await t.p.keyboard.press('Escape'); await t.wait(120);
       }
       check(`${page}, ${w} x ${h}: every menu stays beside the panel`, !out.length && seen.length >= 3 && seen.includes('Antseed seller'), out.length ? out : seen);
