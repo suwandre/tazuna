@@ -16,6 +16,25 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.30.6 (2026-12-30): why nothing came from the cache
+
+What changes for you, in conversations on tazuna's own loop (GPT, DeepSeek, Muse and all others but Claude, whose cache was shown already):
+
+- **The message box says when the cache has probably expired**, how much the next message then re-reads and what that costs: "Cache probably expired: the next message re-reads 243k tokens, about $0.073". It comes an hour after the last step, in chats of 50k tokens and more, where cached input is cheaper at all.
+- **The receipt says why a call read nothing from the cache**, under its row: "4 h 22 min since the last step", another model, another provider, or that the provider no longer had it. Conversations from before have it too.
+- In a narrow window the message box shows such a hint whole; its second line was cut in half.
+
+No provider there says how long it keeps a cache, so the hour is a guess, from 12,905 calls of 20k tokens and more in our own chats:
+
+| Time since the last step | Calls that still found the cache |
+|---|---:|
+| Under 10 minutes | 97% |
+| 10 to 30 minutes | 63 of 72 |
+| 30 to 60 minutes | 12 of 20 |
+| Over an hour | 4 of 18 |
+
+What is sent to the models is unchanged, so are tokens, cost and quality.
+
 ## 0.30.5 (2026-12-30): a compacted chat remembers what you said
 
 What changes for you, in conversations on tazuna's own loop (GPT, DeepSeek, Muse and all others but Claude):
