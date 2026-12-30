@@ -78,7 +78,10 @@ export type Checked = { cmd: string; state: "running" | "passed" | "failed" | "s
 /** `model`, `role`: the call's own, where the core sends them; only then is `cost` the call's price as charged (else an
  * estimate at the conversation's prices of now: not shown). `cost` null: not known (no usage reported, or cut off by a stop) */
 export type Call = { tools: string; fresh: number; cached: number; out: number; cost: number | null; firstMs: number | null; tps: number | null; totalMs: number | null;
-  model?: string; role?: string | null; /** `cost` is at list prices, not as charged */ estimate?: boolean };
+  model?: string; role?: string | null; /** `cost` is at list prices, not as charged */ estimate?: boolean; /** it found next to nothing in the provider's cache, and why (Receipt.tsx `lostSaid`) */ lost?: Lost };
+/** Why a call read next to nothing from the cache: the step before was too long ago (`pause`), ran on another model or went
+ * to another provider, or none of these (`gone`); and how long after it the call began. */
+export type Lost = { why: "pause" | "model" | "provider" | "gone"; idleMs: number | null };
 /** How one turn was paid, as the core says it ran: on the Claude plan (not billed), or to a provider, at `perM` dollars per
  * million input, cached input and output tokens (a cache write's surcharge not in them). `providers`: a turn whose calls
  * went to more than one, in order (then no `provider` and no `perM`). Where the core does not say, there is no Billing at

@@ -3750,7 +3750,7 @@ impl Fx {
 }
 
 fn view(design: Design, live: bool, speed: f64) -> View {
-    View { design, expand_all: false, scroll: 0, clock_ms: 0.0, speed, paused: false, live, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, asks_here: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None }
+    View { design, expand_all: false, scroll: 0, clock_ms: 0.0, speed, paused: false, live, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, asks_here: None, questions: None, cold: Default::default(), confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None }
 }
 
 fn snapshot(mut replay: Replay, n: usize, (w, h): (u16, u16), design: Design) -> Result<()> {
@@ -6927,7 +6927,7 @@ fn run_live(
             // Events can change fields built above the poll (questions, tasks, a returned draft): a pass with news owes
             // the next paint too, for those fields
             (owed, painted_ms) = (news, now_ms);
-            v.cold = if s.cache_left(v.clock_ms) == Some(0.0) { s.rebuild().map_or(0, |r| r.0) } else { 0 };
+            v.cold = s.cold_now(v.clock_ms).unwrap_or_default();
             let mut stands = v.scroll;
             let drew = term.draw(|f| {
                 let areas = fx.frame(f, drawn, &v, dt);

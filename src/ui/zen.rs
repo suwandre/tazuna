@@ -103,8 +103,8 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
         // empty Zen composer shows its cursor and the cold cache's warning too
         let mut sp = vec![Span::styled(" › ", st(th.accent)), empty_cursor(v, th)];
         let mut extras = vec![];
-        if v.cold > 0 {
-            extras.push(Span::styled(format!("  [cache cold: next re-reads {}]", human(v.cold)), st(th.warn)));
+        if let Some(said) = cold_said(v.cold, true, (text_w as usize).saturating_sub(4)) {
+            extras.push(Span::styled(said, st(th.warn)));
         }
         let used = 4 + Line::from(extras.clone()).width();
         let ph = placeholder(s);

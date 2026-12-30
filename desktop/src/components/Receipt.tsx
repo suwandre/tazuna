@@ -1,6 +1,6 @@
-import { type ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { Image } from "lucide-react";
-import { andList, median, modelLabel, paidTo, pct1, pctText, tenths, usd, usdExact, writing, type Billing, type Meta, type ToolStep } from "../lib/types";
+import { andList, median, modelLabel, paidTo, pct1, pctText, tenths, usd, usdExact, writing, type Billing, type Call, type Lost, type Meta, type ToolStep } from "../lib/types";
 import { asWords, fewer, share, type Cell, type Row, type Said } from "../lib/picture";
 import { Mark } from "./Mark";
 import { CopyWords, useCopy } from "./Copied";
@@ -119,6 +119,12 @@ export function demoReceipt() {
   const ears = sumsOf([t(0.5002, plan, { heard: [["SubRouter", 0.0002]] }), t(0.0203, sub, { heard: [["SubRouter", 0.0002], ["Mortera", 0.0001]] })]);
   if (!near(ears.plan, 0.5) || !near(ears.total, 0.5205) || ears.paid.map(([w, n, , gap]) => `${w} ${n.toFixed(4)} ${gap ?? ""}`).join("|") !== "SubRouter 0.0204 |Mortera 0.0001 ") throw new Error(`receipt, listened to: ${JSON.stringify(ears)}`);
   if (!ok) throw new Error(`receipt: ${JSON.stringify([mixed, old, running, paid, moved, stopped])}`);
+  // why a call read nothing from the cache: under its row; what came again and again and nobody can help is one line
+  const gone: Lost = { why: "gone", idleMs: 1200 }, says = [lostSaid({ why: "pause", idleMs: 15_720_000 }, 0), lostSaid({ why: "pause", idleMs: null }, 0), lostSaid(gone, 9000), lostSaid({ why: "model", idleMs: 1 }, 0), lostSaid({ why: "provider", idleMs: 1 }, 0)].join("|");
+  if (says !== "Nothing cached: 4 h 22 min since the last step, too long for the provider’s cache|Nothing cached: too long since the last step for the provider’s cache|Little cached: the provider no longer had it, 1 s after the last step|Nothing cached: the step before ran on another model|Nothing cached: the step before went to another provider"
+    || [0.2, 59.6, 2520, 3590, 90_000, 259_200].map((s) => pause(s * 1000)).join() !== "1 s,1 min,42 min,1 h,25 h,3 days") throw new Error(`receipt, no cache: ${says}`);
+  const rows = lostRows([{ cached: 0, lost: { why: "pause", idleMs: 3_600_000 } }, { cached: 5 }, { cached: 0, lost: gone }, { cached: 0, lost: gone }, { cached: 0, lost: gone }]);
+  if (rows.under.map((u) => (u ? 1 : 0)).join("") !== "10000" || rows.note !== "For 3 of the 5 calls the provider no longer had the cache moments after the step before." || lostRows([{ cached: 0, lost: gone }]).under[0] == null || lostRows([{ cached: 0 }]).note) throw new Error(`receipt, no cache: ${JSON.stringify(rows)}`);
   demoPictures(t, plan, sub);
   console.log("receipt ok");
 }
@@ -170,6 +176,24 @@ export const dur = (secs: number) => {
   if (s >= 3600) { const m = Math.round((s % 3600) / 60), h = Math.floor(s / 3600) + (m === 60 ? 1 : 0); return m % 60 ? `${h} h ${m} min` : `${h} h`; }
   return s < 60 ? `${s} s` : s % 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s / 60} min`;
 };
+/** A pause: "12 s", "42 min", "4 h 22 min", "3 days" (the terminal's, session.rs `pause_str`). */
+const pause = (ms: number) => {
+  const s = Math.round(ms / 1000), m = Math.round(ms / 60_000);
+  return s < 60 ? `${Math.max(1, s)} s` : m < 60 ? `${m} min` : m >= 2880 ? `${Math.floor(m / 1440)} days` : m % 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m / 60} h`;
+};
+/** Why a call found next to nothing in the provider's cache, in the terminal's words (session.rs `Lost::said`). */
+export function lostSaid({ why, idleMs }: Lost, cached: number): string {
+  const t = idleMs == null ? "" : pause(idleMs);
+  return `${cached ? "Little" : "Nothing"} cached: ${why === "pause" ? `${t ? `${t} since the last step, too long` : "too long since the last step"} for the provider’s cache`
+    : why === "model" ? "the step before ran on another model" : why === "provider" ? "the step before went to another provider" : `the provider no longer had it${t ? `, ${t} after the last step` : ""}`}`;
+}
+/** The calls whose reason stands under their row: all of them, but for one that cannot be helped and came again and again
+ * (`gone` more than twice), which is then one line under the table. */
+export function lostRows(calls: Pick<Call, "lost" | "cached">[]): { under: (string | undefined)[]; note?: string } {
+  const gone = calls.filter((c) => c.lost?.why === "gone").length, many = gone > 2;
+  return { under: calls.map((c) => (c.lost && !(many && c.lost.why === "gone") ? lostSaid(c.lost, c.cached) : undefined)),
+    note: many ? `For ${gone} of the ${calls.length} calls the provider no longer had the cache moments after the step before.` : undefined };
+}
 const took = (ms: number | null) => (ms == null ? "" : ms < 10_000 ? tenths(ms / 1000) : dur(Math.round(ms / 1000)));
 
 const th = "border-b border-line pb-[5px] text-[11.5px] font-medium text-faint";
@@ -375,10 +399,11 @@ export function AnswerSlip({ meta, tools = [], toolsSaid, asked }: { meta: Meta;
   // a compaction's turn says what it paid for: its title when that was all it did (a /compact), else a line under the rows
   // where the summary call has no row of its own (claude streams none of it; the own loop's is its "Compaction" row)
   const compacted = meta.compaction === "also" && !calls.some((c) => c.role === "Compaction") ? "Compacting the conversation is in the total, not in the rows." : undefined;
-  const why = [off ? note(calls, meta.subCalls ?? 0, meta.billing?.plan === true, meta.basis === "balance") : undefined, compacted].filter(Boolean).join(" ") || undefined;
+  const lost = lostRows(calls);
+  const why = [off ? note(calls, meta.subCalls ?? 0, meta.billing?.plan === true, meta.basis === "balance") : undefined, compacted, lost.note].filter(Boolean).join(" ") || undefined;
   const copyText = [
     `tazuna receipt (${calls.length} call${calls.length === 1 ? "" : "s"}, ${dur(meta.secs)})`,
-    ...calls.map((c, i) => `  ${i + 1}. ${c.model ? modelLabel(c.model) : "call"} ${c.role || c.tools || "Answer"} — ${tok(c.fresh + c.cached)} in (${tok(c.cached)} cached), ${tok(c.out)} out${priced && c.cost != null ? `, ${usdExact(c.cost)}` : ""}`),
+    ...calls.map((c, i) => `  ${i + 1}. ${c.model ? modelLabel(c.model) : "call"} ${c.role || c.tools || "Answer"} — ${tok(c.fresh + c.cached)} in (${tok(c.cached)} cached), ${tok(c.out)} out${priced && c.cost != null ? `, ${usdExact(c.cost)}` : ""}${lost.under[i] ? ` (${lost.under[i]![0].toLowerCase()}${lost.under[i]!.slice(1)})` : ""}`),
     ...(ran.length ? [`Tools: ${toolsSaid || ran.length} (${took(toolMs)})${heard ? `, ${usdExact(heard)}` : ""}`] : []),
     ...(meta.heard ?? []).map(([who, n]) => `Paid to ${who} for listening: ${usdExact(n)}`),
     `${heard && meta.billing ? meta.billing.plan ? planOf(meta.billing) : paidTo(meta.billing) ?? "Total" : "Total"}: ${refless(meta.billing) ? "not billed" : priceSaid(meta.billing ? ownOf(meta) : meta.cost, nearOf(meta))}${meta.billing?.plan && !refless(meta.billing) ? " at API prices, not billed" : ""}${meta.in ? ` (${tok(meta.in)} in, ${tok(meta.out ?? 0)} out)` : ""}`,
@@ -393,17 +418,18 @@ export function AnswerSlip({ meta, tools = [], toolsSaid, asked }: { meta: Meta;
           <thead><tr><th scope="col" className={`${th} w-full text-left`}>Call</th>
             {cols.map(([h, why, hide]) => <th key={h} scope="col" title={why} className={`${th} ${head} ${hide ?? ""}`}>{h}</th>)}</tr></thead>
           <tbody>
-            {calls.map((c, i) => (
-              <tr key={i}>
+            {calls.map((c, i) => (<Fragment key={i}>
+              <tr>
                 <td className={`${first} max-w-0`} title={c.role === "Compaction" ? "It summarised the conversation" : c.tools || "It wrote the answer"}><span className="inline-block text-faint" style={gutter(calls.length)}>{i + 1}</span>
                   {c.model ? <>{modelLabel(c.model)} <span className="text-faint">{c.role || c.tools || "Answer"}</span></> : c.role || c.tools || "Answer"}</td>
-                <td className={num}>{tok(c.fresh + c.cached)}</td><td className={num}><Cached part={c.cached} whole={c.fresh + c.cached} /></td><td className={num}>{tok(c.out)}</td>
+                <td className={num}>{tok(c.fresh + c.cached)}</td><td className={num} title={c.lost && lostSaid(c.lost, c.cached)}><Cached part={c.cached} whole={c.fresh + c.cached} /></td><td className={num}>{tok(c.out)}</td>
                 <td className={`${num} ${ttft}`}>{took(c.firstMs) || "–"}</td><td className={`${num} ${speed}`}>{c.tps ? perSec(c.tps) : "–"}</td>
                 {/* what a narrow slip leaves out, on hover */}
                 <td className={num} title={[c.firstMs != null && `first token after ${took(c.firstMs)}`, c.tps && `${perSec(c.tps)} while writing`].filter(Boolean).join(", ") || undefined}>{took(c.totalMs) || "–"}</td>
                 {priced && <td className={num} title={c.cost == null ? "not known: no usage reported, or cut off by a stop" : undefined}>{c.cost == null ? "–" : usdExact(c.cost)}</td>}
               </tr>
-            ))}
+              {lost.under[i] && <tr><td colSpan={8} className="text-faint"><span className="flex"><span className="flex-none" style={gutter(calls.length)} /><span className="text-[11.5px]">{lost.under[i]}</span></span></td></tr>}
+            </Fragment>))}
             {ran.length > 0 && (
               <tr>
                 <td className={`${first} max-w-0`} colSpan={4} title="The time the tools themselves took"><span className="inline-block" style={gutter(calls.length)} />Tools <span className="text-faint">{toolsSaid}</span></td>

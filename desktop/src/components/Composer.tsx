@@ -6,11 +6,10 @@ import { OnCtx } from "../lib/computers";
 import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { DRAFT, attachSaved, attachTo, boxFor, draftFiles, draftFrom, joined, keep, moveDraft, saveDraftFiles, saveDraftFrom, typed, useSaving } from "../lib/drafts";
 import { undoHistory, type Snap } from "../lib/undo";
-import { composed, core, quotePath, type Earlier, type ModelChoice, type Models, type Seller, type SellerCosts, type SellerFacts, type SendDraft, type View } from "../lib/tazuna";
+import { composed, core, quotePath, type Earlier, type ModelChoice, type Models, type Seller, type SellerCosts, type SellerFacts, type SendDraft } from "../lib/tazuna";
 import { timeSaid, type When } from "../lib/automations";
-import { short } from "../lib/fromView";
 import { boxGlide } from "../lib/glide";
-import { useCold } from "../lib/live";
+import { coldSaid, useCold, type Cache } from "../lib/live";
 import { IMAGE_FILE, capital, generated, keysOf, modelLabel, onMac, type Session } from "../lib/types";
 import { Guard, Slot, slots, useSlots } from "../lib/slots";
 import { toast } from "../lib/toast";
@@ -65,8 +64,8 @@ type Props = {
   onLater?: (text: string, when: When | null | "repeat") => void; resetAt?: number;
   /** ⌘↩ during a reply: stop it and send this message at once, instead of after it */
   onSendNow?: (text: string, draft: SendDraft) => void;
-  /** Claude's cache (the view's `cache`): once cold, the placeholder says what the next message re-reads, as the terminal's */
-  cache?: View["cache"];
+  /** the cache (lib/live.ts `cacheOf`): once cold, the placeholder says what the next message re-reads, as the terminal's */
+  cache?: Cache | null;
   /** a new conversation: where it runs (a chat or a project), changed from the box */
   where?: Where;
   /** a plain chat (no project) */
@@ -285,14 +284,16 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
     const el = box.current, m = mirror.current;
     if (!el || !m) return;
     m.style.width = `${el.clientWidth}px`;
-    m.value = el.value;
+    // (the cold cache's words are to be read whole: a narrow box takes two lines for them)
+    m.value = el.value || el.dataset.hint || "";
     const h = `${Math.min(m.scrollHeight, Math.round(window.innerHeight * 0.4))}px`;
     if (el.style.height !== h) el.style.height = h;
     beside();
   }, []);
   // what is drawn behind the words lies as they do (a scrollbar beside them makes them narrower)
   const beside = () => { const el = box.current, u = under.current; if (!el || !u) return; u.style.top = `${el.offsetTop}px`; u.style.width = `${el.clientWidth}px`; u.style.height = `${el.clientHeight}px`; u.scrollTop = el.scrollTop; };
-  useLayoutEffect(resize, [view.value, resize]);
+  const cold = useCold(cache), hint = cold && !busy && !readOnly ? coldSaid(cache) ?? undefined : undefined;
+  useLayoutEffect(resize, [view.value, hint, resize]);
   // the words changed without an edit (a chat's title came or changed): the caret stays where it was
   useLayoutEffect(() => { const el = box.current!, at = toShown(view, caret); if (caretTo.current == null && el === document.activeElement && el.selectionStart === el.selectionEnd && el.selectionStart !== at) el.setSelectionRange(at, at); }, [view.value]);
   /** The caret's line, from the top of the box's text (measured on the twin). */
@@ -432,7 +433,6 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
     if (draftKey) { keep(DRAFT + draftKey, ""); saveDraftFiles(draftKey, []); saveDraftFrom(draftKey, null); }
   };
   const ready = !readOnly && !pasting && !sendBlocked && (!!text.trim() || files.length > 0) && !(from && busy);
-  const cold = useCold(cache);
   // from the start page's middle to the conversation's foot, and back up for a new one
   useLayoutEffect(() => boxGlide(card.current!, !!where), []);
   // on the start page tazuna's own pills are said in a sentence; one a plugin put in the place of its own stands in the row
@@ -598,8 +598,8 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
             if (e.key === "Tab" && e.shiftKey && asking) { e.preventDefault(); [...document.querySelectorAll<HTMLButtonElement>("[data-asking] button:not(:disabled)")].pop()?.focus(); }
             if (e.key === "Escape" && busy && !document.querySelector("[role=dialog]:not(.tz-out), [role=menu], .tz-pop:not(.tz-out)")) onStop?.();
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(busy && (e.metaKey || e.ctrlKey)); } }}
-          placeholder={readOnly ? "Try writing here. Nothing will be sent." : busy ? `Type your next message: it goes after this reply. ${keysOf("⌘↵")} sends it now`
-            : cold && cache?.rebuild ? `Cache cold: the next message re-reads ${short(cache.rebuild)} tokens` : earlier?.length ? "/ for commands, @ for files and earlier conversations" : "/ for commands, @ for files"} className="relative max-h-[40vh] w-full resize-none overflow-y-auto bg-transparent pb-3 pt-0.5 text-ink outline-none placeholder:text-faint" />
+          data-hint={hint} placeholder={readOnly ? "Try writing here. Nothing will be sent." : busy ? `Type your next message: it goes after this reply. ${keysOf("⌘↵")} sends it now`
+            : hint ?? (earlier?.length ? "/ for commands, @ for files and earlier conversations" : "/ for commands, @ for files")} className="relative max-h-[40vh] w-full resize-none overflow-y-auto bg-transparent pb-3 pt-0.5 text-ink outline-none placeholder:text-faint" />
         {held && <ChatCard ref={about} piece={held} at={() => under.current?.querySelectorAll<HTMLElement>("[data-chat]")[view.pieces.indexOf(held)]} onLeave={() => setAway(true)} onRemove={() => takeOut(held)} />}
         </div>
         {/* a container: the mode pill says more where the row has room (design review 13, D4). A narrow box has the sentence in

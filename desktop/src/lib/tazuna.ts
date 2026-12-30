@@ -155,7 +155,7 @@ export type View = {
   calls?: { block: number; fresh: number; cached: number; out: number; cost: number | null; first_ms: number | null; tps: number | null; total_ms: number | null;
     model?: string; role?: string | null; provider?: string | null; estimate?: boolean;
     /** it ran on a plan (at API prices, not billed; newer cores) */
-    plan?: boolean }[];
+    plan?: boolean; /** it read next to nothing back of what the step before had sent, and why (the own loop; newer cores) */ lost?: { why: string; idle_ms: number | null } }[];
   /** the model call in flight (null between calls and while it waits to be tried again; newer cores): when it began (its
    * answering try) and its first token came (epoch ms), its output so far as the core estimates it while it streams and the
    * pieces streamed, its input and the cached part (exact on Claude, else from the context), the input's cost and the
@@ -168,6 +168,10 @@ export type View = {
    * the plan pays (not an API key, Bedrock or a gateway), and whether claude takes /compact here (none in a plain chat or
    * the Lean profile: claude starts there with no commands) */
   cache?: { ttl_ms: number; warm_until: number; rebuild: number | null; rebuild_usd: number | null; plan: boolean } | null;
+  /** the own loop's cache, which no provider gives a life (null on Claude, with a small context, while a call runs, where
+   * cached input costs no less, and after a change of model or provider; newer cores): from when on it has probably expired
+   * (epoch ms), what the next message re-reads then, and what that costs (null on a plan) */
+  own_cache?: { cold_from: number; tokens: number; usd: number | null } | null;
   /** the session takes /compact: the own loop always (its engine compacts, 2026-11-27), Claude where its claude lists it
    * (none in a plain chat or the Lean profile) */
   compact?: boolean;

@@ -3,7 +3,7 @@ import { OnCtx } from "../lib/computers";
 import { useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { LIVE, STATS, useLook } from "../lib/chrome";
 import { CONTEXT_WARN, compactable, costSaid, stats, usage, windowSaid, type Point } from "../lib/fromView";
-import { blend, lastSpeed, liveRow, outNow, settled, still, useFrame, useLive, useWarm, warmSaid, type Live } from "../lib/live";
+import { blend, cacheOf, lastSpeed, liveRow, outNow, settled, still, useFrame, useLive, useWarm, warmSaid, type Live } from "../lib/live";
 import type { ModelChoice, View } from "../lib/tazuna";
 import { median, pctText, tenths, usd } from "../lib/types";
 import { Segmented } from "./Controls";
@@ -296,7 +296,7 @@ export const NumbersSoon = ({ top }: { top?: boolean }) => <div aria-hidden="tru
  * (`onCompact` sends /compact; none while an earlier message is being edited), pending until the turn runs. */
 export function ConvNumbers({ view: core, choice, busy, turns, top, onCompact }: { view: View; choice?: ModelChoice; busy: boolean; turns: Turn[]; top?: boolean; onCompact?: () => Promise<unknown> }) {
   const row = useRef<HTMLDivElement>(null);
-  const warm = useWarm(core.cache);
+  const cache = cacheOf(core), warm = useWarm(cache);
   const [compacting, compact] = useCompact(core.blocks.length, busy, onCompact);
   const { view, streaming: est, on } = useLive(core, (lv) => { const s = stats(lv, "all"), c = liveRow(lv);
     return [tok(lv.context), usage(lv).contextPct, usd(s.cost ?? s.done), c?.tps ? Math.round(c.tps) : secs((c?.first_ms ?? 0) / 1000)].join(); });
@@ -334,10 +334,10 @@ export function ConvNumbers({ view: core, choice, busy, turns, top, onCompact }:
   if (u.cachedPct > 0) parts.push(["cache", "Input read from the provider's cache in this conversation", <>
     <Database size={14} strokeWidth={1.5} className="text-faint" /><span className="font-medium text-ink">{pctText(u.cachedPct)}%</span><span className="-ml-0.5">cached</span></>, `${u.cachedPct}`]);
   // under a minute and cold in the warning colour: the next message re-reads the whole context
-  if (core.cache && warm != null) { const left = warm < 1 ? "<1m" : `${warm}m`;
-    parts.push(["warm", warmSaid(core.cache, warm), <>
-      <Timer size={14} strokeWidth={1.5} className={warm < 1 ? "text-warn" : "text-faint"} />{warm < 0 ? <span className="text-warn">cold</span>
-        : <span className={warm < 1 ? "text-warn" : ""}>warm <span className={`font-medium ${warm < 1 ? "" : "text-ink"}`}>{left}</span></span>}</>, warm < 0 ? "cold" : `warm ${left}`]); }
+  if (cache && warm != null) { const left = warm < 1 ? "<1m" : `${warm}m`;
+    parts.push(["warm", warmSaid(cache, warm), <>
+      <Timer size={14} strokeWidth={1.5} className={warm < 1 ? "text-warn" : "text-faint"} />{warm < 0 ? <span className="text-warn">{cache.guess ? "probably cold" : "cold"}</span>
+        : <span className={warm < 1 ? "text-warn" : ""}>warm <span className={`font-medium ${warm < 1 ? "" : "text-ink"}`}>{left}</span></span>}</>, warm < 0 ? cache.guess ? "probably cold" : "cold" : `warm ${left}`]); }
   if (sp) parts.push(["speed", sp[2], <><Activity size={14} strokeWidth={1.5} className="text-live" /><Num hold={settle} est={est} className={`font-medium ${est ? "" : "text-ink"}`}>{sp[0]}</Num>
     {sp[1] && <span className="-ml-0.5">{sp[1]}</span>}</>, sp.slice(0, 2).join()]);
   // fitted when a part comes or goes or a text's length changes, not every frame

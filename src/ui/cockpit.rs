@@ -326,6 +326,8 @@ fn context_lines(s: &Session, v: &View, th: &Theme, w: usize) -> Vec<Line<'stati
             (false, None) => ("cache life".to_string(), format!("expired ({life})"), th.warn),
         };
         rows.push(row(&name, vec![Span::styled(text, st(color))]));
+    } else if let Some(c) = s.cold_now(v.clock_ms) {
+        rows.push(row("cache", vec![Span::styled(format!("probably cold, {}", human(c.tokens)), st(th.warn))]));
     } else if s.price_m.is_none() && s.model.starts_with("claude-") {
         rows.push(Line::default());
     }

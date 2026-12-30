@@ -7,7 +7,7 @@ import { isFree } from "./route";
 import { rewritten, shortCommand, shortPath, stripCd } from "./steps";
 import type { ModelChoice, Sub, View } from "./tazuna";
 import { planName } from "./usage";
-import { generated, median, paidTo, pct1, usd, writing, type Call, type Checked, type Message, type ToolStep, type Usage } from "./types";
+import { generated, median, paidTo, pct1, usd, writing, type Call, type Checked, type Lost, type Message, type ToolStep, type Usage } from "./types";
 
 /** Words before a later step that are an aside, not an answer: one short paragraph, no code block, table or list. */
 export const interim = (text: string) => { const t = text.trim(); return t.length <= 280 && !/\n\s*\n/.test(t) && !/^\s*(```|\||[-*+]\s|\d+[.)]\s|#)/m.test(t); };
@@ -67,7 +67,8 @@ function calls(v: View): (Call & { block: number })[] {
     const end = list[i + 1]?.block ?? v.blocks.length, counts = new Map<string, number>();
     for (const b of v.blocks.slice(c.block, end)) if (b.kind === "tool") { const w = verb(b.name, b.input).replace(/:$/, ""); counts.set(w, (counts.get(w) ?? 0) + 1); }
     const tools = [...counts].map(([w, n]) => [w === HEARD ? "Listened" : w, n] as const).map(([w, n]) => (n > 1 ? `${w} ×${n}` : w)).join(", ");
-    return { block: c.block, tools, fresh: c.fresh, cached: c.cached, out: c.out, cost: c.cost, firstMs: c.first_ms, tps: c.tps, totalMs: c.total_ms, model: c.model, role: c.role, estimate: c.estimate };
+    return { block: c.block, tools, fresh: c.fresh, cached: c.cached, out: c.out, cost: c.cost, firstMs: c.first_ms, tps: c.tps, totalMs: c.total_ms, model: c.model, role: c.role, estimate: c.estimate,
+      ...(c.lost && { lost: { why: c.lost.why as Lost["why"], idleMs: c.lost.idle_ms } }) };
   });
 }
 

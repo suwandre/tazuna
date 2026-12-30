@@ -47,6 +47,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import * as demo from "./lib/demo";
 import { askedBefore, checksFail, asked, askedInput, batchOf, changedCount, clockOf, coreGone, failedLast, heldTurn, landed, messages as viewMessages, promptsIn, queued, readableError, replyOut, resetIn, sessionIds, shown, standingAt, there, unsaved, usage as viewUsage, went, type Clock, short } from "./lib/fromView";
 import { keyId } from "./lib/keys";
+import { cacheOf } from "./lib/live";
 import { modelLabel, shortTitle, titleFrom, type Usage, type Thread as ListRow } from "./lib/types";
 import { base, folderNames, isWorktree } from "./lib/folders";
 import { away, bare, farHome, farOf, OnCtx, opens, shortName, type Computer, type Computers } from "./lib/computers";
@@ -2073,7 +2074,7 @@ export default function App() {
             onSend={inTauri ? (text, draft) => {
               if (asksPaid()) { setPaidAsk({ text, draft }); return; }
               sendNow(text, draft);
-            } : undefined} cache={fresh ? null : view?.cache}
+            } : undefined} cache={fresh ? null : cacheOf(view)}
             below={modelRestore ? (
               <div role="status" className={`text-[11.5px] ${modelRestore.waiting ? "text-muted" : "text-warn"}`}>
                 {modelRestore.waiting ? `Restoring ${modelLabel(modelRestore.model)}…` : `Couldn’t restore ${modelLabel(modelRestore.model)}. Choose a model to send.`}
@@ -2522,7 +2523,7 @@ export default function App() {
         onModelServers={() => { setKeyFocus(null); setOverlay(null); setManageServers(true); }}
         onBack={() => setOverlay("settings")} running={working} onEnable={(w, on) => widgets.enable(w.id, w.print!, on).finally(reloadWidgets)} onRemove={removeWidget} onChanged={reloadWidgets} /></Part>}
     </div>
-    {inTauri ? <Guard id="window: status bar" source="tazuna"><StatusBar usage={usage} version={appVersion} idle={fresh || failed} numbers={numbersAt === "bar"} accounts={accts} here={hereAccts} turns={turnsOf(messages)} busy={busy} cache={view?.cache}
+    {inTauri ? <Guard id="window: status bar" source="tazuna"><StatusBar usage={usage} version={appVersion} idle={fresh || failed} numbers={numbersAt === "bar"} accounts={accts} here={hereAccts} turns={turnsOf(messages)} busy={busy} cache={cacheOf(view)}
       canCompact={view?.compact} compacting={view?.compacting} blocks={view?.blocks.length} onCompact={compact} thread={active}
       onRefresh={haveView ? () => readAccounts() : undefined} refreshing={acct.busy} readAt={readAt} /></Guard>
       : <footer aria-label="Demo status" className="flex h-7 flex-none items-center bg-desk px-3.5 text-[12px] text-muted">Example data, not live usage</footer>}

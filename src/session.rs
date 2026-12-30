@@ -669,6 +669,108 @@ struct CallBill {
     role: Option<&'static str>,
     /// A router chat answer's call: a process and a cache of its own.
     chat: bool,
+    /// How long after the step before it began (ms, the wall clock; None: not known).
+    idle_ms: Option<f64>,
+    /// It read next to nothing back of what the step before had sent (the own loop; `lost_cache`).
+    lost: Option<Lost>,
+}
+
+/// A cache that has expired, for the terminal's message box: the tokens the next message re-reads without it (0: warm, small
+/// or not known), whether that is a guess (the own loop's providers do not say how long they keep one), and then what those
+/// tokens cost there.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Cold {
+    pub tokens: u64,
+    pub guess: bool,
+    pub usd: Option<f64>,
+}
+
+/// The step before, whichever loop ran it: what the next one can hope to read back from the provider's cache.
+struct LastStep {
+    /// When it ended, Unix ms (the wall clock; None: a recording that does not say).
+    at: Option<f64>,
+    model: String,
+    provider: Option<String>,
+    /// What it sent (0: compacted or cleared since, so nothing of it comes back by intent).
+    sent: u64,
+    /// This model has read from the cache at this provider before.
+    hit: bool,
+}
+
+/// Why a call of the own loop read next to nothing from the cache.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Lost {
+    pub why: LostWhy,
+    /// How long after the step before it began, ms.
+    pub idle_ms: Option<f64>,
+    /// Nothing at all came from the cache (else a small part).
+    pub all: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum LostWhy {
+    /// The step before was too long ago.
+    Pause,
+    /// The step before ran on another model: a cache of its own.
+    Model,
+    /// The step before went to another provider.
+    Provider,
+    /// None of these: the provider no longer had it.
+    Gone,
+}
+
+impl LostWhy {
+    pub fn key(self) -> &'static str {
+        match self {
+            LostWhy::Pause => "pause",
+            LostWhy::Model => "model",
+            LostWhy::Provider => "provider",
+            LostWhy::Gone => "gone",
+        }
+    }
+}
+
+impl Lost {
+    /// Why, in words: "nothing cached: 4 h 22 min since the last step, too long for the provider's cache" (the window says the
+    /// same, Receipt.tsx `lostSaid`).
+    pub fn said(&self) -> String {
+        let since = self.idle_ms.map(|ms| pause_str(ms / 1000.0));
+        let why = match (self.why, since) {
+            (LostWhy::Pause, Some(t)) => format!("{t} since the last step, too long for the provider's cache"),
+            (LostWhy::Pause, None) => "too long since the last step for the provider's cache".into(),
+            (LostWhy::Model, _) => "the step before ran on another model".into(),
+            (LostWhy::Provider, _) => "the step before went to another provider".into(),
+            (LostWhy::Gone, Some(t)) => format!("the provider no longer had it, {t} after the last step"),
+            (LostWhy::Gone, None) => "the provider no longer had it".into(),
+        };
+        format!("{} cached: {why}", if self.all { "nothing" } else { "little" })
+    }
+}
+
+/// A pause: "12 s", "42 min", "4 h 22 min", "3 days".
+fn pause_str(secs: f64) -> String {
+    let (s, m) = (secs.round() as u64, (secs / 60.0).round() as u64);
+    match (s, m) {
+        (0..60, _) => format!("{} s", s.max(1)),
+        (_, 0..60) => format!("{m} min"),
+        (_, 60..2880) if m % 60 == 0 => format!("{} h", m / 60),
+        (_, 60..2880) => format!("{} h {} min", m / 60, m % 60),
+        _ => format!("{} days", m / 1440),
+    }
+}
+
+/// From when on the own loop's cache is said to have probably expired: no provider there says how long it keeps one. In all
+/// our recordings (2026-12-30, 12,905 calls of 20k tokens and more, on the model of the call before) the cache was still there
+/// for 97% of the calls within 10 minutes, 88% within 30, 12 of 20 within an hour and 4 of 18 after that.
+const OWN_CACHE_MS: f64 = 3_600_000.0;
+/// A pause that explains a lost cache: under ten minutes nearly every call still finds it (97%).
+const PAUSE_MS: f64 = 600_000.0;
+/// The context from which a cold cache is worth a word (`rebuild`'s, on Claude).
+const COLD_FROM: u64 = 50_000;
+
+/// The provider sells cached input for less: only then is there something to lose.
+fn sells_cache(price: Option<(f64, f64, f64)>) -> bool {
+    price.is_some_and(|p| p.1 < p.0)
 }
 
 /// Claude's list prices per million (uncached input, cached input, output) where the core has them: Opus 5.5's, the
@@ -720,6 +822,7 @@ pub struct TurnCall {
     pub ttft_ms: Option<f64>,
     pub tps: Option<f64>,
     pub cost: Option<f64>,
+    pub lost: Option<Lost>,
 }
 
 /// (mean time to first token in ms, output tokens a second while writing, output tokens a second end to end) over
@@ -940,6 +1043,7 @@ pub struct Session {
     /// its usage): each call that reads the cache renews it, counted from the request's start (Anthropic's docs: a reply
     /// that streams for 4 minutes leaves a 5-minute cache 1 minute). None on the own loop's providers.
     pub last_call_ms: Option<f64>,
+    last_step: Option<LastStep>,
     pub cache_ttl_ms: Option<f64>,
     /// Since when (ms into the session) Claude's cache is known to be cold whatever its life said: an effort change, or a
     /// change of Claude model, starts a process that writes it again. Until the next call's end; a call in flight renews it.
@@ -1175,6 +1279,7 @@ impl Session {
             call_deltas: 0,
             call_thinking: vec![],
             last_call_ms: None,
+            last_step: None,
             cache_ttl_ms: None,
             cold_since: None,
             warmed: (0, 0.0),
@@ -1255,7 +1360,7 @@ impl Session {
     /// it is too small to mention, or on the own loop. In the user's sessions (2026-11-10) the first call after
     /// `/effort` read 13k from the cache and wrote 24k again: only the fixed start of the prompt survived.
     pub fn rebuild(&self) -> Option<(u64, Option<f64>)> {
-        if self.context < 50_000 || self.price_m.is_some() {
+        if self.context < COLD_FROM || self.price_m.is_some() {
             return None;
         }
         // ponytail: list prices per M input (2026-11), a model not in the list gets the tokens without a price
@@ -1279,6 +1384,61 @@ impl Session {
             (Some(c), None) => c.min(until),
             _ => until,
         })
+    }
+
+    /// The wall clock at the event being applied, Unix ms: now, or in a recording read back the base it says plus the event's
+    /// time (None: it says none).
+    fn wall_now(&self) -> Option<f64> {
+        if self.replaying { self.replay_base.map(|b| b + self.now_ms) } else { Some(wall_ms()) }
+    }
+
+    /// The own loop's cache once it has probably expired: from when on (Unix ms, `OWN_CACHE_MS` after the last step), the
+    /// tokens the next message then re-reads, and what they cost at the input price (None on a plan). None on Claude (its
+    /// own is `warm_until`), with a small context, while a call runs, where cached input costs no less (free models, a server
+    /// of your own), and after a change of model or provider, whose cache is another.
+    pub fn own_cache(&self) -> Option<(f64, u64, Option<f64>)> {
+        let l = self.last_step.as_ref()?;
+        let here = !self.on_claude() && self.call_start.is_none() && self.compacting.is_none() && self.context >= COLD_FROM && sells_cache(self.price_m);
+        let same = l.sent > 0 && l.model == self.model && l.provider == self.provider;
+        let usd = self.price_m.filter(|_| !self.on_plan(false)).map(|p| self.context as f64 / 1e6 * p.0);
+        (here && same).then_some((l.at? + OWN_CACHE_MS, self.context, usd))
+    }
+
+    /// What the next message re-reads because the cache is cold: Claude's by its life, the own loop's probably. None while it
+    /// is warm or not known.
+    pub fn cold_now(&self, now_ms: f64) -> Option<Cold> {
+        if self.cache_left(now_ms) == Some(0.0) {
+            return self.rebuild().map(|r| Cold { tokens: r.0, guess: false, usd: None });
+        }
+        self.own_cache().filter(|c| wall_ms() >= c.0).map(|c| Cold { tokens: c.1, guess: true, usd: c.2 })
+    }
+
+    /// Call `row` ended after sending and reading `t`: whether it lost the cache of the step before it, and it is the step
+    /// before from here on.
+    #[inline(never)]
+    fn step_ended(&mut self, row: usize, t: &Usage) {
+        let (own, at) = (!self.on_claude(), self.wall_now());
+        let Some(b) = self.call_bill.get_mut(row) else { return };
+        let before = self.last_step.take();
+        let same = before.as_ref().is_some_and(|l| l.model == b.model && l.provider == b.provider);
+        if let Some(l) = before.as_ref().filter(|_| own && sells_cache(b.price)) {
+            let could = l.sent.min(t.total_in());
+            let why = if l.model != b.model { Some(LostWhy::Model) }
+                else if l.provider != b.provider { Some(LostWhy::Provider) }
+                else if b.idle_ms.is_some_and(|i| i >= PAUSE_MS) { Some(LostWhy::Pause) }
+                // (a provider that never gave any back has lost nothing)
+                else { l.hit.then_some(LostWhy::Gone) };
+            b.lost = why.filter(|_| could >= COLD_FROM && t.cache_read * 2 < could).map(|why| Lost { why, idle_ms: b.idle_ms, all: t.cache_read == 0 });
+        }
+        self.last_step = Some(LastStep { at, model: b.model.clone(), provider: b.provider.clone(), sent: t.total_in(), hit: t.cache_read > 0 || same && before.is_some_and(|l| l.hit) });
+    }
+
+    /// The context is a new one from the next call on (compacted, cleared): none of the old one comes back, by intent.
+    fn context_cut(&mut self) {
+        self.cuts.push(self.turn_usage.len());
+        if let Some(l) = &mut self.last_step {
+            l.sent = 0;
+        }
     }
 
     /// Whether it is time to keep Claude's cache for another hour (live.rs `keep_warm`): nothing runs, it was written for an
@@ -1357,6 +1517,10 @@ impl Session {
         let cut = self.call_start.take();
         if cut.is_some() {
             (self.last_call_ms, self.cold_since, self.warmed) = (cut, None, (0, 0.0));
+            let at = self.wall_now();
+            if let Some(l) = &mut self.last_step {
+                l.at = at;
+            }
         }
         cut.is_some()
     }
@@ -1611,6 +1775,9 @@ impl Session {
             "mode": self.mode, "activity": format!("{:?}", self.activity), "cost": self.cost(), "usage": usage(&self.usage), "turns": self.turns,
             "context": self.context, "context_window": self.context_window, "context_window_full": self.context_window_full, "limits": self.limits, "limits_at": self.limits_at, "limits_reset": self.limits_reset, "balance": self.balance,
             "calls": self.calls_view(calls_from), "live": live, "quiet_since": quiet, "cache": cache,
+            // the own loop's, which no provider gives a life: from when on it has probably expired (Unix ms), and what the next
+            // message re-reads then
+            "own_cache": self.own_cache().map(|(from, tokens, usd)| json!({"cold_from": from.round() as u64, "tokens": tokens, "usd": usd})),
             // (since when it works, the waits for the user's answers moved out of it: a terminal that shows it from another
             // computer counts on from there, back.rs)
             "works_since": self.run_since.map(|t| (self.epoch_ms + t + self.asked_ms).round() as u64),
@@ -1699,6 +1866,9 @@ impl Session {
             if b.is_some_and(|b| b.plan) {
                 v["plan"] = json!(true);
             }
+            if let Some(l) = b.and_then(|b| b.lost) {
+                v["lost"] = json!({"why": l.why.key(), "idle_ms": l.idle_ms.map(f64::round)});
+            }
             v
         }).collect()
     }
@@ -1731,7 +1901,7 @@ impl Session {
         let flying = self.call_start.is_some() && i == self.call_row || self.chat_call.start.is_some() && i == self.chat_call.row;
         (self.call_blocks[i], u.input, u.cache_write, u.cache_read, u.output, flying).hash(h);
         c.map(|c| (bits(c.ttft_ms), c.gen_ms.to_bits(), c.out, c.total_ms.to_bits())).hash(h);
-        b.map(|b| (&b.model, &b.provider, b.role, price(b.price), bits(b.cost), b.unreported, b.plan)).hash(h);
+        b.map(|b| (&b.model, &b.provider, b.role, price(b.price), bits(b.cost), b.unreported, b.plan, b.lost.map(|l| (l.why.key(), bits(l.idle_ms), l.all)))).hash(h);
         if b.is_none() {
             price(self.price_m).hash(h);
         }
@@ -1765,6 +1935,7 @@ impl Session {
                 ttft_ms: c.and_then(|c| c.ttft_ms),
                 tps: c.filter(|c| c.gen_ms > 0.0).map(|c| c.out as f64 / c.gen_ms * 1000.0),
                 cost,
+                lost: b.and_then(|b| b.lost),
             }
         }).collect()
     }
@@ -1913,7 +2084,7 @@ impl Session {
         // a router chat's own answer compacted nothing of the agent's
         let compaction = !routed_chat && std::mem::take(&mut self.run_compacted);
         // when it ended, for the window's receipt (the user, 2026-12-09): now, or the recording's base plus its time
-        let ended_at = if self.replaying { self.replay_base.map(|b| b + self.now_ms) } else { Some(wall_ms()) };
+        let ended_at = self.wall_now();
         let need = self.need.take();
         let heard = std::mem::take(&mut self.run_heard);
         let tests = ran::at_the_end(&self.blocks, &self.cwd);
@@ -2503,7 +2674,7 @@ impl Session {
                 if let Some(n) = e["compact_metadata"]["post_tokens"].as_u64() {
                     self.context = n;
                 }
-                self.cuts.push(self.turn_usage.len());
+                self.context_cut();
                 self.push(Block::Notice { text: "── context compacted: earlier turns are now a summary ──".into(), error: false, ended: false });
             }
             // a refused call that is tried again ("HTTP 429: …, trying again in 8s"; " · trying again in" before 0.3.7):
@@ -3139,7 +3310,7 @@ impl Session {
                     if self.last_prompt.trim() == "/clear" {
                         self.todos.clear();
                         self.context = 0;
-                        self.cuts.push(self.turn_usage.len());
+                        self.context_cut();
                         self.push(Block::Notice { text: "── conversation cleared: claude starts fresh from here ──".into(), error: false, ended: false });
                     } else if !text.trim().is_empty() && e["is_error"] != true {
                         // a refusal is said once, as the failure below (a failed /compact showed it twice)
@@ -3298,7 +3469,8 @@ impl Session {
                 self.turn_usage.push(Usage::default());
                 self.call_row = self.turn_usage.len() - 1;
                 self.call_blocks.push(self.blocks.len());
-                self.call_bill.push(CallBill { model: self.model.clone(), price: self.price_m, provider: self.provider.clone(), cost: None, unreported: false, uncounted: 0, timing: None, plan: self.on_plan(false), chat: self.in_chat,
+                let idle_ms = self.last_step.as_ref().and_then(|l| Some((self.wall_now()? - l.at?).max(0.0)));
+                self.call_bill.push(CallBill { idle_ms, lost: None, model: self.model.clone(), price: self.price_m, provider: self.provider.clone(), cost: None, unreported: false, uncounted: 0, timing: None, plan: self.on_plan(false), chat: self.in_chat,
                     role: match ev["tazuna_role"].as_str() {
                         Some("compaction") => Some("Compaction"),
                         Some("subagent") => Some("Subagent"),
@@ -3420,6 +3592,10 @@ impl Session {
                         self.cache_ttl_ms = Some(300_000.0);
                     }
                     (self.last_call_ms, self.cold_since, self.warmed) = (self.call_start.or(Some(self.now_ms)), None, (0, 0.0));
+                }
+                // (a compaction's summary call sends the conversation as it was, so it reads the same cache)
+                if !self.in_chat && t.total_in() > 0 && self.call_bill.get(row).is_some_and(|b| b.role != Some("Subagent")) {
+                    self.step_ended(row, &t);
                 }
                 // the exact thinking count, shared among the call's thinking blocks by their estimates
                 let thinking = std::mem::take(&mut self.call_thinking);
@@ -5080,6 +5256,125 @@ mod tests {
         on(&mut s, start());
         on(&mut s, end(9_500, 0));
         assert_eq!(s.cache_misses(), 1);
+    }
+
+    /// The own loop: from when on its cache has probably expired, and why a call read next to nothing from it (the user,
+    /// 2026-12-30: a /compact 4 h 22 min after the last step read 0 of 243k, and it looked like a fault).
+    #[test]
+    fn the_own_loops_cold_cache_is_said_and_explained() {
+        const H: f64 = 3_600_000.0;
+        let price = Some((0.302, 0.0152, 1.511));
+        let ev = |e: Value| json!({"type": "stream_event", "event": e});
+        let call = |s: &mut Session, role: Option<&str>, sent: u64, read: u64| {
+            let t = s.now_ms;
+            s.apply(&ev(json!({"type": "message_start", "tazuna_request_start": true, "tazuna_role": role})), t + 100.0);
+            s.apply(&ev(json!({"type": "message_delta", "tazuna_role": role, "tazuna_cost": 0.01, "usage": {"input_tokens": sent - read, "cache_read_input_tokens": read, "output_tokens": 50}})), t + 2_000.0);
+        };
+        let new = || { let mut s = Session::new("", "high"); (s.model, s.provider, s.price_m) = ("gpt-6.3-astra".into(), Some("Mortera".into()), price); s };
+        let ago = |s: &mut Session, ms: f64| { let l = s.last_step.as_mut().unwrap(); l.at = l.at.map(|a| a - ms); };
+        let why = |s: &Session| s.call_bill.last().unwrap().lost.map(|l| (l.why, l.all));
+        let mut s = new();
+        assert!(s.own_cache().is_none() && s.view()["own_cache"].is_null(), "no call yet");
+        call(&mut s, None, 120_000, 0);
+        assert_eq!(why(&s), None, "the first call has nothing to read back");
+        call(&mut s, None, 243_300, 119_000);
+        assert_eq!(why(&s), None);
+        // the hint: an hour after the last step, with the whole context at the input price
+        let v = s.view()["own_cache"].clone();
+        assert!((v["cold_from"].as_f64().unwrap() - wall_ms() - H).abs() < 5_000.0 && v["tokens"] == 243_300 && (v["usd"].as_f64().unwrap() - 0.0735).abs() < 0.0001, "{v}");
+        assert_eq!(s.cold_now(s.now_ms), None, "still there, as far as anyone knows");
+        ago(&mut s, 4.0 * H + 22.0 * 60_000.0);
+        assert_eq!(s.cold_now(s.now_ms), Some(Cold { tokens: 243_300, guess: true, usd: Some(243_300.0 / 1e6 * 0.302) }));
+        // the case itself: the summary call sends all of it again
+        let mut old = vec![];
+        s.calls_changed(&mut old);
+        call(&mut s, Some("compaction"), 243_300, 0);
+        let l = s.call_bill.last().unwrap().lost.unwrap();
+        assert_eq!((l.why, l.all, l.said().as_str()), (LostWhy::Pause, true, "nothing cached: 4 h 22 min since the last step, too long for the provider's cache"));
+        let row = s.view()["calls"][2].clone();
+        assert!(row["role"] == "Compaction" && row["lost"]["why"] == "pause" && (row["lost"]["idle_ms"].as_f64().unwrap() - 15_720_000.0).abs() < 5_000.0, "{row}");
+        assert!(s.view()["calls"][1].get("lost").is_none());
+        // compacted: what comes next is another context, small or not
+        s.apply(&json!({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"post_tokens": 70_000}}), s.now_ms);
+        assert!(s.own_cache().is_none(), "the summary was never sent");
+        call(&mut s, None, 72_000, 0);
+        assert_eq!(why(&s), None, "after a compaction");
+        // gone all the same a moment later; a small part of it left after three quarters of an hour
+        call(&mut s, None, 74_000, 0);
+        assert_eq!(why(&s), Some((LostWhy::Gone, true)));
+        assert!(s.call_bill.last().unwrap().lost.unwrap().said().starts_with("nothing cached: the provider no longer had it, "));
+        ago(&mut s, 45.0 * 60_000.0);
+        call(&mut s, None, 76_000, 9_000);
+        assert_eq!(why(&s), Some((LostWhy::Pause, false)));
+        assert_eq!(s.call_bill.last().unwrap().lost.unwrap().said(), "little cached: 45 min since the last step, too long for the provider's cache");
+        // a stopped call went out too: its provider has the conversation again
+        ago(&mut s, 2.0 * H);
+        s.apply(&ev(json!({"type": "message_start", "tazuna_request_start": true})), s.now_ms);
+        assert!(s.cold_now(s.now_ms).is_none(), "a call in flight");
+        s.apply(&json!({"type": "result", "subtype": "error_during_execution", "total_cost_usd": 0.0}), s.now_ms + 10.0);
+        assert!(s.own_cache().is_some() && s.cold_now(s.now_ms).is_none(), "a stopped one");
+        // a subagent's call is a conversation of its own
+        let was = s.last_step.as_ref().unwrap().sent;
+        call(&mut s, Some("subagent"), 90_000, 0);
+        assert_eq!((why(&s), s.last_step.as_ref().unwrap().sent), (None, was));
+        // another model, then another provider for it: nothing known until its first step, and that one says why it paid
+        s.apply(&json!({"type": "harness_switch", "model": "deepseek-v4.1-flash", "effort": "high", "provider": "Mortera", "text": "now DeepSeek"}), s.now_ms);
+        s.price_m = price;
+        assert!(s.own_cache().is_none(), "another model's cache");
+        call(&mut s, None, 80_000, 0);
+        assert_eq!(why(&s), Some((LostWhy::Model, true)));
+        s.apply(&json!({"type": "system", "subtype": "route_switch", "message": "to B", "price_per_m": [0.3, 0.02, 1.0], "provider": "SubRouter"}), s.now_ms);
+        assert!(s.own_cache().is_none());
+        call(&mut s, None, 82_000, 0);
+        assert_eq!(why(&s), Some((LostWhy::Provider, true)));
+        // a provider that never gave anything back has lost nothing
+        call(&mut s, None, 84_000, 0);
+        assert_eq!(why(&s), None);
+        // cleared: gone by intent
+        s.apply(&json!({"type": "harness_user", "text": "/clear"}), s.now_ms);
+        s.apply(&json!({"type": "result", "subtype": "success", "num_turns": 0, "result": "", "total_cost_usd": 0.0}), s.now_ms);
+        assert!(s.own_cache().is_none());
+        // on a plan: no price; too small, free, a cached token at the full price, no price at all, Claude: nothing to say
+        let mut p = new();
+        p.plan_route = true;
+        call(&mut p, None, 60_000, 0);
+        assert!(p.own_cache().is_some_and(|c| c.1 == 60_000 && c.2.is_none()));
+        for (sent, price, model) in [(49_000, price, "gpt-6.3-astra"), (90_000, Some((0.0, 0.0, 0.0)), "gpt-6.3-astra"), (90_000, Some((0.3, 0.3, 1.0)), "gpt-6.3-astra"), (90_000, None, "gpt-6.3-astra"), (90_000, None, "claude-opus-5-6")] {
+            let mut s = new();
+            (s.price_m, s.model) = (price, model.into());
+            call(&mut s, None, sent, sent / 2);
+            assert!(s.own_cache().is_none(), "{sent} {price:?} {model}");
+            ago(&mut s, 5.0 * H);
+            call(&mut s, None, sent, 0);
+            assert!(why(&s).is_none() && s.view()["own_cache"].is_null(), "{sent} {price:?} {model}");
+        }
+    }
+
+    /// Read back from its recordings, a pause is the wall clock's: the time between two of them, a night's sleep in one.
+    #[test]
+    fn a_pause_between_recordings_is_the_wall_clocks() {
+        let mut s = Session::new("", "high");
+        (s.model, s.provider, s.price_m, s.replaying) = ("gpt-6.3-astra".into(), Some("Mortera".into()), Some((0.3, 0.015, 1.5)), true);
+        let ev = |e: Value| json!({"type": "stream_event", "event": e});
+        let mut call = |base: Option<f64>, t: f64, read: u64| {
+            s.replay_base = base;
+            s.apply(&ev(json!({"type": "message_start", "tazuna_request_start": true})), t);
+            s.apply(&ev(json!({"type": "message_delta", "usage": {"input_tokens": 100_000 - read, "cache_read_input_tokens": read, "output_tokens": 50}})), t + 5_000.0);
+            (s.call_bill.last().unwrap().lost, s.own_cache().map(|c| c.0))
+        };
+        assert_eq!(call(Some(1_798_000_000_000.0), 1_000.0, 50_000), (None, Some(1_798_003_606_000.0)));
+        // the next process, two hours after that step's end; then one that says no time
+        let (l, from) = call(Some(1_798_007_205_000.0), 1_000.0, 0);
+        assert_eq!((l.unwrap().why, l.unwrap().idle_ms, from), (LostWhy::Pause, Some(7_200_000.0), Some(1_798_010_811_000.0)));
+        let (l, from) = call(None, 20_000.0, 0);
+        assert_eq!((l.unwrap().said().as_str(), from), ("nothing cached: the provider no longer had it", None));
+    }
+
+    #[test]
+    fn a_pause_in_words() {
+        for (secs, want) in [(0.2, "1 s"), (12.4, "12 s"), (59.4, "59 s"), (59.6, "1 min"), (2_520.0, "42 min"), (3_590.0, "1 h"), (15_720.0, "4 h 22 min"), (90_000.0, "25 h"), (259_200.0, "3 days")] {
+            assert_eq!(pause_str(secs), want, "{secs}");
+        }
     }
 
     /// Claude's row for a step stands from its first word on; the step itself runs from its whole input.

@@ -38,6 +38,12 @@ fn files_of(v: &Value) -> Option<Vec<FileChange>> {
     Some(v.as_array()?.iter().map(|f| { let (n, bits) = (|i: usize| f[i].as_u64().unwrap_or(0), f[3].as_u64().unwrap_or(0)); FileChange { path: f[0].as_str().unwrap_or_default().into(), added: n(1), removed: n(2), rewritten: bits & 1 > 0, uncounted: bits & 2 > 0, clean: bits & 4 > 0 } }).collect())
 }
 
+impl LostWhy {
+    fn from_key(k: &Value) -> Option<Self> {
+        [Self::Pause, Self::Model, Self::Provider, Self::Gone].into_iter().find(|w| k == w.key())
+    }
+}
+
 impl Need {
     fn from_name(n: &Value) -> Option<Self> {
         [Self::Key, Self::SignIn, Self::Claude, Self::Balance].into_iter().find(|x| n == x.name())
@@ -252,6 +258,8 @@ impl Session {
         (self.provider, self.price_m, self.plan_route, self.claude_billed) = (provider, price_m, plan_route, claude_billed);
         (self.paid_base, self.plan_base, self.busy_ms, self.estimated, self.at_least) = (paid, plan, busy, estimated, at_least);
         self.usage_at_result = at_result.unwrap_or(if ended { self.usage } else { Usage::default() });
+        // (the own loop's cache: from when on it has probably expired)
+        self.last_step = v["own_cache"]["cold_from"].as_f64().map(|from| LastStep { at: Some(from - OWN_CACHE_MS), model: self.model.clone(), provider: self.provider.clone(), sent: self.context, hit: true });
         (self.told_cost, self.exact_cost) = (v["cost"].as_f64(), v["cost"].as_f64().filter(|_| ended));
         // the question in front, by the step it is about
         let asks = &v["asking"];
@@ -292,7 +300,8 @@ impl Session {
                 self.calls.len() - 1
             });
             let role = match c["role"].as_str() { Some("Compaction") => Some("Compaction"), _ => None };
-            self.call_bill.push(CallBill { timing, plan: c["plan"] == true, model: text(c, "model"), price: None, provider: c["provider"].as_str().map(String::from), cost: c["cost"].as_f64(), unreported: c["cost"].is_null(), uncounted: 0, role, chat: false });
+            self.call_bill.push(CallBill { timing, plan: c["plan"] == true, model: text(c, "model"), price: None, provider: c["provider"].as_str().map(String::from), cost: c["cost"].as_f64(), unreported: c["cost"].is_null(), uncounted: 0, role, chat: false,
+                idle_ms: c["lost"]["idle_ms"].as_f64(), lost: LostWhy::from_key(&c["lost"]["why"]).map(|why| Lost { why, idle_ms: c["lost"]["idle_ms"].as_f64(), all: c["cached"].as_u64().unwrap_or(0) == 0 }) });
         }
         self.billed = self.call_bill.len();
     }

@@ -394,7 +394,8 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   it is said — the receipt, this strip, the status bar, Stats, the usage page and the start page's ledger; the user, 2026-11-26; none where the provider reports
   none), on Claude how long its cache stays warm (the core's `cache`: "warm 4m"; "warm <1m" and "cold" in `warn`, the
   tooltip one sentence on what the next message re-reads once cold, ≈ dollars where known, "of plan usage" on the plan;
-  the user, 2026-11-27) and a speed, last, so nothing moves: nothing while a model call waits for its first token (the
+  the user, 2026-11-27); on the own loop, whose providers give a cache no life, nothing until an hour after the last step,
+  then "probably cold" (the core's `own_cache`; the user, 2026-12-30), and a speed, last, so nothing moves: nothing while a model call waits for its first token (the
   reply's Working row counts that wait; two clocks side by side read as two different ones, review 16), then, while it
   streams (Live stats), its time to first token ("0.8 s") and its own speed ("188 t/s") once the core's rule can time it; between calls the reply's, eased; once a reply
   has ended the last reply's average writing speed ("210 t/s", "Average writing speed of the last reply"; `writing`; where
@@ -479,7 +480,8 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
 - The message box completes: `/` at its start lists the conversation's commands with what each does, `@` anywhere lists
   the project's files, in one menu over the box (arrows, Enter or Tab to take, Esc to shut); its placeholder says only that
   ("/ for commands, @ for files and earlier conversations"; while a reply runs, how a message waits; once Claude's cache is cold, "Cache cold: the next
-  message re-reads 514k tokens", as the terminal says it). The menu is there only while the box has the focus, not for a
+  message re-reads 514k tokens", as the terminal says it; an hour after the own loop's last step "Cache probably expired:
+  the next message re-reads 243k tokens, about $0.073", whole in a narrow box too). The menu is there only while the box has the focus, not for a
   draft that comes back, and never lies on the line being typed.
 - The message box answers for all that is in it (design review 30; `review/composer.cjs` checks what follows). Undo is
   its own (`lib/undo.ts`): a step is a run of typing or of deleting, or any one other change, a file put in or taken
@@ -557,7 +559,10 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   say has its total alone; a number the core does not send is a row or a column left out; rows that do not add up to
   the total say why in one line. The composer's cost, or the status bar's "this chat $0.051" where the numbers are put there, opens the conversation's own slip: its turns, a row
   for what is not a finished turn yet, a total that is the sum of its rows, the plan's part and each provider's on a line
-  each, and the way on to the usage page.
+  each, and the way on to the usage page. A call of the
+  own loop that read next to nothing of what the step before had sent says why under its row, faint ("Nothing cached: 4 h
+  22 min since the last step, too long for the provider's cache"; another model, another provider, or gone all the same,
+  from the third on one line under the table; the user, 2026-12-30).
 - A receipt can be shared (design review 55: none of the seven harnesses beside it had one): "Copy" on a slip copies it as
   text, "Picture…" opens it as a picture (`ReceiptPicture.tsx`, `lib/picture.ts`), in the dark or the light look, to copy or
   save. It is drawn on a canvas at three times its size with the window's own faces, so it is one picture on every system,
