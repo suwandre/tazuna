@@ -16,6 +16,16 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.30.1 (2026-12-30): a message that came as JSON reads as the message
+
+What changes for you:
+
+- **No more raw JSON in place of a message.** GPT-6.3 Astra through Mortera once sent a message wrapped as `{"text":"…","type":"text"}`, and tazuna showed it like that. You now see the message itself, in the terminal, the desktop app and on your phone.
+- **The model no longer gets the JSON back.** It stayed in the conversation and went along with every later step.
+- An answer in JSON of its own stays as it is: only a message that is nothing but such a wrapping is unwrapped. One that starts like it appears when it is complete, not word by word.
+
+Rare: 1 of about 900 saved replies of this kind. Messages saved before this version keep their JSON.
+
 ## 0.30.0 (2026-12-29): your other computer's pages and terminal, here
 
 What changes for you:
