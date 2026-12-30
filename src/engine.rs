@@ -4219,6 +4219,7 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
             }
         }
     }
+    let mut stay = mortera && stays(&body);
     shape_for(url, api, &model, &mut body);
     // OpenCode serves Claude's Messages beside its OpenAI-style path (models.dev: …/inference/anthropic/v1)
     let url = &if api == Api::Messages && url.contains("opencode.ai/inference/") { url.replace("/openai/v1", "/anthropic/v1") } else { url.to_string() };
@@ -4241,6 +4242,12 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
         i += 1;
         if stop_pending() {
             bail!("stopped");
+        }
+        let staying = std::mem::take(&mut stay);
+        if staying {
+            body["provider"] = json!({"allow_fallbacks": false});
+        } else if mortera && let Some(o) = body.as_object_mut() {
+            o.remove("provider");
         }
         // Code Assist streams by its path and refuses a field it does not know
         if stream && api != Api::Gemini {
@@ -4292,9 +4299,9 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
                     return Ok((status, to, None));
                 }
                 let body = r.body_mut().with_config().limit(50 << 20);
-                let text = if status == 200 && to_ui {
+                let text = if status == 200 && (to_ui || staying) {
                     let quiet = c.clone();
-                    read_streaming(Stoppable(Heard(body.reader(), h), c), api, stall_limit(), &mut |e| if !quiet.load(Ordering::Relaxed) && !(hide && e["type"] == "stream_event") { emit(e) }).map_err(ureq::Error::Io)?
+                    read_streaming(Stoppable(Heard(body.reader(), h), c), api, if staying { STAY_FOR } else { stall_limit() }, &mut |e| if to_ui && !quiet.load(Ordering::Relaxed) && !(hide && e["type"] == "stream_event") { emit(e) }).map_err(ureq::Error::Io)?
                 } else {
                     let mut text = Vec::new();
                     std::io::Read::read_to_end(&mut Stoppable(Heard(body.reader(), h), c), &mut text)?;
@@ -4320,6 +4327,12 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
             }
         };
         let (status, text, after) = match sent {
+            // the source with the cache does not come back: the same call at once to whichever answers, as without `stays`
+            Err(_) if staying => {
+                UNCOUNTED.set(UNCOUNTED.get() + 1);
+                i -= 1;
+                continue;
+            }
             // a queue or a stuck model: trying again would wait as long again, so someone at the screen is told; a headless
             // run keeps trying like after a timeout (Mortera's free DeepSeek held a benchmark call on pings for 300 s while
             // its 15-a-minute queue drained, and the run ended, 2026-12-02)
@@ -4349,6 +4362,10 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
         };
         if (300..400).contains(&status) {
             bail!("{}", moved_on(url, &text));
+        }
+        if staying && (status == 429 || status >= 500 || text.contains("model_unavailable")) {
+            i -= 1;
+            continue;
         }
         if status == 200 {
             // the connection closed in the middle of the reply, cleanly: half an answer stood there as "✓ Done", and half a
@@ -4971,6 +4988,19 @@ fn tokenrouter_price(found: Option<(tokenrouter::Wire, Option<tokenrouter::Rates
     };
     Ok((price, tokenrouter_api(wire)))
 }
+
+/// Mortera moves a conversation to another source as soon as its own one refuses a call, and the whole prompt is paid for uncached
+/// there: 7% of GPT-6.3 Astra's steps, about two thirds of the cost of two long chats (2026-12-30). With `provider.allow_fallbacks`
+/// false it asks the same source again instead: in one bad minute 5 of 5 calls kept their cache that way (30 to 70 s) and 4 of 4 lost
+/// it without (23 s). Worth it from about 50k tokens on, for a conversation under way; the first try only.
+fn stays(body: &Value) -> bool {
+    let under_way = ["messages", "input"].iter().any(|k| body[*k].as_array().is_some_and(|m| m.iter().any(|x| x["role"] == "assistant" || x["type"] == "function_call")));
+    under_way && body.to_string().len() >= STAY_FROM
+}
+/// A request's size in bytes from which its cache is worth a wait.
+const STAY_FROM: usize = 200_000;
+/// How long the source with the cache has to start its answer (nothing but the gateway's pings until then).
+const STAY_FOR: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 90 });
 
 /// TokenRouter's Messages models and every provider's `claude-` ones (Claude on Mortera, CheaperInference, SubRouter, ...
 /// since 2026-11-30): thinking and effort only where the model takes them (tokenrouter::shape_messages); an older Claude
@@ -7429,6 +7459,44 @@ session: "s".into(),
         let body = got.join().unwrap();
         assert!(!body.contains("cache_control") && body.contains("\"stream\":true") && body.contains("\"cache_affinity_key\":\"tz-") && body.contains("\"effort\":\"xhigh\""), "{body}");
         assert!(r.to_string().contains("ok") && r.to_string().contains("cached_tokens"), "the streamed reply's text and usage: {r}");
+    }
+
+    #[test]
+    fn a_long_conversation_on_mortera_stays_where_its_cache_is_for_one_try() {
+        use std::io::Write;
+        let long = json!([{"role": "user", "content": "x".repeat(STAY_FROM)}, {"type": "function_call", "call_id": "1", "name": "read", "arguments": "{}"}]);
+        assert!(stays(&json!({"input": long})) && !stays(&json!({"input": [long[0]]})), "the first call has no cache to keep");
+        assert!(!stays(&json!({"messages": [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "ok"}]})), "a short one is cheap to send again");
+        // the source refuses; it holds the call on pings; it answers
+        for first in ["503", "pings", "ok"] {
+            let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/mortera.cloud", server.local_addr().unwrap());
+            let got = std::thread::spawn(move || {
+                let mut sent = vec![];
+                loop {
+                    let (mut c, _) = server.accept().unwrap();
+                    let body: Value = serde_json::from_str(read_request(&mut c).split_once("\r\n\r\n").unwrap().1).unwrap();
+                    sent.push(body["provider"].clone());
+                    if sent.len() == 1 && first == "503" {
+                        write!(c, "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}").unwrap();
+                        continue;
+                    }
+                    if sent.len() == 1 && first == "pings" {
+                        write!(c, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").unwrap();
+                        std::thread::spawn(move || while write!(c, ": processing\n\n").and_then(|_| c.flush()).is_ok() { std::thread::sleep(Duration::from_millis(100)) });
+                        continue;
+                    }
+                    let done = "data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}],\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\n";
+                    write!(c, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{done}", done.len()).unwrap();
+                    return sent;
+                }
+            });
+            let http: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+            let r = chat(&http, &url, "k", Api::Responses, &json!({"model": "gpt-6.3-astra", "input": long})).unwrap();
+            assert!(r.to_string().contains("ok"), "{first}: {r}");
+            let stay = json!({"allow_fallbacks": false});
+            assert_eq!(got.join().unwrap(), if first == "ok" { vec![stay] } else { vec![stay, Value::Null] }, "{first}: once at its source, then anywhere");
+        }
     }
 
     #[test]
