@@ -56,18 +56,26 @@ const open = (url: string) => new Promise<WebSocket>((ok, no) => {
 /** Pairs with the computer at `url`: `shown` gets the number to compare, and the promise ends when the user said yes there. */
 export async function connectNew(url: string, me: Me, name: string, secret: Uint8Array<ArrayBuffer>, typed: boolean, shown: (n: string) => void): Promise<Pc> {
   const ws = await open(url), l = lines(ws);
+  // what the computer says before the greeting's end is worked out here waits: one lost, and none after it can be opened
+  const early: MessageEvent[] = [];
+  ws.onmessage = (e) => { if (typeof e.data !== "string") early.push(e); };
   try {
     const { sealed, host, number } = await within(2 * PATIENT, pair(me, name, secret, typed, l.ask));
     l.done();
     shown(number);
     return await new Promise<Pc>((ok, no) => {
-      ws.onclose = () => no(new Error("The connection broke off. Show a new code on your computer."));
-      ws.onmessage = async (e) => {
-        if (typeof e.data === "string") return e.data === AWAY && no(new Error("The connection broke off. Show a new code on your computer."));
-        const v = (await sealed.open(e.data)) as Msg;
-        if (v.t === "paired") ok({ id: v.id, dev: v.id, name: v.pc, host, url });
-        else if (v.t === "bye") no(new Refused(v.why));
+      const broke = () => no(new Error("The connection broke off. Show a new code on your computer."));
+      ws.onclose = broke;
+      const take = (e: MessageEvent) => {
+        if (typeof e.data === "string") return void (e.data === AWAY && broke());
+        sealed.open(e.data).then((m) => {
+          const v = m as Msg;
+          if (v.t === "paired") ok({ id: v.id, dev: v.id, name: v.pc, host, url });
+          else if (v.t === "bye") no(new Refused(v.why));
+        }, broke);
       };
+      ws.onmessage = take;
+      early.forEach(take);
     });
   } finally { ws.onclose = null; ws.close(); }
 }
