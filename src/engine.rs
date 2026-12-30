@@ -8712,14 +8712,14 @@ session: "s".into(),
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A loop for the compaction tests: canned replies (an `Err` is a provider's error text), the requests it sent and the
-    /// events it put out; the read tool and a.txt in a scratch folder.
-    #[allow(clippy::type_complexity)]
     /// The summary's turn as it stands after a compaction: the summary, then what the user typed before it.
     fn with_typed(summary: &str, typed: &[&str]) -> String {
         format!("{SUMMARY_HEAD}\n\n{summary}\n\n{TYPED_HEAD}") + &typed.iter().map(|t| format!("\n\n{TYPED_ONE}\n{t}")).collect::<String>()
     }
 
+    /// A loop for the compaction tests: canned replies (an `Err` is a provider's error text), the requests it sent and the
+    /// events it put out; the read tool and a.txt in a scratch folder.
+    #[allow(clippy::type_complexity)]
     fn compact_loop(api: Api, replies: Vec<Result<Value, String>>, dir: &std::path::Path) -> (Loop, Rc<RefCell<Vec<Value>>>, Rc<RefCell<Vec<Value>>>) {
         std::fs::create_dir_all(dir).unwrap();
         std::fs::write(dir.join("a.txt"), "hello\n").unwrap();

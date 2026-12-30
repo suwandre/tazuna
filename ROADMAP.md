@@ -342,6 +342,8 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-30, the own loop's summary keeps what the user typed word for word and gets more room (0.30.5; the user's question: isn't a longer summary far cheaper than what it loses?). It is: 1,000 tokens more cost $0.003 over the next 100 steps on GPT-6.3 Astra, 47k tokens read again $0.09. Reverses "the summary prompt needs no change" (2026-11-27), which looked at the outcome of short tasks, not at what a long chat still knows.
+  When to compact stays as it is, at 90% of the window: a replay of real chats promised 26 to 35% less at 200k, a run of both side by side showed no saving over the three messages it got through and was cut short by its spending limit. Not proven, so not built.
 - 2026-12-29, a model that hears listens for the ones that do not (the user's Claude: "What I can't do is listen to the result"). The browser's `listen` gives numbers and values, which tell a tone from a tone and not a jump from a fall. So a second model writes down what it hears, as a tool beside the
   browser's, `hear`. Off until the user picks who listens, as recordings go to a provider outside; then 233 tokens a conversation, and nothing while it is off. Which model is measured, not believed (`bench/hearing`): of nine ways to a model that takes sound three lost it on the way, and the model answered all
   the same. So a way is chosen by a test sound it has to describe, and what can be measured here (length, loudness, silence, clipping) is measured here and said beside it. Asked "it should fall, does it?" the listeners tended to agree; with what they hear written down first and the answer last, GPT-6.3 Astra

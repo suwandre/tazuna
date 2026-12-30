@@ -16,6 +16,26 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.30.5 (2026-12-30): a compacted chat remembers what you said
+
+What changes for you, in conversations on tazuna's own loop (GPT, DeepSeek, Muse and all others but Claude):
+
+- **What you typed stays word for word when a conversation is compacted**, however often that happens. Until now it was left to the model's summary, and a third of the messages lost over half of their words there. Long pastes keep their beginning and end.
+- **The summary itself has more room** and different things in it: what was agreed and why, what was found out about the code, what is in the changed files now. No more lists of files that were only read.
+- A small context gets a shorter one, so that it doesn't fill the room it was meant to make.
+
+Claude compacts by itself and is not affected.
+
+A coding chat of 375k tokens on GPT-6.3 Astra, compacted by both versions (twice each, and once more as two compactions in a row), then 34 questions answered from the summary alone:
+
+| | before | now |
+|---|---:|---:|
+| What the user had typed (18 questions) | 47% | 95% |
+| What the agent had found out (16 questions) | 57% | 65%, within noise |
+| Words | 962 to 1,254 | 2,636 to 2,939 |
+
+The longer text costs less than a cent over the next 300 steps. One chat and one model, so no promise for others.
+
 ## 0.30.4 (2026-12-30): long chats on Mortera keep their cache
 
 What changes for you:
@@ -35,6 +55,8 @@ GPT-6.3 Astra on Mortera, cache lost:
 | Steps of a long chat | 6 of 152 | 0 of 152 |
 
 In our own chats 6 of 11 summaries had lost it, the largest at 836k tokens.
+
+Corrected in 0.30.5: "0 of 152" was a short test. In longer runs the same day 11 of 625 steps (1.8%) still lost it, against 7% in our chats before.
 
 ## 0.30.3 (2026-12-30): menus stay beside the work panel
 
