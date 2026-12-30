@@ -232,7 +232,7 @@ export function Sellers({ current, onPick, onClose }: { current: ModelChoice; on
           })}
           {!rows.length && <div className="px-4 py-6 text-center text-muted">No seller fits.<button tabIndex={0} onClick={() => { setQ(""); setOnly([]); }} className={`ml-2 ${quietButton}`}>Show all</button></div>}
         </div>
-        <div className="flex h-[clamp(150px,31vh,236px)] flex-none flex-col border-t border-line text-[11.5px] leading-[17px]">
+        <div className="flex h-[clamp(150px,31vh,252px)] flex-none flex-col border-t border-line text-[11.5px] leading-[17px]">
           <div id={said} className="min-h-0 flex-1 overflow-y-auto px-4 pb-2 pt-2.5">
             {means ? <><div className="mb-0.5 text-[12.5px] font-medium text-ink">{means.name}</div><p className="max-w-[86ch] text-muted">{means.means}</p></>
               : chosen ? <SellerSaid r={row(chosen)} score={costs?.costs[chosen.model]} audited={facts?.audited} />
