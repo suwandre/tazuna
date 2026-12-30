@@ -1221,7 +1221,7 @@ pub fn gateway_here(l: &Login) -> bool {
 /// Antseed's model list into the data folder, trimmed (`trim_antseed`), at most every 5 minutes: Antseed itself refreshes
 /// its sellers that often (`peerRefreshIntervalMs`), and the whole list is 2.8 MB (0.1 s from the gateway, 2026-12-18), too
 /// much to read at every picker open. No key, or no gateway running: nothing (at once on this machine; a gateway elsewhere
-/// gets 30 s for the 2.8 MB).
+/// gets 90 s: its 4 MB, sent as they are, took 3 to 54 s on one evening's line, 2026-12-30; the text models alone are 2.7).
 pub fn refresh_antseed() {
     let Some(k) = key("ANTSEED_API_KEY") else { return };
     let Ok(dir) = crate::labels::dir() else { return };
@@ -1230,9 +1230,9 @@ pub fn refresh_antseed() {
     if fresh {
         return;
     }
-    let wait = if antseed_on_this_machine() { 3 } else { 30 };
+    let wait = if antseed_on_this_machine() { 3 } else { 90 };
     let http: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(wait))).build().into();
-    let Ok(mut r) = http.get(&format!("{}/models", antseed_url())).header("Authorization", format!("Bearer {}", k.trim())).call() else { return };
+    let Ok(mut r) = http.get(&format!("{}/models?type=text", antseed_url())).header("Authorization", format!("Bearer {}", k.trim())).call() else { return };
     let Ok(body) = r.body_mut().with_config().limit(40 << 20).read_to_string() else { return };
     let Some(list) = serde_json::from_str::<Value>(&body).ok().as_ref().and_then(trim_antseed) else { return };
     let tmp = dir.join(format!("{ANTSEED_FILE}.{}.tmp", std::process::id()));
@@ -1243,12 +1243,12 @@ pub fn refresh_antseed() {
 
 /// Antseed's /models as tazuna keeps it: the text models on Chat Completions that may take tools (most sellers state no
 /// capabilities: a model is left out only where every seller that does says it takes none; none of Claude Fable 5.2's
-/// sellers state any), each with its aliases, its sellers' prices, trust score, speed and health, whether a seller says it
+/// sellers state any), each with its aliases, its sellers' prices, trust score, speed, health and free calls, whether a seller says it
 /// reasons, Antseed's reference price where it has one (input, output), and each seller's window. Any seller keeps the
 /// smallest stated window, else the model's own. Image, video, speech and routing services stay out:
 /// 505 of 934 models kept, 2.8 MB to 645 KB (2026-12-18). None: no model left.
 fn trim_antseed(v: &Value) -> Option<Value> {
-    const PEER: [&str; 7] = ["peerId", "displayName", "inputUsdPerMillion", "outputUsdPerMillion", "cachedInputUsdPerMillion", "effectiveReputationScore", "performance"];
+    const PEER: [&str; 8] = ["peerId", "displayName", "inputUsdPerMillion", "outputUsdPerMillion", "cachedInputUsdPerMillion", "effectiveReputationScore", "performance", "freeTier"];
     let models: Vec<Value> = v["data"].as_array()?.iter().filter_map(|m| {
         let peers = m["peers"].as_array().filter(|p| !p.is_empty())?;
         let chat = m["supported_protocols"].as_array().is_some_and(|p| p.iter().any(|x| x == "openai-chat-completions"));
@@ -1259,6 +1259,8 @@ fn trim_antseed(v: &Value) -> Option<Value> {
         let window = peers.iter().filter_map(|p| p["capabilities"]["contextWindow"].as_u64()).filter(|w| *w > 0).min()
             .or(m["context_length"].as_u64().filter(|w| *w > 0));
         let reasoning = peers.iter().any(|p| p["capabilities"]["reasoning"] == true);
+        // (the names it is sold under, to the letter: what it was used is kept by their hashes, antseed.rs `question`)
+        let services: std::collections::BTreeSet<&str> = peers.iter().filter_map(|p| p["serviceId"].as_str()).collect();
         let peers: Vec<Value> = peers.iter().map(|p| {
             let mut o: serde_json::Map<String, Value> = PEER.iter().filter(|k| !p[**k].is_null()).map(|k| (k.to_string(), p[*k].clone())).collect();
             if let Some(w) = p["capabilities"]["contextWindow"].as_u64().filter(|w| *w > 0) {
@@ -1272,7 +1274,7 @@ fn trim_antseed(v: &Value) -> Option<Value> {
         let r = &m["reference_price"];
         let reference = r["input_usd_per_million"].as_f64().zip(r["output_usd_per_million"].as_f64()).map(|(i, o)| [i, o]);
         Some(serde_json::json!({"id": m["id"], "aliases": m["aliases"], "context_length": window, "reasoning": reasoning,
-            "reference_price": reference, "peers": peers}))
+            "reference_price": reference, "services": services, "peers": peers}))
     }).collect();
     (!models.is_empty()).then(|| serde_json::json!({"data": models}))
 }
@@ -4660,7 +4662,7 @@ mod tests {
             {"id": "deepseek-v4-1-flash", "type": "text", "aliases": ["deepseek-v4-1-flash", "deepseek-v4.1-flash"], "supported_protocols": ["openai-chat-completions"],
              "reference_price": {"input_usd_per_million": 0.05, "output_usd_per_million": 0.48, "cached_input_usd_per_million": 0.018}, "peers": [
                 {"peerId": aa, "displayName": "Forge", "inputUsdPerMillion": 0, "outputUsdPerMillion": 0, "cachedInputUsdPerMillion": 0, "effectiveReputationScore": 81.4,
-                 "performance": {"successRate": 1, "tokensPerSecondP50": 180}, "health": {"status": "healthy", "checkedAt": 1}, "freeTier": {"base": {}},
+                 "performance": {"successRate": 1, "tokensPerSecondP50": 180}, "health": {"status": "healthy", "checkedAt": 1}, "freeTier": {"base": {"maxRequestsPerIp": 20}}, "provider": "x", "serviceId": "deepseek-v4.1-flash",
                  "capabilities": {"contextWindow": 1048576, "toolUse": true, "reasoning": true}},
                 {"peerId": bb, "displayName": "Best", "inputUsdPerMillion": 0.0029, "outputUsdPerMillion": 0.0177, "cachedInputUsdPerMillion": 0.0007, "capabilities": {"contextWindow": 1000000}},
                 {"peerId": cc, "displayName": "Cent", "inputUsdPerMillion": 0.015, "outputUsdPerMillion": 0.06, "capabilities": null}]},
@@ -4679,7 +4681,8 @@ mod tests {
         assert_eq!((ms[0]["context_length"].as_u64(), ms[0]["reasoning"].as_bool(), ms[1]["context_length"].is_null()), (Some(1_000_000), Some(true), true));
         assert_eq!((&ms[0]["reference_price"], &ms[1]["reference_price"]), (&serde_json::json!([0.05, 0.48]), &Value::Null));
         assert_eq!(ms[0]["peers"][0], serde_json::json!({"peerId": aa, "displayName": "Forge", "inputUsdPerMillion": 0, "outputUsdPerMillion": 0,
-            "cachedInputUsdPerMillion": 0, "effectiveReputationScore": 81.4, "performance": {"successRate": 1, "tokensPerSecondP50": 180}, "context_length": 1048576, "health": "healthy"}));
+            "cachedInputUsdPerMillion": 0, "effectiveReputationScore": 81.4, "performance": {"successRate": 1, "tokensPerSecondP50": 180}, "freeTier": {"base": {"maxRequestsPerIp": 20}}, "context_length": 1048576, "health": "healthy"}));
+        assert_eq!(ms[0]["services"], serde_json::json!(["deepseek-v4.1-flash"]));
         assert!(trim_antseed(&serde_json::json!({"data": [raw["data"][4]]})).is_none(), "nothing for an agent: no list (the last copy stays)");
         // --provider on its gateway: the row's price (the cheapest paid seller's), its sellers' window
         assert_eq!(antseed_listed(&raw["data"][0], None), Some(((0.0029, 0.0007, 0.0177), Some((1_000_000, false)))));

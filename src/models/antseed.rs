@@ -8,7 +8,8 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 /// The eligible sellers' estimates by the exact id the picker pins, not by display name or rank: `costs`, the score, and
-/// `waits`, what it is made of (`price`, `seconds`, `success`; `guess`: nobody reported this seller's speed). Keep full
+/// `waits`, what it is made of (`price`, `seconds`, `success`; `guess`: nobody reported this seller's speed; `first_ms`,
+/// `tps`; `own`: how this gateway's own calls there went). Keep full
 /// precision for sorting. An absent price is not zero, and an unavailable preview must not prevent picking a seller.
 fn estimates(preview: &Value, model: &str) -> Value {
     let (mut costs, mut waits) = (serde_json::Map::new(), serde_json::Map::new());
@@ -20,9 +21,13 @@ fn estimates(preview: &Value, model: &str) -> Value {
             }
             let (of, n) = (&c["selection"], |v: &Value| v.as_f64().filter(|v| v.is_finite() && *v >= 0.0));
             if let Some(seconds) = n(&of["expectedSeconds"]) {
-                let known = |own: &str, reported: &str| n(&of[own]).is_some() || n(&of["reported"][reported]).is_some();
+                // (what this gateway measured itself, else what the seller reports)
+                let known = |own: &str, reported: &str| n(&of[own]).or(n(&of["reported"][reported]));
+                let (first, tps) = (known("firstTokenMs", "firstTokenMsP50"), known("tokensPerSecond", "tokensPerSecondP50"));
+                let tried = n(&of["observations"]).filter(|x| *x > 0.0);
                 waits.insert(format!("{id}@{model}"), json!({"price": n(&of["expectedPriceUsd"]), "seconds": seconds, "success": n(&of["successRate"]),
-                    "guess": !known("firstTokenMs", "firstTokenMsP50") || !known("tokensPerSecond", "tokensPerSecondP50")}));
+                    "guess": first.is_none() || tps.is_none(), "first_ms": first, "tps": tps,
+                    "own": tried.map(|x| json!({"calls": x, "worked": n(&of["lastSuccessAt"]), "failed": n(&of["lastFailureAt"])}))}));
             }
         }
     }
@@ -31,10 +36,11 @@ fn estimates(preview: &Value, model: &str) -> Value {
 
 /// The console accepts a gateway key through its API-key sign-in, NOT as an admin bearer token. A fresh key-only
 /// session for this lookup, no redirects and no cookies from the browser. Log it out even on a failed preview. Neither
-/// the key, cookies, policy nor the response body goes to the UI, a recording, or the model cache.
+/// the key, cookies, policy nor the response body goes to the UI, a recording, or the model cache. A gateway elsewhere took
+/// 4.6 s for the sign-in and up to 8.5 s for a preview (2026-12-30; at 5 s a call the menu often had nothing).
 fn preview(url: &str, key: &str, model: &str) -> Option<Value> {
     let api = format!("{}/console/api", url.strip_suffix("/v1")?);
-    let http: ureq::Agent = ureq::Agent::config_builder().max_redirects(0).timeout_global(Some(Duration::from_secs(5))).build().into();
+    let http: ureq::Agent = ureq::Agent::config_builder().max_redirects(0).timeout_global(Some(Duration::from_secs(20))).build().into();
     let post = |path: &str| http.post(format!("{api}/auth/{path}")).header("x-antseed-console", "1").header("Content-Type", "application/json");
     let login = post("api-key").send(json!({"key": key.trim()}).to_string()).ok()?;
     if !login.status().is_success() { return None; }
@@ -71,15 +77,17 @@ pub(crate) fn costs(url: &str, model: &str) -> Value {
     costs
 }
 
-/// Antseed's public explorer. Two things of a seller are only here: whether auditors found that it serves the model it
-/// names, and how much of its buyers' input came from its cache. Asked when a model's sellers are browsed, without a key:
-/// it learns which model and which sellers, nothing of the user's.
+/// Antseed's public explorer (its endpoints: /api-docs there). Only here: whether auditors found that a seller serves the
+/// model it names, how much of its buyers' input came from its cache, how much it was used lately, and what its trust score
+/// is made of. Asked when a model's sellers are browsed, without a key: it learns which model and which sellers, nothing of
+/// the user's.
 const SCAN: &str = "https://antscan.co/api";
 const FACTS_FILE: &str = "antseed-sellers.json";
 /// Verdicts change with an audit, cache rates slowly (seven days of use): a menu opened again asks nothing.
 const CHECKS_FOR: u64 = 3600;
 const USE_FOR: u64 = 12 * 3600;
 const USE_DAYS: u64 = 7;
+const LIVE_FOR: u64 = 300;
 /// Fewer calls, or short ones, say nothing of an agent's: providers cache no prompt under about 1,000 tokens, and a seller
 /// with 4,402 calls of 1K showed 7% (GPT-6.2 Sol, 2026-12-29).
 const ENOUGH_CALLS: u64 = 20;
@@ -89,7 +97,10 @@ const EVERY: Duration = Duration::from_millis(400);
 
 /// A page of the explorer; Null where it has none (404: a model nobody audits). None: no answer, what is kept stays.
 fn scan(http: &ureq::Agent, url: &str) -> Option<Value> {
-    let mut r = http.get(url).header("Accept-Encoding", "gzip").call().ok()?;
+    page(http.get(url).header("Accept-Encoding", "gzip").call().ok()?)
+}
+
+fn page(mut r: ureq::http::Response<ureq::Body>) -> Option<Value> {
     if r.status().as_u16() == 404 { return Some(Value::Null); }
     if !r.status().is_success() { return None; }
     let gz = r.headers().get("content-encoding").is_some_and(|v| v == "gzip");
@@ -133,34 +144,149 @@ fn used(page: &Value) -> Value {
     Value::Object(page["models"].as_array().into_iter().flatten().filter_map(row).collect())
 }
 
+/// Keccak-256, by which the chain names a model: a service id is the hash of the name a seller gave it.
+fn keccak(data: &[u8]) -> String {
+    const ROUND: [u64; 24] = [0x1, 0x8082, 0x800000000000808a, 0x8000000080008000, 0x808b, 0x80000001, 0x8000000080008081, 0x8000000000008009,
+        0x8a, 0x88, 0x80008009, 0x8000000a, 0x8000808b, 0x800000000000008b, 0x8000000000008089, 0x8000000000008003,
+        0x8000000000008002, 0x8000000000000080, 0x800a, 0x800000008000000a, 0x8000000080008081, 0x8000000000008080, 0x80000001, 0x8000000080008008];
+    let mut a = [[0u64; 5]; 5]; // [y][x]
+    let mut b = data.to_vec();
+    b.push(1);
+    b.resize(b.len().next_multiple_of(136), 0);
+    *b.last_mut().unwrap() |= 0x80;
+    for block in b.chunks(136) {
+        for (i, w) in block.chunks(8).enumerate() { a[i / 5][i % 5] ^= u64::from_le_bytes(w.try_into().unwrap()); }
+        for rc in ROUND {
+            let c: [u64; 5] = std::array::from_fn(|x| (0..5).fold(0, |n, y| n ^ a[y][x]));
+            for (x, col) in (0..5).map(|x| (x, c[(x + 4) % 5] ^ c[(x + 1) % 5].rotate_left(1))) { a.iter_mut().for_each(|row| row[x] ^= col); }
+            let (mut x, mut y, mut cur) = (1, 0, a[0][1]);
+            for t in 0..24u32 {
+                (x, y) = (y, (2 * x + 3 * y) % 5);
+                cur = std::mem::replace(&mut a[y][x], cur.rotate_left((t + 1) * (t + 2) / 2 % 64));
+            }
+            for row in &mut a { let was = *row; for x in 0..5 { row[x] = was[x] ^ (!was[(x + 1) % 5] & was[(x + 2) % 5]); } }
+            a[0][0] ^= rc;
+        }
+    }
+    a[0][..4].iter().flat_map(|w| w.to_le_bytes()).map(|b| format!("{b:02x}")).collect()
+}
+
+/// The hours of the last day, cut so that no part comes near the 1,000 rows a list may have (GPT-6.3 Astra, 2026-12-30:
+/// 2,580 payments a day, 85 to 540 a part).
+const PARTS: [u64; 8] = [0, 1, 4, 8, 12, 16, 20, 24];
+
+/// One question for a model's use at all its sellers in the last 24 hours: each payment and each record of free calls, by
+/// the names its sellers sell it under; and how many buyers each seller has had, since when. 3 s and 36 KB for 55 sellers,
+/// the same counts as asking for each seller (2026-12-30).
+fn question(m: &Value, now: u64) -> String {
+    let mut names: Vec<&str> = std::iter::once(&m["id"]).chain(["aliases", "services"].iter().flat_map(|k| m[*k].as_array().into_iter().flatten())).filter_map(Value::as_str).collect();
+    names.sort_unstable();
+    names.dedup();
+    let list = |of: Vec<String>| json!(of).to_string();
+    let ids = list(names.iter().map(|n| format!("0x{}", keccak(n.as_bytes()))).collect());
+    let peers = list(peers(m).map(|(id, _)| format!("0x{id}")).collect());
+    let mut q = String::from("{");
+    for (i, w) in PARTS.windows(2).enumerate() {
+        for (k, table) in [("p", "settlementServices"), ("f", "freeUsageServices")] {
+            q += &format!("{k}{i}:{table}(limit:1000,where:{{serviceId_in:{ids},timestamp_gte:{},timestamp_lt:{}}}){{pageInfo{{hasNextPage}}items{{seller timestamp deltaRequestCount deltaInputTokens deltaCachedInputTokens}}}}",
+                now.saturating_sub(w[1] * 3600), now.saturating_sub(w[0] * 3600) + u64::from(i == 0) * 600);
+        }
+    }
+    q + &format!("sellers(limit:1000,where:{{address_in:{peers}}}){{items{{address uniqueBuyers firstSeenAt}}}}}}")
+}
+
+/// The answer to it, by peer id: calls in the last hour (`h1`) and the last 24 (`h24`, `free` of them), `last`, when the
+/// latest of them was settled, their `input` and how much of it was `cached` (the paid ones'), `buyers` and `since`. `more`:
+/// a part was longer than a list may be, the counts are the least it was.
+fn lately(page: &Value, now: u64) -> Option<Value> {
+    let n = |v: &Value| v.as_u64().or_else(|| v.as_str()?.parse().ok()).unwrap_or(0);
+    let id = |v: &Value| v.as_str().map(|s| s.trim_start_matches("0x").to_lowercase());
+    let d = page["data"].as_object()?;
+    let (mut of, mut more) = (std::collections::BTreeMap::<String, [u64; 8]>::new(), false);
+    for (k, part) in d.iter().filter(|(k, _)| *k != "sellers") {
+        more |= part["pageInfo"]["hasNextPage"] == true;
+        for r in part["items"].as_array().into_iter().flatten() {
+            let (Some(peer), at, calls) = (id(&r["seller"]), n(&r["timestamp"]), n(&r["deltaRequestCount"])) else { continue };
+            let s = of.entry(peer).or_default();
+            if at + 3600 >= now { s[0] += calls; }
+            s[1] += calls;
+            s[3] = s[3].max(at);
+            if k.starts_with('f') { s[2] += calls; } else { s[4] += n(&r["deltaInputTokens"]); s[5] += n(&r["deltaCachedInputTokens"]); }
+        }
+    }
+    for r in page["data"]["sellers"]["items"].as_array().into_iter().flatten() {
+        if let Some(peer) = id(&r["address"]) { let s = of.entry(peer).or_default(); (s[6], s[7]) = (n(&r["uniqueBuyers"]), n(&r["firstSeenAt"])); }
+    }
+    let some = |x: u64| (x > 0).then_some(x);
+    Some(json!({"at": now, "more": more, "sellers": of.into_iter().map(|(k, s)| (k, json!({"h1": s[0], "h24": s[1], "free": s[2], "last": some(s[3]), "input": s[4], "cached": s[5],
+        "buyers": some(s[6]), "since": some(s[7])}))).collect::<serde_json::Map<_, _>>()}))
+}
+
+/// What each seller's trust score is made of, in points: `stake` (its share of all staked ANTS, up to 70), `use` (of last
+/// week's paid use, up to 30), whether it proved who it is (up to 20) and serves a model for free (5), and `wash`: caught
+/// buying from itself, which scores 0.
+fn trusts(page: &Value, now: u64) -> Option<Value> {
+    let rows = page["sellers"].as_array()?.iter().filter(|r| r["trust"].is_object()).filter_map(|r| {
+        let t = &r["trust"];
+        let points = |k: &str| t[k]["score"].as_f64().map(f64::round);
+        Some((r["peerId"].as_str()?.to_lowercase(), json!({"score": t["score"].as_f64().map(f64::round), "stake": points("power"), "use": points("usage"), "identity": points("identity"),
+            "kind": t["identity"]["kind"], "free": points("freeModels"), "wash": t["washFlagged"] == true})))
+    });
+    Some(json!({"at": now, "sellers": rows.collect::<serde_json::Map<_, _>>()}))
+}
+
+/// A seller's free calls of a model, as it announces them: `calls` a window (`ms`) for whoever comes, the lower of what one
+/// buyer (`each`) and one address on the net (`ip`) get; None where only `stakers` are served. `tiers`: the ANTS that,
+/// staked on this seller and locked for a year, give so many calls instead (None: no limit). Its own measure is ANTS times
+/// the weeks the lock still runs, so a tier is lost as the lock runs down.
+fn free(p: &Value) -> Option<Value> {
+    let (of, n) = (&p["freeTier"], |v: &Value| v.as_u64().filter(|n| *n > 0));
+    let (each, ip) = (n(&of["base"]["maxRequestsPerAddress"]), n(&of["base"]["maxRequestsPerIp"]));
+    let unit = each.or(ip)?;
+    let tiers: Vec<Value> = of["stakeTiers"].as_array().into_iter().flatten().filter_map(|t| {
+        let calls = t["multiplier"].as_f64().map(|x| (unit as f64 * x).round() as u64);
+        (calls.is_some() || t["multiplier"] == "unlimited").then_some(json!([(t["minPower"].as_f64()? / 52.0).ceil(), calls]))
+    }).collect();
+    let stakers = of["base"]["stakersOnly"] == true;
+    Some(json!({"calls": each.into_iter().chain(ip).min().filter(|_| !stakers), "each": each, "ip": ip, "ms": n(&of["base"]["windowMs"]).unwrap_or(86_400_000), "stakers": stakers, "tiers": tiers}))
+}
+
+fn peers(m: &Value) -> impl Iterator<Item = (&str, &Value)> {
+    m["peers"].as_array().into_iter().flatten().filter_map(|p| Some((p["peerId"].as_str()?, p))).filter(|(id, _)| id.len() == 40 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 /// What is known of a model's sellers, by the id that pins each: `check` ("same", "diff", or "tokens" where only the count
 /// of tokens is off; none: no live verdict), the `audit` it is from (`verdict`; none: never asked), `cached`
 /// (the share of input its cache served, with the `calls` it is from; none: too little to tell) and `per_m`, what an
 /// agent's call costs there per million input tokens (`per_call_at`). A seller without a rate is taken to have the
 /// middle one of the others (`guess`), or the picker's own order would favour whoever nobody has used. While they are asked
 /// for: `waits`, the sellers still to answer (`pending` where nothing older is kept), and `rates`, how many of `all` have.
+/// A seller's rate is the week's, until that is there the last day's (`days`). Also `free`, `live` (`lately`; no entry:
+/// not used in that time) and `trust`; at the top `live` and `more`, whether the use is known, and in full.
 fn known(kept: &Value, m: &Value, model: &str, waits: &HashSet<&str>, all: usize) -> Value {
-    let names = names(m);
+    let (names, live) = (names(m), &kept["live"][model]);
+    let share = |[calls, input, cached]: [u64; 3], days: u64| (calls >= ENOUGH_CALLS && input / calls >= AGENT_INPUT && cached <= input).then(|| (cached as f64 / input as f64, calls, days));
     let rate = |peer: &str| {
-        let of = &kept["use"][peer]["models"];
-        let [calls, input, cached] = [0, 1, 2].map(|i| names.iter().filter_map(|n| of[n][i].as_u64()).sum::<u64>());
-        (calls >= ENOUGH_CALLS && input / calls >= AGENT_INPUT && cached <= input).then(|| (cached as f64 / input as f64, calls))
+        let (of, day) = (&kept["use"][peer]["models"], &live["sellers"][peer]);
+        share([0, 1, 2].map(|i| names.iter().filter_map(|n| of[n][i].as_u64()).sum::<u64>()), USE_DAYS)
+            .or_else(|| kept["use"][peer].is_null().then(|| share([day["h24"].as_u64()?.checked_sub(day["free"].as_u64()?)?, day["input"].as_u64()?, day["cached"].as_u64()?], 1))?)
     };
-    let peers = || m["peers"].as_array().into_iter().flatten().filter_map(|p| Some((p["peerId"].as_str()?, p)));
-    let mut rates: Vec<f64> = peers().filter_map(|(id, _)| Some(rate(id)?.0)).collect();
+    let mut rates: Vec<f64> = peers(m).filter_map(|(id, _)| Some(rate(id)?.0)).collect();
     rates.sort_by(f64::total_cmp);
     let usual = if rates.len() >= 3 { rates[rates.len() / 2] } else { super::USUAL_CACHED };
     let checks = &kept["checks"][model];
-    let sellers: serde_json::Map<String, Value> = peers().map(|(id, p)| {
+    let sellers: serde_json::Map<String, Value> = peers(m).map(|(id, p)| {
         let (r, price) = (rate(id), |k: &str| p[k].as_f64().filter(|x| super::price_ok(*x)));
         let per_m = price("inputUsdPerMillion").zip(price("outputUsdPerMillion"))
             .map(|(i, o)| super::per_call_at(r.map_or(usual, |r| r.0), i, o, super::antseed_cached(p).unwrap_or(i)));
         let audit = &checks["sellers"][id];
         let check = match audit["state"].as_str() { Some("verified") => Some("same"), Some("diff") => Some(if audit["of"] == "tokens" { "tokens" } else { "diff" }), _ => None };
-        (format!("{id}@{model}"), json!({"check": check, "audit": audit, "cached": r.map(|r| r.0), "calls": r.map(|r| r.1), "per_m": per_m, "guess": r.is_none(),
-            "pending": waits.contains(id) && kept["use"][id].is_null()}))
+        (format!("{id}@{model}"), json!({"check": check, "audit": audit, "cached": r.map(|r| r.0), "calls": r.map(|r| r.1), "days": r.map(|r| r.2), "per_m": per_m, "guess": r.is_none(),
+            "pending": waits.contains(id) && kept["use"][id].is_null() && r.is_none(), "free": free(p), "live": live["sellers"][id], "trust": kept["trust"]["sellers"][id],
+            "reported": p["performance"]["requests"]}))
     }).collect();
-    json!({"sellers": sellers, "audited": checks["audited"], "rates": (all > 0).then(|| [all - waits.len(), all])})
+    json!({"sellers": sellers, "audited": checks["audited"], "rates": (all > 0).then(|| [all - waits.len(), all]),
+        "live": live["at"], "more": live["more"]})
 }
 
 /// The names a model goes by, its id first.
@@ -175,7 +301,7 @@ fn names(m: &Value) -> Vec<String> {
 
 /// What the explorer says of the sellers of `model`. `say` is told what is kept at once, then the checks and the cache
 /// rates as they come (a call a seller, eight at a time, the cheapest first: 7 to 15 s for 49 the first time); true with the
-/// last. Off the screen thread.
+/// last, and there `gone` where nothing answered. Off the screen thread.
 pub(crate) fn facts(url: &str, model: &str, say: &mut dyn FnMut(Value, bool)) {
     let list = || serde_json::from_str::<Value>(&std::fs::read_to_string(crate::labels::dir().ok()?.join(super::ANTSEED_FILE)).ok()?).ok();
     let (Ok(dir), Some(list), true) = (crate::labels::dir(), list(), url == super::antseed_url()) else { return say(Value::Null, true) };
@@ -184,19 +310,24 @@ pub(crate) fn facts(url: &str, model: &str, say: &mut dyn FnMut(Value, bool)) {
 }
 
 fn facts_from(at: &str, dir: &std::path::Path, list: &Value, model: &str, now: u64, say: &mut dyn FnMut(Value, bool)) {
-    use std::sync::{Mutex, atomic::{AtomicUsize, Ordering}, mpsc};
-    // two menus at once: the second finds what the first fetched
+    use std::sync::{Mutex, atomic::{AtomicBool, AtomicUsize, Ordering}, mpsc};
     static ONE: Mutex<()> = Mutex::new(());
-    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    enum Got<'a> { Use(&'a str, Option<Value>), Part(&'static str, Option<Value>) }
     let Some(m) = list["data"].as_array().into_iter().flatten().find(|m| names(m).iter().any(|n| *n == model.to_lowercase())) else { return say(Value::Null, true) };
     let read = || std::fs::read_to_string(dir.join(FACTS_FILE)).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
-    let mut kept = read();
     let fresh = |v: &Value, secs: u64| v["at"].as_u64().is_some_and(|t| now.saturating_sub(t) < secs);
-    let mut old: Vec<&str> = m["peers"].as_array().into_iter().flatten().filter_map(|p| p["peerId"].as_str())
-        .filter(|id| id.len() == 40 && id.bytes().all(|b| b.is_ascii_hexdigit()) && !fresh(&kept["use"][*id], USE_FOR)).collect();
-    let check = !fresh(&kept["checks"][model], CHECKS_FOR);
+    let stale = |kept: &Value| peers(m).map(|p| p.0).filter(|id| !fresh(&kept["use"][*id], USE_FOR)).collect::<Vec<&str>>();
     let done = |kept: &Value| known(kept, m, model, &HashSet::new(), 0);
-    if old.is_empty() && !check { return say(done(&kept), true); }
+    // two menus at once: the second finds what the first fetched, and shows what is kept until then
+    let _one = ONE.try_lock().or_else(|_| {
+        let (kept, old) = { let kept = read(); let old = stale(&kept); (kept, old) };
+        say(known(&kept, m, model, &old.iter().copied().collect(), old.len()), false);
+        ONE.lock()
+    }).unwrap_or_else(|e| e.into_inner());
+    let mut kept = read();
+    let mut old = stale(&kept);
+    let (check, live, trust) = (!fresh(&kept["checks"][model], CHECKS_FOR), !fresh(&kept["live"][model], LIVE_FOR), !fresh(&kept["trust"], CHECKS_FOR));
+    if old.is_empty() && !check && !live && !trust { return say(done(&kept), true); }
     // the cheapest first, as far as list prices tell: the top of the list is what one looks at
     let guess = done(&kept);
     let cost = |id: &str| guess["sellers"][format!("{id}@{model}")]["per_m"].as_f64().unwrap_or(f64::INFINITY);
@@ -205,19 +336,26 @@ fn facts_from(at: &str, dir: &std::path::Path, list: &Value, model: &str, now: u
     say(known(&kept, m, model, &waits, old.len()), false);
     let http: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).max_redirects(0).timeout_global(Some(Duration::from_secs(12))).build().into();
     let (next, until, to) = (AtomicUsize::new(0), Instant::now() + Duration::from_secs(25), now / 3600 * 3600);
-    let (mut checked, mut got, all_of) = (None, Vec::new(), old.len());
+    let (mut parts, mut got, all_of) = (Vec::new(), Vec::new(), old.len());
+    let (led, began) = (AtomicBool::new(!live), Instant::now());
     std::thread::scope(|s| {
         let (tx, rx) = mpsc::channel();
         for _ in 0..old.len().min(8) {
             let tx = tx.clone();
             let (next, old, http) = (&next, &old, &http);
-            s.spawn(move || while let Some(id) = old.get(next.fetch_add(1, Ordering::Relaxed)).filter(|_| Instant::now() < until) {
-                let v = scan(http, &format!("{at}/sellers/0x{id}/model-usage?from={}&to={to}", to.saturating_sub(USE_DAYS * 86400)));
-                let _ = tx.send((Some(*id), v.map(|v| json!({"at": now, "models": used(&v)}))));
+            let led = &led;
+            s.spawn(move || {
+                // the one question for all goes first: beside these it took 10 s, alone 3 (2026-12-30)
+                while !led.load(Ordering::Relaxed) && began.elapsed() < Duration::from_secs(4) { std::thread::sleep(Duration::from_millis(20)); }
+                while let Some(id) = old.get(next.fetch_add(1, Ordering::Relaxed)).filter(|_| Instant::now() < until) {
+                    let v = scan(http, &format!("{at}/sellers/0x{id}/model-usage?from={}&to={to}", to.saturating_sub(USE_DAYS * 86400)));
+                    let _ = tx.send(Got::Use(id, v.map(|v| json!({"at": now, "models": used(&v)}))));
+                }
             });
         }
+        let http = &http;
         if check {
-            let http = &http;
+            let tx = tx.clone();
             s.spawn(move || {
                 // audited under one of its names, if at all; an answer for each is needed to say it is not
                 let mut all = true;
@@ -227,40 +365,60 @@ fn facts_from(at: &str, dir: &std::path::Path, list: &Value, model: &str, now: u
                     v.filter(|v| v["audited"].is_array())
                 });
                 let said = (page.is_some() || all).then(|| json!({"at": now, "audited": page.is_some(), "sellers": page.as_ref().map_or(json!({}), states)}));
-                let _ = tx.send((None, said));
+                let _ = tx.send(Got::Part("checks", said));
             });
-        } else { drop(tx); }
-        // each seller as it comes, told a few times a second; the checks at once
+        }
+        if live {
+            let tx = tx.clone();
+            let led = &led;
+            s.spawn(move || {
+                let r = http.post(format!("{}/graphql", at.trim_end_matches("/api"))).header("Accept-Encoding", "gzip").header("Content-Type", "application/json").send(json!({"query": question(m, now)}).to_string());
+                led.store(true, Ordering::Relaxed);
+                let _ = tx.send(Got::Part("live", r.ok().and_then(page).and_then(|v| lately(&v, now))));
+            });
+        }
+        if trust {
+            let tx = tx.clone();
+            s.spawn(move || drop(tx.send(Got::Part("trust", scan(http, &format!("{at}/trust?limit=1000")).and_then(|v| trusts(&v, now))))));
+        }
+        drop(tx);
+        // each seller as it comes, told a few times a second; what is of all of them at once
         let (mut last, mut news) = (Instant::now(), false);
         loop {
             let one = if news { rx.recv_timeout(EVERY.saturating_sub(last.elapsed())) } else { rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected) };
-            let mut now = false;
+            let mut at_once = false;
             match one {
-                Ok((Some(id), v)) => {
+                Ok(Got::Use(id, v)) => {
                     waits.remove(id);
                     if let Some(v) = v { kept["use"][id] = v.clone(); got.push((id, v)); }
                     news = true;
                 }
-                Ok((None, Some(v))) => { kept["checks"][model] = v.clone(); (checked, now) = (Some(v), true); }
-                Ok((None, None)) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Ok(Got::Part(part, Some(v))) => {
+                    if part == "trust" { kept[part] = v.clone(); } else { kept[part][model] = v.clone(); }
+                    parts.push((part, v));
+                    at_once = true;
+                }
+                Ok(Got::Part(_, None)) | Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
-            if now || (news && last.elapsed() >= EVERY) {
+            if at_once || (news && last.elapsed() >= EVERY) {
                 say(known(&kept, m, model, &waits, all_of), false);
                 (last, news) = (Instant::now(), false);
             }
         }
     });
     // (another tazuna may have written meanwhile; a month without a look is forgotten)
-    let mut all = read();
-    if let Some(v) = checked { all["checks"][model] = v; }
+    let (mut all, gone) = (read(), parts.is_empty() && got.is_empty());
+    for (part, v) in parts { if part == "trust" { all[part] = v; } else { all[part][model] = v; } }
     for (id, v) in got { all["use"][id] = v; }
-    for part in ["checks", "use"] {
+    for part in ["checks", "use", "live"] {
         if let Some(of) = all[part].as_object_mut() { of.retain(|_, v| fresh(v, 30 * 86400)); }
     }
     let tmp = dir.join(format!("{FACTS_FILE}.{}.tmp", std::process::id()));
     if std::fs::write(&tmp, all.to_string()).is_ok() { let _ = std::fs::rename(&tmp, dir.join(FACTS_FILE)); }
-    say(done(&all), true);
+    let mut v = done(&all);
+    v["gone"] = gone.into();
+    say(v, true);
 }
 
 #[cfg(test)]
@@ -269,14 +427,17 @@ mod tests {
 
     /// The explorer as a stand-in: answers by path until it is asked for `/end`, and tells what it was asked.
     fn explorer(answer: impl Fn(&str) -> (u16, String) + Send + 'static) -> (String, std::thread::JoinHandle<Vec<String>>) {
-        use std::io::{BufRead, BufReader, Write};
+        use std::io::{BufRead, BufReader, Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let at = format!("http://{}", listener.local_addr().unwrap());
         (at, std::thread::spawn(move || {
             let mut asked = vec![];
             for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
-                let lines: Vec<_> = BufReader::new(&stream).lines().map(Result::unwrap).take_while(|s| !s.is_empty()).collect();
+                let mut r = BufReader::new(&stream);
+                let lines: Vec<_> = r.by_ref().lines().map(Result::unwrap).take_while(|s| !s.is_empty()).collect();
+                let mut body = vec![0; lines.iter().find_map(|l| l.to_lowercase().strip_prefix("content-length: ")?.parse().ok()).unwrap_or(0)];
+                r.read_exact(&mut body).unwrap();
                 let Some(path) = lines.first().and_then(|l| l.split(' ').nth(1)).map(String::from) else { continue };
                 if path == "/end" { break; }
                 assert!(!lines.iter().any(|l| l.to_lowercase().starts_with("authorization") || l.to_lowercase().starts_with("cookie")), "no key goes there");
@@ -368,7 +529,9 @@ mod tests {
         let page = json!({"audited": [{"sellerAddress": format!("0x{one}"), "state": "verified"}]}).to_string();
         let usage = json!({"models": [{"name": "GPT-6.2-sol", "requestCount": "40", "inputTokens": "4000000", "cachedInputTokens": "3000000"}, {"name": null, "requestCount": "1"}]}).to_string();
         let bad = format!("{:040x}", 2);
-        let (at, asked) = explorer(move |p| if p.contains("/verifications/") { if p.ends_with("/gpt-6-2-sol") { (200, page.clone()) } else { (404, "{}".into()) } }
+        let day = json!({"data": {"p0": {"pageInfo": {"hasNextPage": false}, "items": [{"seller": format!("0x{one}"), "timestamp": 999_000, "deltaRequestCount": "3", "deltaInputTokens": "30", "deltaCachedInputTokens": "10"}]}}}).to_string();
+        let trust = json!({"sellers": [{"peerId": one.to_uppercase(), "trust": {"score": 41.2, "power": {"score": 35.6}, "usage": {"score": 0.4}, "identity": {"score": 5, "kind": "domain"}, "freeModels": null, "washFlagged": false}}]}).to_string();
+        let (at, asked) = explorer(move |p| if p == "/graphql" { (200, day.clone()) } else if p.starts_with("/trust") { (200, trust.clone()) } else if p.contains("/verifications/") { if p.ends_with("/gpt-6-2-sol") { (200, page.clone()) } else { (404, "{}".into()) } }
             else if p.contains(&bad) { (503, "down".into()) } else { (200, usage.clone()) });
         let mut told = vec![];
         facts_from(&at, &dir, &list, "gpt-6.2-sol", 1_000_000, &mut |v, last| told.push((v, last)));
@@ -381,6 +544,8 @@ mod tests {
         assert_eq!((of(&start.0, 1, "pending"), &start.0["rates"]), (json!(true), &json!([0, 12])));
         assert_eq!((of(&end_of.0, 1, "pending"), of(&end_of.0, 2, "pending"), &end_of.0["rates"]), (json!(false), json!(false), &Value::Null));
         assert_eq!((of(&end_of.0, 1, "check"), of(&end_of.0, 1, "cached"), of(&end_of.0, 2, "cached")), (json!("same"), json!(0.75), Value::Null));
+        assert_eq!((of(&end_of.0, 1, "live")["h24"].as_u64(), of(&end_of.0, 3, "live").is_null(), &end_of.0["live"], &end_of.0["gone"]), (Some(3), true, &json!(1_000_000), &json!(false)));
+        assert_eq!(of(&end_of.0, 1, "trust"), json!({"score": 41.0, "stake": 36.0, "use": 0.0, "identity": 5.0, "kind": "domain", "free": null, "wash": false}));
         // opened again: only what did not answer is asked for
         facts_from(&at, &dir, &list, "gpt-6.2-sol", 1_000_060, &mut |v, last| told.push((v, last)));
         assert!(told.len() >= first + 2 && told[first..].iter().all(|t| of(&t.0, 1, "cached") == json!(0.75) && of(&t.0, 1, "pending") == false));
@@ -388,15 +553,87 @@ mod tests {
         end(&at);
         let asked = asked.join().unwrap();
         let of_use = asked.iter().filter(|p| p.contains("model-usage")).count();
-        assert_eq!((of_use, asked.len() - of_use), (13, 2), "{asked:?}");
+        assert_eq!((of_use, asked.len() - of_use), (13, 4), "{asked:?}");
         assert!(asked.iter().filter(|p| p.contains("model-usage")).all(|p| p.ends_with("from=392400&to=997200")), "whole hours: {asked:?}");
         // a day later nothing answers: what was known is still told
         facts_from(&at, &dir, &list, "gpt-6.2-sol", 1_090_000, &mut |v, last| told.push((v, last)));
         let (v, last) = told.last().unwrap();
-        assert_eq!((*last, of(v, 1, "check"), of(v, 1, "cached")), (true, json!("same"), json!(0.75)));
+        assert_eq!((*last, of(v, 1, "check"), of(v, 1, "cached"), &v["gone"]), (true, json!("same"), json!(0.75), &json!(true)));
         facts_from(&at, &dir, &list, "another", 1_090_000, &mut |v, last| told.push((v, last)));
         assert_eq!(told.last().unwrap(), &(Value::Null, true));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_second_menu_shows_what_is_kept_while_the_first_still_asks() {
+        let dir = std::env::temp_dir().join(format!("tazuna-antseed-two-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (at, asked) = explorer(|_| { std::thread::sleep(Duration::from_millis(400)); (503, "down".into()) });
+        let list = sellers(2);
+        std::thread::scope(|s| {
+            let (began, wait) = std::sync::mpsc::channel();
+            let (at, dir, list) = (&at, &dir, &list);
+            s.spawn(move || facts_from(at, dir, list, "gpt-6.2-sol", 1_000_000, &mut |_, _| { let _ = began.send(()); }));
+            wait.recv().unwrap();
+            let (t, mut first) = (Instant::now(), None);
+            facts_from(at, dir, list, "gpt-6.2-sol", 1_000_000, &mut |v, last| { first.get_or_insert((t.elapsed(), v, last)); });
+            let (after, v, last) = first.unwrap();
+            assert!(after < Duration::from_millis(300) && !last, "{after:?}");
+            assert_eq!((v["rates"].clone(), v["sellers"][format!("{:040x}@gpt-6.2-sol", 1)]["per_m"].is_f64()), (json!([0, 2]), true));
+        });
+        end(&at);
+        asked.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_model_is_asked_for_by_the_hashes_of_its_names() {
+        // the chain's own ids: of nothing, of a model on the explorer, and of a name longer than a block
+        assert_eq!(keccak(b""), "c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470");
+        assert_eq!(keccak(b"deepseek-v4.1-flash-abliterated"), "bc84f25e4d0fd334da928329df54bcf9f467ed7938ebe517bcb560d2d741193c");
+        assert_eq!([135, 200].map(|n| keccak(&vec![b'a'; n])), ["34367dc248bbd832f4e3e69dfaac2f92638bd0bbd18f2912ba4ef454919cf446", "96ea54061def936c4be90b518992fdc6f12f535068a256229aca54267b4d084d"]);
+        let q = question(&json!({"id": "a", "aliases": ["b", "a"], "services": ["Org/A"], "peers": [{"peerId": "c".repeat(40)}, {"peerId": "x\"]}"}]}), 1_000_000);
+        for n in ["a", "b", "Org/A"] { assert_eq!(q.matches(&keccak(n.as_bytes())).count(), 14, "{n}"); }
+        assert!(q.contains("timestamp_gte:996400,timestamp_lt:1000600") && q.contains("timestamp_gte:913600,timestamp_lt:928000") && q.contains(&"c".repeat(40)) && !q.contains("x\\\"]"), "{q}");
+        assert_eq!((q.matches('{').count(), q.matches('(').count()), (q.matches('}').count(), q.matches(')').count()));
+    }
+
+    #[test]
+    fn the_last_day_of_use_counts_paid_and_free_calls_and_stands_in_for_the_weeks_cache_rate() {
+        let id = |i: u64| format!("{i:040x}");
+        let row = |i: u64, ago: u64, calls: &str, input: &str, cached: &str| json!({"seller": format!("0x{}", id(i).to_uppercase()), "timestamp": 1_000_000 - ago, "deltaRequestCount": calls, "deltaInputTokens": input, "deltaCachedInputTokens": cached});
+        let part = |more: bool, rows: Vec<Value>| json!({"pageInfo": {"hasNextPage": more}, "items": rows});
+        let mut page = json!({"data": {"p0": part(false, vec![row(1, 60, "10", "1000000", "900000"), row(1, 3000, "5", "500000", "450000")]), "p6": part(false, vec![row(1, 80_000, "15", "1500000", "1350000"), row(2, 7200, "4", "10", "0")]),
+            "f0": part(false, vec![row(2, 30, "7", "9", "9")]), "sellers": {"items": [{"address": format!("0x{}", id(1)), "uniqueBuyers": 113, "firstSeenAt": 900}, {"address": format!("0x{}", id(3)), "uniqueBuyers": 0, "firstSeenAt": 5}]}}});
+        let got = lately(&page, 1_000_000).unwrap();
+        assert_eq!(got["sellers"][id(1)], json!({"h1": 15, "h24": 30, "free": 0, "last": 999_940, "input": 3_000_000, "cached": 2_700_000, "buyers": 113, "since": 900}));
+        assert_eq!((&got["sellers"][id(2)]["h1"], &got["sellers"][id(2)]["h24"], &got["sellers"][id(2)]["free"], &got["sellers"][id(2)]["input"], &got["more"]), (&json!(7), &json!(11), &json!(7), &json!(10), &json!(false)));
+        assert_eq!((&got["sellers"][id(3)]["h24"], got["sellers"][id(3)]["buyers"].is_null()), (&json!(0), true));
+        page["data"]["p6"]["pageInfo"]["hasNextPage"] = json!(true);
+        assert_eq!((lately(&page, 1_000_000).unwrap()["more"].as_bool(), lately(&json!({"errors": []}), 1)), (Some(true), None), "an error is no answer");
+        // no week yet: the day's rate, and nobody waits for it; with the week's there, that one
+        let (list, mut kept) = (sellers(4), json!({"live": {"gpt-6.2-sol": got}}));
+        let (all, of) = ((0..4).map(id).collect::<Vec<_>>(), |v: &Value, i: u64, k: &str| v["sellers"][format!("{}@gpt-6.2-sol", id(i))][k].clone());
+        let waits = all.iter().map(String::as_str).collect();
+        let v = known(&kept, &list["data"][0], "gpt-6.2-sol", &waits, 4);
+        assert_eq!([of(&v, 1, "cached"), of(&v, 1, "days"), of(&v, 1, "pending"), of(&v, 2, "cached"), of(&v, 2, "pending")], [json!(0.9), json!(1), json!(false), Value::Null, json!(true)]);
+        kept["use"][id(1)] = json!({"at": 1, "models": {"gpt-6.2-sol": [40, 4_000_000, 3_000_000]}});
+        let v = known(&kept, &list["data"][0], "gpt-6.2-sol", &waits, 4);
+        assert_eq!([of(&v, 1, "cached"), of(&v, 1, "days"), of(&v, 1, "calls")], [json!(0.75), json!(7), json!(40)]);
+    }
+
+    #[test]
+    fn free_calls_are_the_lower_limit_and_a_stake_multiplies_the_buyers_own() {
+        let tier = |power: u64, x: Value| json!({"minPower": power, "multiplier": x});
+        let of = |base: Value, tiers: Vec<Value>| free(&json!({"freeTier": {"base": base, "stakeTiers": tiers}}));
+        // (150 for the address on the net, 50 for the buyer: its refusal named "250 ANTS locked for a year gives 500")
+        assert_eq!(of(json!({"maxRequestsPerAddress": 50, "maxRequestsPerIp": 150, "windowMs": 86_400_000}), vec![tier(13_000, json!(10)), tier(100_000, json!(20)), tier(5_200_000, json!("unlimited"))]),
+            Some(json!({"calls": 50, "each": 50, "ip": 150, "ms": 86_400_000, "stakers": false, "tiers": [[250.0, 500], [1924.0, 1000], [100_000.0, null]]})));
+        assert_eq!(of(json!({"maxRequestsPerAddress": 200, "maxRequestsPerIp": 100, "windowMs": 3_600_000}), vec![]).unwrap()["calls"], 100);
+        let only = of(json!({"maxRequestsPerAddress": null, "maxRequestsPerIp": 20, "windowMs": 86_400_000, "stakersOnly": true}), vec![tier(26_000, json!(125))]).unwrap();
+        assert_eq!((only["calls"].is_null(), &only["tiers"]), (true, &json!([[500.0, 2500]])));
+        assert_eq!((free(&json!({})), of(json!({"windowMs": 1}), vec![])), (None, None));
     }
 
     #[test]
@@ -432,7 +669,7 @@ mod tests {
             peer("c", Value::Null, true), peer("d", json!(0.1), false), peer("e", json!(-1), true), peer("x", json!(3), true)]});
         let (got, at) = (estimates(&reply, "m"), |id: &str| format!("{}@m", id.repeat(40)));
         assert_eq!(got["costs"], json!({at("a"): 0.000223, at("b"): 0.0}));
-        assert_eq!(got["waits"][at("a")], json!({"price": 0.01, "seconds": 6.2, "success": 0.95, "guess": false}));
+        assert_eq!(got["waits"][at("a")], json!({"price": 0.01, "seconds": 6.2, "success": 0.95, "guess": false, "first_ms": 125.0, "tps": 50.0, "own": null}));
         assert_eq!((got["waits"][at("b")].is_null(), got["waits"][at("c")]["guess"].as_bool(), got["waits"][at("d")].is_null()), (true, Some(true), true), "no time, a speed nobody reported, not eligible");
         assert_eq!(estimates(&reply, "another"), json!({"costs": {}, "waits": {}}));
     }

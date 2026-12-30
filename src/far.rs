@@ -33,7 +33,7 @@ pub fn split(dir: &str) -> Option<(&str, &str)> {
 }
 
 /// What is done in the conversation, there: read, and written (the host there looks at both again, link.rs `may_pc`).
-const READS: [&str; 7] = ["models", "complete", "agent", "sub", "review", "diff", "context_info"];
+const READS: [&str; 9] = ["models", "seller_costs", "seller_facts", "complete", "agent", "sub", "review", "diff", "context_info"];
 const WRITES: [&str; 12] = ["send", "interrupt", "retry", "model", "effort", "mode", "answer", "undo", "redo", "rewind", "task_stop", "refresh_model_list"];
 /// What only the computer itself does with a conversation of its own. (`pr` and `hook` are asked by the window by itself.)
 const THERE: [&str; 15] = ["trust", "allow_checks", "add_dir", "profile", "fork", "fork_branch", "piece", "git", "allow_root", "worktree_new", "worktree_remove", "create", "create_enable", "create_discard", "new"];
@@ -308,11 +308,17 @@ impl Far {
                 if self.on == Some(true) {
                     let d = if op == "refresh_model_list" { json!({"op": "models"}) } else { cmd.clone() };
                     // (which one could not be looked at is said with why)
-                    let req = if op == "review" { json!({"op": op, "scope": cmd["scope"], "file": cmd["file"]}) } else { json!({"op": op}) };
+                    let req = match op {
+                        "review" => json!({"op": op, "scope": cmd["scope"], "file": cmd["file"]}),
+                        "seller_costs" | "seller_facts" => json!({"op": op, "req": cmd["req"]}),
+                        _ => json!({"op": op}),
+                    };
                     out.host.push(self.talk(d, req));
                 } else if op == "review" {
                     // (who waits for it is told)
                     out.window.push(json!({"type": "review", "scope": cmd["scope"], "turn": cmd["turn"], "path": cmd["path"], "file": cmd["file"], "text": "", "error": format!("{} cannot be reached now.", self.name)}));
+                } else if op.starts_with("seller_") {
+                    out.window.push(no_sellers(op, &cmd["req"], &format!("{} cannot be reached now.", self.name)));
                 } else if WRITES.contains(&op) {
                     let why = self.shut().unwrap_or_default();
                     self.note(why);
@@ -462,6 +468,9 @@ impl Far {
                 } else if let (Some(op), Some(why)) = (req["op"].as_str(), error) {
                     if op == "review" {
                         out.window.push(json!({"type": "review", "scope": req["scope"], "file": req["file"], "text": "", "error": why}));
+                    } else if op.starts_with("seller_") {
+                        // (an older tazuna there: it is said in the list of sellers, not in the conversation)
+                        out.window.push(no_sellers(op, &req["req"], &format!("{} cannot tell yet what is known of its sellers. Update tazuna there.", self.name)));
                     } else {
                         self.note(why);
                     }
@@ -501,6 +510,11 @@ impl Far {
     pub fn touch(&mut self) {
         self.changed = true;
     }
+}
+
+/// The answer to the window's list of sellers when none comes from there.
+fn no_sellers(op: &str, req: &Value, why: &str) -> Value {
+    json!({"type": op, "req": req, "ok": false, "costs": null, "waits": null, "facts": null, "done": true, "error": why})
 }
 
 /// The files at the end of a message, as the window and the terminal put them there: the ones that are on this computer.

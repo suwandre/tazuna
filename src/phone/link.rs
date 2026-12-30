@@ -35,7 +35,7 @@ pub fn may(v: &Value) -> bool {
 }
 
 /// What the window on another of the user's computers asks to show a conversation of this one, beside what a phone may.
-const SHOWS: [&str; 7] = ["models", "complete", "agent", "sub", "review", "diff", "context_info"];
+const SHOWS: [&str; 9] = ["models", "seller_costs", "seller_facts", "complete", "agent", "sub", "review", "diff", "context_info"];
 
 /// Whether another computer may do `v` in a conversation; `writes`: it may more than read.
 pub fn may_pc(v: &Value, writes: bool) -> bool {

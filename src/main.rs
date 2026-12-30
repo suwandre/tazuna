@@ -2340,9 +2340,9 @@ fn app_server(a: &Args) -> Result<()> {
                         rows_for = asks.clone().map(|to| (to, Instant::now()));
                     }
                     let later = rows_for.as_ref().filter(|(_, t)| matches!(cmd["type"].as_str(), Some("tazuna_lists" | "tazuna_list_finished" | "tazuna_fetch_list")) && t.elapsed() < Duration::from_secs(60)).map(|(to, _)| to.clone());
-                    let answers_to = asks.clone().or(later).or_else(|| Some(cmd["pc"].clone()).filter(|p| p.is_u64() && cmd["type"] == "tazuna_agent_lines"));
+                    let answers_to = asks.clone().or(later).or_else(|| Some(cmd["pc"].clone()).filter(|p| p.is_u64() && matches!(cmd["type"].as_str(), Some("tazuna_agent_lines" | "tazuna_sellers"))));
                     if answers_to.is_some() {
-                        out.to.set(if asks.is_some() || cmd["type"] == "tazuna_agent_lines" { Whom::There } else { Whom::Both });
+                        out.to.set(if asks.is_some() || matches!(cmd["type"].as_str(), Some("tazuna_agent_lines" | "tazuna_sellers")) { Whom::There } else { Whom::Both });
                     }
                     // the window's commands carry "op"; chat_turn's events carry their own "type"
                     match cmd["op"].as_str().or(cmd["type"].as_str()) {
@@ -2910,32 +2910,11 @@ fn app_server(a: &Args) -> Result<()> {
                                 let _ = o.flush();
                             }
                         }
-                        // The Antseed menu asks only about the model in use. Neither the URL nor the key comes from the window.
-                        Some("seller_costs") => {
-                            let route = live.provider.clone().filter(|(url, var)| var == "ANTSEED_API_KEY" && cmd["url"] == *url);
-                            let model = models::unpinned(&live.model).to_string();
-                            std::thread::spawn(move || {
-                                let costs = route.filter(|_| cmd["model"] == model).map(|(url, _)| models::antseed::costs(&url, &model));
-                                let mut o = std::io::stdout().lock();
-                                let _ = writeln!(o, "{}", json!({"type": "seller_costs", "req": cmd["req"], "ok": true, "costs": costs.as_ref().map(|c| &c["costs"]), "waits": costs.as_ref().map(|c| &c["waits"])}));
-                                let _ = o.flush();
-                            });
-                        }
-                        // the same menu: whose model was checked, and each seller's cache rate; told in steps, `done` with the last
-                        Some("seller_facts") => {
-                            let route = live.provider.clone().filter(|(url, var)| var == "ANTSEED_API_KEY" && cmd["url"] == *url);
-                            let model = models::unpinned(&live.model).to_string();
-                            std::thread::spawn(move || {
-                                let mut say = |facts: serde_json::Value, done: bool| {
-                                    let mut o = std::io::stdout().lock();
-                                    let _ = writeln!(o, "{}", json!({"type": "seller_facts", "req": cmd["req"], "ok": true, "facts": facts, "done": done}));
-                                    let _ = o.flush();
-                                };
-                                match route.filter(|_| cmd["model"] == model) {
-                                    Some((url, _)) => models::antseed::facts(&url, &model, &mut say),
-                                    None => say(serde_json::Value::Null, true),
-                                }
-                            });
+                        Some("seller_costs" | "seller_facts") => seller_op(cmd, &live, &tx),
+                        Some("tazuna_sellers") => {
+                            let mut o = out.lock();
+                            let _ = writeln!(o, "{}", cmd["v"]);
+                            let _ = o.flush();
                         }
                         Some("model_server") => app_model_server(cmd, tx.clone()),
                         // a model picked: {"op":"model","model":..,"url":..,"key_env":..,"effort":..} (url and key_env null for
@@ -6674,6 +6653,9 @@ fn run_live(
                 Some("tazuna_agent_lines") => if let (Some(v), Some(d)) = (agent_op(&e, &mut feeds, live, &s, &status_tx), &door) {
                     d.answer(&e["pc"], &v);
                 },
+                Some("tazuna_sellers") => if let Some(d) = &door {
+                    d.answer(&e["pc"], &e["v"]);
+                },
                 // the phone host's, for /phone
                 Some("tazuna_phone") => if let Some(act) = v.phone.as_mut().map(|p| p.hear(&e["v"])) {
                     phone_act(act, &mut v, &mut door, live, &status_tx);
@@ -6793,7 +6775,7 @@ fn run_live(
                         && let Some(order) = pk.index.sellers.get_mut(&i) {
                         // (the order Tab walks stands still while the rates come in)
                         let rates = e["facts"]["rates"].clone();
-                        if e["done"] == true || order.facts.is_null() || order.facts["audited"] != e["facts"]["audited"] { order.facts = e["facts"].clone(); }
+                        if e["done"] == true || order.facts.is_null() || order.facts["audited"] != e["facts"]["audited"] || order.facts["live"] != e["facts"]["live"] { order.facts = e["facts"].clone(); }
                         order.facts["rates"] = rates;
                         order.told = e["done"] == true;
                         models_drawn = None;
@@ -9209,6 +9191,10 @@ fn come_home(away: &mut Option<far::term::Away>, s: &mut Session, ed: &mut edito
 fn answer_there(cmd: &serde_json::Value, feeds: &mut HashMap<String, AgentFeed>, live: &live::Live, s: &mut Session, tx: &std::sync::mpsc::Sender<serde_json::Value>) -> Option<serde_json::Value> {
     match cmd["op"].as_str()? {
         "agent" => agent_op(cmd, feeds, live, s, tx),
+        "seller_costs" | "seller_facts" => {
+            seller_op(cmd.clone(), live, tx);
+            None
+        }
         // (as they are now: nothing is fetched for them)
         "models" => {
             let dir = labels::dir().ok()?;
@@ -9219,6 +9205,30 @@ fn answer_there(cmd: &serde_json::Value, feeds: &mut HashMap<String, AgentFeed>,
         }
         _ => read_op(cmd, live, s, &std::env::current_dir().ok()?),
     }
+}
+
+/// What the window asks of the sellers of its Antseed model: the gateway's own estimate (`seller_costs`), or what is known
+/// of each, told in steps, `done` with the last (`seller_facts`). Only the model in use is asked about; neither the address
+/// nor the key comes from the window. The answers go back over the screen's thread (`tazuna_sellers`), which knows whether
+/// this window asked or another computer's (`pc`). `facts` null: nothing was asked, this conversation is on another model.
+fn seller_op(cmd: serde_json::Value, live: &live::Live, tx: &std::sync::mpsc::Sender<serde_json::Value>) {
+    let model = models::unpinned(&live.model).to_string();
+    let url = live.provider.clone().filter(|(url, var)| var == "ANTSEED_API_KEY" && cmd["url"] == *url && cmd["model"] == model).map(|p| p.0);
+    let tx = tx.clone();
+    std::thread::spawn(move || {
+        let say = |mut v: serde_json::Value| {
+            (v["type"], v["req"], v["ok"]) = (cmd["op"].clone(), cmd["req"].clone(), json!(true));
+            let _ = tx.send(json!({"type": "tazuna_sellers", "pc": cmd["pc"], "v": v}));
+        };
+        match url {
+            Some(url) if cmd["op"] == "seller_costs" => {
+                let costs = models::antseed::costs(&url, &model);
+                say(json!({"costs": costs["costs"], "waits": costs["waits"]}));
+            }
+            Some(url) => models::antseed::facts(&url, &model, &mut |facts, done| say(json!({"facts": facts, "done": done}))),
+            None => say(json!({"costs": null, "waits": null, "facts": null, "done": true})),
+        }
+    });
 }
 
 /// What a key in `/phone` asks for, and what the panel does with it.
@@ -9387,13 +9397,14 @@ enum SellerSort {
     Input,
     Output,
     Rate,
-    Wait,
+    Ttft,
+    Calls,
 }
 
 impl SellerSort {
     fn next(self) -> Self {
         use SellerSort::*;
-        match self { Cached => Input, Input => Output, Output => Rate, Rate => Wait, Wait => Cached }
+        match self { Cached => Input, Input => Output, Output => Rate, Rate => Ttft, Ttft => Calls, Calls => Cached }
     }
 
     fn name(self) -> &'static str {
@@ -9402,16 +9413,16 @@ impl SellerSort {
             SellerSort::Input => "input price",
             SellerSort::Output => "output price",
             SellerSort::Rate => "cache rate",
-            SellerSort::Wait => "waiting time",
+            SellerSort::Ttft => "time to the first token",
+            SellerSort::Calls => "calls in 24 hours",
         }
     }
 }
 
 impl SellerOrder {
-    /// Seconds to a whole answer of 400 tokens there, and Antseed's own "$/answer", which is mostly those seconds.
-    fn wait(&self, p: &models::Pin) -> Option<(f64, Option<f64>)> {
-        let of = self.costs.as_ref()?;
-        Some((of["waits"][&p.model]["seconds"].as_f64()?, of["costs"][&p.model].as_f64()))
+    /// Milliseconds to the first token there, as the user's gateway measured it, else as the seller reports it.
+    fn first(&self, p: &models::Pin) -> Option<f64> {
+        self.costs.as_ref().and_then(|c| c["waits"][&p.model]["first_ms"].as_f64()).or(p.seller.as_ref()?.first_token_ms.map(|t| t as f64))
     }
 
     /// What it sorts by, least first.
@@ -9422,7 +9433,8 @@ impl SellerOrder {
             SellerSort::Input => Some(p.price.0),
             SellerSort::Output => Some(p.price.1),
             SellerSort::Rate => of["cached"].as_f64().map(|r| -r),
-            SellerSort::Wait => self.wait(p).map(|w| w.0),
+            SellerSort::Ttft => self.first(p),
+            SellerSort::Calls => of["live"]["h24"].as_f64().map(|n| -n),
         }.unwrap_or(f64::INFINITY)
     }
 
@@ -9456,14 +9468,29 @@ impl SellerOrder {
                 None => None,
             });
             said.extend(of["cached"].as_f64().map(|r| format!("{}% cached", (r * 100.0).round())));
-            said.extend(match self.by {
-                SellerSort::Wait => Some(match self.wait(p) {
-                    Some((s, score)) => format!("{}{s:.0} s for an answer of 400 tokens{}", if self.costs.as_ref().is_some_and(|c| c["waits"][&p.model]["guess"] == true) { "~" } else { "" },
-                        score.map_or(String::new(), |x| format!(" (Antseed's $/answer: ${x:.4}, mostly this wait)"))),
-                    None => if self.costs.is_none() { "getting waiting times…" } else { "waiting time unknown" }.into(),
-                }),
-                _ => of["per_m"].as_f64().map(|x| format!("{}${} per M for an agent's call", if of["guess"] == true { "~" } else { "" }, models::per_m(x))),
-            });
+            if self.by == SellerSort::Ttft {
+                said.push(match self.first(p) {
+                    Some(ms) => format!("{:.1} s to the first token", ms / 1000.0),
+                    None if self.costs.is_none() => "getting speeds…".into(),
+                    None => "time to the first token unknown".into(),
+                });
+            }
+            said.extend(of["per_m"].as_f64().map(|x| format!("{}${} per M for an agent's call", if of["guess"] == true { "~" } else { "" }, models::per_m(x))));
+            if self.facts["live"].is_u64() {
+                let (n, now) = (of["live"]["h24"].as_u64().unwrap_or(0), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()));
+                let last = of["live"]["last"].as_u64().map_or(String::new(), |t| format!(", last {} ago", match now.saturating_sub(t) / 60 { m if m < 60 => format!("{m} min"), m => format!("{} h", m / 60) }));
+                said.push(if n == 0 { "not used in 24 h".into() } else { format!("{n}{} calls in 24 h{last}", if self.facts["more"] == true { "+" } else { "" }) });
+            }
+            let free = &of["free"];
+            if free.is_object() {
+                let per = match free["ms"].as_u64().unwrap_or(0) / 3_600_000 { 24 => "a day".to_string(), h if h % 24 == 0 && h > 0 => format!("in {} days", h / 24), h => format!("in {} h", h.max(1)) };
+                let tier = free["tiers"][0].as_array().map(|t| format!("{} ANTS staked there for a year: {}", t[0], t[1].as_u64().map_or("no limit".into(), |n| format!("{n} {per}"))));
+                said.push(match (free["calls"].as_u64(), tier) {
+                    (Some(n), Some(t)) => format!("{n} free calls {per} ({t})"),
+                    (Some(n), None) => format!("{n} free calls {per}"),
+                    (None, t) => format!("free calls for stakers only{}", t.map_or(String::new(), |t| format!(" ({t})"))),
+                });
+            }
         }
         if !self.told {
             let of = |i: usize| self.facts["rates"][i].as_u64();
@@ -11615,20 +11642,24 @@ mod tests {
         // order arrives while a seller is highlighted. Equal scores keep the cache-weighted order; no score is last.
         let pins = [seller(&a, "Token", (0.0025, 0.01)), seller(&b, "Best", (0.01, 0.014)),
             seller(&"c".repeat(40), "Unknown", (0.02, 0.02)), seller(&"d".repeat(40), "Tie", (1.0, 3.0))];
-        let mut order = super::SellerOrder { by: super::SellerSort::Wait, ..Default::default() };
+        let mut order = super::SellerOrder { by: super::SellerSort::Ttft, ..Default::default() };
         assert_eq!(order.step(&pins, 0, false), 1);
-        assert!(order.detail(&pins, 1).contains("getting waiting times") && order.detail(&pins, 0).contains("getting checks"));
-        let wait = |s: f64| json!({"seconds": s, "guess": s > 9.0});
-        order.costs = Some(json!({"costs": {&pins[1].model: 0.0036}, "waits": {&pins[0].model: wait(17.1), &pins[1].model: wait(6.2), &pins[3].model: wait(6.2)}}));
+        // (the list's own 0.9 s for all, until the gateway tells what it measured)
+        assert!(order.detail(&pins, 1).contains("0.9 s to the first token") && order.detail(&pins, 0).contains("getting checks"));
+        let first = |ms: f64| json!({"seconds": 6.2, "first_ms": ms});
+        order.costs = Some(json!({"costs": {}, "waits": {&pins[0].model: first(17_100.0), &pins[1].model: first(620.0), &pins[2].model: first(40_000.0), &pins[3].model: first(620.0)}}));
         assert_eq!([0, 2, 4, 1, 3].map(|i| order.step(&pins, i, false)), [2, 4, 1, 3, 0]);
         assert_eq!([0, 3, 1, 4, 2].map(|i| order.step(&pins, i, true)), [3, 1, 4, 2, 0]);
-        assert!(order.detail(&pins, 2).starts_with("6 s for an answer of 400 tokens (Antseed's $/answer: $0.0036, mostly this wait), "), "{}", order.detail(&pins, 2));
-        assert!(order.detail(&pins, 1).starts_with("~17 s for an answer of 400 tokens, "));
+        assert!(order.detail(&pins, 2).starts_with("0.6 s to the first token, ") && order.detail(&pins, 1).starts_with("17.1 s to the first token, "), "{}", order.detail(&pins, 2));
+        let mute = |mut p: models::Pin| { p.seller.as_mut().unwrap().first_token_ms = None; p };
+        let nobody = [mute(pins[0].clone())];
+        order.costs = None;
+        assert!(order.detail(&nobody, 1).contains("getting speeds…"));
         order.costs = Some(serde_json::Value::Null);
-        assert!(order.detail(&pins, 1).contains("waiting time unknown"));
+        assert!(order.detail(&nobody, 1).contains("time to the first token unknown"));
         // every order, once round: before anything is told the core's own, then by what is known, unknown last
         let walk = |o: &super::SellerOrder| { let (mut at, mut seen) = (0, vec![]); while { at = o.step(&pins, at, false); at != 0 } { seen.push(at); } seen };
-        order.by = order.by.next();
+        (0..2).for_each(|_| order.by = order.by.next());
         assert_eq!((order.by, walk(&order)), (super::SellerSort::Cached, vec![1, 2, 3, 4]));
         let fact = |check: serde_json::Value, cached: serde_json::Value, per_m: f64| json!({"check": check, "guess": cached.is_null(), "cached": cached, "per_m": per_m});
         order.facts = json!({"audited": true, "sellers": {&pins[0].model: fact(json!("diff"), json!(0.4), 0.02), &pins[1].model: fact(json!("same"), json!(0.954), 0.005),
@@ -11644,10 +11675,20 @@ mod tests {
         order.facts["sellers"][&pins[3].model]["check"] = json!("tokens");
         assert!(order.detail(&pins, 4).starts_with("token count off"));
         assert!(order.detail(&pins, 3).starts_with("~$0.01 per M") && order.detail(&pins, 1).starts_with("different model, "));
-        for (by, want) in [("Input", [1, 2, 3, 4]), ("Output", [1, 2, 3, 4]), ("Rate", [2, 4, 1, 3]), ("Wait", [1, 2, 3, 4])] {
+        for (by, want) in [("Input", [1, 2, 3, 4]), ("Output", [1, 2, 3, 4]), ("Rate", [2, 4, 1, 3]), ("Ttft", [1, 2, 3, 4]), ("Calls", [1, 2, 3, 4])] {
             order.by = order.by.next();
             assert_eq!((format!("{:?}", order.by), walk(&order)), (by.to_string(), want.to_vec()));
         }
+        // how much each was used, and what it gives for free
+        order.facts["live"] = json!(1);
+        order.facts["sellers"][&pins[2].model]["live"] = json!({"h24": 40, "last": 1});
+        order.facts["sellers"][&pins[3].model]["live"] = json!({"h24": 1891, "last": null});
+        assert_eq!(walk(&order), [4, 3, 1, 2]);
+        assert!(order.detail(&pins, 4).contains(", 1891 calls in 24 h, ") && order.detail(&pins, 3).contains("40 calls in 24 h, last ") && order.detail(&pins, 1).contains("not used in 24 h"));
+        order.facts["sellers"][&pins[0].model]["free"] = json!({"calls": 50, "ms": 86_400_000, "tiers": [[250, 500], [1000, null]]});
+        order.facts["sellers"][&pins[1].model]["free"] = json!({"calls": null, "stakers": true, "ms": 2_592_000_000u64, "tiers": [[200, null]]});
+        assert!(order.detail(&pins, 1).contains("50 free calls a day (250 ANTS staked there for a year: 500 a day)"), "{}", order.detail(&pins, 1));
+        assert!(order.detail(&pins, 2).contains("free calls for stakers only (200 ANTS staked there for a year: no limit)"), "{}", order.detail(&pins, 2));
         let cs = [row.clone()];
         // the window's seller menu sends the seller's id on the row's provider: the row pinned to it; Auto, the row
         let pick = |model: &str| super::app_model_choice(&cs, &json!({"model": model, "url": ant, "key_env": "ANTSEED_API_KEY"}));

@@ -254,8 +254,20 @@ fn what_belongs_to_this_computer_is_answered_here() {
     let o = f.op(&json!({"op": "review", "scope": "turn", "turn": 2})).unwrap();
     assert_eq!((&o.window[0]["type"], &o.window[0]["turn"], &o.window[0]["error"]), (&json!("review"), &json!(2), &json!("PC 1 cannot be reached now.")));
     assert_eq!(said(&mut f, json!({"op": "undo", "turn": 0})).as_deref(), Some("PC 1 cannot be reached now."));
-    // an answer that went wrong is said, one that came is the window's
+    // what is known of a model's sellers is asked there, where the model runs (until 0.30.6 it was asked here, and the list
+    // said that Antseed's explorer had not answered); why it does not come is the list's to say, not the conversation's
+    let ask = json!({"op": "seller_facts", "model": "m", "url": "u", "req": 7});
+    let o = f.op(&ask).unwrap();
+    assert_eq!((&o.window[0]["type"], &o.window[0]["req"], &o.window[0]["done"], &o.window[0]["error"]), (&json!("seller_facts"), &json!(7), &json!(true), &json!("PC 1 cannot be reached now.")));
     f.hear(&state(true, "write"));
+    f.notes.clear();
+    let o = f.op(&ask).unwrap();
+    assert_eq!(done(&o), [ask]);
+    let line = json!({"type": "seller_facts", "req": 7, "facts": {"sellers": {}}, "done": true});
+    assert_eq!(f.hear(&json!({"t": "said", "line": line})).window, [line]);
+    let o = f.hear(&json!({"t": "re", "req": o.host[0]["req"], "error": "That is only done on PC 1 itself."}));
+    assert_eq!((&o.window[0]["req"], &o.window[0]["error"], f.notes.len()), (&json!(7), &json!("PC 1 cannot tell yet what is known of its sellers. Update tazuna there."), 0));
+    // an answer that went wrong is said, one that came is the window's
     f.notes.clear();
     f.hear(&json!({"t": "re", "req": {"op": "undo"}, "error": "no"}));
     assert_eq!(f.notes.len(), 1);
