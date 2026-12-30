@@ -1494,24 +1494,25 @@ pub(crate) fn when(at: i64, now: i64, off: i64) -> String {
     date(at, off)
 }
 
-/// claude's /usage reset in your own time ("Nov 21 at 2:59am", "5:29pm") as seconds since 1970, given the local offset.
+/// claude's /usage reset in your own time ("Nov 21 at 2:59am", "Dec 26, 3am", "5:29pm", and with its year where that is the
+/// next one: "Jan 2, 2027 at 3am") as seconds since 1970, given the local offset. None: a form not known here.
 fn claude_reset(text: &str, now: i64, off: i64) -> Option<i64> {
-    let t = text.trim();
-    let (date, time) = match t.split_once(" at ") { Some((d, tm)) => (Some(d), tm), None => (None, t) };
+    let words: Vec<&str> = text.split([' ', ',']).filter(|w| !w.is_empty() && *w != "at").collect();
+    let (time, date) = words.split_last()?;
     let (clock, pm) = if let Some(c) = time.strip_suffix("pm") { (c, true) } else { (time.strip_suffix("am")?, false) };
     let (h, mi) = match clock.split_once(':') { Some((h, m)) => (h.parse::<i64>().ok()?, m.parse::<i64>().ok()?), None => (clock.parse::<i64>().ok()?, 0) };
     let h = h % 12 + if pm { 12 } else { 0 };
     let today = (now + off).div_euclid(86_400);
     let day = match date {
-        Some(d) => {
-            let (mon, dd) = d.split_once(' ')?;
-            let m = MONTHS.iter().position(|x| x.eq_ignore_ascii_case(&mon[..3.min(mon.len())]))? as i64 + 1;
-            let (y, ..) = civil(today);
+        [mon, dd, year @ ..] if year.len() < 2 => {
+            let m = MONTHS.iter().position(|x| mon.get(..3).is_some_and(|s| x.eq_ignore_ascii_case(s)))? as i64 + 1;
+            let y = match year.first() { Some(y) => y.parse().ok()?, None => civil(today).0 };
             let at = |y: i64| iso_secs(&format!("{y:04}-{m:02}-{:02}T00:00:00Z", dd.parse::<i64>().ok()?)).map(|s| s / 86_400);
             let first = at(y)?;
-            if first < today - 1 { at(y + 1)? } else { first }
+            if year.is_empty() && first < today - 1 { at(y + 1)? } else { first }
         }
-        None => if h * 3600 + mi * 60 < (now + off).rem_euclid(86_400) { today + 1 } else { today },
+        [] => if h * 3600 + mi * 60 < (now + off).rem_euclid(86_400) { today + 1 } else { today },
+        _ => return None,
     };
     Some(day * 86_400 + h * 3600 + mi * 60 - off)
 }
@@ -1721,6 +1722,15 @@ mod tests {
             ["in 42 min", "in 2 h 14 min", "Sat 3am", "Nov 26"].map(String::from));
         assert_eq!(claude_reset("Nov 21 at 2:59am", now, off), iso_secs("2026-11-21T01:59:00Z"));
         assert_eq!(claude_reset("5:29pm", now, off), iso_secs("2026-11-19T16:29:00Z"), "a time alone is today's, or tomorrow's once past");
+        // a reset in the next year carries it; with a comma for "at" as claude 2.1.35x says it; a form not known is none
+        let dec = iso_secs("2026-12-30T10:53:00Z").unwrap();
+        for t in ["Jan 2, 2027 at 3am", "Jan 2, 2027, 3am", "Jan 2 at 3am", "Jan 2, 3am"] {
+            assert_eq!(claude_reset(t, dec, off), iso_secs("2027-01-02T02:00:00Z"), "{t}");
+            assert_eq!(when(claude_reset(t, dec, off).unwrap(), dec, off), "Sat 3am", "{t}");
+        }
+        for t in ["2 Jan 2027 at 3am", "Sat 3am", "Foo 2, 2027 at 3am", "Jan 2, 2027", "Jan 2, 2027 at 3", "soon", ""] {
+            assert_eq!(claude_reset(t, dec, off), None, "{t}");
+        }
         assert_eq!((plan_name("default_claude_max_5x"), plan_name("Ultra")), ("Claude Max 5x".into(), "Ultra".into()));
         assert_eq!(window_name("Current week (all models)"), "Week, all models");
     }
