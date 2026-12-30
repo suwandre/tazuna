@@ -231,26 +231,24 @@ pub struct Pin {
 }
 
 /// An Antseed seller as its gateway reports it: trust score (0-100), success rate (0-1), median time to the first token,
-/// median tokens a second, health ("healthy", "degraded"...). None where it reports none.
+/// health ("healthy", "degraded"...). None where it reports none. Not its tokens a second (antseed.rs `whole`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Seller {
     pub peer: String,
     pub trust: Option<f64>,
     pub success: Option<f64>,
     pub first_token_ms: Option<u64>,
-    pub tps: Option<f64>,
     pub health: String,
     pub window: Option<u64>,
 }
 
 impl Seller {
-    /// In words, what is known: "98% success, 0.8 s first token, 178 tok/s, trust 81".
+    /// In words, what is known: "98% success, 0.8 s first token, trust 81".
     pub fn said(&self) -> String {
         let parts = [
             self.window.map(|w| format!("{} context", crate::ui::human(w))),
             self.success.map(|s| format!("{}% success", (s * 100.0).round())),
             self.first_token_ms.map(|t| format!("{:.1} s first token", t as f64 / 1000.0)),
-            self.tps.map(|t| format!("{} tok/s", t.round())),
             self.trust.map(|t| format!("trust {}", t.round())),
             (!self.health.is_empty() && self.health != "healthy").then(|| self.health.clone()),
         ];
@@ -1249,6 +1247,7 @@ pub fn refresh_antseed() {
 /// 505 of 934 models kept, 2.8 MB to 645 KB (2026-12-18). None: no model left.
 fn trim_antseed(v: &Value) -> Option<Value> {
     const PEER: [&str; 8] = ["peerId", "displayName", "inputUsdPerMillion", "outputUsdPerMillion", "cachedInputUsdPerMillion", "effectiveReputationScore", "performance", "freeTier"];
+    let copied = antseed::copied(v);
     let models: Vec<Value> = v["data"].as_array()?.iter().filter_map(|m| {
         let peers = m["peers"].as_array().filter(|p| !p.is_empty())?;
         let chat = m["supported_protocols"].as_array().is_some_and(|p| p.iter().any(|x| x == "openai-chat-completions"));
@@ -1263,6 +1262,9 @@ fn trim_antseed(v: &Value) -> Option<Value> {
         let services: std::collections::BTreeSet<&str> = peers.iter().filter_map(|p| p["serviceId"].as_str()).collect();
         let peers: Vec<Value> = peers.iter().map(|p| {
             let mut o: serde_json::Map<String, Value> = PEER.iter().filter(|k| !p[**k].is_null()).map(|k| (k.to_string(), p[*k].clone())).collect();
+            if let Some(n) = p["peerId"].as_str().and_then(|id| copied.get(id)) {
+                o.insert("performance".into(), serde_json::json!({"copied": n}));
+            }
             if let Some(w) = p["capabilities"]["contextWindow"].as_u64().filter(|w| *w > 0) {
                 o.insert("context_length".into(), w.into());
             }
@@ -1369,7 +1371,6 @@ fn antseed_choices(list: &Value, md: &str, file: &Value, trusted: &impl Fn(&str)
                     trust: p["effectiveReputationScore"].as_f64(),
                     success: perf["successRate"].as_f64(),
                     first_token_ms: perf["firstTokenMsP50"].as_f64().map(|t| t.round() as u64),
-                    tps: perf["tokensPerSecondP50"].as_f64(),
                     health: p["health"].as_str().unwrap_or_default().into(),
                     window: p["context_length"].as_u64().filter(|w| *w > 0),
                 }),
@@ -4721,7 +4722,7 @@ mod tests {
         let forge = pinned(ds, 1);
         assert_eq!((forge.model.clone(), forge.label.as_str(), forge.price.as_str(), forge.route.as_ref().unwrap().2.as_str()),
                    (format!("{aa}@deepseek-v4.1-flash"), "deepseek-v4.1-flash (Forge)", "free", "0,0,0"));
-        assert_eq!(forge.place, "Antseed, Forge only (1.05M context, 100% success, 180 tok/s, trust 81; pinned; tab: next)");
+        assert_eq!(forge.place, "Antseed, Forge only (1.05M context, 100% success, trust 81; pinned; tab: next)");
         let cent = pinned(ds, 3);
         assert_eq!((cent.price.as_str(), cent.route.as_ref().unwrap().2.as_str(), cent.place.as_str()), ("0.015 / 0.015 / 0.06", "0.015,0.015,0.06", "Antseed, Cent only (pinned; tab: next)"));
         assert_eq!((pin_of(ds, &cent.model), pin_of(ds, &ds.model), pin_of(ds, "")), (Some(3), None, None));

@@ -9474,6 +9474,9 @@ impl SellerOrder {
                     None if self.costs.is_none() => "getting speeds…".into(),
                     None => "time to the first token unknown".into(),
                 });
+                // (the whole call's, wait included: the user's own calls there, else worked out from the seller's report)
+                let own = self.costs.as_ref().and_then(|c| c["waits"][&p.model]["whole"]["tps"].as_f64());
+                said.extend(own.map(|x| format!("{x:.0} tokens/s over your own whole calls")).or(of["speed"]["tps"].as_f64().map(|x| format!("~{x:.0} tokens/s over the whole call"))));
             }
             said.extend(of["per_m"].as_f64().map(|x| format!("{}${} per M for an agent's call", if of["guess"] == true { "~" } else { "" }, models::per_m(x))));
             if self.facts["live"].is_u64() {
@@ -10070,7 +10073,7 @@ fn app_models(cs: &[models::Choice], live: &live::Live, has_model: bool) -> (Vec
                 row["sellers"] = c.pins.iter().map(|p| {
                     let s = p.seller.clone().unwrap_or_default();
                     json!({"model": p.model, "name": p.provider, "price": models::pinned(c, models::pin_of(c, &p.model).unwrap_or(0)).price, "prices": [p.price.0, p.cached, p.price.1],
-                           "trust": s.trust.map(f64::round), "success": s.success, "first_token_ms": s.first_token_ms, "tps": s.tps.map(f64::round),
+                           "trust": s.trust.map(f64::round), "success": s.success, "first_token_ms": s.first_token_ms,
                            "health": s.health, "context_window": s.window})
                 }).collect();
                 let pin = c.pins.iter().find(|p| p.model == live.model);
@@ -11635,7 +11638,7 @@ mod tests {
         let ant = models::ANTSEED;
         let [a, b] = ['a', 'b'].map(|c| c.to_string().repeat(40));
         let seller = |peer: &str, name: &str, price: (f64, f64)| models::Pin { provider: name.into(), key_env: "ANTSEED_API_KEY".into(), price, state: models::State::Ready,
-            cached: None, model: format!("{peer}@glm-5.3-flash"), seller: Some(models::Seller { peer: peer.into(), trust: Some(80.6), success: Some(0.97), first_token_ms: Some(900), tps: Some(41.2), health: "healthy".into(), window: Some(1_050_000) }) };
+            cached: None, model: format!("{peer}@glm-5.3-flash"), seller: Some(models::Seller { peer: peer.into(), trust: Some(80.6), success: Some(0.97), first_token_ms: Some(900), health: "healthy".into(), window: Some(1_050_000) }) };
         let row = models::Choice { model: "glm-5.3-flash".into(), label: "glm-5.3-flash".into(), route: Some((ant.into(), "ANTSEED_API_KEY".into(), "0.1,0.01,0.4".into())),
             place: "Antseed (2 sellers)".into(), efforts: vec![], price: "free".into(), note: String::new(), stale: false, state: models::State::Ready,
             bench: String::new(), aa: String::new(), pins: vec![seller(&a, "Forge", (0.0, 0.0)), seller(&b, "Cent", (0.1, 0.4))] };
@@ -11705,7 +11708,7 @@ mod tests {
         let (rows, _) = super::app_models(&cs, &live, true);
         assert_eq!((rows[0]["current"].as_bool(), rows[0]["seller"].as_str()), (Some(true), Some("Cent")), "{}", rows[0]);
         assert_eq!(rows[0]["sellers"][0], json!({"model": format!("{a}@glm-5.3-flash"), "name": "Forge", "price": "free", "prices": [0.0, null, 0.0], "trust": 81.0, "success": 0.97,
-                                                  "first_token_ms": 900, "tps": 41.0, "health": "healthy", "context_window": 1_050_000}));
+                                                  "first_token_ms": 900, "health": "healthy", "context_window": 1_050_000}));
         assert_eq!(rows[0]["seller_model"], cent.model);
         assert_eq!(rows[0]["sellers"][1]["price"], "0.1 / – / 0.4");
         live.model = "glm-5.3-flash".into();
@@ -11721,7 +11724,7 @@ mod tests {
         let ant = models::ANTSEED;
         let [a, b] = ['a', 'b'].map(|c| c.to_string().repeat(40));
         let seller = |peer: &str, name: &str| models::Pin { provider: name.into(), key_env: "ANTSEED_API_KEY".into(), price: (0.1, 0.4), state: models::State::Ready,
-            cached: None, model: format!("{peer}@glm-5.3-flash"), seller: Some(models::Seller { peer: peer.into(), trust: None, success: None, first_token_ms: None, tps: None, health: "healthy".into(), window: None }) };
+            cached: None, model: format!("{peer}@glm-5.3-flash"), seller: Some(models::Seller { peer: peer.into(), trust: None, success: None, first_token_ms: None, health: "healthy".into(), window: None }) };
         let row = models::Choice { model: "glm-5.3-flash".into(), label: "glm-5.3-flash".into(), route: Some((ant.into(), "ANTSEED_API_KEY".into(), "0.1,0.01,0.4".into())),
             place: "Antseed (2 sellers)".into(), efforts: vec![], price: "0.1 / 0.4".into(), note: String::new(), stale: false, state: models::State::Ready,
             bench: String::new(), aa: String::new(), pins: vec![seller(&a, "Forge"), seller(&b, "Cent")] };

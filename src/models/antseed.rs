@@ -8,8 +8,8 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 /// The eligible sellers' estimates by the exact id the picker pins, not by display name or rank: `costs`, the score, and
-/// `waits`, what it is made of (`price`, `seconds`, `success`; `guess`: nobody reported this seller's speed; `first_ms`,
-/// `tps`; `own`: when this gateway's own calls there last worked and failed). Keep full
+/// `waits`, what it is made of (`price`, `seconds`, `success`; `first_ms`, as this gateway measured it; `own`: when its own
+/// calls there last worked and failed). Keep full
 /// precision for sorting. An absent price is not zero, and an unavailable preview must not prevent picking a seller.
 fn estimates(preview: &Value, model: &str) -> Value {
     let (mut costs, mut waits) = (serde_json::Map::new(), serde_json::Map::new());
@@ -21,18 +21,36 @@ fn estimates(preview: &Value, model: &str) -> Value {
             }
             let (of, n) = (&c["selection"], |v: &Value| v.as_f64().filter(|v| v.is_finite() && *v >= 0.0));
             if let Some(seconds) = n(&of["expectedSeconds"]) {
-                // (what this gateway measured itself, else what the seller reports)
-                let known = |own: &str, reported: &str| n(&of[own]).or(n(&of["reported"][reported]));
-                let (first, tps) = (known("firstTokenMs", "firstTokenMsP50"), known("tokensPerSecond", "tokensPerSecondP50"));
                 let own = ["lastSuccessAt", "lastFailureAt"].map(|k| n(&of[k]));
                 waits.insert(format!("{id}@{model}"), json!({"price": n(&of["expectedPriceUsd"]), "seconds": seconds, "success": n(&of["successRate"]),
-                    "guess": first.is_none() || tps.is_none(), "first_ms": first, "tps": tps,
+                    "first_ms": n(&of["firstTokenMs"]),
                     "own": own.iter().any(Option::is_some).then(|| json!({"worked": own[0], "failed": own[1]}))}));
             }
         }
     }
     json!({"costs": costs, "waits": waits})
 }
+
+/// How fast the user's own calls there were, by seller: `tps`, their tokens over their whole time, from the gateway's log of
+/// each call's start and end; with how many `calls` (fewer than five tell little, and so do short ones, nearly all wait: 8
+/// calls of 27 tokens made 3 a second of a seller whose answers have 175 and come at about 47). Antseed's own tokens a second divide by
+/// the time after the first token alone, so an answer that a seller holds back and sends in one go shows thousands: 36% of
+/// 2,026 real calls over 300, up to 147,250, where the fastest was 402 (2026-12-31).
+fn own_speeds(log: &Value, model: &str) -> serde_json::Map<String, Value> {
+    let mut of = std::collections::BTreeMap::<&str, [u64; 3]>::new();
+    for r in log["requests"].as_array().into_iter().flatten() {
+        let asked = r["model"].as_str().unwrap_or("").rsplit(['@', '/']).next().unwrap_or("");
+        let (Some(peer), Some(from), Some(to), Some(out)) = (r["sellerPeerId"].as_str(), r["startedAt"].as_u64(), r["finishedAt"].as_u64(), r["outputTokens"].as_u64()) else { continue };
+        if !asked.eq_ignore_ascii_case(model) || to <= from || out < OWN_LONG { continue; }
+        let s = of.entry(peer).or_default();
+        *s = [s[0] + 1, s[1] + out, s[2] + to - from];
+    }
+    of.into_iter().filter(|(_, s)| s[0] >= OWN_CALLS).map(|(id, [calls, out, ms])| (id.to_string(), json!({"tps": out as f64 * 1000.0 / ms as f64, "calls": calls}))).collect()
+}
+/// Answers shorter than this say little of a speed (Antseed's own limit too), and so do fewer calls.
+const SPOKEN: u64 = 20;
+const OWN_CALLS: u64 = 5;
+const OWN_LONG: u64 = 150;
 
 /// The console accepts a gateway key through its API-key sign-in, NOT as an admin bearer token. A fresh key-only
 /// session for this lookup, no redirects and no cookies from the browser. Log it out even on a failed preview. Neither
@@ -47,12 +65,32 @@ fn preview(url: &str, key: &str, model: &str) -> Option<Value> {
     let cookie = login.headers().get_all("set-cookie").iter().filter_map(|h| h.to_str().ok()?.split(';').next())
         .find(|s| s.strip_prefix("antseed_console=").is_some_and(|v| !v.is_empty()))?.to_owned();
     drop(login);
-    let result = (|| {
-        let mut r = http.get(format!("{api}/route-preview")).query("model", model).header("Cookie", &cookie).call().ok()?;
+    let get = |path: &str, more: &[(&str, &str)]| -> Option<Value> {
+        let mut r = more.iter().fold(http.get(format!("{api}/{path}")), |r, (k, v)| r.query(k, v)).header("Cookie", &cookie).call().ok()?;
         if !r.status().is_success() { return None; }
-        let body = r.body_mut().with_config().limit(2 << 20).read_to_string().ok()?;
-        Some(estimates(&serde_json::from_str(&body).ok()?, model))
-    })();
+        serde_json::from_str(&r.body_mut().with_config().limit(2 << 20).read_to_string().ok()?).ok()
+    };
+    // (the log's page is 200 calls, newest first: times and counts, no word of what was said. A busy week has more: three
+    // pages, while they come sooner than the preview)
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()).saturating_sub(7 * 86_400_000).to_string();
+    let result = std::thread::scope(|s| {
+        let log = s.spawn(|| {
+            let (began, mut all, mut before) = (Instant::now(), vec![], String::new());
+            for _ in 0..3 {
+                let mut ask = vec![("q", model), ("status", "ok"), ("limit", "200"), ("from", &since)];
+                if !before.is_empty() { ask.push(("before", &before)); }
+                let Some(mut page) = get("requests", &ask) else { break };
+                all.append(page["requests"].as_array_mut().unwrap_or(&mut vec![]));
+                match page["nextBefore"].as_str() { Some(b) if began.elapsed() < Duration::from_secs(6) => before = b.to_string(), _ => break }
+            }
+            json!({"requests": all})
+        });
+        let mut told = get("route-preview", &[("model", model)]).map(|v| estimates(&v, model))?;
+        for (id, speed) in own_speeds(&log.join().unwrap_or_default(), model) {
+            if let Some(w) = told["waits"].get_mut(format!("{id}@{model}")) { w["whole"] = speed; }
+        }
+        Some(told)
+    });
     let _ = post("logout").header("Cookie", &cookie).send("{}");
     result
 }
@@ -188,7 +226,7 @@ fn question(m: &Value, now: u64) -> String {
     let mut q = String::from("{");
     for (i, w) in PARTS.windows(2).enumerate() {
         for (k, table) in [("p", "settlementServices"), ("f", "freeUsageServices")] {
-            q += &format!("{k}{i}:{table}(limit:1000,where:{{serviceId_in:{ids},timestamp_gte:{},timestamp_lt:{}}}){{pageInfo{{hasNextPage}}items{{seller timestamp deltaRequestCount deltaInputTokens deltaCachedInputTokens}}}}",
+            q += &format!("{k}{i}:{table}(limit:1000,where:{{serviceId_in:{ids},timestamp_gte:{},timestamp_lt:{}}}){{pageInfo{{hasNextPage}}items{{seller timestamp deltaRequestCount deltaInputTokens deltaCachedInputTokens deltaOutputTokens}}}}",
                 now.saturating_sub(w[1] * 3600), now.saturating_sub(w[0] * 3600) + u64::from(i == 0) * 600);
         }
     }
@@ -196,13 +234,14 @@ fn question(m: &Value, now: u64) -> String {
 }
 
 /// The answer to it, by peer id: calls in the last hour (`h1`) and the last 24 (`h24`, `free` of them), `last`, when the
-/// latest of them was settled, their `input` and how much of it was `cached` (the paid ones'), `buyers` and `since`. `more`:
+/// latest of them was settled, their `input` and how much of it was `cached` (the paid ones'), `output` (of all), `buyers`
+/// and `since`. `more`:
 /// a part was longer than a list may be, the counts are the least it was.
 fn lately(page: &Value, now: u64) -> Option<Value> {
     let n = |v: &Value| v.as_u64().or_else(|| v.as_str()?.parse().ok()).unwrap_or(0);
     let id = |v: &Value| v.as_str().map(|s| s.trim_start_matches("0x").to_lowercase());
     let d = page["data"].as_object()?;
-    let (mut of, mut more) = (std::collections::BTreeMap::<String, [u64; 8]>::new(), false);
+    let (mut of, mut more) = (std::collections::BTreeMap::<String, [u64; 9]>::new(), false);
     for (k, part) in d.iter().filter(|(k, _)| *k != "sellers") {
         more |= part["pageInfo"]["hasNextPage"] == true;
         for r in part["items"].as_array().into_iter().flatten() {
@@ -210,6 +249,7 @@ fn lately(page: &Value, now: u64) -> Option<Value> {
             let s = of.entry(peer).or_default();
             if at + 3600 >= now { s[0] += calls; }
             s[1] += calls;
+            s[8] += n(&r["deltaOutputTokens"]);
             s[3] = s[3].max(at);
             if k.starts_with('f') { s[2] += calls; } else { s[4] += n(&r["deltaInputTokens"]); s[5] += n(&r["deltaCachedInputTokens"]); }
         }
@@ -218,7 +258,7 @@ fn lately(page: &Value, now: u64) -> Option<Value> {
         if let Some(peer) = id(&r["address"]) { let s = of.entry(peer).or_default(); (s[6], s[7]) = (n(&r["uniqueBuyers"]), n(&r["firstSeenAt"])); }
     }
     let some = |x: u64| (x > 0).then_some(x);
-    Some(json!({"at": now, "more": more, "sellers": of.into_iter().map(|(k, s)| (k, json!({"h1": s[0], "h24": s[1], "free": s[2], "last": some(s[3]), "input": s[4], "cached": s[5],
+    Some(json!({"at": now, "more": more, "sellers": of.into_iter().map(|(k, s)| (k, json!({"h1": s[0], "h24": s[1], "free": s[2], "last": some(s[3]), "input": s[4], "cached": s[5], "output": s[8],
         "buyers": some(s[6]), "since": some(s[7])}))).collect::<serde_json::Map<_, _>>()}))
 }
 
@@ -253,6 +293,34 @@ fn free(p: &Value) -> Option<Value> {
     Some(json!({"calls": each.into_iter().chain(ip).min().filter(|_| !stakers), "each": each, "ip": ip, "ms": n(&of["base"]["windowMs"]).unwrap_or(86_400_000), "stakers": stakers, "tiers": tiers}))
 }
 
+/// The sellers whose reports nobody measured, each with for how many models it says the very same: calls, success, times to
+/// the first token and speed, to the digit. One had 800 calls, 0.99, 125 ms and 380 tokens a second at 45 models, picture and
+/// film ones among them, and its first token took 7.2 s in 63 calls of ours (2026-12-31). Two or three can be one model
+/// under more names.
+pub(super) fn copied(list: &Value) -> std::collections::HashMap<&str, usize> {
+    let mut same = std::collections::HashMap::<(&str, String), usize>::new();
+    for p in list["data"].as_array().into_iter().flatten().flat_map(|m| m["peers"].as_array().into_iter().flatten()) {
+        let f = &p["performance"];
+        if let Some(id) = p["peerId"].as_str().filter(|_| f["requests"].as_u64() > Some(0) && f["firstTokenMsP50"].is_number() && f["tokensPerSecondP50"].is_number()) {
+            *same.entry((id, f.to_string())).or_default() += 1;
+        }
+    }
+    let mut of = std::collections::HashMap::new();
+    for ((id, _), n) in same.into_iter().filter(|(_, n)| *n >= 5) { let most = of.entry(id).or_insert(n); *most = n.max(*most); }
+    of
+}
+
+/// A seller's tokens a second over the whole call, from its report: how long its answers take is the wait for the first
+/// token and then their tokens at the speed it claims, whether it held them back or not. `tokens`: how long an answer there
+/// is. The mean of the wait's middle and its slowest tenth stands for the mean wait: within 4% in the middle and 38% at
+/// worst of what 11 pairs of seller and model did in our calls, where the claim was 1.5 times it in the middle, and up to 240.
+fn whole(perf: &Value, tokens: f64) -> Option<f64> {
+    let n = |k: &str| perf[k].as_f64().filter(|x| x.is_finite() && *x >= 0.0);
+    let (first, claimed) = (n("firstTokenMsP50")?, n("tokensPerSecondP50").filter(|x| *x > 0.0)?);
+    let secs = (first + n("firstTokenMsP90").unwrap_or(first)) / 2000.0 + tokens / claimed;
+    (perf["requests"].as_u64()? >= OWN_CALLS && tokens >= SPOKEN as f64).then(|| tokens / secs)
+}
+
 fn peers(m: &Value) -> impl Iterator<Item = (&str, &Value)> {
     m["peers"].as_array().into_iter().flatten().filter_map(|p| Some((p["peerId"].as_str()?, p))).filter(|(id, _)| id.len() == 40 && id.bytes().all(|b| b.is_ascii_hexdigit()))
 }
@@ -264,7 +332,9 @@ fn peers(m: &Value) -> impl Iterator<Item = (&str, &Value)> {
 /// middle one of the others (`guess`), or the picker's own order would favour whoever nobody has used. While they are asked
 /// for: `waits`, the sellers still to answer (`pending` where nothing older is kept), and `rates`, how many of `all` have.
 /// A seller's rate is the week's, until that is there the last day's (`days`). Also `free`, `live` (`lately`; no entry:
-/// not used in that time) and `trust`; at the top `live` and `more`, whether the use is known, and in full.
+/// not used in that time), `trust`, and `speed`, its tokens a second over the whole call (`whole`; its answers' length from
+/// the last day there, else at all sellers) with what it `claims`; `copied`: its report is none (`copied`). At the top `live`
+/// and `more`, whether the use is known, and in full.
 fn known(kept: &Value, m: &Value, model: &str, waits: &HashSet<&str>, all: usize) -> Value {
     let (names, live) = (names(m), &kept["live"][model]);
     let share = |[calls, input, cached]: [u64; 3], days: u64| (calls >= ENOUGH_CALLS && input / calls >= AGENT_INPUT && cached <= input).then(|| (cached as f64 / input as f64, calls, days));
@@ -277,6 +347,9 @@ fn known(kept: &Value, m: &Value, model: &str, waits: &HashSet<&str>, all: usize
     rates.sort_by(f64::total_cmp);
     let usual = if rates.len() >= 3 { rates[rates.len() / 2] } else { super::USUAL_CACHED };
     let checks = &kept["checks"][model];
+    let said = |of: &Value| Some([of["h24"].as_u64()?, of["output"].as_u64()?]);
+    let long = |[calls, out]: [u64; 2]| (calls >= 10).then(|| out as f64 / calls as f64);
+    let every = long(live["sellers"].as_object().into_iter().flatten().filter_map(|(_, v)| said(v)).fold([0, 0], |a, b| [a[0] + b[0], a[1] + b[1]]));
     let sellers: serde_json::Map<String, Value> = peers(m).map(|(id, p)| {
         let (r, price) = (rate(id), |k: &str| p[k].as_f64().filter(|x| super::price_ok(*x)));
         let per_m = price("inputUsdPerMillion").zip(price("outputUsdPerMillion"))
@@ -285,7 +358,8 @@ fn known(kept: &Value, m: &Value, model: &str, waits: &HashSet<&str>, all: usize
         let check = match audit["state"].as_str() { Some("verified") => Some("same"), Some("diff") => Some(if audit["of"] == "tokens" { "tokens" } else { "diff" }), _ => None };
         (format!("{id}@{model}"), json!({"check": check, "audit": audit, "cached": r.map(|r| r.0), "calls": r.map(|r| r.1), "days": r.map(|r| r.2), "per_m": per_m, "guess": r.is_none(),
             "pending": waits.contains(id) && kept["use"][id].is_null() && r.is_none(), "free": free(p), "live": live["sellers"][id], "trust": kept["trust"]["sellers"][id],
-            "reported": p["performance"]["requests"]}))
+            "reported": p["performance"]["requests"], "copied": p["performance"]["copied"],
+            "speed": said(&live["sellers"][id]).and_then(long).or(every).and_then(|n| whole(&p["performance"], n)).map(|x| json!({"tps": x, "claims": p["performance"]["tokensPerSecondP50"]}))}))
     }).collect();
     json!({"sellers": sellers, "audited": checks["audited"], "rates": (all > 0).then(|| [all - waits.len(), all]),
         "live": live["at"], "more": live["more"]})
@@ -604,12 +678,12 @@ mod tests {
     #[test]
     fn the_last_day_of_use_counts_paid_and_free_calls_and_stands_in_for_the_weeks_cache_rate() {
         let id = |i: u64| format!("{i:040x}");
-        let row = |i: u64, ago: u64, calls: &str, input: &str, cached: &str| json!({"seller": format!("0x{}", id(i).to_uppercase()), "timestamp": 1_000_000 - ago, "deltaRequestCount": calls, "deltaInputTokens": input, "deltaCachedInputTokens": cached});
+        let row = |i: u64, ago: u64, calls: &str, input: &str, cached: &str| json!({"seller": format!("0x{}", id(i).to_uppercase()), "timestamp": 1_000_000 - ago, "deltaRequestCount": calls, "deltaInputTokens": input, "deltaCachedInputTokens": cached, "deltaOutputTokens": "100"});
         let part = |more: bool, rows: Vec<Value>| json!({"pageInfo": {"hasNextPage": more}, "items": rows});
         let mut page = json!({"data": {"p0": part(false, vec![row(1, 60, "10", "1000000", "900000"), row(1, 3000, "5", "500000", "450000")]), "p6": part(false, vec![row(1, 80_000, "15", "1500000", "1350000"), row(2, 7200, "4", "10", "0")]),
             "f0": part(false, vec![row(2, 30, "7", "9", "9")]), "sellers": {"items": [{"address": format!("0x{}", id(1)), "uniqueBuyers": 113, "firstSeenAt": 900}, {"address": format!("0x{}", id(3)), "uniqueBuyers": 0, "firstSeenAt": 5}]}}});
         let got = lately(&page, 1_000_000).unwrap();
-        assert_eq!(got["sellers"][id(1)], json!({"h1": 15, "h24": 30, "free": 0, "last": 999_940, "input": 3_000_000, "cached": 2_700_000, "buyers": 113, "since": 900}));
+        assert_eq!(got["sellers"][id(1)], json!({"h1": 15, "h24": 30, "free": 0, "last": 999_940, "input": 3_000_000, "cached": 2_700_000, "output": 300, "buyers": 113, "since": 900}));
         assert_eq!((&got["sellers"][id(2)]["h1"], &got["sellers"][id(2)]["h24"], &got["sellers"][id(2)]["free"], &got["sellers"][id(2)]["input"], &got["more"]), (&json!(7), &json!(11), &json!(7), &json!(10), &json!(false)));
         assert_eq!((&got["sellers"][id(3)]["h24"], got["sellers"][id(3)]["buyers"].is_null()), (&json!(0), true));
         page["data"]["p6"]["pageInfo"]["hasNextPage"] = json!(true);
@@ -623,6 +697,29 @@ mod tests {
         kept["use"][id(1)] = json!({"at": 1, "models": {"gpt-6.2-sol": [40, 4_000_000, 3_000_000]}});
         let v = known(&kept, &list["data"][0], "gpt-6.2-sol", &waits, 4);
         assert_eq!([of(&v, 1, "cached"), of(&v, 1, "days"), of(&v, 1, "calls")], [json!(0.75), json!(7), json!(40)]);
+    }
+
+    #[test]
+    fn a_speed_counts_the_whole_call_and_a_copied_report_counts_for_nothing() {
+        let perf = |calls: u64, first: u64, slow: u64, tps: u64| json!({"requests": calls, "successRate": 1, "firstTokenMsP50": first, "firstTokenMsP90": slow, "tokensPerSecondP50": tps});
+        // held back for 9.7 s and sent in 0.3: 1,000 tokens in 10 s are 100 a second, not 3,333
+        let near = |got: Option<f64>, want: f64| assert!((got.unwrap() - want).abs() < 0.5, "{got:?} for {want}");
+        near(whole(&perf(9, 9700, 9700, 3333), 1000.0), 100.0);
+        near(whole(&perf(9, 1000, 3000, 100), 300.0), 60.0);
+        assert_eq!([whole(&perf(4, 9700, 9700, 3333), 1000.0), whole(&perf(9, 100, 100, 50), 10.0), whole(&json!({"requests": 9, "firstTokenMsP50": 5}), 100.0), whole(&Value::Null, 100.0)], [None; 4], "few calls, short answers, no speed, no report");
+        let (id, name) = (|i: u64| format!("{i:040x}"), |i: usize| format!("m{i}"));
+        let model = |i: usize| json!({"id": name(i), "peers": [{"peerId": id(1), "performance": perf(800, 125, 200, 380)}, {"peerId": id(2), "performance": perf(10 + i as u64, 125, 200, 380)}, {"peerId": id(3), "performance": perf(0, 1, 1, 1)}]});
+        assert_eq!(copied(&json!({"data": (0..6).map(model).collect::<Vec<_>>()})), [(id(1).as_str(), 6)].into());
+        assert!(copied(&json!({"data": (0..4).map(model).collect::<Vec<_>>()})).is_empty(), "one model under four names");
+        // its answers' length from its own last day, else from all sellers'; nothing known of either, no speed
+        let list = json!({"id": "m", "peers": [{"peerId": id(1), "performance": perf(9, 9700, 9700, 3333)}, {"peerId": id(2), "performance": perf(9, 1000, 3000, 100)}, {"peerId": id(3), "performance": {"copied": 45}}]});
+        let day = json!({"live": {"m": {"sellers": {id(1): {"h24": 20, "output": 20_000}, id(2): {"h24": 2, "output": 9}, id(4): {"h24": 80, "output": 10_000}}}}});
+        let got = known(&day, &list, "m", &HashSet::new(), 0);
+        let of = |i: u64, k: &str| got["sellers"][format!("{}@m", id(i))][k].clone();
+        near(of(1, "speed")["tps"].as_f64(), 100.0);
+        near(of(2, "speed")["tps"].as_f64(), 30_009.0 / 102.0 / (2.0 + 300.09 / 102.0));
+        assert_eq!((of(1, "speed")["claims"].as_u64(), of(3, "speed"), of(3, "copied"), of(3, "reported")), (Some(3333), Value::Null, json!(45), Value::Null));
+        assert!(known(&json!({}), &list, "m", &HashSet::new(), 0)["sellers"][format!("{}@m", id(1))]["speed"].is_null());
     }
 
     #[test]
@@ -671,42 +768,61 @@ mod tests {
             peer("c", Value::Null, true), peer("d", json!(0.1), false), peer("e", json!(-1), true), peer("x", json!(3), true)]});
         let (got, at) = (estimates(&reply, "m"), |id: &str| format!("{}@m", id.repeat(40)));
         assert_eq!(got["costs"], json!({at("a"): 0.000223, at("b"): 0.0}));
-        assert_eq!(got["waits"][at("a")], json!({"price": 0.01, "seconds": 6.2, "success": 0.95, "guess": false, "first_ms": 125.0, "tps": 50.0, "own": null}));
-        assert_eq!((got["waits"][at("b")].is_null(), got["waits"][at("c")]["guess"].as_bool(), got["waits"][at("d")].is_null()), (true, Some(true), true), "no time, a speed nobody reported, not eligible");
+        assert_eq!(got["waits"][at("a")], json!({"price": 0.01, "seconds": 6.2, "success": 0.95, "first_ms": null, "own": null}), "what it reports of itself is in the list, checked there");
+        assert_eq!((got["waits"][at("b")].is_null(), got["waits"][at("c")].is_null(), got["waits"][at("d")].is_null()), (true, false, true), "no time, no cost, not eligible");
         assert_eq!(estimates(&reply, "another"), json!({"costs": {}, "waits": {}}));
     }
 
     #[test]
     fn a_preview_uses_a_key_session_and_logs_out_even_on_failure() {
         use std::io::{BufRead, BufReader, Read, Write};
-        for (status, body) in [(200, r#"{"model":"a&b","candidates":[]}"#), (200, "not json"), (503, "down")] {
+        let seller = "a".repeat(40);
+        let fine = json!({"model": "a&b", "candidates": [{"peerId": seller, "eligible": true, "selection": {"expectedSeconds": 1, "firstTokenMs": 900}}]}).to_string();
+        // five calls of 200 tokens in 2 s each, whatever the gateway made of them; short ones and another model's do not count
+        let call = |model: &str, ms: u64| json!({"model": model, "sellerPeerId": seller, "startedAt": 1000, "finishedAt": 1000 + ms, "outputTokens": if ms == 9500 { 30 } else { 200 }, "firstTokenMs": 1990, "tokensPerSecond": 10_000});
+        let log = json!({"nextBefore": "p2", "requests": [call("a&b", 2000), call("x/a&b", 2000), call(&format!("{seller}@A&B"), 2000), call("a&b", 1000), call("a&b-mini", 9000), call("a&b", 9500)]}).to_string();
+        let rest = json!({"nextBefore": null, "requests": [call("a&b", 3000)]}).to_string();
+        for (status, body, log) in [(200, fine.as_str(), log.as_str()), (200, &fine, "gone"), (200, "not json", &log), (503, "down", &log)] {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let addr = listener.local_addr().unwrap();
             let url = format!("http://{addr}/gateway/v1");
+            let (body, log, rest) = (body.to_string(), log.to_string(), rest.clone());
+            let wanted = body.clone();
+            let kept = log.starts_with('{');
             let done = std::thread::spawn(move || {
-                for (i, path) in ["POST /gateway/console/api/auth/api-key", "GET /gateway/console/api/route-preview?model=a%26b", "POST /gateway/console/api/auth/logout"].iter().enumerate() {
+                let mut asked = vec![];
+                for i in 0..if kept { 5 } else { 4 } {
                     let (mut stream, _) = listener.accept().unwrap();
                     let mut r = BufReader::new(&stream);
                     let lines: Vec<_> = r.by_ref().lines().map(Result::unwrap).take_while(|s| !s.is_empty()).collect();
-                    assert!(lines[0].starts_with(path), "{}", lines[0]);
+                    asked.push(lines[0].split(['?', ' ']).take(2).collect::<Vec<_>>().join(" "));
+                    assert!(!lines[0].starts_with("GET") || lines[0].contains("route-preview?model=a%26b ") || lines[0].contains("requests?q=a%26b&status=ok&limit=200&from=1"), "{}", lines[0]);
                     let headers = lines.join("\n").to_lowercase();
                     assert!(!headers.contains("authorization:"));
                     assert_eq!(headers.contains("cookie: antseed_console=standin"), i != 0);
-                    assert_eq!(headers.contains("x-antseed-console: 1"), i != 1);
+                    assert_eq!(headers.contains("x-antseed-console: 1"), lines[0].starts_with("POST"));
                     let len = headers.lines().find_map(|s| s.strip_prefix("content-length: ")).and_then(|n| n.parse().ok()).unwrap_or(0);
                     let mut data = vec![0; len];
                     r.read_exact(&mut data).unwrap();
                     if i == 0 { assert_eq!(serde_json::from_slice::<Value>(&data).unwrap(), json!({"key":"example"})); }
                     let cookies = if i == 0 { "Set-Cookie: other=no\r\nSet-Cookie: antseed_console=standin; Path=/console; HttpOnly\r\n" } else { "" };
-                    let (code, text) = if i == 1 { (status, body) } else { (200, "{}") };
+                    let (code, text) = if lines[0].contains("route-preview") { (status, body.as_str()) } else if lines[0].contains("&before=p2") { (200, rest.as_str()) } else if lines[0].contains("/requests?") { (200, log.as_str()) } else { (200, "{}") };
                     write!(stream, "HTTP/1.1 {code} X\r\n{cookies}Content-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len()).unwrap();
                 }
+                let end = asked.len() - 1;
+                asked[1..end].sort();
+                asked.dedup();
+                assert_eq!(asked, ["POST /gateway/console/api/auth/api-key", "GET /gateway/console/api/requests", "GET /gateway/console/api/route-preview", "POST /gateway/console/api/auth/logout"]);
             });
             let result = preview(&url, "example", "a&b");
             // Wake the fixture if the lookup stopped early (e.g. forgot to sign out).
             let _ = std::net::TcpStream::connect(addr);
             done.join().unwrap();
-            assert_eq!(result, (status == 200 && body.starts_with('{')).then(|| json!({"costs": {}, "waits": {}})));
+            assert_eq!(result.is_some(), status == 200 && wanted.starts_with('{'));
+            if let Some(v) = result {
+                let w = &v["waits"][format!("{seller}@a&b")];
+                assert_eq!((w["first_ms"].as_f64(), &w["whole"]), (Some(900.0), &if kept { json!({"tps": 100.0, "calls": 5}) } else { Value::Null }));
+            }
         }
     }
 }

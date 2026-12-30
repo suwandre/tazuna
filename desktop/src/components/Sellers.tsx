@@ -27,7 +27,9 @@ const agoSaid = (secs: number) => { const t = ago(secs); return t === "just now"
 const DAY = 86_400_000;
 /** The time a free limit is for: "a day", "in 30 days", "in 5 h". */
 const per = (ms: number) => (ms === DAY ? "a day" : ms % DAY === 0 ? `in ${ms / DAY} days` : `in ${Math.max(1, Math.round(ms / 3_600_000))} h`);
-const firstMs = (r: Row) => r.w?.first_ms ?? r.s.first_token_ms, speed = (r: Row) => r.w?.tps ?? r.s.tps;
+const firstMs = (r: Row) => r.w?.first_ms ?? r.s.first_token_ms;
+/** Tokens a second over the whole call: the user's own calls there, else worked out from the seller's report. */
+const speed = (r: Row) => r.w?.whole?.tps ?? r.f?.speed?.tps, per_s = (x: number) => num(x < 10 ? Math.max(0.1, Math.round(x * 10) / 10) : Math.round(x));
 const calls = (r: Row, k: "h1" | "h24") => (r.known.live ? r.f?.live?.[k] ?? 0 : null);
 const trust = (r: Row) => r.f?.trust?.score ?? r.s.trust;
 const rateDue = (r: Row) => !r.known.told && (!r.f || !!r.f.pending), liveDue = (r: Row) => !r.known.told && !r.known.live;
@@ -42,7 +44,8 @@ const COLUMNS: Column[] = [
     key: (r) => minus(r.f?.cached), show: (r) => (r.f?.cached == null ? "—" : share(r.f.cached)), due: (r) => rateDue(r) && 26 },
   { id: "ttft", group: "speed", name: "TTFT", means: "Time to first token: how long until the answer begins, in the middle of its latest calls. Your gateway’s own measurement where it has one, else what the seller reports. — is neither.",
     key: firstMs, show: (r) => { const t = firstMs(r); return t == null ? "—" : `${(t / 1000).toFixed(1)} s`; }, due: (r) => !r.known.speeds && firstMs(r) == null && 26 },
-  { id: "tps", group: "speed", name: "Tokens/s", means: "How fast it writes once it has begun, in tokens a second. Measured like TTFT.", key: (r) => minus(speed(r)), show: (r) => { const t = speed(r); return t == null ? "—" : num(Math.round(t)); }, due: (r) => !r.known.speeds && speed(r) == null && 22 },
+  { id: "tps", group: "speed", name: "Tokens/s", means: "Tokens a second over the whole call, the wait for the first one included: what you really get. From your own calls of 150 tokens and more where there are 5 in the last 7 days, else ~, worked out from the seller’s report and how long its answers are. Antseed’s own figure leaves out the wait, so a seller that holds its answer back and sends it in one go shows thousands.",
+    key: (r) => minus(speed(r)), show: (r) => { const t = speed(r); return t == null ? "—" : `${r.w?.whole ? "" : "~"}${per_s(t)}`; }, due: (r) => !r.w?.whole && (!r.known.speeds || (liveDue(r) && !r.f?.copied)) && 26 },
   { id: "success", group: "speed", name: "Success", means: "Share of its calls that worked in the last hour, by the seller’s own report. — is no report.", key: (r) => minus(r.s.success), show: (r) => (r.s.success == null ? "—" : share(r.s.success)) },
   { id: "trust", group: "speed", name: "Trust", means: "Antseed’s score from 0 to 100: ANTS staked on the seller (up to 70 points), its paid use last week (30), a proven identity (20) and a free model (5), more or less by how its models did in checks.", key: (r) => minus(trust(r)), show: (r) => trust(r) ?? "—" },
   { id: "h1", group: "calls", name: "1 h", means: "Calls of this model that all its buyers made in the last hour, as settled on Antseed’s chain. Sellers settle in batches, so the newest calls may still be missing.",
@@ -102,12 +105,14 @@ function trustSaid(r: Row): string {
 /** One seller in sentences: what its numbers are made of. */
 function SellerSaid({ r, score, audited }: { r: Row; score?: number; audited?: boolean | null }) {
   const { s, f, w, known } = r, [input, read, out] = s.prices ?? [null, null, null], free = f?.free, live = f?.live, sent = (...x: (string | number | false | null | undefined)[]) => x.filter(Boolean).join(" ");
-  const first = firstMs(r), tps = speed(r), now = known.now, own = w?.own;
+  const first = firstMs(r), whole = w?.whole, about = f?.speed, now = known.now, own = w?.own;
   const part = (name: string, said: ReactNode) => said && <div className="min-w-0"><dt className="font-medium text-ink">{name}</dt><dd className="text-muted">{said}</dd></div>;
   return <dl className="grid grid-cols-[repeat(auto-fit,minmax(188px,1fr))] gap-x-5 gap-y-2">
     {part("Model", sent(audited == null && !known.told ? "Asking whether it was checked…" : auditSaid(f, audited), known.told && recordSaid(f), s.context_window != null && `${num(s.context_window)} tokens of context.`))}
     {part("Price", rateDue(r) ? "Asking for its cache rate…" : f?.per_m == null || input == null ? "" : f.per_m === 0 ? "Free." : `${f.guess ? "~" : ""}${usd(f.per_m)} per M of input in an agent’s call, ${f.cached != null ? `${share(f.cached)} of it cached (${num(f.calls!)} calls in ${f.days === 1 ? "24 hours" : "7 days"})` : "if as much is cached as at other sellers (too few calls to tell)"}: ${read != null ? `${usd(read)} cached, ${usd(input)} new` : `${usd(input)}, cached or not`}, ${usd(out!)} output.`)}
-    {part("Speed", sent(first != null && `${(first / 1000).toFixed(1)} s to the first token.`, tps != null && `${num(Math.round(tps))} tokens a second.`, first == null && tps == null && (known.speeds ? "Nobody has measured it yet." : "Asking your gateway…"),
+    {part("Speed", sent(first != null && `${(first / 1000).toFixed(1)} s to the first token.`, whole ? `${per_s(whole.tps)} tokens a second over the whole call, in your ${num(whole.calls)} longer calls of the last 7 days.` : about && known.speeds && `About ${per_s(about.tps)} tokens a second over the whole call.`,
+      about && about.claims > 1.5 * (whole?.tps ?? about.tps) && known.speeds && `It claims ${num(about.claims)}, which leaves out the wait.`, f?.copied && `It reports the very same figures for ${f.copied} models, so nobody measured them: they are left out here.`,
+      first == null && !whole && !about && !f?.copied && (known.speeds ? "Nobody has measured it yet." : "Asking your gateway…"),
       first != null && "The first call takes about 5 s more, to open a payment channel.",
       s.success != null && `${share(s.success)}${f?.reported ? ` of ${num(f.reported)}` : ""} calls worked in the last hour, it reports.`, own?.worked && (!own.failed || own.worked > own.failed) && `It last answered your gateway ${agoSaid(now - own.worked / 1000)}.`, own?.failed && (!own.worked || own.failed > own.worked) && `It failed your gateway ${agoSaid(now - own.failed / 1000)}.`,
       s.health && s.health !== "healthy" && `Antseed says it is ${s.health}.`, score != null && w?.price != null && w.success && `Antseed’s $/answer: ${usd(Number(score.toFixed(4)))}, which mostly rates speed.`))}

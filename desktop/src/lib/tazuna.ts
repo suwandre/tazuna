@@ -294,12 +294,12 @@ export type ModelChoice = {
   /** The model in use's Antseed sellers (core app_models, its row only): each pinned by its `model` id on the same key. */
   sellers?: Seller[]; seller?: string | null; seller_model?: string | null;
 };
-/** An Antseed seller as its gateway reports it: trust 0-100, success 0-1, median first token (ms) and tokens a second. */
-export type Seller = { model: string; name: string; price: string; /** $ per M: input, cached, output */ prices?: [number, number | null, number]; trust: number | null; success: number | null; first_token_ms: number | null; tps: number | null; health: string; context_window?: number | null };
+/** An Antseed seller as its gateway reports it: trust 0-100, success 0-1, median first token (ms). Its tokens a second: `SellerFacts`. */
+export type Seller = { model: string; name: string; price: string; /** $ per M: input, cached, output */ prices?: [number, number | null, number]; trust: number | null; success: number | null; first_token_ms: number | null; health: string; context_window?: number | null };
 /** What the gateway expects of an answer of 400 tokens at a seller, by the id that pins it: Antseed's score (`costs`, its "$/answer") and what
- * that is made of (`waits`; `guess`: nobody reported this seller's speed; `first_ms`, `tps`: as the gateway measured it, else as the seller reports; `own`:
- * when the gateway's own calls there last worked and failed). */
-export type SellerCosts = { costs: Record<string, number>; waits: Record<string, { price: number | null; seconds: number; success: number | null; guess: boolean; first_ms?: number | null; tps?: number | null; own?: { worked: number | null; failed: number | null } | null }> };
+ * that is made of (`waits`; `first_ms`: as the gateway measured it; `own`: when its own calls there last worked and failed; `whole`: the tokens a second of
+ * the user's own `calls` there of 150 tokens and more in seven days, over the whole call). */
+export type SellerCosts = { costs: Record<string, number>; waits: Record<string, { price: number | null; seconds: number; success: number | null; first_ms?: number | null; own?: { worked: number | null; failed: number | null } | null; whole?: { tps: number; calls: number } | null }> };
 /** What Antseed's public explorer says of a model's sellers (core `antseed::facts`), by the id that pins each: whether auditors found the model it
  * names ("tokens": only its count of tokens is off), the audit that is from (test answers `wrong` of `asked`, and how many the real model gets wrong
  * at most), the share of input its cache served over seven days and the calls that is from (null: too little to tell), and what an agent's call
@@ -307,6 +307,8 @@ export type SellerCosts = { costs: Record<string, number>; waits: Record<string,
  * anybody checks this model at all; `rates`: while they are asked for, how many sellers of how many have answered; `live`: how much each is used is
  * known (`more`: at least so much); `gone`: the explorer answered nothing, what there is is from earlier. */
 export type SellerFacts = { audited: boolean | null; rates?: [number, number] | null; live?: number | null; more?: boolean | null; gone?: boolean; sellers: Record<string, { check: "same" | "diff" | "tokens" | null; audit?: { state: string | null; asked: number | null; wrong: number | null; usual: number | null; at: number | null } | null; cached: number | null; calls: number | null; per_m: number | null; guess: boolean; pending?: boolean; days?: number | null; reported?: number | null;
+  /** its tokens a second over the whole call, worked out from its report, and what it `claims`, the wait left out; `copied`: it reports the very same for so many models, which nobody measured */
+  speed?: { tps: number; claims: number } | null; copied?: number | null;
   /** its free calls: `calls` in `ms` for whoever comes (null: `stakers` only), `each` buyer's and one `ip`'s limit, and the ANTS that staked for a year give so many instead (null: no limit) */
   free?: { calls: number | null; each: number | null; ip: number | null; ms: number; stakers: boolean; tiers: [number, number | null][] } | null;
   /** its calls of this model in the last hour and 24 (`free` of them), the latest settled; its buyers, for all models */

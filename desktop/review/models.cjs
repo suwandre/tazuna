@@ -248,20 +248,20 @@ const parts = {
   async sellers(t) {
     const model = 'deepseek-v4.1-flash-1214', id = (c) => c.repeat(40) + '@' + model, now = NOW();
     await t.core(({ model, ids, now }) => {
-      const seller = (i, name, price, more) => ({ model: ids[i], name, price, prices: price.split(' / ').map(Number), context_window: i === 2 ? 1050000 : null, success: 0.97, tps: 120, trust: 55, first_token_ms: null, ...more });
+      const seller = (i, name, price, more) => ({ model: ids[i], name, price, prices: price.split(' / ').map(Number), context_window: i === 2 ? 1050000 : null, success: 0.97, trust: 55, first_token_ms: null, ...more });
       const S = window.__core, c = S.choices.find((r) => r.current);
       Object.assign(c, { model, label: model, provider: 'Antseed', url: 'https://gateway.example/v1', key_env: 'ANTSEED_API_KEY', price: '0.0025 / 0.0005 / 0.01', sellers: [
-        seller(0, 'Token', '0.0025 / 0.0005 / 0.01'), seller(1, 'Unknown', '0.01 / 0.01 / 0.02', { success: null, tps: null, trust: null }), seller(2, 'Best', '0.01 / 0.0097 / 0.014', { first_token_ms: 2210, trust: 38 }), seller(3, 'Tie', '1 / 0.1 / 3', { success: 0.5 }) ] });
+        seller(0, 'Token', '0.0025 / 0.0005 / 0.01'), seller(1, 'Unknown', '0.01 / 0.01 / 0.02', { success: null, trust: null }), seller(2, 'Best', '0.01 / 0.0097 / 0.014', { first_token_ms: 2210, trust: 38 }), seller(3, 'Tie', '1 / 0.1 / 3', { success: 0.5 }) ] });
       S.costs = { [ids[0]]: 0.0036, [ids[2]]: 0.0016, [ids[3]]: 0.0016 };
-      const wait = (first_ms, tps, own = null) => ({ price: 0.00003, seconds: 6.2, success: 0.95, guess: first_ms == null, first_ms, tps, own });
-      S.waits = { [ids[0]]: wait(null, null), [ids[2]]: wait(620, 55, { worked: (now - 7200) * 1000, failed: null }), [ids[3]]: wait(8100, 9, { worked: null, failed: (now - 600) * 1000 }) };
+      const wait = (first_ms, whole, own = null) => ({ price: 0.00003, seconds: 6.2, success: 0.95, first_ms, whole, own });
+      S.waits = { [ids[0]]: wait(null, null), [ids[2]]: wait(620, { tps: 55.4, calls: 39 }, { worked: (now - 7200) * 1000, failed: null }), [ids[3]]: wait(8100, null, { worked: null, failed: (now - 600) * 1000 }) };
       const audit = (state, wrong) => ({ state, asked: 100, wrong, usual: 6, at: 1798413423 }), fact = (check, cached, calls, per_m, audit = null, more = {}) => ({ check, audit, cached, calls, days: 7, per_m, guess: cached == null, free: null, live: null, trust: null, ...more });
       const free = (calls, tiers, more = {}) => ({ calls, each: calls ?? 100, ip: 3 * (calls ?? 100), ms: 86400000, stakers: calls == null, tiers, ...more });
       const trust = (more) => ({ score: 42, stake: 14, use: 5, identity: 9, kind: 'github', free: 5, checks: 9, right: 10, wrong: 1, wash: false, ...more });
-      const sellers = { [ids[0]]: fact('diff', 0.4, 60, 0.0017, audit('diff', 26), { trust: trust({ wash: true, score: 0 }) }),
+      const sellers = { [ids[0]]: fact('diff', 0.4, 60, 0.0017, audit('diff', 26), { trust: trust({ wash: true, score: 0 }), copied: 45 }),
         [ids[1]]: fact(null, null, null, 0.0101, { state: 'expired', asked: null }, { free: free(null, [[250, 100], [2500, null]]) }),
-        [ids[2]]: fact('same', 0.954, 3207, 0.00981, audit('verified', 1), { free: free(50, [[250, 500], [1924, 1000], [100000, null]]), trust: trust(), live: { h1: 12, h24: 1891, free: 40, last: now - 720, buyers: 113, since: 1789505105 }, reported: 41 }),
-        [ids[3]]: fact('tokens', 0.77, 132, 0.31, audit('diff', 1), { live: { h1: 0, h24: 1, free: 0, last: now - 40000, buyers: 1, since: null }, free: free(200, [], { ms: 2592000000 }) }) };
+        [ids[2]]: fact('same', 0.954, 3207, 0.00981, audit('verified', 1), { free: free(50, [[250, 500], [1924, 1000], [100000, null]]), trust: trust(), live: { h1: 12, h24: 1891, free: 40, last: now - 720, buyers: 113, since: 1789505105 }, reported: 41, speed: { tps: 48.2, claims: 13139 } }),
+        [ids[3]]: fact('tokens', 0.77, 132, 0.31, audit('diff', 1), { live: { h1: 0, h24: 1, free: 0, last: now - 40000, buyers: 1, since: null }, free: free(200, [], { ms: 2592000000 }), speed: { tps: 8.64, claims: 9 } }) };
       // the first of four has answered; the others are on their way
       const waits = { ...fact(null, null, null, 0.01), pending: true };
       S.facts = { audited: true, rates: [1, 4], live: null, sellers: { [ids[0]]: sellers[ids[0]], [ids[1]]: waits, [ids[2]]: { ...waits, check: 'same' }, [ids[3]]: waits } }; S.later = { audited: true, live: now, more: true, gone: false, sellers };
@@ -275,8 +275,8 @@ const parts = {
     await show(); await box.getByText('Reading cache rates: 1 of 4 sellers').waitFor();
     check('a window, not a menu: it covers the rest, and the search has the keyboard', await box.getAttribute('aria-modal') === 'true' && await t.p.evaluate(() => document.activeElement?.getAttribute('aria-label')) === 'Search sellers');
     const bones = () => rows.evaluateAll((all) => all.map((r) => [...r.querySelectorAll('.tz-bone')].map((b) => b.parentElement.dataset.col ?? 'check')));
-    const due = ['call', 'rate', 'h1', 'h24', 'last'];
-    same('what is on its way is a bar in its place, what is known stands', [await bones(), await numbers('call')], [[['h1', 'h24', 'last'], due, due, due], ['$0.0017', '', '', '']]);
+    const dueOwn = ['call', 'rate', 'h1', 'h24', 'last'], due = ['call', 'rate', 'tps', 'h1', 'h24', 'last']; // (one's own calls tell a speed at once)
+    same('what is on its way is a bar in its place, what is known stands', [await bones(), await numbers('call')], [[['h1', 'h24', 'last'], due, dueOwn, due], ['$0.0017', '', '', '']]);
     const line = box.getByRole('progressbar', { includeHidden: true }), far = async () => [await line.getAttribute('aria-valuenow'), await line.getAttribute('aria-valuemax'), await line.getAttribute('aria-hidden')];
     same('how far it is', await far(), ['1', '4', 'false']);
     same('the core’s order until the numbers are there', await order(), original);
@@ -291,7 +291,7 @@ const parts = {
     await sorted('Output', 'output', ['Token', 'Best', 'Unknown', 'Tie'], ['$0.01', '$0.014', '$0.02', '$3']);
     await sorted('Cache rate', 'rate', ['Best', 'Tie', 'Token', 'Unknown'], ['95%', '77%', '40%', '—']);
     await sorted('TTFT', 'ttft', ['Best', 'Tie', 'Token', 'Unknown'], ['0.6 s', '8.1 s', '—', '—']);
-    await sorted('Tokens/s', 'tps', ['Token', 'Best', 'Tie', 'Unknown'], ['120', '55', '9', '—']);
+    await sorted('Tokens/s', 'tps', ['Best', 'Tie', 'Token', 'Unknown'], ['55', '~8.6', '—', '—']);
     await sorted('Success', 'success', ['Token', 'Best', 'Tie', 'Unknown'], ['97%', '97%', '50%', '—']);
     await sorted('Trust', 'trust', ['Tie', 'Best', 'Token', 'Unknown'], ['55', '42', '0', '—']);
     await sorted('1 h', 'h1', ['Best', 'Token', 'Unknown', 'Tie'], ['12', '0', '0', '0']);
@@ -299,13 +299,13 @@ const parts = {
     await sorted('Last served', 'last', ['Best', 'Tie', 'Token', 'Unknown'], ['12 min', '11 h', '—', '—']);
     await sorted('Free/day', 'free', ['Best', 'Tie', 'Unknown', 'Token'], ['50', '200*', 'Stakers', '—']);
     same('sorting did not pick', (await t.sent('model')).length, 0);
-    for (const [name, words] of [['TTFT', /Time to first token/], ['Last served', /settled on Antseed’s chain/], ['Free/day', /what a stake adds/]]) { await by(name).hover(); await t.wait(60); check(`${name} says what it means`, words.test(await box.textContent())); }
+    for (const [name, words] of [['TTFT', /Time to first token/], ['Tokens/s', /the wait for the first one included/], ['Last served', /settled on Antseed’s chain/], ['Free/day', /what a stake adds/]]) { await by(name).hover(); await t.wait(60); check(`${name} says what it means`, words.test(await box.textContent())); }
     if (process.env.SHOTS) await t.p.screenshot({ path: path.join(process.env.SHOTS, `sellers-${engine}.png`) });
     // the first click tells of a seller, and takes nothing
     const tell = async (name) => { await rows.filter({ hasText: name }).click(); await t.p.mouse.move(4, 4); await t.wait(80); return (await said.innerText()).replace(/\s+/g, ' '); };
     const best = await tell(/^Best/), token = await tell(/^Token(?! count)/), tie = await tell(/^Tie/), unknown = await tell(/^Unknown/);
     check('a seller in words: its check, what its call is made of', /Verified: 1 of 100 test answers wrong, the real model gets up to 6, checked Dec 2[78]\./.test(best) && /95% of it cached \(3,207 calls in 7 days\): \$0\.0097 cached, \$0\.01 new, \$0\.014 output/.test(best) && /1,050,000 tokens of context/.test(best), best);
-    check('its speed, by whom, and what one’s own gateway saw', /0\.6 s to the first token\. 55 tokens a second\./.test(best) && /97% of 41 calls worked in the last hour, it reports\./.test(best) && /last answered your gateway 2 h ago/.test(best) && /It failed your gateway 10 min ago/.test(tie), [best, tie]);
+    check('its speed, by whom, and what one’s own gateway saw', /0\.6 s to the first token\. 55 tokens a second over the whole call, in your 39 longer calls of the last 7 days\. It claims 13,139, which leaves out the wait\./.test(best) && /About 8\.6 tokens a second over the whole call\. The first call/.test(tie) && /the very same figures for 45 models/.test(token) && /97% of 41 calls worked in the last hour, it reports\./.test(best) && /last answered your gateway 2 h ago/.test(best) && /It failed your gateway 10 min ago/.test(tie), [best, tie, token]);
     check('its use, and its trust as the sum it is', /1,891\+ calls in 24 hours, 12 in the last one, 40 free\. 113 buyers for all its models since Sep 2026\./.test(best) && /Trust 42 of 100: 14 for staked ANTS, 5 for paid use last week, 9 for a proven GitHub account, 5 for a free model, 9 for passed checks\. Your gateway counts 38\./.test(best) && /Of its 11 checked models 10 are what they say, 1 is not\./.test(best), best);
     check('one call, one buyer', /1\+ call in 24 hours/.test(tie) && /1 buyer for all/.test(tie), tie);
     check('its free calls, and what a stake adds', /50 a day for you, 150 for all who share your internet address, then you pay\. More with ANTS staked on it for a year, calls a day: 250 ANTS 500 1,924 ANTS 1,000 100,000 ANTS no limit Half as many if locked for two years/.test(best), best);
@@ -365,7 +365,7 @@ const parts = {
   async beside(t) {
     await t.core(() => {
       const S = window.__core, c = S.choices.find((r) => r.current), model = 'deepseek-v4.1-flash-1214', price = '0.0025 / 0.0005 / 0.01';
-      Object.assign(c, { model, label: model, provider: 'Antseed', url: 'https://gateway.example/v1', key_env: 'ANTSEED_API_KEY', price, sellers: Array.from({ length: 16 }, (_, i) => ({ model: `${String(i).padStart(40, '0')}@${model}`, name: `Seller ${i + 1}`, price, prices: [0.0025, 0.0005, 0.01], success: 0.97, tps: 120, trust: 55 })) });
+      Object.assign(c, { model, label: model, provider: 'Antseed', url: 'https://gateway.example/v1', key_env: 'ANTSEED_API_KEY', price, sellers: Array.from({ length: 16 }, (_, i) => ({ model: `${String(i).padStart(40, '0')}@${model}`, name: `Seller ${i + 1}`, price, prices: [0.0025, 0.0005, 0.01], success: 0.97, trust: 55 })) });
       S.facts = { audited: false, sellers: {} };
     });
     await t.p.getByTitle(/^Open the work panel/).first().click(); await t.wait(500);
