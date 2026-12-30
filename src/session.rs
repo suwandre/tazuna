@@ -1044,6 +1044,8 @@ pub struct Session {
     /// that streams for 4 minutes leaves a 5-minute cache 1 minute). None on the own loop's providers.
     pub last_call_ms: Option<f64>,
     last_step: Option<LastStep>,
+    /// When the call in flight began, Unix ms (`wall_now`).
+    call_wall: Option<f64>,
     pub cache_ttl_ms: Option<f64>,
     /// Since when (ms into the session) Claude's cache is known to be cold whatever its life said: an effort change, or a
     /// change of Claude model, starts a process that writes it again. Until the next call's end; a call in flight renews it.
@@ -1280,6 +1282,7 @@ impl Session {
             call_thinking: vec![],
             last_call_ms: None,
             last_step: None,
+            call_wall: None,
             cache_ttl_ms: None,
             cold_since: None,
             warmed: (0, 0.0),
@@ -1517,9 +1520,10 @@ impl Session {
         let cut = self.call_start.take();
         if cut.is_some() {
             (self.last_call_ms, self.cold_since, self.warmed) = (cut, None, (0, 0.0));
-            let at = self.wall_now();
+            // (by when it was sent: of a reply cut off in an earlier process, that is hours before this is noticed)
+            let sent = self.call_wall;
             if let Some(l) = &mut self.last_step {
-                l.at = at;
+                l.at = sent;
             }
         }
         cut.is_some()
@@ -3469,7 +3473,8 @@ impl Session {
                 self.turn_usage.push(Usage::default());
                 self.call_row = self.turn_usage.len() - 1;
                 self.call_blocks.push(self.blocks.len());
-                let idle_ms = self.last_step.as_ref().and_then(|l| Some((self.wall_now()? - l.at?).max(0.0)));
+                self.call_wall = self.wall_now();
+                let idle_ms = self.last_step.as_ref().and_then(|l| Some((self.call_wall? - l.at?).max(0.0)));
                 self.call_bill.push(CallBill { idle_ms, lost: None, model: self.model.clone(), price: self.price_m, provider: self.provider.clone(), cost: None, unreported: false, uncounted: 0, timing: None, plan: self.on_plan(false), chat: self.in_chat,
                     role: match ev["tazuna_role"].as_str() {
                         Some("compaction") => Some("Compaction"),
@@ -5368,6 +5373,13 @@ mod tests {
         assert_eq!((l.unwrap().why, l.unwrap().idle_ms, from), (LostWhy::Pause, Some(7_200_000.0), Some(1_798_010_811_000.0)));
         let (l, from) = call(None, 20_000.0, 0);
         assert_eq!((l.unwrap().said().as_str(), from), ("nothing cached: the provider no longer had it", None));
+        // cut off in the middle of a call: from when that was sent, not from when the next process finds out
+        call(Some(1_798_020_000_000.0), 1_000.0, 90_000);
+        s.apply(&ev(json!({"type": "message_start", "tazuna_request_start": true})), 60_000.0);
+        s.replaying = false;
+        s.apply(&json!({"type": "harness_process_end"}), 70_000.0);
+        assert_eq!(s.own_cache().map(|c| c.0), Some(1_798_020_060_000.0 + OWN_CACHE_MS));
+        assert!(s.cold_now(70_000.0).is_some_and(|c| c.tokens == 100_000), "long ago");
     }
 
     #[test]
