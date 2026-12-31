@@ -80,12 +80,12 @@ function Questions({ c, a }: { c: string; a: Asking }) {
 }
 
 /** On the home screen: a command is answered in place; what needs reading or choosing opens the conversation. */
-export function WaitCard({ b, title, folder, open }: { b: Brief; title: string; folder: string; open: () => void }) {
+export function WaitCard({ b, title, folder, open, readOnly }: { b: Brief; title: string; folder: string; open: () => void; readOnly?: boolean }) {
   const a = b.asking!, c = b.id ?? b.of!, n = a.questions?.[0]?.options.length ?? 0, here = !a.questions?.length && a.plan == null && !writes(a.tool);
   return (
     <div className="wait">
       <button className="of" onClick={open}><span className="cut">{title}</span><Sep /><span>{folder}</span><span className="gap" /><Icon n="right" size={16} w={2} /></button>
-      {here ? <div className="in-card"><h3>{headline(a)}</h3><Why a={a} />{a.page ? <OnPage a={a} /> : <Command what={a.what} cwd={b.dir} />}<YesNo c={c} a={a} yes={a.page ? pageAsks(a.page, a.what, false, true).yes : undefined} no={a.page ? pageAsks(a.page, a.what, false, true).no : undefined} /></div>
+      {here ? <div className="in-card"><h3>{headline(a)}</h3><Why a={a} />{a.page ? <OnPage a={a} /> : <Command what={a.what} cwd={b.dir} />}{readOnly ? <p className="sub">Answer on your computer.</p> : <YesNo c={c} a={a} yes={a.page ? pageAsks(a.page, a.what, false, true).yes : undefined} no={a.page ? pageAsks(a.page, a.what, false, true).no : undefined} />}</div>
         : <button className="in-card" onClick={open}><h3>{headline(a)}</h3><span className="sub">{n ? `${n} answers to choose from, or your own` : a.plan != null ? "Read the plan, then say yes or no" : nameOf(a.what)}</span></button>}
     </div>
   );

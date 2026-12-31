@@ -96,7 +96,8 @@ async function phone(name, type, device, dark) {
     await p.getByRole("button", { name: "Tell me" }).click();
     const row = p.locator(".row").first();
     await row.waitFor();
-    const mine = await wait("the computer knows how to tell it", () => JSON.parse(fs.readFileSync(path.join(s.kept, "phone.json"))).phones.find((x) => x.push && x.want?.asks && x.id === undefined) ?? JSON.parse(fs.readFileSync(path.join(s.kept, "phone.json"))).phones.find((x) => x.push?.endpoint === push.to.endpoint));
+    const dev = await p.evaluate(() => window.app.pc.id);
+    const mine = await wait("the computer knows how to tell it", () => JSON.parse(fs.readFileSync(path.join(s.kept, "phone.json"))).phones.find((x) => x.id === dev && x.push?.endpoint === push.to.endpoint));
     ok("with all three", mine?.want.done && mine.want.low, mine?.want);
     ok("a new one starts on what the window starts on", (await p.locator(".chip").nth(1).innerText()).startsWith("Stand In"), await p.locator(".chip").nth(1).innerText());
     await looks("home");
@@ -249,7 +250,7 @@ async function phone(name, type, device, dark) {
     await last.locator(".tz-chart").waitFor();
     await last.locator(".tz-chart").scrollIntoViewIfNeeded();
     await looks("a chart");
-    if (own) ok("a diagram is its source, and why", /flowchart LR[^]*The part that draws diagrams did not load/.test(await last.locator(".code-block").innerText()), await last.locator(".code-block").innerText());
+    if (own) ok("a diagram is its source, and why", /flowchart LR[^]*Diagram preview is unavailable here/.test(await last.locator(".code-block").innerText()), await last.locator(".code-block").innerText());
     else {
       await last.locator(".tz-draw > button").click();
       await viewer.waitFor();
@@ -275,7 +276,7 @@ async function phone(name, type, device, dark) {
     await p.evaluate(() => { const l = window.app.line; l.pc.url = l.pc.url.replace(/:\d+/, ":9"); l.ws?.close(); });
     await text(/can't be reached|This phone is offline/).waitFor({ timeout: 15_000 });
     await type_("Say hello when you are back");
-    await text("Goes when your computer is back").waitFor();
+    await text("Queued for").waitFor();
     await looks("away");
     if (name === "android") {
       await p.reload();

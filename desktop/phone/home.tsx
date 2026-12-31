@@ -54,8 +54,11 @@ export function Home() {
   const days = [["Today", 0, 0], ["Yesterday", 1, 1], ["This week", 2, 6], ["Earlier", 7, Infinity]] as const, now = Date.now();
   const list: ReactNode[] = [];
   if (off || a.why) list.push(<In key="away" way="grow"><Away /></In>);
+  const queued = a.queue.filter((w) => w.pc === a.pc?.id).length;
+  if (queued || a.unaddressed.length) list.push(<In key="outbox" way="grow"><Line title="Outbox" at="" open={() => a.set({ sheet: { is: "outbox" } })}>
+    <Parts of={[queued > 0 && `${queued} for ${a.pc?.name}`, a.unaddressed.length > 0 && `${a.unaddressed.length} to recover`]} /></Line></In>);
   if (waits.length) list.push(<In key="h:waits" way="grow"><h2>Waits for you <b><Swap>{`${waits.length}`}</Swap></b></h2></In>);
-  for (const b of waits) list.push(<In key={`w:${b.asking!.id}`} way="grow"><WaitCard b={b} title={named(b)} folder={folderOf(b.dir)} open={() => openTalk(b.id ?? b.of!, b.dir)} /></In>);
+  for (const b of waits) list.push(<In key={`w:${b.asking!.id}`} way="grow"><WaitCard b={b} title={named(b)} folder={folderOf(b.dir)} readOnly={a.readOnly} open={() => openTalk(b.id ?? b.of!, b.dir)} /></In>);
   if (works.length) list.push(<In key="h:works" way="grow"><h2>{off ? "At work when it was last heard" : "Working"}</h2></In>);
   for (const b of works) list.push(<In key={`b:${b.of ?? b.ids[0]}`} way="grow"><Line title={named(b)} at={off ? "" : "now"} works={!off} open={() => openTalk(b.id ?? b.of!, b.dir)}>{off ? folderOf(b.dir) : <span className="live">{words(nowSaid(b))}</span>}</Line></In>);
   for (const [name, from, to] of days) {

@@ -1,6 +1,6 @@
 [package]
 name = "tazuna"
-version = "0.30.6"
+version = "0.31.0"
 edition = "2024"
 license-file = "LICENSE"
 publish = false

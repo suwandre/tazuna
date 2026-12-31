@@ -14,6 +14,11 @@ async function on<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequ
 export const get = <T>(k: string) => on<T | undefined>("readonly", (s) => s.get(k));
 export const put = (k: string, v: unknown) => on("readwrite", (s) => s.put(v, k));
 export const drop = (k: string) => on("readwrite", (s) => s.delete(k));
+/** Old entries have no destination. Keep them for manual recovery, where an older page cannot send them. */
+export const keepOutbox = (v: unknown, migrate = false) => on("readwrite", (s) => {
+  if (migrate) s.delete("queue");
+  return s.put(v, "outbox");
+});
 export const keys = async (start: string) => (await on("readonly", (s) => s.getAllKeys(IDBKeyRange.bound(start, `${start}\uffff`)))) as string[];
 
 /** Conversations kept to read without the computer. */

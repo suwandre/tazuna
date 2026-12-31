@@ -8,6 +8,8 @@ export type Msg = { t: string; [k: string]: any };
 export type State = "connecting" | "on" | "off";
 
 const GONE = "Your computer cannot be reached.";
+/** No reply: unlike a refusal, the same request may need to go again. */
+export class Disconnected extends Error { constructor() { super(GONE); } }
 /** The computer answered, and said no: trying again changes nothing. */
 export class Refused extends Error {}
 /** The relay is reached, and the computer is not: the relay says so once that is back. */
@@ -160,7 +162,7 @@ export class Line {
   /** What was asked gets no answer any more. */
   private none() {
     this.sealed = null;
-    for (const [, no] of this.asked.values()) no(new Error(GONE));
+    for (const [, no] of this.asked.values()) no(new Disconnected());
     this.asked.clear();
   }
   private leave() { const ws = this.ws; this.ws = null; clearInterval(this.beat); this.none(); if (ws) { ws.onclose = ws.onmessage = null; ws.close(); } }
@@ -194,7 +196,7 @@ export class Line {
     const rid = ++this.rid;
     return new Promise((ok, no) => {
       this.asked.set(rid, [ok, no]);
-      if (!this.send({ ...v, rid }, more)) { this.asked.delete(rid); no(new Error(GONE)); }
+      if (!this.send({ ...v, rid }, more)) { this.asked.delete(rid); no(new Disconnected()); }
     });
   }
 
