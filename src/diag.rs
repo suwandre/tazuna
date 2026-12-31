@@ -111,9 +111,9 @@ fn check(dir: &Path, cwd: &Path) -> Result<Option<String>> {
 }
 
 /// A compiler's line, if it is about one of the changed files (named as git does, with /). On Windows cargo and go write
-/// `src\lib.rs:1:24:`; it is passed on with / there, which every shell takes. Before a compile error go puts `vet: `.
+/// `src\lib.rs:1:24:`; it is passed on with / there, which every shell takes. Before a compile error go puts `vet: `, there `vet.exe: `.
 fn in_changed(line: &str, ending: &str, changed: &[String]) -> Option<String> {
-    let line = line.strip_prefix("vet: ").unwrap_or(line);
+    let line = ["vet: ", "vet.exe: "].iter().find_map(|v| line.strip_prefix(v)).unwrap_or(line);
     let end = line.find(&format!("{ending}:"))? + ending.len();
     let path = line[..end].replace('\\', "/");
     let path = path.trim_start_matches("./");
@@ -191,7 +191,7 @@ mod tests {
         for l in ["src/lib.rs:1:24: error[E0308]: mismatched types: '\\n'", r"src\lib.rs:1:24: error[E0308]: mismatched types: '\n'"] {
             assert_eq!(said(l, ".rs").as_deref(), Some(r"src/lib.rs:1:24: error[E0308]: mismatched types: '\n'"), "what follows the name stays as it is");
         }
-        for l in ["vet: a/a.go:3:23: cannot use", r"vet: a\a.go:3:23: cannot use", "./a/a.go:3:23: cannot use", r".\a\a.go:3:23: cannot use"] {
+        for l in ["vet: a/a.go:3:23: cannot use", r"vet.exe: a\a.go:3:23: cannot use", "./a/a.go:3:23: cannot use", r".\a\a.go:3:23: cannot use"] {
             assert_eq!(said(l, ".go").as_deref(), Some("a/a.go:3:23: cannot use"), "{l}");
         }
         assert_eq!(said("main.go:5:27: fmt.Printf format", ".go").as_deref(), Some("main.go:5:27: fmt.Printf format"));

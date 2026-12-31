@@ -35,7 +35,10 @@ const inPage = ([projects, theme]) => {
 
 /** The window on the stage `s` (bench/phone_stage.mjs), its page open. `over()` ends it and the check; `over.wrong(e)`: it stopped. */
 export async function windowOn(s) {
-  const kids = new Map(), ears = new Set(), emit = (ev) => ears.forEach((r) => r.write(`data: ${JSON.stringify(ev)}\n\n`)), opened = [];
+  // (what went to and fro last, with the seconds since the start: said when the check stops)
+  const began = Date.now(), lately = [], note = (way, tid, what) => { lately.push(`${((Date.now() - began) / 1000).toFixed(2)} ${way} ${String(tid).slice(0, 4)} ${what}`); if (lately.length > 70) lately.shift(); };
+  const told = ({ type, from, blocks }) => `${type}${blocks ? ` from ${from ?? 0}: ${blocks.map((b) => b.kind).join(" ")}` : ""}`;
+  const kids = new Map(), ears = new Set(), opened = [], emit = (ev) => { if (ev.payload?.msg) note("<", ev.payload.tid, told(ev.payload.msg)); else note("<", ev.payload, ev.event); ears.forEach((r) => r.write(`data: ${JSON.stringify(ev)}\n\n`)); };
   const say = (tid, v) => { if (!kids.has(tid)) throw "that conversation is not running"; kids.get(tid).stdin.write(`${JSON.stringify(v)}\n`); }, stop = (tid) => { const k = kids.get(tid); kids.delete(tid); k?.stdin.end('{"op":"quit"}\n'); };
   const T = {
     start: async ({ tid, cwd, profile, savedModel }) => {
@@ -57,7 +60,7 @@ export async function windowOn(s) {
   const web = createServer(async (q, r) => {
     const u = q.url.split("?")[0];
     if (u === "/events") { r.writeHead(200, { "content-type": "text/event-stream" }); ears.add(r); return q.on("close", () => ears.delete(r)); }
-    if (q.method === "POST") { let b = ""; for await (const c of q) b += c; const { cmd, args } = JSON.parse(b); try { const v = (await T[cmd]?.(args ?? {})) ?? null; if (Buffer.isBuffer(v)) { r.writeHead(200, { "content-type": "application/octet-stream" }); r.end(v); } else r.end(JSON.stringify({ ok: v })); } catch (e) { r.end(JSON.stringify({ err: String(e) })); } return; }
+    if (q.method === "POST") { let b = ""; for await (const c of q) b += c; const { cmd, args } = JSON.parse(b); if (args?.tid) note(">", args.tid, `${cmd} ${JSON.stringify(args.msg ?? args.text ?? "").slice(0, 110)}`); try { const v = (await T[cmd]?.(args ?? {})) ?? null; if (Buffer.isBuffer(v)) { r.writeHead(200, { "content-type": "application/octet-stream" }); r.end(v); } else r.end(JSON.stringify({ ok: v })); } catch (e) { r.end(JSON.stringify({ err: String(e) })); } return; }
     const f = path.join(dist, u === "/" ? "index.html" : path.normalize(u)); if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); }
     r.writeHead(200, { "content-type": TYPES[path.extname(f)] ?? "application/octet-stream" }); r.end(fs.readFileSync(f));
   });
@@ -71,7 +74,7 @@ export async function windowOn(s) {
     ended = true; await browser.close(); for (const t of [...kids.keys()]) stop(t); web.closeAllConnections(); web.close(); then?.(); await s.stop();
     console.log(wrong.length ? `${wrong.length} wrong` : `all right (${engine}, ${look})`); process.exit(wrong.length ? 1 : 0);
   };
-  over.wrong = async (e) => { ok(String(e), false); if (shots) await p.screenshot({ path: path.join(shots, `${look}-wrong.png`) }).catch(() => {}); console.log((await p.locator("main").innerText().catch(() => "")).slice(-900)); };
+  over.wrong = async (e) => { ok(String(e), false); if (shots) await p.screenshot({ path: path.join(shots, `${look}-wrong.png`) }).catch(() => {}); console.log((await p.locator("main").innerText().catch(() => "")).slice(-900)); console.log(`── the box: ${JSON.stringify(await p.getByRole("textbox", { name: "Message", exact: true }).inputValue().catch(() => ""))}, ${((Date.now() - began) / 1000).toFixed(2)} s; what went to and fro last:\n${lately.join("\n")}`); };
   await p.goto(`http://127.0.0.1:${web.address().port}/`);
   return { p, shot, opened, over, has: (t, o) => p.getByText(t, o).first().isVisible(), box: p.getByRole("textbox", { name: "Message", exact: true }), side: p.locator("aside[aria-label=Conversations]") };
 }
