@@ -69,6 +69,8 @@ Also in this version, settings typed in the desktop app:
 - **`/login`, `/mcp`, `/data`, `/hook`, `/model` and `/effort` with words after them open their page**, and the words stay in the box. `/resume` and words searches your chats for them.
 - **A key typed after `/login` no longer goes to the model**, in the terminal too.
 - **`/image`, `/speak` and `/music` know their model from the start on a busy computer too.** A window asked for it before the conversation was up, was refused and did not ask again, so it could say that no model is picked. A conversation closed that early left its program running until you quit.
+- **On Windows a chat no longer stands still for up to 3 seconds as it opens**, nor does the list of models, where you have a key for Antseed or OmniRoute and its gateway is not running on your computer.
+- **The models you picked for pictures, voices and music stay picked** when two chats change these settings at the same moment. One could read the file while the other wrote it, find it empty and keep it so.
 
 And for your projects and downloads:
 

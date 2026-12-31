@@ -428,13 +428,18 @@ fn kept(file: Option<PathBuf>) -> Value {
     file.and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str(&t).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}))
 }
 
+/// Written whole: another chat that read the file as it was being written found nobody picked, and what it then kept itself
+/// lost the user's picks. One at a time, across every tazuna that runs: each changes what the one before it wrote.
 fn keep(file: Option<PathBuf>, change: impl FnOnce(&mut Value)) -> Result<(), String> {
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let file = file.ok_or("no home folder")?;
+    let _ = file.parent().map(std::fs::create_dir_all);
+    // (a disk that has no locks: as good as it goes without)
+    let _others = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(file.with_extension("lock")).and_then(|f| f.lock().map(|()| f));
     let mut v = kept(Some(file.clone()));
     change(&mut v);
-    file.parent().map(std::fs::create_dir_all).transpose().and_then(|_| std::fs::write(&file, v.to_string())).map_err(|e| format!("{}: {e}", file.display()))
+    crate::mcpc::write_private(&file, &v).map_err(|e| format!("{e:#}"))
 }
 
 #[cfg(test)]
@@ -1661,6 +1666,19 @@ mod tests {
         keep(Some(f.clone()), |v| v["ask_from"] = json!(1)).unwrap();
         keep(Some(f.clone()), |v| v["picture"] = a.json()).unwrap();
         assert_eq!((kept(Some(f.clone()))["ask_from"].as_f64(), Maker::read(&kept(Some(f.clone()))["picture"])), (Some(1.0), Some(a)));
+        // read while it is written, it is there whole; a change waits for the one another tazuna is at
+        let (g, done) = (f.clone(), Arc::new(AtomicBool::new(false)));
+        let (d, reads) = (done.clone(), std::thread::spawn({ let (f, done) = (f.clone(), done.clone()); move || { let mut n = 0; while !done.load(SeqCst) { assert!(!kept(Some(f.clone()))["picture"].is_null(), "after {n} reads"); n += 1; } n } }));
+        (0..300).for_each(|i| keep(Some(g.clone()), |v| v["ask_from"] = json!(i)).unwrap());
+        d.store(true, SeqCst);
+        assert!(reads.join().unwrap() > 0);
+        let other = std::fs::File::open(f.with_extension("lock")).unwrap();
+        other.lock().unwrap();
+        let waits = std::thread::spawn({ let f = f.clone(); move || keep(Some(f), |v| v["ask_from"] = json!(2)) });
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!((waits.is_finished(), kept(Some(f.clone()))["ask_from"].as_f64()), (false, Some(299.0)));
+        other.unlock().unwrap();
+        assert_eq!((waits.join().unwrap(), kept(Some(f.clone()))["ask_from"].as_f64()), (Ok(()), Some(2.0)));
         std::fs::write(&f, "[1").unwrap();
         assert!(kept(Some(f)) == json!({}) && keep(None, |_| {}).is_err());
     }

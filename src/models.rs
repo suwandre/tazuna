@@ -1046,7 +1046,7 @@ pub(crate) const OMNIROUTE: &str = "http://localhost:20128/v1";
 /// read only at start showed Antigravity's models after a switch to Antigravity CLI, 2026-11-17). No key, or OmniRoute
 /// not running: nothing, at once.
 pub fn refresh_omniroute() {
-    let Some(k) = key("OMNIROUTE_API_KEY") else { return };
+    let Some(k) = key("OMNIROUTE_API_KEY").filter(|_| listens(OMNIROUTE)) else { return };
     let http: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(3))).build().into();
     let Ok(mut r) = http.get(&format!("{OMNIROUTE}/models")).header("Authorization", format!("Bearer {}", k.trim())).call() else { return };
     let Ok(body) = r.body_mut().with_config().limit(20 << 20).read_to_string() else { return };
@@ -1243,7 +1243,7 @@ pub fn refresh_antseed() {
     let Ok(dir) = crate::labels::dir() else { return };
     let fresh = std::fs::metadata(dir.join(ANTSEED_FILE)).and_then(|m| m.modified()).ok()
         .is_some_and(|t| t.elapsed().is_ok_and(|e| e.as_secs() < 300));
-    if fresh {
+    if fresh || antseed_on_this_machine() && !listens(&antseed_url()) {
         return;
     }
     let wait = if antseed_on_this_machine() { 3 } else { 90 };
@@ -2212,10 +2212,23 @@ pub fn refresh_local() -> bool {
 }
 
 /// Whether a program listens at `url`, an address of this computer: one that does is there at once. Windows tries a closed port
-/// again for two seconds: asked for a list one after the other, the four held up the start by six where Claude cannot run.
+/// again for two seconds: asked for a list one after the other, the four held up the start by six where Claude cannot run, and a
+/// gateway that was not running (OmniRoute's, Antseed's) every opened conversation by three (until 0.37.0). `localhost` is
+/// either of its two addresses, both asked at once.
 fn listens(url: &str) -> bool {
     let at = url.trim_start_matches("http://").split('/').next().unwrap_or_default();
-    at.parse().map_or(true, |a| std::net::TcpStream::connect_timeout(&a, std::time::Duration::from_millis(250)).is_ok())
+    let all: Vec<std::net::SocketAddr> = match at.strip_prefix("localhost:") {
+        Some(port) => ["127.0.0.1", "[::1]"].iter().filter_map(|h| format!("{h}:{port}").parse().ok()).collect(),
+        None => at.parse().into_iter().collect(),
+    };
+    if all.is_empty() { return true }
+    let (tx, rx) = std::sync::mpsc::channel();
+    for a in all {
+        let tx = tx.clone();
+        std::thread::spawn(move || tx.send(std::net::TcpStream::connect_timeout(&a, std::time::Duration::from_millis(250)).is_ok()));
+    }
+    drop(tx);
+    rx.iter().any(|there| there)
 }
 
 /// Each of `servers` that answers with a list (and names the owner it must): {name: {url, data}}.
@@ -4097,6 +4110,24 @@ mod tests {
         let mut paygo = row.clone();
         paygo.route = Some(("https://api.z.ai/api/paas/v4".into(), "ZAI_API_KEY".into(), "1,0.1,2".into()));
         assert_eq!((provider_of(&paygo).as_str(), login_of(&paygo).unwrap().note), ("Z.ai", ""), "the same key, another endpoint");
+    }
+
+    /// A gateway of the user's that is not running is known at once, on Windows too: a closed port there is tried for two
+    /// seconds, and what a conversation was asked meanwhile waited. `localhost` is there on either of its addresses.
+    #[test]
+    fn who_does_not_listen_holds_nobody_up() {
+        use std::net::TcpListener;
+        let port = |l: &TcpListener| l.local_addr().unwrap().port();
+        let closed = port(&TcpListener::bind("127.0.0.1:0").unwrap());
+        let began = std::time::Instant::now();
+        assert!(!listens(&format!("http://localhost:{closed}/v1")) && !listens(&format!("http://127.0.0.1:{closed}/v1")));
+        assert!(began.elapsed() < std::time::Duration::from_millis(1500), "{:?}", began.elapsed());
+        for at in ["127.0.0.1:0", "[::1]:0"] {
+            // (a machine without IPv6 has only the first)
+            let Ok(l) = TcpListener::bind(at) else { continue };
+            assert!(listens(&format!("http://localhost:{}/v1", port(&l))), "{at}");
+        }
+        assert!(listens("https://gateway.example/v1") && listens("http://box.example:80/v1"), "one elsewhere is asked itself");
     }
 
     #[test]
