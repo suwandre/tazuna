@@ -556,7 +556,7 @@ pub fn claude_payer(key_source: Option<&str>, set: impl Fn(&str) -> bool) -> (bo
 /// A host that is the user's own: this machine, one on their network (a private, link-local or carrier-shared address,
 /// IPv6's too; a `.local`, `.lan` or `.internal` name, a Tailscale one; a name without a dot), so a turn there pays nobody.
 /// It named `gpu-box.local` and `[` (of `[::1]`) as providers (design review 11), and `gpu.tail1234.ts.net` (12).
-fn own_machine(host: &str) -> bool {
+pub(crate) fn own_machine(host: &str) -> bool {
     use std::net::IpAddr;
     let h = host.to_ascii_lowercase();
     let v4 = |a: std::net::Ipv4Addr| a.is_loopback() || a.is_private() || a.is_link_local() || a.is_unspecified() || (a.octets()[0] == 100 && a.octets()[1] & 0xc0 == 64);
@@ -1183,6 +1183,24 @@ pub fn save_antseed_url(typed: &str) -> anyhow::Result<String> {
 /// gateway lists, and nothing where it does not answer.
 pub fn forget_antseed_list(dir: &Path) {
     let _ = std::fs::remove_file(dir.join(ANTSEED_FILE));
+    let _ = std::fs::remove_file(dir.join(ANTSEED_MAKERS));
+}
+
+/// Antseed's models that make pictures and those that read aloud, with who sells them (make.rs `trim_antseed`).
+pub const ANTSEED_MAKERS: &str = "antseed-makers.json";
+
+/// That list again, from the user's gateway: 1.1 MB as it comes, 130 KB as it is kept (2026-12-31). Of a kind it does not
+/// answer for, an older gateway say, what was there stays.
+pub fn refresh_antseed_makers() {
+    let (Some(k), Ok(dir)) = (key("ANTSEED_API_KEY"), crate::labels::dir()) else { return };
+    let old: Value = std::fs::read_to_string(dir.join(ANTSEED_MAKERS)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let mut all: Vec<Value> = vec![];
+    for kind in ["image", "speech"] {
+        let got = list_body(&format!("{}/models?type={kind}", antseed_url()), Some(&k), 40 << 20).ok().and_then(|b| serde_json::from_str::<Value>(&b).ok());
+        let now = crate::make::trim_antseed(got.as_ref().and_then(|v| v["data"].as_array()).map_or(&[], Vec::as_slice));
+        if now.is_empty() { all.extend(old["data"].as_array().into_iter().flatten().filter(|m| m["type"] == kind).cloned()) } else { all.extend(now) }
+    }
+    let _ = keep_list(ANTSEED_MAKERS, &serde_json::json!({"data": all}).to_string(), !all.is_empty(), "Antseed");
 }
 
 /// The model lists of the gateways (OmniRoute's, Antseed's), where the picker opens and at start. `wait`: on a thread
@@ -1706,6 +1724,8 @@ pub fn refresh_openrouter() {
     }
     refresh_images();
     if voices_wanted() { refresh_voices() }
+    // (its sellers and their prices change by the hour: only for who has something made there)
+    if crate::make::uses("Antseed") { refresh_antseed_makers() }
     refresh_lists(&[tokenrouter::KEY]);
     // models.dev's catalog after the price lists: a slow models.dev held them up for up to 60 s (review 11)
     refresh_modelsdev();
@@ -1732,7 +1752,12 @@ pub const OPENROUTER_VOICES: &str = "openrouter-voices.json";
 
 /// Whether `file` in the data folder is not there, or was fetched over a day ago.
 pub fn day_old(file: &str) -> bool {
-    !crate::labels::dir().and_then(|d| Ok(std::fs::metadata(d.join(file))?.modified()?)).is_ok_and(|t| t.elapsed().is_ok_and(|e| e.as_secs() < 86_400))
+    older(file, 86_400)
+}
+
+/// The same for any number of seconds.
+pub fn older(file: &str, secs: u64) -> bool {
+    !crate::labels::dir().and_then(|d| Ok(std::fs::metadata(d.join(file))?.modified()?)).is_ok_and(|t| t.elapsed().is_ok_and(|e| e.as_secs() < secs))
 }
 
 /// Whether that list is due: it is of use at SubRouter too, which sells the same voices and does not name them.

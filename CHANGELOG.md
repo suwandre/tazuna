@@ -22,7 +22,10 @@ What changes for you:
 
 - **Have a text read aloud**: `/speak` and your line, or ask in the chat. Three voices read it, you play them on a card and choose. **Change it…** tells the same voice how to speak, and the next line can have the voice you chose last.
 - **Have music and sounds made**: `/music a slow theme for a forest, harp`, or ask in the chat. A theme goes round and round on its card, as it would in a game.
-- **Pick who does it once** in **Settings → Models by job** or with `/speak` and `/music`. OpenRouter, SubRouter and Mortera have voices, some of them free; OpenRouter and SubRouter have music.
+- **Pick who does it once** in **Settings → Models by job** or with `/speak` and `/music`. OpenRouter, SubRouter, Mortera and Antseed have voices, some of them free; OpenRouter and SubRouter have music.
+- **Antseed's models make pictures and voices too**: 205 for pictures and 16 for voices today, at the cheapest seller's price, some free.
+- **Every model of your providers is listed now.** 0.35.0 left out 28 without a word: uncensored ones, and those that only change a picture. What is special about one stands beside it.
+- **Make a picture from one of yours**: attach it at the box and write what should change.
 - **The price stands in the box before you send**, for these letters and this many voices. The rest is as with pictures: off until you pick a model, asked first from $0.10 on, files on your computer until one is put in a project.
 - The agent cannot hear what came out: it says so and leaves the choice to you.
 - One sound plays at a time: starting another stops the first, on every card and preview.

@@ -6,8 +6,10 @@ import { matchesWords, usd } from "./types";
 
 export type JobId = "picture" | "video" | "music" | "voice" | "write" | "hear" | "watch" | "near" | "decide" | "plan" | "build" | "check";
 /** A model that can do a job: what one of `unit` costs there in dollars (0: free, null: its list does not say); `last`: what
- * one cost the last time, where no list says it; `edits`: whether it can also change what is there. */
-export type JobModel = { id: string; name: string; via: string; price: number | null; unit: string; best?: boolean; about?: string; last?: number; edits?: boolean; /** a voice's model that names no voices: it reads in its own */ unnamed?: boolean };
+ * one cost the last time, where no list says it; `edits`: whether it can also change what is there; `change`: what that costs,
+ * where it is another price; `needs`: it only changes, and has to be given a picture; `says`: what to know before it is picked;
+ * `off`: why it cannot be. */
+export type JobModel = { id: string; name: string; via: string; price: number | null; unit: string; best?: boolean; about?: string; last?: number; edits?: boolean; change?: number | null; needs?: boolean; says?: string; off?: string; /** a voice's model that names no voices: it reads in its own */ unnamed?: boolean };
 export type Job = { id: JobId; pick: string | null; models: JobModel[] };
 /** `ask_from`: what it asks you before, in dollars (0: always, null: never). `kept`: the files made so far, and their folder. */
 export type Jobs = { ask_from: number | null; list: Job[]; kept?: { files: number; bytes: number; dir: string } };
@@ -33,10 +35,11 @@ export const bySecond = (m: JobModel) => m.unit === "a second";
 /** A job's models as its picker lists them. Nothing typed: the one in use, those suggested, then each provider's, the cheapest
  * first (those with no price of that kind last). Typed: each provider's that match, by name, ID or provider ("free" too). */
 export function groupsOf(job: Job, now: string | null, q = "", chip = "All"): [string, JobModel[]][] {
-  const f = q.trim(), pool = job.models.filter((m) => (chip === "All" || (chip === "Free" ? m.price === 0 : `provider:${m.via}` === chip)) && matchesWords(f, `${m.name} ${m.id} ${m.via} ${m.price === 0 ? "free" : ""}`));
+  const f = q.trim(), pool = job.models.filter((m) => (chip === "All" || (chip === "Free" ? m.price === 0 : `provider:${m.via}` === chip)) && matchesWords(f, `${m.name} ${m.id} ${m.via} ${m.says ?? ""} ${m.price === 0 ? "free" : ""}`));
   const cur = f ? undefined : pool.find((m) => m.id === now), best = f ? [] : pool.filter((m) => m.best && m !== cur), by = new Map<string, JobModel[]>();
   for (const m of pool) if (m !== cur && !best.includes(m)) by.set(m.via, [...(by.get(m.via) ?? []), m]);
-  const cost = (m: JobModel) => m.price ?? Infinity;
+  // (what cannot be picked stands below what can)
+  const cost = (m: JobModel) => (m.off ? Infinity : m.price ?? Number.MAX_VALUE);
   return [...(cur ? [["Current", [cur]] as [string, JobModel[]]] : []), ...(best.length ? [["Suggested", best] as [string, JobModel[]]] : []), ...[...by].map(([v, r]) => [v, r.sort((a, b) => (cost(a) === cost(b) ? 0 : cost(a) - cost(b)))] as [string, JobModel[]])];
 }
 
@@ -74,6 +77,9 @@ export function paidSaid(m: Made): string {
 }
 /** What one costs, as far as is known: by its list, else as the last time. */
 export const eachOf = (m: JobModel | undefined) => m?.price ?? m?.last ?? null;
+/** Why what is in the box cannot be made as it stands: `given`, how many files are attached. */
+export const stuck = (id: MakeId, m: JobModel, given: number): string | null =>
+  id !== "picture" && id !== "music" ? null : m.needs && !given ? "changes a picture you give it. Attach one, and write what should change." : given && m.edits === false ? `makes ${id === "picture" ? "pictures" : "music"} from words alone. Take the attachment off, or pick another model.` : null;
 /** "about $0.006", as short as it can be said; "free" where it is. */
 export const about = (p: number | null | undefined) => (p == null ? "" : p === 0 ? "free" : p < 0.001 ? "under $0.001" : `about ${usd(p)}`);
 export const priceOf = (m: JobModel) => (m.price == null ? (m.last != null ? `${usd(m.last)} last time` : m.about ?? "Price not listed") : m.price === 0 ? "Free" : `${m.price < 0.001 ? "Under $0.001" : usd(m.price)} ${m.unit}`);
@@ -131,6 +137,9 @@ export function demo() {
   is([costSaid(job.models[0]), costSaid(job.models[2]), costSaid(job.models[3]), unitOf(job)], ["$0.02", "not listed", "free", "$ a picture"], "its prices");
   const tune: Job = { id: "music", pick: null, models: [{ ...x("a", "One", 0.04), unit: "a track" }, { ...x("b", "One", 0.0025), unit: "a second" }, { ...x("c", "One", null), unit: "a track" }] };
   is([unitOf(tune), mixed(tune), mixed(job), mixed({ ...tune, models: [tune.models[0], tune.models[2]] }), bySecond(tune.models[1]), bySecond(tune.models[0])], ["$", true, false, false, true, false], "paid by different things");
+  const fix = { ...x("f", "One", 0.001), needs: true, edits: true }, batch = { ...x("g", "One", 0.001), off: "later" };
+  is([stuck("picture", fix, 0)?.slice(0, 7), stuck("picture", fix, 1), stuck("picture", { ...fix, needs: false, edits: false }, 1)?.slice(0, 5), stuck("voice", { ...fix, edits: false }, 1), stuck("music", { ...fix, needs: false }, 1)], ["changes", null, "makes", null, null], "what it has to be given");
+  is(groupsOf({ ...job, models: [batch, x("h", "One", null), fix] }, null).map(([, r]) => r.map((m) => m.id).join()), ["f,h,g"], "one that cannot be picked comes last");
   const seen = { ...job.models[2], last: 0.04 }; is([costSaid(seen), priceOf(seen), priceOf(job.models[2]), eachOf(seen), eachOf(job.models[2]), eachOf(job.models[3]), eachOf(undefined)], ["~$0.04", "$0.04 last time", "Price not listed", 0.04, null, 0, null], "one without a price in its list");
   const paid = (...t: [number, boolean?][]) => paidSaid({ ...m, takes: t.map(([cost, unpriced]) => ({ said: "", files: [{ path: "a" }], cost, unpriced })) });
   is([paid([0.02], [0.005]), paid([0, true]), paid([0.02], [0, true]), paid([0]), paidSaid({ ...m, takes: [] }), paidSaid({ ...m, late: 2 }), paidSaid({ ...m, takes: [], late: 2 })], ["$0.025", "price not said", "$0.02 and more", "free", "nothing paid", "$0.025 so far", ""], "what it cost");

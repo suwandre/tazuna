@@ -18,7 +18,7 @@ import { Sellers } from "./Sellers";
 import { Sep } from "./Sep";
 import { Part } from "./Stopped";
 import { cutWord, KeyHints, MenuRule, menuItem, menuRow, word, wordAt } from "./Controls";
-import { directAbout, directOf, jobOf, JobsCtx, modelOf, WRITE_IT, type JobModel, type MakeId, type Making } from "../lib/making";
+import { directAbout, directOf, jobOf, JobsCtx, modelOf, stuck, WRITE_IT, type JobModel, type MakeId, type Making } from "../lib/making";
 import { DIRECT, MakeSentence, toMake, type Direct } from "./MakeSentence";
 import { Viewer } from "./Pictures";
 
@@ -464,8 +464,10 @@ export function Composer({ session, where, chat, noModel, busy, paused, stopping
   const send = (now = false) => {
     if (readOnly || pasting || (!files.length && !from && run(text.trim())) || sendBlocked || (from && busy)) return;
     if (direct) {
-      if (!direct.words || !maker) return;
-      pushHistory(text); void core.make("new", null, { ...toMake(direct.job, how, maker), words: direct.words, said: text.trim() }); setText(""); put(0); window.dispatchEvent(new Event("tazuna-sent"));
+      if (!direct.words || !maker || stuck(direct.job, maker, files.length)) return;
+      // (pictures attached are what it goes by; a voice is given words alone, and they stay in the box)
+      const from = files.length > 0 && direct.job !== "voice" ? files : undefined;
+      pushHistory(text); void core.make("new", null, { ...toMake(direct.job, how, maker), words: direct.words, said: text.trim(), from }); setText(""); if (from) setFiles([]); put(0); window.dispatchEvent(new Event("tazuna-sent"));
       if (draftKey) keep(DRAFT + draftKey, "");
       return;
     }
@@ -649,7 +651,7 @@ export function Composer({ session, where, chat, noModel, busy, paused, stopping
             : making ? `${WRITE_IT[making.job]}. / for commands` : hint ?? (earlier?.length ? "/ for commands, @ for files and earlier conversations" : "/ for commands, @ for files")} className="relative max-h-[40vh] w-full resize-none overflow-y-auto bg-transparent pb-3 pt-0.5 text-ink outline-none placeholder:text-faint" />
         {held && <ChatCard ref={about} piece={held} at={() => under.current?.querySelectorAll<HTMLElement>("[data-chat]")[view.pieces.indexOf(held)]} onLeave={() => setAway(true)} onRemove={() => takeOut(held)} />}
         </div>
-        {direct && <MakeSentence job={direct.job} model={maker} words={direct.words} how={how} onHow={(h) => { setHow(h); box.current?.focus(); }} onModel={() => { setPickerAt(direct.job); setPicker((n) => n + 1); }}
+        {direct && <MakeSentence job={direct.job} model={maker} words={direct.words} given={files.length} how={how} onHow={(h) => { setHow(h); box.current?.focus(); }} onModel={() => { setPickerAt(direct.job); setPicker((n) => n + 1); }}
           back={typedJob ? undefined : [modelLabel(models?.choices.find((m) => m.current)?.model ?? session.model), () => { setPicked(null); box.current?.focus(); }]} />}
         {/* a container: the mode pill says more where the row has room (design review 13, D4). A narrow box has the sentence in
             its whole width, its buttons under it */}

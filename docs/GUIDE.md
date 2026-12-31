@@ -168,9 +168,12 @@ Pick an image model once, and your agent can have pictures made while it works: 
 | Desktop | **Settings → Models by job → Pictures**, then ask in the chat, type `/image a paper fox`, or pick a picture model at the message box and just describe it |
 | Terminal | `/image` shows the models, `/image 1` picks the first, `/image find muse` searches, `/image a paper fox` makes one, `/image off` ends it |
 
-It is **off until you pick a model**, since what a picture should show then goes to that model's provider. OpenRouter, SubRouter and Mortera have such models; each is listed with its price where its provider names one.
+It is **off until you pick a model**, since what a picture should show then goes to that model's provider. OpenRouter, SubRouter, Mortera and Antseed have such models. **All of them are listed**, uncensored ones too, each with its price where its provider names one, and what is special about one stands beside it.
 
 - In the desktop app the pictures come on a card: pick one, **Change it…** ("taller ears"), **More like these**, or **Put in the project**. The agent sees them small, and can choose too.
+- **From a picture of yours**: attach it, then write what should change, or what it should be like. Some models only change pictures; the list says so, and the box asks you to attach one.
+- **Antseed is a market**: tazuna goes to the cheapest seller of a model and shows that price. If that one is gone or busy, the next is asked, unless it costs half as much again. The seller sees your words and your picture.
+- OpenRouter lists some models a second time, "(batch)": half the price, made hours later. tazuna cannot do that yet, so those cannot be picked.
 - **They are kept on your computer**, in `~/.local/share/tazuna/made`, a folder for each chat. Nothing goes into your project until you or the agent put one there, never over a file of yours. **Settings → Models by job** shows how much room they take and deletes them.
 - **You are asked first** from $0.10 on, and when the price is not known. You can set that to always, $1 or never. What it cost is on the card, and your spending cap counts it.
 - In a `/build` the lead has them made, not its subagents.
@@ -192,7 +195,7 @@ The same for sound: a line for your game or video, a theme that loops, the click
 - **Music**: one track at a time. **Change it…** ("slower, with a flute") makes a new one, and the old one stays on the card.
 - The agent cannot hear what came out. It says what it asked for and leaves the choice to you.
 - **What it costs** stands in the box before you send: a voice by its letters, music by the track. A few make sounds by the second, and how long one gets is theirs to decide, 2 minutes at most: there the price of a second is shown, and what it cost afterwards.
-- OpenRouter, SubRouter and Mortera have voices, some free. OpenRouter and SubRouter have music. All else is as with pictures: off until you pick a model, asked first from $0.10 on, kept in tazuna's own folder, never over a file of yours.
+- OpenRouter, SubRouter, Mortera and Antseed have voices, some free. OpenRouter and SubRouter have music. All else is as with pictures: off until you pick a model, asked first from $0.10 on, kept in tazuna's own folder, never over a file of yours.
 - `tazuna make "Good night." 2 voice "a calm older man" "softly"` does the same by hand, `tazuna make "a slow theme, harp" music` for music.
 
 ### Let a model that hears listen

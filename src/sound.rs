@@ -1,8 +1,8 @@
 //! What make.rs needs to know of sounds: the voices a model has and which of them suit a text, and what a file of sound is.
 //!
 //! Where the voices come from: OpenRouter's public list (models.rs `refresh_voices`) names them for each of its models, and
-//! SubRouter's, which have no list of their own, under the same names; Mortera tells them by model, with a key, and says what
-//! each is like. OpenRouter's are names alone ("af_heart", "German_calm_lady"): what can be read from one is.
+//! SubRouter's, which have no list of their own, under the same names; Antseed's sellers name theirs; Mortera tells them by
+//! model, with a key, and says what each is like. OpenRouter's are names alone ("af_heart", "German_calm_lady"): what can be read from one is.
 use crate::models;
 use serde_json::Value;
 use std::path::Path;
@@ -161,7 +161,7 @@ pub fn voices(via: &str, model: &str, url: &str, key: &str) -> Vec<Voice> {
     if via == "X" { let _ = (url, key); return HAS.with_borrow(Clone::clone) }
     let Ok(dir) = crate::labels::dir() else { return vec![] };
     if via != "Mortera" {
-        let list = std::fs::read_to_string(dir.join(models::OPENROUTER_VOICES)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).unwrap_or_default();
+        let list = std::fs::read_to_string(dir.join(if via == "Antseed" { models::ANTSEED_MAKERS } else { models::OPENROUTER_VOICES })).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).unwrap_or_default();
         return entry(&list, model).and_then(|m| m["voices"].as_array()).into_iter().flatten().filter_map(Value::as_str).filter(|v| *v != "default").map(by_id).collect();
     }
     let file = dir.join(format!("voices-mortera-{}.json", model.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { '-' }).collect::<String>()));

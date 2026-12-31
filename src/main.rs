@@ -10059,7 +10059,10 @@ fn own_picture(live: &mut live::Live, s: &mut Session, cmd: &serde_json::Value, 
         Ok((t, e)) => s.apply(&e, t),
         Err(why) => {
             s.apply(&note(format!("not made: {why}"), true), live.elapsed_ms());
-            send_back(&json!({"type": "send_rejected", "text": cmd["said"].as_str().or(cmd["words"].as_str())}), &cmd["draft"]);
+            // (what was attached comes back to the box with the words)
+            let mut back = json!({"type": "send_rejected", "text": cmd["said"].as_str().or(cmd["words"].as_str())});
+            if cmd["from"].is_array() { back["files"] = cmd["from"].clone() }
+            send_back(&back, &cmd["draft"]);
         }
     }
 }
