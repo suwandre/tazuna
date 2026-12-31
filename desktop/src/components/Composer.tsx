@@ -108,8 +108,9 @@ type Props = {
   /** where the box's text is kept (the conversation's id, or "new" before it has one, wherever it is to go): it comes back after a
    * restart, and goes along when the conversation gets its id */
   draftKey?: string;
-  /** the window's own commands (`/mcp`, `/model`…): what each does, and what runs when one is taken or sent alone */
-  commands?: Record<string, [about: string, run: () => void]>;
+  /** the window's own commands (`/mcp`, `/model`…): what each does, and what runs when one is taken or sent alone, or with
+   * words after it where it is one of `WITH_WORDS` */
+  commands?: Record<string, [about: string, run: (words?: string) => void]>;
   onBestOf?: (models?: ModelChoice[]) => void;
   /** the project's earlier conversations, newest first, for `@`: one picked goes with the message as a summary (core
    * recap.rs); `ago` says when it was last used */
@@ -137,6 +138,15 @@ const MAKING = "tazuna.making.";
 const FIRST = ["/model", "/compact", "/build", "/review", "/image", "/mcp", "/agent", "/create"];
 const OWN: [string, string][] = [["/create", "Make a command, skill, tool, panel or plugin"], ["/build", "Carry out a big job: a plan, the base, then subagents for the parts"], ["/agent", "Send to the coding agent, past the chat router"]];
 const IMAGE = IMAGE_FILE;
+// the terminal takes words after these. Here each opens its page or menu, words or not: with them the line went on to the
+// model as a message, a key after `/login` too. A switch and its value (`/subagents auto`, `/firecrawl off`) goes to the core,
+// which carries it out (src/switches.rs); any other name with words after it may be a command of the project's
+const WITH_WORDS = ["model", "effort", "login", "mcp", "data", "hook", "resume"];
+/** The window's command a line in the box is, and the words after it. */
+export function windowCommand(line: string, mine: Record<string, unknown>): { name: string; words: string } | null {
+  const m = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(line.trim()), name = m?.[1] ?? "", words = m?.[2] ?? "";
+  return Object.hasOwn(mine, name) && (!words || WITH_WORDS.includes(name)) ? { name, words } : null;
+}
 /** `earlier`: an earlier conversation, taken as the message's chip (its `@` word goes) */
 type Pick = { text: string; label: string; about: string; earlier?: Earlier };
 const CONVS = 5;
@@ -246,7 +256,7 @@ export function Composer({ session, where, chat, noModel, busy, paused, stopping
   const [pickerAt, setPickerAt] = useState<MakeId | null>(null), ask = () => { setPickerAt(null); setPicker((n) => n + 1); };
   // "Choose another model" from a refused send or a call being tried again (App, the transcript): the same picker
   useEffect(() => { window.addEventListener(PICK_MODEL, ask); return () => window.removeEventListener(PICK_MODEL, ask); }, []);
-  const mine: Record<string, [string, () => void]> = onPickModel ? { model: ["Pick the model and its effort", ask], effort: ["The model's effort level", ask], ...commands } : commands;
+  const mine: Record<string, [string, (words?: string) => void]> = onPickModel ? { model: ["Pick the model and its effort", ask], effort: ["The model's effort level", ask], ...commands } : commands;
   // (what a model for one job makes straight from the box: lib/making.ts)
   const jobs = useContext(JobsCtx), typed_ = jobs && !there ? directOf(text) : null, typedJob = typed_ && jobOf(jobs, typed_.job) ? typed_ : null, [how, setHow] = useState<Direct>(DIRECT);
   // or a model for it was picked as the box's own: no command then, all that is written is for it, until the one you talk to is
@@ -274,8 +284,15 @@ export function Composer({ session, where, chat, noModel, busy, paused, stopping
   const asked = useRef(false);
   // asked for at the first `/` or `@` of each message: a conversation's commands are known once its first turn ran
   useEffect(() => { if (!text) asked.current = false; else if (!asked.current && /(^\/|(^|\s)@)/.test(text)) { asked.current = true; onComplete?.(); } }, [text]);
-  // a window command runs when taken: it opens a panel, and has nothing to type after it
-  const run = (cmd: string) => { const name = cmd.startsWith("/") ? cmd.slice(1) : ""; if (!Object.hasOwn(mine, name)) return false; setText(""); put(0); mine[name][1](); return true; };
+  // a window command runs when taken: it opens a panel. Words after it stay in the box, for a field there or to be read again
+  // (the search takes them along)
+  const run = (cmd: string) => {
+    const c = windowCommand(cmd, mine);
+    if (!c) return false;
+    if (!c.words || c.name === "resume") { setText(""); put(0); }
+    mine[c.name][1](c.words || undefined);
+    return true;
+  };
   // the box's own undo (lib/undo.ts): every change of its words, its files and its conversation chip
   const [steps] = useState(() => undoHistory({ text, files, from, at: text.length })), composing = useRef(false);
   const back = (s: Snap | null) => { if (!s) return; setText(s.text); setFiles(s.files); setFrom(s.from); setShut(true); histIdx.current = null; put(s.at); };
@@ -697,6 +714,9 @@ export function demo() {
   // the window's own commands among them, one of the core's list with the same name only once
   const mine = completions("/", 1, { ...c, commands: [...c.commands, ["/mcp", "claude's"]] }, [["/mcp", "window"], ["/model", "window"]])!.items;
   if (mine.map((i) => i.label).join(",") !== "/model,/compact,/build,/review,/mcp,/agent,/create,/security-review" || mine[4].about !== "window") throw new Error("completions: window commands");
+  const cmds = { model: 1, login: 1, resume: 1, subagents: 1, diff: 1 }, of = (l: string) => { const c = windowCommand(l, cmds); return c ? `${c.name}:${c.words}` : "-"; };
+  const took = ["/login", "/login sk-1 2", "/resume the login\nbug", "/subagents", "/subagents auto", "/diff main", "/model opus ", "/usr/bin x", "login", "/constructor", ""].map(of).join("|");
+  if (took !== "login:|login:sk-1 2|resume:the login\nbug|subagents:|-|-|model:opus|-|-|-|-") throw new Error(`window commands: ${took}`);
   if (completions("/mode", 5, { ...c, commands: [["/model", "a"], ["/mode", "b"]] })!.items[0].label !== "/mode") throw new Error("completions: a name typed whole comes first");
   // earlier conversations after the files, by a word of their title; with no files listed yet, them alone
   const convs = [{ id: "s1", title: "fix the login", ago: "2d ago" }, { id: "s2", title: "Retry banner", ago: "1h ago" }];
