@@ -3,6 +3,7 @@ import { BROWSE, browser, useTaken } from "../lib/browser";
 import { BROWSED_NOW, BROWSED_WAIT, isBrowser } from "../lib/onpage";
 import { EARLIER_NOW, EARLIER_WAIT, isEarlier } from "../lib/earlier";
 import { HEARD_NOW, HEARD_WAIT, isHear, pageSound } from "../lib/hearing";
+import { isMake, MADE_NOW, MADE_WAIT } from "../lib/making";
 import { langOf, Markdown } from "../lib/markdown";
 import { ask, ChatsCtx } from "../lib/chats";
 import { OnCtx } from "../lib/computers";
@@ -314,8 +315,8 @@ function Said({ t }: { t: ToolStep }) {
 
 // a step still going says so: "Running npm test", then "Ran npm test"; one that waits for your answer has not started:
 // "Waits for you: run npm install"
-const WAIT: Record<string, string> = { Read: "Read", Ran: "Run", Edited: "Edit", Wrote: "Write", Searched: "Search", Listed: "List", Fetched: "Fetch", ...EARLIER_WAIT, ...HEARD_WAIT, ...BROWSED_WAIT };
-const NOW: Record<string, string> = { Read: "Reading", Ran: "Running", Edited: "Editing", Wrote: "Writing", Searched: "Searching", Listed: "Listing", Fetched: "Fetching", ...EARLIER_NOW, ...HEARD_NOW, ...BROWSED_NOW };
+const WAIT: Record<string, string> = { Read: "Read", Ran: "Run", Edited: "Edit", Wrote: "Write", Searched: "Search", Listed: "List", Fetched: "Fetch", ...EARLIER_WAIT, ...HEARD_WAIT, ...MADE_WAIT, ...BROWSED_WAIT };
+const NOW: Record<string, string> = { Read: "Reading", Ran: "Running", Edited: "Editing", Wrote: "Writing", Searched: "Searching", Listed: "Listing", Fetched: "Fetching", ...EARLIER_NOW, ...HEARD_NOW, ...MADE_NOW, ...BROWSED_NOW };
 
 // A step before the answer, one line; a click opens what it was given and what came back (or the reasoning, where the
 // model shows it). Steps with nothing more to show do not open.
@@ -391,7 +392,7 @@ export function Step({ t, solo }: { t: ToolStep;
         <span className="flex min-w-0 items-baseline gap-2 leading-[18px]">
         <span className={`flex-none whitespace-nowrap ${t.running && !t.waiting && !t.paused && !held ? "tz-live" : ""}`}>{t.waiting ? <>Waits for you: <span className="text-ink-2">{asks}</span></> : t.paused && !agent ? <>Next: <span className="text-ink-2">{asks}</span></> : t.running ? (NOW[t.verb] ?? t.verb) : t.declined ? (WAIT[t.verb] ?? t.verb) : t.verb}</span>
         {/* a file from the conversation's folder, its name in ink; anything else as the core named it */}
-        {file ? <PathLabel path={file} cwd={t.cwd} interactive={false} className="text-[11.5px]" /> : pageSound(t.input?.path) && isHear(t.name ?? "") ? <span className="truncate text-ink-2">{t.target}</span> : !t.target && chat ? <span className="truncate text-ink-2">“{chat.title}”</span> : t.target && <span title={typeof t.input?.command === "string" ? t.input.command.slice(0, 600) : t.target} className={`truncate text-ink-2 ${handle || paged ? "" : "font-mono text-[11.5px]"}`}>{t.target}</span>}
+        {file ? <PathLabel path={file} cwd={t.cwd} interactive={false} className="text-[11.5px]" /> : pageSound(t.input?.path) && isHear(t.name ?? "") ? <span className="truncate text-ink-2">{t.target}</span> : !t.target && chat ? <span className="truncate text-ink-2">“{chat.title}”</span> : t.target && <span title={typeof t.input?.command === "string" ? t.input.command.slice(0, 600) : t.target} className={`truncate text-ink-2 ${handle || paged || isMake(t.name ?? "") ? "" : "font-mono text-[11.5px]"}`}>{t.target}</span>}
         {/* (-ml-2 takes back the row's gap: the hairline has the same room on both sides) */}
         {t.detail && <span className="-ml-2 flex flex-none items-center whitespace-nowrap text-faint"><Sep /><span className="self-baseline">{t.detail}</span></span>}
         {t.stopped && <span className="-ml-2 flex items-center text-faint"><Sep /><span className="self-baseline">stopped</span></span>}

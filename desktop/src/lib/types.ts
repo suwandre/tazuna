@@ -140,6 +140,8 @@ export type Message =
       /** the queue does not go on by itself, and why ("the last reply failed") */
       hold?: string }
   | { role: "agent"; prose: string[]; tools?: ToolStep[]; change?: Change; checked?: Checked; meta?: Meta; routedChat?: boolean; ask?: string;
+      /** what models for single jobs made on the way: each a card over the answer (lib/making.ts) */
+      made?: { id: string; m: import("./making").Made }[];
       /** a plain chat's answer: "Send to agent" beside Copy */
       chat?: boolean;
       /** the agent answered in the chat's place: why ("needed to look something up"; empty when you sent it there) */

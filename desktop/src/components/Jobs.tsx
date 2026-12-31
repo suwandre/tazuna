@@ -1,0 +1,73 @@
+// Settings, Models by job: the model you talk to is picked at the message box; here is who does the single jobs around it.
+// Every one of them is off until a model is picked, and says what one of it costs there.
+import { Check, ChevronDown } from "lucide-react";
+import { useRef, useState } from "react";
+import { jobOf, modelOf, priceOf, type Job, type JobId, type Jobs } from "../lib/making";
+import { MenuRule, menuItem, PopMenu, quietButton, Segmented, Switch } from "./Controls";
+import { Row, Section } from "./SettingsView";
+
+export const JOBS_TAB = "Models by job";
+const GROUPS: [label: string, note: string | undefined, rows: [JobId, string, React.ReactNode][]][] = [
+  ["Makes things", undefined, [
+    ["picture", "Pictures", <>Logos, game art, pictures for a page. Ask in the chat, or type <Key k="/image" />.</>],
+    ["video", "Video", <>A few seconds at a time, ready after a minute or more. <Key k="/video" /></>],
+    ["music", "Music and sounds", <>A theme, a loop, the click of a button. <Key k="/music" /></>],
+    ["voice", "Voices", <>Reads a text aloud, as a file for your project. <Key k="/speak" /></>]]],
+  ["Takes things in", undefined, [
+    ["write", "Recordings to text", "Drop a call or a voice note into the chat and get who said what, and when."],
+    ["hear", "How something sounds", "Listens for a model that cannot hear: a game's sounds, what a page plays."],
+    ["watch", "Screen recordings", "Drop a video into the chat. The model you talk to sees its key moments as pictures, so no other model is needed."]]],
+  ["Finds and decides", undefined, [
+    ["near", "Search by meaning", "Finds an earlier chat by what it was about, also in other words. What you wrote goes to this model once."],
+    ["decide", "Yes or no", "A small check before a big model starts: an automation can run only if the answer is yes."]]],
+  ["Works for the model you talk to", "It leads, and hands parts on to these. A free model here can do the work while a better one plans it.", [
+    ["plan", "Plans", "Breaks a big task into steps."],
+    ["build", "Builds", "Writes the code, step by step."],
+    ["check", "Checks", "Reads what was built with fresh eyes."]]],
+];
+const LEAD = new Set<JobId>(["plan", "build", "check"]);
+function Key({ k }: { k: string }) { return <code className="rounded bg-field px-1 py-px font-mono text-[11px] text-ink-2">{k}</code>; }
+
+function Pick({ job, name, onPick, onProviders }: { job: Job; name: string; onPick: (id: string | null) => void; onProviders: () => void }) {
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null), button = useRef<HTMLButtonElement>(null), m = modelOf(job), none = LEAD.has(job.id) ? "Same as the lead" : "Off";
+  const item = (id: string | null, title: string, via?: string, price?: string, best?: boolean) => (
+    <button key={id ?? "-"} role="menuitem" onClick={() => { onPick(id); setAt(null); }} className={menuItem}>
+      <Check size={13} strokeWidth={1.75} className={`flex-none self-start translate-y-[4px] ${id === job.pick ? "text-accent-ink" : "invisible"}`} />
+      <span className="min-w-0 flex-1"><span className="block">{title}</span>{via && <span className="block text-[11.5px] text-faint">through {via}</span>}</span>
+      <span className="max-w-[128px] flex-none text-right text-[11.5px] leading-[1.55] tabular-nums">{price && <span className={`block ${price === "Free" ? "text-ok" : "text-muted"}`}>{price}</span>}{best && <span className="block text-faint">Suggested</span>}</span>
+    </button>
+  );
+  return (
+    <span className="flex w-[196px] flex-col items-stretch gap-[3px]">
+      <button ref={button} type="button" aria-haspopup="menu" aria-expanded={!!at} aria-label={`${name}: ${m?.name ?? none}`} className={`${quietButton} flex items-center gap-1.5`}
+        onClick={() => { const r = button.current!.getBoundingClientRect(); setAt(at ? null : { x: r.right - 300, y: r.bottom + 6 }); }}>
+        <span className={`min-w-0 flex-1 truncate text-left ${m ? "" : "text-muted"}`}>{m?.name ?? none}</span><ChevronDown size={13} strokeWidth={1.5} className="flex-none text-faint" /></button>
+      {m && <span className="tz-fade truncate px-1 text-right text-[11.5px] tabular-nums text-faint" title={`through ${m.via}, ${priceOf(m)}`}>{m.price === 0 ? <span className="text-ok">Free</span> : priceOf(m)}</span>}
+      {at && <PopMenu at={at} anchor={button.current} onClose={() => setAt(null)} label={`Who does it: ${name}`}>
+        <span className="block w-[300px]">{item(null, none)}<MenuRule />{job.models.map((x) => item(x.id, x.name, x.via, priceOf(x), x.best))}<MenuRule />
+          <button role="menuitem" onClick={() => { setAt(null); onProviders(); }} className={`${menuItem} text-muted!`}><span className="w-[13px]" />Add a provider for more</button></span>
+      </PopMenu>}
+    </span>
+  );
+}
+
+export function JobSettings({ jobs, onPick, onAskFrom, onProviders }: { jobs: Jobs; onPick: (job: JobId, id: string | null) => void; onAskFrom: (dollars: number | null) => void; onProviders: () => void }) {
+  const from = jobs.ask_from == null ? "never" : String(jobs.ask_from), all = GROUPS.map(([label, note, rows]) => ({ label, note, rows: rows.flatMap(([id, name, does]) => { const job = jobOf(jobs, id); return job ? [{ job, name, does }] : []; }) })).filter((g) => g.rows.length);
+  return (
+    <>
+      <Section title={JOBS_TAB} note="You talk to the model picked at the message box. These do single jobs around it. Each is off until you pick a model, and what is off costs nothing and adds nothing to a chat.">{null}</Section>
+      {all.map((g) => (
+        <Section key={g.label} title={JOBS_TAB} label={g.label} note={g.note}>
+          {g.rows.map(({ job, name, does }) => <Row key={job.id} title={name} note={does}>
+            {job.models.length ? <Pick job={job} name={name} onPick={(id) => onPick(job.id, id)} onProviders={onProviders} /> : <Switch label={name} on={job.pick != null} onChange={(on) => onPick(job.id, on ? "on" : null)} />}
+          </Row>)}
+        </Section>
+      ))}
+      <Section title={JOBS_TAB} label="Before it pays">
+        <Row title="Ask me first" note={from === "never" ? "It pays without asking. Each cost still stands on its card and on the receipt." : from === "0" ? "Before every picture, voice or video, with its price." : "Cheaper ones are made at once. Each cost stands on its card and on the receipt."}>
+          <Segmented label="Ask me first" value={from} options={[["0", "Always"], ["0.1", "From $0.10"], ["1", "From $1"], ["never", "Never"]]} onChange={(v) => onAskFrom(v === "never" ? null : Number(v))} />
+        </Row>
+      </Section>
+    </>
+  );
+}

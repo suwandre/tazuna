@@ -10,7 +10,7 @@ export type When =
   | { kind: "week"; days: number[]; time: string } | { kind: "month"; day: number; time: string };
 /** What is asked before a run, without a model: new commits in the project since the last run, or a command that ends well.
  * null: every run goes. */
-export type OnlyIf = { kind: "commits" } | { kind: "command"; command: string } | null;
+export type OnlyIf = { kind: "commits" } | { kind: "command"; command: string } | { kind: "decide"; command: string; question: string } | null;
 /** What it may do with nobody there: read, work in a copy (a worktree), work in the folder itself, or also what auto asks
  * about. */
 export type May = "read" | "copy" | "folder" | "all";
@@ -26,7 +26,7 @@ export type Automation = { id: string; name: string; prompt: string; dir: string
   /** when it runs next, as the core has it; null: off, or over */
   next: number | null; runs: AutoRun[];
   /** this calendar month: its runs, those skipped and what they cost */
-  month: { runs: number; skipped: number; cost: number } };
+  month: { runs: number; skipped: number; cost: number; /** what its small model was asked, how often it said yes, and what that cost */ asked?: { n: number; yes: number; cost: number } } };
 /** What one is made from: everything but its history. */
 export type Draft = Pick<Automation, "name" | "prompt" | "dir" | "talk" | "when" | "only_if" | "may" | "model" | "effort" | "url" | "key_env">;
 export type Automations = { list: Automation[];

@@ -3,6 +3,9 @@ import { flushSync } from "react-dom";
 import { Bot, ChevronDown, ChevronLeft, ChevronRight, Columns3, Copy, Folder, FolderOpen, FolderPlus, GitBranch, Globe, Layers, LoaderCircle, Lock, LogOut, MessagesSquare, PanelLeft, PanelRight, SquareArrowOutUpRight, SquareTerminal, Terminal, Volume2, X } from "lucide-react";
 import { AgentPanel } from "./components/AgentPanel";
 import { Approval } from "./components/Approval";
+import { MakeAsk } from "./components/MakeAsk";
+import { JOBS_TAB } from "./components/Jobs";
+import { JobsCtx, type Jobs } from "./lib/making";
 import { Composer, MODES, PICK_MODEL, type Completions } from "./components/Composer";
 import { DRAFT, NEW, QUEUE, addDraft, hasDraft, joined, keep, keptDraft, moveDraft, recover, saveFlights, startedKey, takeQueue, type Flight } from "./lib/drafts";
 import { DiffView } from "./components/DiffView";
@@ -1909,6 +1912,9 @@ export default function App() {
   // it finds any conversation by its title, not only each folder's newest: all of them are asked for when it opens
   useEffect(() => { if (overlay === "palette") setFull((f) => { const all = [home, ...projects].filter((d): d is string => !!d); return all.every((d) => f.includes(d)) ? f : all; }); }, [overlay, home, projects.length]);
   const settingsAt = (tab: string) => { localStorage.setItem(TAB, tab); setOverlay("settings"); };
+  // the models for single jobs, as the settings last said them (the box and an automation offer what is picked)
+  const [jobs, setJobs] = useState<Jobs | null>(null);
+  useEffect(() => { if (!inTauri) return; const off = core.onSettings((s) => setJobs(s.jobs ?? null)), at = () => settingsAt(JOBS_TAB); window.addEventListener("tazuna-jobs", at); return () => { void off.then((f) => f()); window.removeEventListener("tazuna-jobs", at); }; }, []);
   const find = (q: string) => { setPaletteQ(q); setOverlay("palette"); };
   // the ID of the chat on screen, once it is saved
   const idHere = view ? [...(sessions[folder ?? home ?? ""] ?? []), ...pinned].find((r) => [view.session_id, ...(view.earlier_sessions ?? [])].includes(r.id))?.handle : undefined;
@@ -2285,7 +2291,7 @@ export default function App() {
     onDismiss={narrow ? () => setNavOpen(false) : undefined}
     planLeft={view?.limits ? `${Math.round(100 - view.limits[0])}% left` : inTauri ? "" : "Max, 62% left"} /></Part></AutomationsCtx.Provider>;
   return (
-    <ChatsCtx.Provider value={chats}><FarPagesCtx.Provider value={farPages}><PicturesCtx.Provider value={pictures}><OnCtx.Provider value={pcHere ? shortName(pcHere.name) : null}>
+    <JobsCtx.Provider value={jobs}><ChatsCtx.Provider value={chats}><FarPagesCtx.Provider value={farPages}><PicturesCtx.Provider value={pictures}><OnCtx.Provider value={pcHere ? shortName(pcHere.name) : null}>
     {/* paper on the desk (design review 10; subtle tactile desk fiber grain since review 24, S4): the window is the desk;
         the conversation (and a side chat or subagent beside it) is a smooth sheet on it */}
     <div className="tz-desk-grain tz-frame flex h-screen flex-col bg-desk">
@@ -2473,7 +2479,8 @@ export default function App() {
               until the next message goes */}
           {batch.length > 0 && !fresh && !failed && <Guard id="window: subagents" source="tazuna"><Suspense fallback={null}><SubPart part="SubPill" subs={batch} all={subs.length} onOpen={side ? undefined : openSubs} onAll={side ? undefined : () => openSubs(null)}
             onStop={(id) => { core.taskStopIn(active, id).catch(() => {}); }} /></Suspense></Guard>}
-          {view?.asking && !reviewing && !pcShut && <Part name="The question" note="tazuna waits for your answer."><Approval tid={active} on={pcHere ? shortName(pcHere.name) : undefined} asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always, view.asking?.id)} onChoices={(answers) => core.answerWith(answers, view.asking?.id)}
+          {view?.asking?.make && !reviewing && !pcShut && <Part name="The question" note="tazuna waits for your answer."><MakeAsk key={view.asking.make.id} ask={view.asking.make} from={jobs?.ask_from ?? 0} onLimit={() => settingsAt(JOBS_TAB)} onAnswer={(yes, how) => { void core.make("answer", view.asking!.make!.id, { yes, ...how }); }} /></Part>}
+          {view?.asking && !view.asking.make && !reviewing && !pcShut && <Part name="The question" note="tazuna waits for your answer."><Approval tid={active} on={pcHere ? shortName(pcHere.name) : undefined} asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always, view.asking?.id)} onChoices={(answers) => core.answerWith(answers, view.asking?.id)}
             onShow={() => { setOverlay(null); setKeyFocus(null); setShowPr(false); setManageServers(false); setBestOf(null); setShowLanes(false); setPeek(null); setNavOpen(false); }} /></Part>}
           {laterHere.length > 0 && <Later list={laterHere} onNow={(a) => { core.automationRemove(a.id).then(() => deliver(active, a.prompt, { draft: { text: a.prompt }, prompts: null })).catch(notSent); }}
             onChange={(a) => openAuto({ id: a.id })} onRemove={(a) => { core.automationRemove(a.id).then(() => setDraft({ text: a.prompt, append: true, n: Date.now() })).catch(couldNot("take it back")); }} />}
@@ -2545,7 +2552,7 @@ export default function App() {
       onRefresh={haveView ? () => readAccounts() : undefined} refreshing={acct.busy} readAt={readAt} /></Guard>
       : <footer aria-label="Demo status" className="flex h-7 flex-none items-center bg-desk px-3.5 text-[12px] text-muted">Example data, not live usage</footer>}
     </div>
-    </OnCtx.Provider></PicturesCtx.Provider></FarPagesCtx.Provider></ChatsCtx.Provider>
+    </OnCtx.Provider></PicturesCtx.Provider></FarPagesCtx.Provider></ChatsCtx.Provider></JobsCtx.Provider>
   );
 }
 

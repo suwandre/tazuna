@@ -80,7 +80,9 @@ export type ViewBlock =
       /** a command's tests, passed and failed, where its output sums them up (newer cores) */
       tests?: [number, number] | null;
       /** not allowed, and not by you; a command whose exit code a pipe hides (session.rs `no`, `unclear`) */
-      refused?: boolean; unclear?: boolean }
+      refused?: boolean; unclear?: boolean;
+      /** what a model for that job made here, while it does and after (lib/making.ts) */
+      made?: import("./making").Made | null }
   | { kind: "done"; ok: boolean; secs: number; turns: number; cost: number; usage: Usage; stopped: boolean;
       routed_chat?: boolean;
       /** a failed turn that waits for something of the user's: another key, signing in again, money on the account */
@@ -142,7 +144,8 @@ export type View = {
     /** in the browser: whether the agent may use a site at all, or press something there that sends, buys or deletes (`shot`: a
      * picture of that place on the page) */ page?: Asked;
     /** no permission but something to know, with its own two answers: Firecrawl is about to be asked for the first time */
-    notice?: { title: string; text: string; yes: string; no: string } } | null;
+    notice?: { title: string; text: string; yes: string; no: string };
+    /** before something dear is made (lib/making.ts) */ make?: import("./making").MakeAsk } | null;
   /** the turns that changed files: where their card goes (`at_block`, a done block) and what they changed */
   changes?: { turn: number; at_block: number; undone: boolean; can_undo: boolean; can_redo?: boolean; files: { path: string; added: number | null; removed: number | null; status: string; /** another conversation in the folder may have written it: Undo leaves it alone (newer cores) */ shared?: boolean; /** over 10 MB and not in git: no copy of it, `shared` too */ big?: boolean }[] }[];
   /** the messages "edit from here" can go back to: checkpoint and the message's block */
@@ -242,6 +245,8 @@ export type Settings = { providers: Provider[]; data_any: boolean; route: boolea
   recall?: boolean;
   /** a model that listens for those that cannot hear (absent: a core before it) */
   ears?: Ears | null;
+  /** the models for single jobs: pictures, voices, finding by meaning (lib/making.ts) */
+  jobs?: import("./making").Jobs | null;
   /** whether a paused Claude conversation's cache is kept warm (absent: a core before it) */
   keep_warm?: boolean;
   /** whether Firecrawl reads the pages tazuna cannot (absent: a core before it) */
@@ -276,7 +281,7 @@ export type ReviewAct = { do: "stage" | "unstage" | "revert"; path: string; from
 export type Diff = { turn: number; path: string; text: string };
 /** A conversation ⌘K found: its latest message with the words (`n`, from 1; `asked`, how its question begins), none when only
  * its name has them. */
-export type SearchHit = { id: string; dir: string; title: string; named?: boolean; snippet: string; at: number; n?: number | null; asked?: string | null };
+export type SearchHit = { /** found by what it means, not by its words */ near?: boolean; id: string; dir: string; title: string; named?: boolean; snippet: string; at: number; n?: number | null; asked?: string | null };
 export type SessionRow = { id: string; first: string; last_at: number; messages: number;
   /** its latest run's model (core 0.1.178 on; empty for an older core) */
   model?: string;
@@ -566,6 +571,12 @@ export const core = {
   /** who listens: played a test sound first (the answer is the next settings) */
   pickEars: (id: string) => to("op", { msg: { op: "ears", pick: id } }),
   setEars: (on: boolean) => to("op", { msg: { op: "ears", on } }),
+  pickJob: (job: string, pick: string | null) => to("op", { msg: { op: "jobs", job, pick } }),
+  askFrom: (dollars: number | null) => to("op", { msg: { op: "jobs", ask_from: dollars } }),
+  /** something a model made (`id`: its step): used, changed, made again, stopped, its question answered; `new` from the box */
+  make: (what: "use" | "back" | "change" | "more" | "stop" | "answer" | "new", id: string | null, more: Record<string, unknown> = {}) => to("op", { msg: { op: "make", do: what, id, ...more } }),
+  /** a made or a watched film, where the page may play it from */
+  filmUrl: (path: string) => invoke<string>("film_url", { path }),
   setReasoningAsText: (value: "auto" | "off" | "on") => to("op", { msg: { op: "reasoning_as_text", value } }),
   /** MCP servers (src/mcpc.rs), as the terminal's /mcp: list, on or off, add (a URL, or a command and its arguments), remove,
    * check (login: log in again first) */

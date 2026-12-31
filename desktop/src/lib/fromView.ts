@@ -2,6 +2,7 @@
 import { browsedSaid, isBrowser } from "./onpage";
 import { earlierCount, earlierSaid, isEarlier } from "./earlier";
 import { HEARD, heardLong, isHear, PAGE_SOUND, pageSound } from "./hearing";
+import { isMake, madeSaid } from "./making";
 import { once, start } from "./once";
 import { isFree } from "./route";
 import { rewritten, shortCommand, shortPath, stripCd } from "./steps";
@@ -56,6 +57,7 @@ function verb(name: string, input?: Record<string, unknown> | null): string {
   if (isEarlier(name)) return earlierSaid(input, []).verb;
   if (isBrowser(name)) return browsedSaid(input).verb;
   if (isHear(name)) return HEARD;
+  if (isMake(name)) return "Made";
   const n = name.replace(/^mcp__\w+__/, "");
   return VERBS[n] ?? n;
 }
@@ -354,6 +356,8 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
         running: b.running, stopped: b.stopped, declined: b.declined, refused: b.refused, unclear: b.unclear, input: b.input, result: b.declined && !b.refused ? undefined : b.result ?? undefined,
         waiting: !!(b.running && v.asking), paused: !!(b.running && v.paused), cwd: v.cwd, sub: byCall.get(b.id), tests: b.tests };
       if (isBrowser(b.name)) { const { verb: did, target: to, detail } = browsedSaid(b.input, b.result); t.verb = did; t.target = to; t.detail = detail; }
+      // what a model for the job made: a card of its own over the answer, and its step in the fold
+      if (b.made) { const s = madeSaid(b.made); [t.verb, t.target, t.detail] = [s.verb, s.target, s.detail]; (current().made ??= []).push({ id: b.id, m: b.made }); }
       if (isHear(b.name)) { if (pageSound(b.input?.path)) t.target = PAGE_SOUND; if (b.result && !b.error) t.detail = heardLong(b.result); }
       // a look at earlier conversations: the words searched for and how many it found, one read by its title
       if (isEarlier(b.name)) {

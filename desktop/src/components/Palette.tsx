@@ -1,6 +1,6 @@
 import { base } from "../lib/folders";
 import { Search } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useDialog } from "../lib/dialog";
 import { core, inTauri, menuKeys, type SearchHit } from "../lib/tazuna";
 import { keysOf, shortTitle } from "../lib/types";
@@ -150,16 +150,17 @@ export function Palette({ actions, onClose, query = "", searchDirs = [], placeNa
               {q.trim().length >= 2 && !searching && hits.length === 0 && <div role="status" className="px-4 py-5 text-[12.5px] text-muted [overflow-wrap:anywhere]">
                 {failed ? "Could not search conversations. Edit your query to try again." : <>No messages match “{q.trim()}”. Try fewer words.</>}
               </div>}
-              {hits.map((h, i) => (
-                <button key={`${h.dir}:${h.id}`} data-i={i} onMouseMove={() => setSel(i)} onClick={() => openHit(h)}
+              {hits.map((h, i) => (<Fragment key={`${h.dir}:${h.id}`}>
+                {h.near && !hits[i - 1]?.near && <div className="flex items-baseline gap-2 px-3.5 pb-0.5 pt-2 text-[11.5px] font-medium text-faint">Close in meaning{i === 0 && <span className="font-normal">No message has all these words. These are about it</span>}</div>}
+                <button data-i={i} onMouseMove={() => setSel(i)} onClick={() => openHit(h)}
                   className={`flex w-full flex-col gap-0.5 px-3.5 py-2 text-left ${i === sel ? "bg-selected text-ink" : "text-ink-2"}`}>
                   <span className="flex w-full items-baseline gap-2">
                     <span className="min-w-0 flex-1 truncate font-medium text-ink">{shortTitle(h.title, h.named) || "(no message)"}</span>
                     <span className="flex-none text-[11.5px] tabular-nums text-faint">{placeName(h.dir)}, {age(h.at)}</span>
                   </span>
-                  <span className="line-clamp-2 text-[12px] text-muted">{marked(h.snippet, q)}</span>
+                  <span className="line-clamp-2 text-[12px] text-muted">{h.near ? h.snippet : marked(h.snippet, q)}</span>
                 </button>
-              ))}
+              </Fragment>))}
             </>
           ) : (
             <>

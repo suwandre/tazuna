@@ -1,4 +1,4 @@
-import { Blocks, ChevronRight, ExternalLink, Info, KeyRound, LoaderCircle, Palette, RefreshCw, Search, Shield, SlidersHorizontal, Smartphone, X } from "lucide-react";
+import { Blocks, ChevronRight, ExternalLink, Info, KeyRound, LoaderCircle, Palette, RefreshCw, Search, Shield, SlidersHorizontal, Smartphone, X, Workflow } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { useDialog } from "../lib/dialog";
@@ -16,6 +16,7 @@ import { SyncSettings } from "./SyncSettings";
 import { CopyMark, useCopy } from "./Copied";
 import { accentButton, Segmented, Swatches, dialogShell, quietButton, Switch } from "./Controls";
 import { EarsRow } from "./Ears";
+import { JOBS_TAB, JobSettings } from "./Jobs";
 import { ClaudeButtons, ClaudeNote, useClaude } from "./Setup";
 import { ShortcutKeys } from "./ShortcutKeys";
 import { PICK_MODEL } from "./Composer";
@@ -42,6 +43,7 @@ const SETTINGS_TABS = [
   ["General", SlidersHorizontal],
   ["Appearance", Palette],
   ["Providers", KeyRound],
+  ["Models by job", Workflow],
   ["Phone", Smartphone],
   ["Sync", RefreshCw],
   ["Privacy & spend", Shield],
@@ -55,6 +57,7 @@ function normalizeTab(raw: string | null): string {
     case "General": case "Quick chat": case "After each turn": return "General";
     case "Appearance": return "Appearance";
     case "Providers": return "Providers";
+    case "Models by job": return "Models by job";
     case "Privacy & spend": case "Privacy and routing": case "Paid API spend": return "Privacy & spend";
     case "Tools & plugins": case "Tools from MCP servers": case "Panels and plugins": return "Tools & plugins";
     case "About": return "About";
@@ -509,7 +512,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
       <div ref={dialog} role="dialog" aria-modal="true" aria-label="Settings" tabIndex={-1} onMouseDown={(e) => e.stopPropagation()} className={`${dialogShell(860)} h-[620px] flex-row!`}>
         <nav aria-label="Settings" className="flex w-[196px] flex-none flex-col gap-0.5 border-r border-line-soft bg-sidebar px-2 pb-3 pt-2.5">
           <div className="px-2.5 pb-2.5 pt-px font-medium">Settings</div>
-          {SETTINGS_TABS.map(([t, Icon]) => (
+          {SETTINGS_TABS.filter(([t]) => t !== JOBS_TAB || st?.jobs || tab === t).map(([t, Icon]) => (
             <button key={t} onClick={() => setTab(t)} aria-current={t === tab ? "page" : undefined}
               className={`flex items-center gap-2 rounded-md px-2.5 py-[6px] text-left text-[13px] ${t === tab ? "bg-selected font-medium text-ink" : "text-ink-2"}`}>
               <Icon size={14} strokeWidth={1.5} className={`flex-none ${t === tab ? "text-accent-ink" : "text-faint"}`} aria-hidden="true" />
@@ -566,6 +569,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
           {!st && tab !== "Appearance" && tab !== "About" && <div role="status" className="mb-6 text-[12.5px] text-faint">{!slow ? "Loading…"
             : "tazuna isn't answering in this conversation, so its settings can't be read. Send a message there to start it again, or open another conversation."}</div>}
           {st && <>
+            {tab === JOBS_TAB && st.jobs && <JobSettings jobs={st.jobs} onPick={(job, id) => void core.pickJob(job, id)} onAskFrom={(d) => void core.askFrom(d)} onProviders={() => setTab("Providers")} />}
             {/* General: routing, agent behavior, global quick chat, and project after-turn hook */}
             <Section title="General" label="Behavior and routing">
               <Row title="Answer general questions as a chat" note={<>Inside a project, a question that is not about the code gets a chat answer. Off: everything you send goes to the agent.{notSaved("route")}</>}>
@@ -576,7 +580,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
                 {saving("recall")}
                 <Switch label="Look up earlier conversations" on={(waiting.recall ?? keptNow(st).recall) === "on"} onChange={(on) => keep("recall", on ? "on" : "off", () => core.setRecall(on))} />
               </Row>}
-              {st.ears && <EarsRow ears={st.ears} onPick={(id) => void core.pickEars(id)} onOn={(on) => void core.setEars(on)} onProviders={() => setTab("Providers")} />}
+              {st.ears && !st.jobs && <EarsRow ears={st.ears} onPick={(id) => void core.pickEars(id)} onOn={(on) => void core.setEars(on)} onProviders={() => setTab("Providers")} />}
               {st.autocompact !== undefined && <Row title="Auto-compact" note={<>Summarise older turns automatically once context reaches this share of the window.{notSaved("compact")}</>}>
                 {saving("compact")}
                 {/* a percent of the user's own, written in its file, is a key of its own: nothing was chosen */}

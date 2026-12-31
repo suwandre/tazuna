@@ -4,6 +4,7 @@ import { KINDS, MAYS, STARTS, clock, daysWords, kindWords, monthDay, nameFrom, n
 
 import type { ModelChoice, Models } from "../lib/tazuna";
 import { capital, modelLabel, usd } from "../lib/types";
+import { jobOf, JobsCtx, modelOf, priceOf } from "../lib/making";
 import { accentButton, CheckRow, menuItem, menuRow, MenuRule, PopMenu, quietButton, Switch } from "./Controls";
 import { Mark } from "./Mark";
 import { Menu, ModelPicker } from "./ModelPicker";
@@ -191,7 +192,7 @@ function One({ saved, draft, talk, models, places, closed, onModels, onClosed, o
   onSave: (d: Draft, on: boolean) => void; onRun: (d: Draft) => void; onOn: (on: boolean) => void; onStop: (r: AutoRun) => void; onOpenRun: (r: AutoRun) => void }) {
   const [d, setD] = useState(draft), set = (p: Partial<Draft>) => setD((x) => ({ ...x, ...p }));
   const changed = !!saved && JSON.stringify(d) !== JSON.stringify(draftOf(saved)), name = d.name.trim() || nameFrom(d.prompt), next = nextOf(d.when), running = saved?.runs.some((r) => r.how === "running");
-  const ready = d.prompt.trim() && (d.when.kind !== "once" || next) && (d.only_if?.kind !== "command" || d.only_if.command.trim());
+  const ready = d.prompt.trim() && (d.when.kind !== "once" || next) && (d.only_if?.kind !== "command" || d.only_if.command.trim()) && (d.only_if?.kind !== "decide" || (d.only_if.command.trim() && d.only_if.question.trim()));
   const save = () => ready && onSave({ ...d, name: name || "Automation" }, saved?.on ?? true);
   return (
     <div className={col} onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && (e.key === "Enter" || e.key.toLowerCase() === "s")) { e.preventDefault(); if (!saved || changed) save(); } }}>
@@ -200,7 +201,7 @@ function One({ saved, draft, talk, models, places, closed, onModels, onClosed, o
       <div className="rounded-xl border border-line-strong bg-card shadow-composer focus-within:border-typing">
         <textarea aria-label="What it should do" autoFocus={!saved && !d.prompt} value={d.prompt} onChange={(e) => set({ prompt: e.target.value })} placeholder="What should it do each time? It can use the project's files, commands and the web."
           className="block min-h-[84px] w-full resize-none bg-transparent px-5 pb-2 pt-4 leading-[1.6] text-ink outline-none [field-sizing:content] placeholder:text-faint" />
-        <Sentence d={d} set={set} talk={talk} models={models} places={places} onModels={onModels} />
+        <Sentence asked={saved?.month.asked} d={d} set={set} talk={talk} models={models} places={places} onModels={onModels} />
       </div>
       <div className="mt-3 flex min-h-8 items-center gap-2 pl-5">
         {/* its one switch, by the words that say what it does: one stood in the header and a "Turn on" here (review 55) */}
@@ -257,9 +258,11 @@ function Choices<T>({ value, options, onPick, onClose, width = 290 }: { value: T
 
 /** The place that is a conversation: no folder has this path. */
 const HERE = "\n";
-function Sentence({ d, set, talk, models, places, onModels }: { d: Draft; talk?: Draft["talk"]; set: (p: Partial<Draft>) => void; models: Models | null; places: Place[]; onModels: () => void }) {
+type Decide = Extract<OnlyIf, { kind: "decide" }>;
+function Sentence({ d, set, talk, models, places, onModels, asked }: { asked?: Automation["month"]["asked"]; d: Draft; talk?: Draft["talk"]; set: (p: Partial<Draft>) => void; models: Models | null; places: Place[]; onModels: () => void }) {
   const w = d.when, git = d.dir !== null && places.find((p) => p.path === d.dir)?.git !== false;
   const choice = models?.choices.find((c) => c.model === d.model && (c.url ?? null) === (d.url ?? null)), when = (p: Partial<When>) => set({ when: { ...w, ...p } as When });
+  const small = modelOf(jobOf(useContext(JobsCtx), "decide"));
   const only = d.only_if?.kind ?? "every", may = MAYS.find(([m]) => m === d.may)!;
   return (
     <div className="border-t border-line-soft px-5 pb-4 pt-3">
@@ -275,16 +278,24 @@ function Sentence({ d, set, talk, models, places, onModels }: { d: Draft; talk?:
         {d.talk ? ", going on with " : d.dir === null ? " as a " : " in "}
         <Word label={d.talk ? <span className="inline-block max-w-[26ch] truncate align-bottom">“{d.talk.title}”</span> : d.dir === null ? "chat" : placeOf(places, d.dir)} about="Where it runs">{(close) => <Choices<string | null> value={d.talk ? HERE : d.dir} onClose={close} onPick={(dir) => (dir === HERE ? set({ talk }) : set({ talk: null, dir, only_if: dir === null && d.only_if?.kind === "commits" ? null : d.only_if, may: dir === null || (d.may === "copy" && places.find((p) => p.path === dir)?.git === false) ? "read" : d.may }))}
           options={[...(talk ? [{ v: HERE, label: <span className="truncate">“{talk.title}”</span>, about: "Goes on with this conversation", icon: <MessageCircle size={13} strokeWidth={1.5} className="flex-none text-muted" /> }] : []), ...places.map((p) => ({ v: p.path, label: <span className="truncate">{p.label}</span>, about: p.hint, icon: p.path ? <FolderOpen size={13} strokeWidth={1.5} className="flex-none text-muted" /> : <MessageCircle size={13} strokeWidth={1.5} className="flex-none text-muted" /> }))]} />}</Word>
-        {w.kind !== "once" && w.kind !== "reset" && <>, <Word label={only === "every" ? "always" : only === "commits" ? "only if there are new commits" : "only if a command succeeds"} about="Whether it is worth a run: looked at first, without a model">{(close) => <Choices value={only} onClose={close} width={320}
-          onPick={(k) => set({ only_if: k === "every" ? null : k === "commits" ? { kind: "commits" } : d.only_if?.kind === "command" ? d.only_if : { kind: "command", command: "" } })}
+        {w.kind !== "once" && w.kind !== "reset" && <>, <Word label={only === "every" ? "always" : only === "commits" ? "only if there are new commits" : only === "decide" ? "only if a small model says yes" : "only if a command succeeds"} about="Whether it is worth a run: looked at first">{(close) => <Choices value={only} onClose={close} width={320}
+          onPick={(k) => set({ only_if: k === "every" ? null : k === "commits" ? { kind: "commits" } : k === "decide" ? (d.only_if?.kind === "decide" ? d.only_if : { kind: "decide", command: "", question: "" }) : d.only_if?.kind === "command" ? d.only_if : { kind: "command", command: "" } })}
           options={[{ v: "every", label: "Always" }, { v: "commits", label: "Only if there are new commits", about: "Since its last run. Otherwise skipped, at no cost", off: git ? undefined : "Only in a Git repository" },
-            { v: "command", label: "Only if a command succeeds", about: "Your own check, without a model. Otherwise skipped, at no cost" }]} />}</Word></>}
+            { v: "command", label: "Only if a command succeeds", about: "Your own check, without a model. Otherwise skipped, at no cost" },
+            { v: "decide", label: "Only if a small model says yes", about: small ? `${small.name} reads what is new and answers yes or no, ${priceOf(small).toLowerCase()}. Otherwise skipped` : "It reads what is new and answers yes or no. Otherwise skipped", off: small ? undefined : "Pick a model for “Yes or no” in Settings first" }]} />}</Word></>}
         {". "}
         <span className="whitespace-nowrap">It <Word label={<span className={d.may === "all" ? "text-warn" : undefined}>{may[1]}</span>} about="What it may do while nobody is there">{(close) => <Choices<May> value={d.may} onClose={close} width={320} onPick={(m) => set({ may: m })}
           options={MAYS.map(([v, label, about]) => ({ v, label: capital(label), about, tint: v === "all", off: d.dir === null && (v === "copy" || v === "folder") ? "Only in a project" : v === "copy" && !git ? "Only in a Git repository" : undefined }))} />}</Word></span>
         {/* a conversation goes on with its own model */}
         {!d.talk && <>, with <ModelWord d={d} models={models} choice={choice} onModels={onModels} set={set} /></>}.
       </p>
+      {d.only_if?.kind === "decide" && small && <div className="tz-fade mt-2 divide-y divide-line rounded-md bg-field text-[12px] text-muted">
+        <label className="flex items-center gap-2.5 px-2.5 py-1.5"><span className="w-[74px] flex-none">It reads</span>
+          <input aria-label="A command that prints what is new" spellCheck={false} value={d.only_if.command} placeholder="mail list --unread --since last-run" onChange={(e) => set({ only_if: { ...(d.only_if as Decide), command: e.target.value } })} className="min-w-0 flex-1 bg-transparent font-mono text-[12px] text-ink outline-none placeholder:text-faint" /></label>
+        <label className="flex items-center gap-2.5 px-2.5 py-1.5"><span className="w-[74px] flex-none">and is asked</span>
+          <input aria-label="The question it answers with yes or no" autoFocus={!d.only_if.question} value={d.only_if.question} placeholder="Does a customer ask for their money back?" onChange={(e) => set({ only_if: { ...(d.only_if as Decide), question: e.target.value } })} className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-faint" /></label>
+        <p className="flex items-baseline gap-2 px-2.5 py-1.5 text-[11.5px] text-faint"><span className="min-w-0 flex-1">{small.name} through {small.via}</span>{asked && <span className="flex-none tabular-nums">This month: asked {asked.n} times, yes {asked.yes} times, {usd(asked.cost)}</span>}</p>
+      </div>}
       {d.only_if?.kind === "command" && <label className="mt-2 flex items-center gap-2.5 rounded-md bg-field px-2.5 py-1.5 text-[12px] text-muted"><span className="flex-none">Runs if this succeeds</span>
         <input aria-label="The command" autoFocus={!d.only_if.command} spellCheck={false} value={d.only_if.command} placeholder="git fetch && git log HEAD..@{u} | grep -q ." onChange={(e) => set({ only_if: { kind: "command", command: e.target.value } as OnlyIf })} className="min-w-0 flex-1 bg-transparent font-mono text-[12px] text-ink outline-none placeholder:text-faint" /></label>}
     </div>
@@ -314,7 +325,7 @@ function Runs({ a, onOpen, onStop }: { a: Automation; onOpen: (r: AutoRun) => vo
   return (
     <section className="mt-9">
       <div className={head}><h2 className="flex-1">Runs</h2>
-        {m.runs + m.skipped > 0 && <span className="flex items-center text-[12px] font-normal tabular-nums text-muted">{new Date().toLocaleDateString("en-US", { month: "long" })}: {m.runs} run{m.runs === 1 ? "" : "s"}{m.cost > 0 && <><Sep />{usd(m.cost)}</>}{m.skipped > 0 && <><Sep />{m.skipped} skipped, free</>}</span>}</div>
+        {m.runs + m.skipped > 0 && <span className="flex items-center text-[12px] font-normal tabular-nums text-muted">{new Date().toLocaleDateString("en-US", { month: "long" })}: {m.runs} run{m.runs === 1 ? "" : "s"}{m.cost > 0 && <><Sep />{usd(m.cost)}</>}{m.skipped > 0 && <><Sep />{m.skipped} skipped, {m.asked ? usd(m.asked.cost) : "free"}</>}</span>}</div>
       {!rows.length && <p className="px-2 py-4 text-[12.5px] text-faint">Not run yet.</p>}
       {rows.map((r) => {
         const spent = r.secs != null && <span className="inline-flex items-center">{r.secs < 60 ? `${Math.round(r.secs)} s` : `${Math.floor(r.secs / 60)} min ${Math.round(r.secs % 60)} s`}{r.cost != null && <><Sep />{usd(r.cost)}</>}</span>;

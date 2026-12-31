@@ -17,7 +17,7 @@ export function wave(d: Float32Array[], n = BARS): number[] {
 type Heard = { b: AudioBuffer; bars: number[] };
 /** What another part of the window may do with the player: play from a place. */
 export type Hand = { play: (from: number) => void };
-export function Sound({ name, load, onOpen, onReady, small, marks, hand, onAt }: { name: string; load: () => Promise<ArrayBuffer>; onOpen?: () => void; onReady?: (secs: number, bytes: number) => void;
+export function Sound({ name, load, onOpen, onReady, small, marks, hand, onAt, loop }: { /** it begins again at its end (music for a game) */ loop?: boolean; name: string; load: () => Promise<ArrayBuffer>; onOpen?: () => void; onReady?: (secs: number, bytes: number) => void;
   /** in a step: lower, and it does not take the keyboard */ small?: boolean; /** places worth a mark, in seconds */ marks?: number[]; hand?: RefObject<Hand | null>;
   /** where it is while it plays; null once it does not */ onAt?: (t: number | null) => void }) {
   const [s, setS] = useState<Heard | null>(null), [err, setErr] = useState<string | null>(null), [on, setOn] = useState(false), [at, setAt] = useState(0);
@@ -37,15 +37,16 @@ export function Sound({ name, load, onOpen, onReady, small, marks, hand, onAt }:
   // (where it is, told by the clock it plays by; only while it plays)
   useEffect(() => {
     if (!on || !s) return; let f = 0;
-    const look = () => { if (now.current && ctx.current) setAt(Math.min(s.b.duration, ctx.current.currentTime - now.current.from)); f = requestAnimationFrame(look); };
+    const look = () => { if (now.current && ctx.current) { const t = ctx.current.currentTime - now.current.from; setAt(now.current.node.loop ? t % s.b.duration : Math.min(s.b.duration, t)); } f = requestAnimationFrame(look); };
     look(); return () => cancelAnimationFrame(f);
   }, [on, s]);
   const halt = () => { const n = now.current; now.current = null; if (n) { n.node.onended = null; try { n.node.stop(); } catch { /* it is over */ } } };
   const play = (from: number) => {
     if (!s) return; halt(); const c = (ctx.current ??= new AudioContext()); void c.resume();
-    const node = c.createBufferSource(), t = from >= s.b.duration - 0.02 ? 0 : from; node.buffer = s.b; node.connect(c.destination); node.start(0, t);
+    const node = c.createBufferSource(), t = from >= s.b.duration - 0.02 ? 0 : from; node.buffer = s.b; node.loop = !!loop; node.connect(c.destination); node.start(0, t);
     now.current = { node, from: c.currentTime - t }; node.onended = () => { now.current = null; setOn(false); setAt(0); }; setAt(t); setOn(true);
   };
+  useEffect(() => { if (now.current && s) { const c = ctx.current!, t = (c.currentTime - now.current.from) % s.b.duration; now.current.from = c.currentTime - t; now.current.node.loop = !!loop; } }, [loop]);
   const toggle = () => { if (on) { halt(); setOn(false); } else play(at); }, move = (t: number) => { const to = Math.max(0, Math.min(s!.b.duration, t)); if (on) play(to); else setAt(to); };
   if (hand) hand.current = s ? { play } : null;
   const where = (x: number) => { const r = box.current!.getBoundingClientRect(); return ((x - r.left) / r.width) * s!.b.duration; };

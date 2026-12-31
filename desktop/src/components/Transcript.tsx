@@ -18,6 +18,7 @@ import { hours24 } from "../lib/clock";
 import { timeName } from "../lib/usage";
 import { listed } from "../lib/steps";
 import { plainButton, quietButton } from "./Controls";
+import { MadeCard } from "./Made";
 import { Mark } from "./Mark";
 import { Tokens } from "./Stats";
 import type { Live } from "../lib/live";
@@ -341,6 +342,7 @@ export function Transcript({ messages, activity, jumps = true, onTop, ...props }
                 </div>
               )}
               {m.tools && m.tools.length > 0 && <WorkFold tools={m.tools} secs={m.meta?.secs} live={!!busy && !m.meta && !m.cut} asking={rest.asking} since={stalled ? stalledSince : rest.since} out={rest.out} liveCall={rest.live} retry={m.retrying ? m.retryAt ?? 0 : undefined} compacting={activity === "Compacting"} stalled={!!stalled} provider={props.provider} paused={props.paused} onGoOn={props.onGoOn} onStop={props.onStop} onChangeModel={props.onChangeModel} />}
+              {m.made?.map((x) => <MadeCard key={x.id} {...x} />)}
               <div className="prose-answer text-ink">{m.prose.map((p, j) => <Slot key={j} name="message.text" props={{ text: p, live: !!busy && !m.meta && !m.cut && hidden + i === rest.lastReply && j === m.prose.length - 1 }} only />)}</div>
               <After live={!!busy && !m.meta && !m.cut && hidden + i === rest.lastReply}><Slot name="message.after" props={{ message: m, index: hidden + i }} /></After>
             </>
@@ -821,7 +823,9 @@ function CopyAnswer({ text }: { text: string }) {
 export function MessageImages({ message: m }: { message: Message }) {
   const { onImage } = useTranscript();
   const prose = m.role === "agent" ? m.prose.join("\n") : "";
-  const paths = [...new Set([...prose.matchAll(/`([^`\s]+\.(?:png|jpe?g|gif|webp|svg))`/gi)].map((x) => x[1]).filter((p) => !/^(https?|data):/.test(p) && !elsewhere(p) && !prose.includes(`](${p})`)))].slice(0, 4);
+  const paths = [...new Set([...prose.matchAll(/`([^`\s]+\.(?:png|jpe?g|gif|webp|svg))`/gi)].map((x) => x[1]).filter((p) => !/^(https?|data):/.test(p) && !elsewhere(p) && !prose.includes(`](${p})`)
+    // (one a model made here stands in its card already)
+    && !(m.role === "agent" && m.made?.some((x) => x.m.put === p))))].slice(0, 4);
   const [got, setGot] = useState<Record<string, string>>({}), [show, setShow] = useState<{ pics: Pic[]; at: number } | null>(null);
   useEffect(() => { for (const p of paths) if (onImage && !got[p]) onImage(p).then((src) => setGot((g) => ({ ...g, [p]: src }))).catch(() => {}); }, [paths.join("|")]);
   const shown = paths.filter((p) => got[p]);

@@ -1,0 +1,78 @@
+// Models for single jobs: one that makes pictures, one that writes down a recording, one that finds by meaning. None of them
+// can lead a conversation (they take no tools and answer no question), so they are not in the model picker; the model you talk
+// to calls them, or you do (`/image`). Each is off until you pick one, and what is off adds nothing to a conversation.
+import { createContext } from "react";
+import { usd } from "./types";
+
+export type JobId = "picture" | "video" | "music" | "voice" | "write" | "hear" | "watch" | "near" | "decide" | "plan" | "build" | "check";
+/** A model that can do a job: what one of `unit` costs there in dollars (0: free, null: not known). */
+export type JobModel = { id: string; name: string; via: string; price: number | null; unit: string; best?: boolean; about?: string };
+export type Job = { id: JobId; pick: string | null; models: JobModel[] };
+/** `ask_from`: what it asks you before, in dollars (0: always, null: never). */
+export type Jobs = { ask_from: number | null; list: Job[] };
+
+export const JobsCtx = createContext<Jobs | null>(null);
+export const jobOf = (jobs: Jobs | null | undefined, id: JobId) => jobs?.list.find((j) => j.id === id);
+export const modelOf = (job: Job | undefined) => job?.models.find((m) => m.id === job.pick);
+
+export type MadeKind = "picture" | "video" | "music" | "voice" | "written" | "watched";
+export type MadeFile = { path: string; name?: string; note?: string; secs?: number };
+/** One round of it: the first, then one for each change asked for. */
+export type Take = { said: string; files: MadeFile[]; cost: number; /** the one it was changed from: which round, which of it */ from?: [number, number] | null };
+export type Made = { kind: MadeKind; title: string; by: string; via?: string; state: "asks" | "making" | "done" | "stopped" | "failed"; why?: string;
+  /** while it is made: since when (ms), about how long that takes, how many there will be and their shape (width over height) */
+  began?: number; about?: number; want: number; shape?: number; takes: Take[];
+  /** where the agent means to put it, and what is there now: the file of `takes[at[0]].files[at[1]]` */
+  put?: string; at?: [number, number] | null;
+  /** the words a voice says; a recording's lines, each with when it begins and who speaks (`who` names them) */
+  words?: string; lines?: [at: number, who: number, text: string][]; who?: string[]; secs?: number;
+  /** a recording that was watched: of how many pictures these are */
+  of?: number; tokens?: number };
+
+/** The question before something dear: every part of it can be changed, and the price goes with it. */
+export type MakeAsk = { id: string; kind: "video"; brief: string; model: string; secs: number; size: string;
+  models: { id: string; name: string; via: string; /** dollars a second, by size */ price: Record<string, number>; secs: number[] }[] };
+export const askPrice = (a: Pick<MakeAsk, "models" | "model" | "secs" | "size">) => (a.models.find((m) => m.id === a.model)?.price[a.size] ?? 0) * a.secs;
+
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+export const isMake = (name: string) => /^(mcp__\w+?__)?make$/.test(name);
+export const costOf = (m: Made) => m.takes.reduce((n, t) => n + t.cost, 0);
+/** "about $0.006", as short as it can be said; "free" where it is. */
+export const about = (p: number | null | undefined) => (p == null ? "" : p === 0 ? "free" : p < 0.001 ? "under $0.001" : `about ${usd(p)}`);
+export const priceOf = (m: JobModel) => (m.price == null ? m.about ?? "" : m.price === 0 ? "Free" : `${m.price < 0.001 ? "Under $0.001" : usd(m.price)} ${m.unit}`);
+
+/** Its step in the reply's fold. */
+export function madeSaid(m: Made): { verb: string; target: string; detail?: string } {
+  const cost = costOf(m), detail = m.state === "asks" || !cost ? undefined : usd(cost);
+  if (m.kind === "written") return { verb: "Wrote down", target: m.title, detail };
+  if (m.kind === "watched") return { verb: "Watched", target: m.title, detail };
+  const n = m.takes.reduce((k, t) => k + t.files.length, 0) || m.want;
+  return { verb: "Made", target: m.kind === "picture" ? plural(n, "picture") : m.kind === "video" ? "a video" : m.kind === "music" ? "music" : `${plural(n, "voice")}`, detail };
+}
+export const MADE_NOW: Record<string, string> = { Made: "Making", "Wrote down": "Writing down", Watched: "Watching" };
+export const MADE_WAIT: Record<string, string> = { Made: "Make", "Wrote down": "Write down", Watched: "Watch" };
+
+/** What the box asks a job for itself, without the model you talk to: "/image a paper fox". */
+const DIRECT: Record<string, JobId> = { image: "picture", video: "video", music: "music", speak: "voice" };
+export const DIRECT_ABOUT: [string, string][] = [["/image", "Make pictures, straight from the image model"], ["/video", "Make a short video"], ["/music", "Make music or a sound"], ["/speak", "Have a text read aloud, as a file"]];
+export function directOf(text: string): { job: JobId; words: string } | null {
+  const m = /^\/(image|video|music|speak)(?:\s+([\s\S]*))?$/.exec(text);
+  return m && (m[2] !== undefined || /\s$/.test(text)) ? { job: DIRECT[m[1]], words: (m[2] ?? "").trim() } : null;
+}
+export const SHAPES: [string, number][] = [["square", 1], ["wide", 16 / 9], ["tall", 9 / 16], ["4:3", 4 / 3]];
+
+/** The names a recording's speakers were given, in what is copied of it. */
+export const textOf = (m: Made, who: string[]) => (m.lines ?? []).map(([, w, t]) => `${who[w] ?? `Speaker ${w + 1}`}: ${t}`).join("\n");
+
+/** A check: `npx tsx -e 'import("./src/lib/making.ts").then(m => m.demo())'`. */
+export function demo() {
+  const is = (got: unknown, want: unknown, what: string) => { if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`making, ${what}: ${JSON.stringify(got)}`); };
+  const m: Made = { kind: "picture", title: "Logo", by: "A", state: "done", want: 4, takes: [{ said: "", files: [{ path: "a" }, { path: "b" }], cost: 0.02 }, { said: "x", files: [{ path: "c" }], cost: 0.005 }] };
+  is(madeSaid(m), { verb: "Made", target: "3 pictures", detail: "$0.025" }, "its step");
+  is(madeSaid({ ...m, takes: [], state: "making" }), { verb: "Made", target: "4 pictures" }, "while it is made");
+  is([directOf("/image a fox"), directOf("/image"), directOf("/image "), directOf("/images x"), directOf("see /image x")], [{ job: "picture", words: "a fox" }, null, { job: "picture", words: "" }, null, null], "from the box");
+  is([about(0), about(0.0004), about(0.0059), about(null)], ["free", "under $0.001", "about $0.0059", ""], "prices");
+  is(askPrice({ model: "b", secs: 5, size: "720p", models: [{ id: "b", name: "", via: "", secs: [5], price: { "720p": 0.08 } }] }), 0.4, "the question's price");
+  is(textOf({ ...m, lines: [[0, 0, "Hi."], [2, 1, "Hello."]] }, ["Ana"]), "Ana: Hi.\nSpeaker 2: Hello.", "copied with its names");
+  console.log("making ok");
+}

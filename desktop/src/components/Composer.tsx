@@ -6,7 +6,7 @@ import { OnCtx } from "../lib/computers";
 import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { DRAFT, attachSaved, attachTo, boxFor, draftFiles, draftFrom, joined, keep, moveDraft, saveDraftFiles, saveDraftFrom, typed, useSaving } from "../lib/drafts";
 import { undoHistory, type Snap } from "../lib/undo";
-import { composed, quotePath, type Earlier, type ModelChoice, type Models, type SendDraft } from "../lib/tazuna";
+import { composed, core, quotePath, type Earlier, type ModelChoice, type Models, type SendDraft } from "../lib/tazuna";
 import { timeSaid, type When } from "../lib/automations";
 import { boxGlide } from "../lib/glide";
 import { coldSaid, useCold, type Cache } from "../lib/live";
@@ -18,6 +18,8 @@ import { Sellers } from "./Sellers";
 import { Sep } from "./Sep";
 import { Part } from "./Stopped";
 import { cutWord, KeyHints, MenuRule, menuItem, menuRow, word, wordAt } from "./Controls";
+import { DIRECT_ABOUT, directOf, jobOf, JobsCtx, modelOf } from "../lib/making";
+import { DIRECT, MakeSentence, type Direct } from "./MakeSentence";
 import { Viewer } from "./Pictures";
 
 /** What the controls under the message box get (the `composer.pills` spot's props): the session, the catalog and the
@@ -129,7 +131,7 @@ const pushHistory = (prompt: string) => {
 
 export type Completions = { commands: [string, string][]; files: string[] };
 // the window's own commands, there before (and without) the core's list
-const FIRST = ["/model", "/compact", "/review", "/mcp", "/agent", "/create"];
+const FIRST = ["/model", "/compact", "/review", "/image", "/mcp", "/agent", "/create"];
 const OWN: [string, string][] = [["/create", "Make a command, skill, tool, panel or plugin"], ["/agent", "Send to the coding agent, past the chat router"]];
 const IMAGE = IMAGE_FILE;
 /** `earlier`: an earlier conversation, taken as the message's chip (its `@` word goes) */
@@ -242,7 +244,9 @@ export function Composer({ session, where, chat, noModel, busy, paused, stopping
   // "Choose another model" from a refused send or a call being tried again (App, the transcript): the same picker
   useEffect(() => { window.addEventListener(PICK_MODEL, ask); return () => window.removeEventListener(PICK_MODEL, ask); }, []);
   const mine: Record<string, [string, () => void]> = onPickModel ? { model: ["Pick the model and its effort", ask], effort: ["The model's effort level", ask], ...commands } : commands;
-  const extra = useMemo(() => Object.entries(mine).map(([n, [about]]) => [`/${n}`, about] as [string, string]), [commands, !!onPickModel]);
+  // (what a model for one job makes straight from the box: lib/making.ts)
+  const jobs = useContext(JobsCtx), direct = jobs && !there ? directOf(text) : null, [how, setHow] = useState<Direct>(DIRECT);
+  const extra = useMemo(() => [...Object.entries(mine).map(([n, [about]]) => [`/${n}`, about] as [string, string]), ...(jobs ? DIRECT_ABOUT : [])], [commands, !!onPickModel, !!jobs]);
   const found = useMemo(() => (shut || away || readOnly ? null : completions(text, caret, complete, extra, earlier)), [text, caret, complete, shut, away, extra, readOnly, earlier]);
   // show explicit "No command/file matches" when a `/` or `@` token has zero matches (matching CLI)
   const tokenWord = useMemo(() => {
@@ -426,6 +430,13 @@ export function Composer({ session, where, chat, noModel, busy, paused, stopping
   // keeps words alone)
   const send = (now = false) => {
     if (readOnly || pasting || (!files.length && !from && run(text.trim())) || sendBlocked || (from && busy)) return;
+    if (direct) {
+      const model = how.model ?? modelOf(jobOf(jobs, direct.job))?.id;
+      if (!direct.words || !model) return;
+      pushHistory(text); void core.make("new", null, { job: direct.job, words: direct.words, ...how, model }); setText(""); put(0); window.dispatchEvent(new Event("tazuna-sent"));
+      if (draftKey) keep(DRAFT + draftKey, "");
+      return;
+    }
     const t = composed({ text, files });
     if (!t) return;
     if (text.trim()) pushHistory(text);
@@ -606,6 +617,7 @@ export function Composer({ session, where, chat, noModel, busy, paused, stopping
             : hint ?? (earlier?.length ? "/ for commands, @ for files and earlier conversations" : "/ for commands, @ for files")} className="relative max-h-[40vh] w-full resize-none overflow-y-auto bg-transparent pb-3 pt-0.5 text-ink outline-none placeholder:text-faint" />
         {held && <ChatCard ref={about} piece={held} at={() => under.current?.querySelectorAll<HTMLElement>("[data-chat]")[view.pieces.indexOf(held)]} onLeave={() => setAway(true)} onRemove={() => takeOut(held)} />}
         </div>
+        {direct && <MakeSentence jobs={jobs} job={direct.job} words={direct.words} how={how} onHow={(h) => { setHow(h); box.current?.focus(); }} onSet={() => window.dispatchEvent(new Event("tazuna-jobs"))} />}
         {/* a container: the mode pill says more where the row has room (design review 13, D4). A narrow box has the sentence in
             its whole width, its buttons under it */}
         <div className={`tz-pills @container flex gap-1.5 ${said.length ? "flex-wrap items-end justify-end" : "items-center"}`}>

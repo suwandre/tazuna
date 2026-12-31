@@ -2,6 +2,7 @@
 import { BROWSED_NOW, isBrowser, NOT, openedIn } from "./onpage";
 import { EARLIER_NOW } from "./earlier";
 import { HEARD } from "./hearing";
+import { MADE_NOW } from "./making";
 import { mark, once } from "./once";
 import type { ToolStep } from "./types";
 
@@ -45,6 +46,8 @@ export function workSummary(tools: ToolStep[]): string {
   if (back) parts.push("looked up earlier conversations");
   if (n.has(HEARD)) parts.push(`listened to ${plural(n.get(HEARD)!, "recording")}`);
   n.delete(HEARD);
+  // (what was made by its kind, the step's own words: "made 4 pictures", "wrote down call.m4a")
+  for (const v of Object.keys(MADE_NOW)) { if (n.has(v)) parts.push(...new Set(tools.filter((t) => t.verb === v && !t.waiting && !t.declined && !t.running).map((t) => `${v.charAt(0).toLowerCase()}${v.slice(1)} ${t.target}`))); n.delete(v); }
   let pages = 0;
   for (const v of [...Object.keys(BROWSED_NOW), ...Object.values(NOT)]) { pages += n.get(v) ?? 0; n.delete(v); }
   // (several sites by their number: one page is open at a time, and whether all of them were is what one wants to know)

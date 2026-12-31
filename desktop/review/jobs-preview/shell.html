@@ -1,0 +1,23 @@
+<!doctype html><html lang="en" data-look="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Models by job: preview</title>
+<style>
+:root { --bg:#050505; --bar:#0c0b0a; --line:#26241f; --ink:#f5f1e9; --muted:#aaa499; --key:#26241f; --field:#141310; --accent:#86b9db; --shadow:0 24px 70px #000a, 0 0 0 1px #2c2a25; color-scheme:dark }
+[data-look=light] { --bg:#dcd6ca; --bar:#f3efe7; --line:#cfc8ba; --ink:#23221e; --muted:#5b574f; --key:#fffefb; --field:#e6e0d4; --accent:#1d5f86; --shadow:0 24px 60px #4a412c40, 0 0 0 1px #c9c1b1; color-scheme:light }
+* { box-sizing:border-box } body { margin:0; height:100dvh; display:flex; flex-direction:column; background:var(--bg); color:var(--ink); font:13px/1.5 -apple-system,"Segoe UI",system-ui,sans-serif }
+header { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; padding:9px 16px; background:var(--bar); border-bottom:1px solid var(--line) }
+.seg { display:inline-flex; flex-wrap:wrap; padding:2px; border-radius:7px; background:var(--field) } button { font:inherit; font-size:12.5px; color:var(--muted); background:none; border:0; border-radius:5px; padding:3px 10px; cursor:pointer; white-space:nowrap } button:hover { color:var(--ink) }
+button[aria-pressed=true] { background:var(--key); color:var(--ink); font-weight:500; box-shadow:0 0 0 1px var(--line) } button:focus-visible { outline:2px solid var(--accent); outline-offset:1px } .end { margin-left:auto }
+main { flex:1; min-height:0; display:flex; flex-direction:column; align-items:center; gap:9px; padding:11px 16px 14px } .win { width:100%; max-width:1480px; flex:1; min-height:0; max-height:980px; border-radius:11px; overflow:hidden; box-shadow:var(--shadow) } iframe { display:block; width:100%; height:100%; border:0 }
+#hint { min-height:20px; max-width:980px; font-size:13.5px; text-align:center; text-wrap:balance }
+</style></head><body>
+<header><div class="seg" id="which" role="group" aria-label="What to look at"></div><div class="seg end" id="look" role="group" aria-label="Light or dark"></div></header>
+<main><div id="hint" role="status"></div><div class="win"><iframe title="tazuna" id="win"></iframe></div></main>
+<script>
+const $ = (s) => document.querySelector(s), of = new URLSearchParams(location.search), S = { which: of.get("s") ?? "settings", look: of.get("look") ?? "dark" };
+const WHICH = [["settings", "1 Settings"], ["picture", "2 Pictures"], ["sound", "3 Music and voices"], ["video", "4 Video"], ["call", "5 A call as text"], ["screen", "6 Screen recording"], ["find", "7 Search by meaning"], ["decide", "8 Yes or no"], ["box", "9 Straight from the box"]];
+const HINT = { settings: "Pick who does what. Everything can be switched off again, and says its price.", picture: "Click one to choose it. Try “Change it…”, “More like these” and “Put in the project”.", sound: "Press play. The tune loops; for the voice, playing one chooses it.", video: "It asks first, because it costs more. Change the length, the size or the model and watch the price.",
+  call: "Click a line to hear it. Click “Speaker 1” to say who that is.", screen: "A video a customer sent. The agent looks at the moments where something changed.", find: "No chat has all these words, and it finds them anyway. Try your own: “customer got less money back”, “slow launch”.", decide: "A small model reads the new mail first. The big one starts only on a yes. Every dashed word is a choice.", box: "Press Enter. It goes straight to the image model, without the one you talk to. Try /music, /speak and /video too." };
+const seg = (id, list, now, pick) => $(id).replaceChildren(...list.map(([v, label]) => { const b = document.createElement("button"); b.textContent = label; b.setAttribute("aria-pressed", String(v === now)); b.onclick = () => pick(v); return b; }));
+const paint = () => { document.documentElement.dataset.look = S.look; $("#hint").textContent = HINT[S.which]; seg("#which", WHICH, S.which, (v) => { S.which = v; paint(); $("#win").contentWindow.play(v); }); seg("#look", [["dark", "Dark"], ["light", "Light"]], S.look, (v) => { S.look = v; paint(); start(); }); };
+const start = () => { localStorage.setItem("tazuna.theme", S.look); $("#win").onload = () => $("#win").contentWindow.play(S.which); $("#win").src = `window.html?${S.look}`; };
+paint(); start();
+</script></body></html>
