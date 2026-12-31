@@ -9,7 +9,7 @@ import { MenuRule, Segmented, accentButton, menuRow, plainButton, quietButton } 
 /** A branch to start from; `far`: only that remote has it. */
 export type Start = { name: string; far?: string | null };
 /** What the list needs from where it opens: the start page's sentence, or the header's folder menu. */
-export type BranchPlace = { folder: string; /** the folder's name */ name: string;
+export type BranchPlace = { folder: string; /** the folder's name */ name: string; /** its core runs: it can be asked */ ready: boolean;
   /** the branch a new one starts from, where a folder of its own was picked */ from: Start | null;
   /** conversations at work in this folder */ working: number;
   /** a new branch from this one, in a folder of its own (null: this folder after all) */ onFrom: (branch: Start | null) => void;
@@ -39,7 +39,8 @@ export function Branches({ place: p, inChat, onClose }: { place: BranchPlace; in
   const [q, setQ] = useState(""), [own, setOwn] = useState(p.from != null), [going, setGoing] = useState<string | null>(null);
   const [stop, setStop] = useState<{ to: Branch; files?: string[]; n?: number; said?: string } | null>(null);
   const box = useRef<HTMLDivElement>(null), field = useRef<HTMLInputElement>(null);
-  useEffect(() => { let on = true; core.gitHere()({ do: "branches" }).then((r) => { if (on) { if (r.ok) setAll(r as unknown as BranchList); else setFailed(r.error ?? "git said nothing."); } }); return () => { on = false; }; }, [p.folder]);
+  // (not before the folder's core runs: opened in that moment, it says that it reads)
+  useEffect(() => { if (!p.ready) return; let on = true; core.gitHere()({ do: "branches" }).then((r) => { if (on) { if (r.ok) setAll(r as unknown as BranchList); else setFailed(r.error ?? "git said nothing."); } }); return () => { on = false; }; }, [p.folder, p.ready]);
   // (the box keeps the keyboard when its rows come and when a question goes)
   useEffect(() => { if (!stop) field.current?.focus({ preventScroll: true }); }, [stop]);
   const { top, rest, far } = useMemo(() => {
@@ -128,7 +129,7 @@ export function Branches({ place: p, inChat, onClose }: { place: BranchPlace; in
       <div className="flex items-center justify-between gap-3 text-[12.5px] text-muted">Work in
         <Segmented label="Where the branch is worked on" value={own ? "own" : "here"} options={[["here", "This folder"], ["own", "A folder of its own"]] as const} onChange={(v) => setOwn(v === "own")} /></div>
       <p className="mt-1.5 min-h-[34px] text-[11.5px] leading-[17px] text-faint">{own
-        ? `${inChat ? "A new conversation on a new branch" : "A new branch"} from the one you pick, in a folder beside ${p.name}. Nothing in ${p.name} changes.`
+        ? `${inChat ? "A new conversation on a new branch" : "A new branch"} from the one you pick, in a new folder. Nothing in ${p.name} changes.`
         : `Switches ${p.name} to the branch you pick. What you have not committed is kept.`}</p>
     </div>
   </div>;

@@ -1939,7 +1939,7 @@ export default function App() {
   const listsRead = !!Object.keys(sessions).length && (!folder || !!sessions[folder]);
   const recents = listsRead ? startRecent : lastRecents(folder);
   useEffect(() => { if (fresh && listsRead) keepRecents(folder, startRecent); });
-  const branches: BranchPlace | undefined = inTauri && folderHere && branch && view ? { folder: folderHere, name: placeName(folderHere), from: startFrom[folderHere] ?? null,
+  const branches: BranchPlace | undefined = inTauri && folderHere && branch ? { folder: folderHere, ready: !!view, name: placeName(folderHere), from: startFrom[folderHere] ?? null,
     working: Object.values(threads).filter((t) => t.tid !== active && t.folder === folderHere && keepsWorking(t.view)).length,
     onFrom: (b) => { setStartFrom(({ [folderHere]: _, ...m }) => (b ? { ...m, [folderHere]: b } : m)); if (b && view?.blocks.some((x) => x.kind === "prompt")) open(folderHere); },
     onSwitched: () => setGitDone((n) => n + 1), onOpen: (path) => open(path), onReview: () => setReviewing({ scope: "uncommitted" }) } : undefined;

@@ -277,7 +277,9 @@ mod tests {
         let from = Some("refs/heads/older");
         assert_eq!((super::setup_script(&repo, None), super::setup_script(&repo, from), super::setup_script(&repo.join("cfg"), from)), (None, Some(b"echo older\n".to_vec()), None));
         let three = super::create(&repo, &root, "three", from).unwrap();
-        assert_eq!((std::fs::read_to_string(three.path.join("a.txt")).unwrap(), std::fs::read_to_string(repo.join("a.txt")).unwrap()), ("older\n".into(), "a\n".into()));
+        // (git on Windows writes its own line ends)
+        let text = |p: &std::path::Path| std::fs::read_to_string(p.join("a.txt")).unwrap().trim_end().to_string();
+        assert_eq!((text(&three.path), text(&repo)), ("older".into(), "a".into()));
         assert!(super::create(&repo, &root, "four", Some("refs/heads/nowhere")).is_err());
         super::remove(&repo, &root, &three.path, true).unwrap();
         let _ = std::fs::remove_dir_all(&base);
