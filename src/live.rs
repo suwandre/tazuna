@@ -3347,7 +3347,9 @@ impl Live {
                 let team = self.team().clone();
                 let (cwd, dirs, alone, note, mode, cap) = (self.cwd.clone(), self.add_dirs.clone(), self.alone.clone(), self.alone_note.clone(), self.mode, self.bash_cap);
                 let (user_settings, instructions, any, pauses) = (self.user_settings, self.project_instructions, self.data_any, self.plan_full);
-                let from = crate::team::From { team, mode: self.permission_mode.clone(), allowed: self.allowed.clone(), settings: Box::new(move |l: &mut Live| {
+                // (the step it works on is at work, whether the lead says so or not)
+                let step = p["arguments"]["description"].as_str().and_then(crate::team::step_of).filter(|n| (1..=self.plan.0.len()).contains(n));
+                let from = crate::team::From { team, step, mode: self.permission_mode.clone(), allowed: self.allowed.clone(), settings: Box::new(move |l: &mut Live| {
                     (l.cwd, l.add_dirs, l.alone, l.alone_note, l.mode, l.bash_cap) = (cwd, dirs, alone, note, mode, cap);
                     (l.user_settings, l.project_instructions, l.data_any, l.plan_full) = (user_settings, instructions, any, pauses);
                 }) };
@@ -3362,8 +3364,12 @@ impl Live {
                 let call = p["_meta"]["claudecode/toolUseId"].as_str().unwrap_or_default();
                 if let Err(why) = crate::team::begin(&self.crew, from, call, &p["arguments"], say) {
                     self.page_says(now(why, true));
+                    return Some(None);
                 }
-                Some(None)
+                let begun = step.filter(|n| self.plan.0[n - 1].1 == "todo");
+                if let Some(n) = begun { self.plan.0[n - 1].1 = "doing" }
+                let steps = self.plan.json();
+                Some(begun.map(|_| self.record(json!({"type": "harness_plan", "steps": steps}))))
             }
             _ => None,
         }
@@ -6102,6 +6108,154 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// A call of one of tazuna's own tools, as claude sends it; its answer goes to claude's stdin.
+    #[cfg(unix)]
+    fn calls(live: &Live, id: &str, tool: &str, arguments: Value) {
+        stub::feed(live, json!({"type": "control_request", "request_id": id, "request": {"subtype": "mcp_message", "server_name": "tazuna_window",
+            "message": {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": tool, "arguments": arguments, "_meta": {"claudecode/toolUseId": format!("toolu-{id}")}}}}}));
+    }
+
+    /// What `live` says until `f` holds of it (5 s at most).
+    #[cfg(unix)]
+    fn until(live: &mut Live, out: &mut Vec<Value>, f: impl Fn(&Live, &[Value]) -> bool) -> bool {
+        for _ in 0..200 {
+            out.extend(live.poll().into_iter().map(|(_, e)| e));
+            if f(live, out) { return true }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        false
+    }
+
+    /// `/build`: a conversation knows nothing of plans and helpers before it; with it, its agent starts again with both and
+    /// is sent the brief, while the user's words stay on the screen. The next one goes to the agent that runs.
+    #[cfg(unix)]
+    #[test]
+    fn a_build_gives_the_agent_a_plan_and_helpers() {
+        let (mut live, dir) = stub::live("build-start");
+        live.profile = Profile::Repo;
+        live.send_typed("look around").unwrap();
+        let a = stub::started(&dir);
+        assert!(!a.iter().any(|x| x.contains("tazuna's /build") || x.contains("mcp__tazuna_window__plan") || x.contains("# Helpers")), "nothing of it before: {a:?}");
+        stub::feed(&live, json!({"type": "system", "subtype": "init", "session_id": "s-1"}));
+        result(&live, "Seen.");
+        live.poll();
+        let shown = live.send_typed("/build a parser with tests").unwrap();
+        assert!(shown.1.to_string().contains("/build a parser with tests") && !shown.1.to_string().contains("How to work"), "on the screen: what was typed: {shown:?}");
+        let a = stub::started(&dir);
+        assert_eq!(stub::flag(&a, "--resume").as_deref(), Some("s-1"), "the same conversation");
+        assert!(stub::flag(&a, "--allowedTools").is_some_and(|t| t.contains("mcp__tazuna_window__plan")), "{a:?}");
+        assert_eq!(live.team().tools(false).len(), 1, "the plan alone: claude starts these helpers itself");
+        let agents: Value = serde_json::from_str(&stub::flag(&a, "--agents").unwrap()).unwrap();
+        assert_eq!((&agents["worker"]["effort"], &agents["explorer"]["model"]), (&json!("low"), &json!("claude-haiku-5-5")), "{agents}");
+        assert!(stub::sent(&dir, "a parser with tests\n\n---\nThe user started this with tazuna's /build"));
+        result(&live, "Built.");
+        live.poll();
+        live.send_typed("/build the docs too").unwrap();
+        assert!(stub::sent(&dir, "the docs too\n\n---\n") && !dir.join("args").exists(), "the same agent goes on");
+        result(&live, "Done.");
+        live.poll();
+        // the plan: on the screen by its own event, and there again in a later tazuna
+        calls(&live, "p1", "plan", json!({"steps": ["the base", "docs"], "doing": [1]}));
+        let mut out = vec![];
+        assert!(until(&mut live, &mut out, |_, o| o.iter().any(|e| e["type"] == "harness_plan" && e["steps"][0]["status"] == "doing")), "{out:?}");
+        assert!(stub::sent(&dir, "1. [doing] the base\n2. [todo] docs"));
+        let mut later = stub::in_dir(&dir, "later.jsonl");
+        later.profile = Profile::Repo;
+        later.heard_before(&json!({"type": "harness_team", "on": true, "first": false, "auto": false}));
+        later.heard_before(&json!({"type": "harness_plan", "steps": [{"text": "the base", "status": "done"}]}));
+        assert!(later.leads() && later.plan.0 == [("the base".to_string(), "done")]);
+        // a new conversation starts without them
+        live.restart(None).unwrap();
+        live.send_typed("something else").unwrap();
+        let a = stub::started(&dir);
+        assert!(!live.leads() && !a.iter().any(|x| x.contains("mcp__tazuna_window__plan")), "{a:?}");
+        drop((live, later));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Where `/build` cannot work it says why, and sends nothing.
+    #[cfg(unix)]
+    #[test]
+    fn a_build_that_cannot_start_says_why() {
+        let (mut live, dir) = stub::live("build-no");
+        let no = |live: &mut Live, text: &str| format!("{:#}", live.send_typed(text).unwrap_err());
+        live.profile = Profile::Chat;
+        assert!(no(&mut live, "/build x").contains("a chat without any"));
+        live.profile = Profile::Repo;
+        assert!(no(&mut live, "/build").contains("What to build?"));
+        live.boss = Some("haiku".into());
+        assert!(no(&mut live, "/build x").contains("turn /boss off first"));
+        live.boss = None;
+        live.send_typed("look around").unwrap();
+        assert!(no(&mut live, "/build x").contains("wait until the run has finished"));
+        assert!(!live.leads());
+        stub::started(&dir);
+        result(&live, "Seen.");
+        live.poll();
+        // the TODO.md's open items are the job where nothing else is said
+        std::fs::write(dir.join("TODO.md"), "- [x] a\n- [ ] b\n- [ ] c\n").unwrap();
+        live.send_typed("/build").unwrap();
+        assert!(stub::sent(&dir, "Build what is still open in TODO.md (2 items)"));
+        drop(live);
+        // the project's own /build goes first
+        let (mut live, dir2) = stub::live("build-own");
+        live.profile = Profile::Repo;
+        std::fs::create_dir_all(dir2.join(".claude/commands")).unwrap();
+        std::fs::write(dir2.join(".claude/commands/build.md"), "Run make.").unwrap();
+        live.send_typed("/build x").unwrap();
+        assert!(!live.leads() && !stub::sent(&dir2, "How to work"), "theirs");
+        drop(live);
+        for d in [dir, dir2] { std::fs::remove_dir_all(&d).ok(); }
+    }
+
+    /// A helper tazuna runs itself: a conversation of its own in the same folder, its question answered in the lead's, its
+    /// steps under the lead's call, its report the call's answer and its cost in the lead's sum.
+    #[cfg(unix)]
+    #[test]
+    fn a_helper_works_asks_and_reports() {
+        let (mut live, dir) = stub::live("helper-run");
+        (live.profile, live.mode, live.permission_mode) = (Profile::Lean, "live", "default".into());
+        live.send_typed("/build two parts").unwrap();
+        let a = stub::started(&dir);
+        assert!(stub::flag(&a, "--allowedTools").is_some_and(|t| t.contains("mcp__tazuna_window__helper")), "{a:?}");
+        let l = |e: Value| format!("{e}\n");
+        std::fs::write(dir.join("replies"), l(json!({"type": "system", "subtype": "init", "session_id": "h-1"}))
+            + &l(json!({"type": "assistant", "message": {"id": "m1", "role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "make part"}}], "usage": {"input_tokens": 100, "output_tokens": 20}}, "parent_tool_use_id": null}))
+            + &l(json!({"type": "control_request", "request_id": "perm-1", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "make part"}, "tool_use_id": "t1"}}))).unwrap();
+        std::fs::write(dir.join("replies2"), l(json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "made"}]}, "parent_tool_use_id": null}))
+            + &l(json!({"type": "result", "subtype": "success", "is_error": false, "result": "Part one is in src/a.js:1.", "total_cost_usd": 0.25}))).unwrap();
+        calls(&live, "p1", "plan", json!({"steps": ["the base", "part one"]}));
+        calls(&live, "h1", "helper", json!({"role": "worker", "description": "2: part one", "prompt": "Write src/a.js."}));
+        let (mut out, mut s) = (vec![], crate::session::Session::new("", "high"));
+        assert!(until(&mut live, &mut out, |l, _| l.asks_now().is_some()), "its question comes here: {out:?}");
+        let q = live.asks_now().unwrap().clone();
+        assert_eq!((&q["request"]["agent"], &q["request"]["input"]["command"]), (&json!("2: part one"), &json!("make part")));
+        assert!(out.iter().any(|e| e["type"] == "harness_plan" && e["steps"][1]["status"] == "doing"), "its step is at work");
+        let h = stub::started(&dir);
+        let off = stub::flag(&h, "--disallowedTools").unwrap_or_default();
+        assert!(h.iter().any(|x| x.starts_with("Agent")) || off.contains("Agent"), "it starts none of its own: {h:?}");
+        assert!(!h.iter().any(|x| x.contains("mcp__tazuna_window__helper")), "{h:?}");
+        assert!(stub::sent(&dir, "# Your part: 2: part one\nWrite src/a.js."));
+        live.answer(true, false);
+        assert!(until(&mut live, &mut out, |_, o| o.iter().any(|e| e["type"] == "harness_helped")), "{out:?}");
+        assert!(stub::sent(&dir, "helper-1 reports:\nPart one is in src/a.js:1.\n[Checked it? Then tick step 2"), "the call's answer");
+        for e in &out { s.apply(e, 1.0) }
+        let sub = &s.view()["subagents"][0];
+        assert_eq!((&sub["id"], &sub["status"], &sub["type"], &sub["model"]), (&json!("helper-1"), &json!("done"), &json!("worker"), &json!("claude-opus-5-5")), "{sub}");
+        assert!((live.helped - 0.25).abs() < 1e-9 && !live.crew.working());
+        // the same helper goes on with what it knows, where it is asked to
+        let _ = std::fs::remove_file(dir.join("args"));
+        calls(&live, "h2", "helper", json!({"to": "helper-1", "description": "2: a fix", "prompt": "Rename it."}));
+        live.poll();
+        assert_eq!(stub::flag(&stub::started(&dir), "--resume").as_deref(), Some("h-1"));
+        assert!(until(&mut live, &mut out, |l, _| l.asks_now().is_some()));
+        // the user stops the lead: its helpers stop too, and nothing is left of their question
+        live.stop();
+        assert!(until(&mut live, &mut out, |l, _| !l.crew.working() && l.asks_now().is_none()), "{out:?}");
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// A chat's events on the stand-in: `r` as the result of the run in progress.
     #[cfg(unix)]
     fn result(live: &Live, r: &str) {
@@ -8464,14 +8618,15 @@ pub(crate) mod stub {
 
     /// The stand-in, first on PATH for the whole test run and never removed (no test may reach the real claude): in a folder
     /// with a `stub` file it writes its arguments to `args` and what it is sent to `stdin` there. It says nothing itself:
-    /// a test gives its events (`feed`).
+    /// a test gives its events (`feed`). With a `replies` file there as it starts it answers each message with that file's
+    /// lines, and each answer to a question with those of `replies2` (a helper's own agent: nobody can feed it).
     fn claude() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             use std::os::unix::fs::PermissionsExt;
             let bin = std::env::temp_dir().join(format!("tazuna-stub-claude-{}", std::process::id()));
             std::fs::create_dir_all(&bin).unwrap();
-            std::fs::write(bin.join("claude"), "#!/bin/sh\n[ -e stub ] || exec cat > /dev/null\nprintf '%s' \"$CLAUDE_CODE_ARTIFACT\" > artifact_env\nprintf '%s\\n' \"$@\" > args.$$ && mv args.$$ args\nexec cat >> stdin\n").unwrap();
+            std::fs::write(bin.join("claude"), "#!/bin/sh\n[ -e stub ] || exec cat > /dev/null\nprintf '%s' \"$CLAUDE_CODE_ARTIFACT\" > artifact_env\nprintf '%s\\n' \"$@\" > args.$$ && mv args.$$ args\n[ -e replies ] || exec cat >> stdin\nwhile IFS= read -r l; do printf '%s\\n' \"$l\" >> stdin; case \"$l\" in *'\"type\":\"user\"'*) cat replies;; *control_response*) cat replies2;; esac; done\n").unwrap();
             std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
             // SAFETY: set once, and only prepended: everything else is found as before
             unsafe { std::env::set_var("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default())) };

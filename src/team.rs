@@ -458,7 +458,8 @@ impl Plan {
         }
         let asked = ["steps", "add", "doing", "done", "dropped"].iter().all(|k| i[*k].is_null());
         *self = p;
-        Ok(if self.0.is_empty() { "No plan yet: set it with `steps`".into() } else if asked { self.0.iter().enumerate().map(|(n, (t, s))| format!("{}. [{s}] {t}\n", n + 1)).collect() } else {
+        // (its numbers, when it is new: the ticks and the helpers' titles go by them)
+        Ok(if self.0.is_empty() { "No plan yet: set it with `steps`".into() } else if asked || !i["steps"].is_null() || !i["add"].is_null() { self.0.iter().enumerate().map(|(n, (t, s))| format!("{}. [{s}] {t}\n", n + 1)).collect() } else {
             let over = self.0.iter().filter(|x| ["done", "dropped"].contains(&x.1)).count();
             format!("{over} of {} done", self.0.len())
         })
@@ -525,6 +526,8 @@ impl Crew {
 /// What a helper gets from the lead's conversation.
 pub struct From {
     pub team: Team,
+    /// The step of the lead's plan it works on.
+    pub step: Option<usize>,
     pub mode: String,
     pub allowed: HashSet<String>,
     pub settings: Box<dyn FnOnce(&mut Live) + Send>,
@@ -541,8 +544,10 @@ pub fn begin(crew: &Arc<Crew>, from: From, call: &str, i: &Value, say: impl Fn(V
     let mine = |h: &&Hand| !h.native;
     let (id, hand, session) = if to.is_empty() {
         let role = s("role");
-        let hand = from.team.hands.iter().filter(mine).find(|h| h.id == role).or_else(|| from.team.hands.iter().find(mine).filter(|_| role.is_empty() && from.team.hands.iter().filter(mine).count() == 1));
-        let Some(hand) = hand else { return Err(format!("There is no helper “{role}” here: {}", from.team.hands.iter().filter(mine).map(|h| h.id.as_str()).collect::<Vec<_>>().join(", "))) };
+        // (no role said: a worker)
+        let hands = || from.team.hands.iter().filter(mine);
+        let hand = hands().find(|h| h.id == if role.is_empty() { "worker" } else { &role }).or_else(|| hands().next().filter(|_| role.is_empty() && hands().count() == 1));
+        let Some(hand) = hand else { return Err(format!("{}: {}", if role.is_empty() { "Which helper".into() } else { format!("There is no helper “{role}” here") }, hands().map(|h| h.id.as_str()).collect::<Vec<_>>().join(", "))) };
         (format!("helper-{}", crew.n.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1), hand.clone(), None)
     } else {
         if held(&crew.at_work).contains_key(&to) { return Err(format!("{to} is still at work: its report comes as the answer to your first call")) }
@@ -553,7 +558,7 @@ pub fn begin(crew: &Arc<Crew>, from: From, call: &str, i: &Value, say: impl Fn(V
     };
     let (tx, rx) = channel();
     held(&crew.at_work).insert(id.clone(), tx);
-    let (crew, call, name) = (crew.clone(), call.to_string(), id.clone());
+    let (crew, call, name, step) = (crew.clone(), call.to_string(), id.clone(), from.step);
     std::thread::spawn(move || {
         let t0 = Instant::now();
         say(json!({"task": {"type": "system", "subtype": "task_started", "task_type": "local_agent", "task_id": id, "tool_use_id": call, "description": title, "subagent_type": hand.id, "prompt": prompt}}));
@@ -577,7 +582,8 @@ pub fn begin(crew: &Arc<Crew>, from: From, call: &str, i: &Value, say: impl Fn(V
         let mut report: String = text.chars().take(REPORT).collect();
         if report.len() < text.len() { report.push_str("\n[the rest of its report was cut]") }
         let said = match status {
-            "completed" => format!("{id} reports:\n{report}"),
+            // (some leads never tick: the reminder is a dozen tokens)
+            "completed" => format!("{id} reports:\n{report}{}", step.map(|n| format!("\n[Checked it? Then tick step {n} along with your next action.]")).unwrap_or_default()),
             "stopped" => format!("The user stopped {id}. What it had changed is still there.{}", if report.is_empty() { String::new() } else { format!(" Its last words:\n{report}") }),
             _ => format!("{id} ({}) could not finish: {report}\nDo this part yourself, or give it to another helper. What it had changed is still there.", w.hand.who.name),
         };
@@ -758,9 +764,10 @@ mod tests {
     fn a_plan_is_set_once_and_ticked_by_number() {
         let mut p = Plan::default();
         assert_eq!(p.call(&json!({})).unwrap(), "No plan yet: set it with `steps`");
-        assert_eq!(p.call(&json!({"steps": ["find it", "  build\nit ", {"content": "test it"}], "doing": [1]})).unwrap(), "0 of 3 done");
+        assert_eq!(p.call(&json!({"steps": ["find it", "  build\nit ", {"content": "test it"}], "doing": [1]})).unwrap(), "1. [doing] find it\n2. [todo] build it\n3. [todo] test it\n");
         assert_eq!(p.0, [("find it".to_string(), "doing"), ("build it".into(), "todo"), ("test it".into(), "todo")]);
-        assert_eq!(p.call(&json!({"done": [1], "doing": ["2"], "add": ["describe it"]})).unwrap(), "1 of 4 done");
+        assert_eq!(p.call(&json!({"done": [1], "doing": ["2"]})).unwrap(), "1 of 3 done");
+        assert!(p.call(&json!({"add": ["describe it"]})).unwrap().ends_with("4. [todo] describe it\n"));
         // a bare number, as some models write it; a step that is not there changes nothing at all
         assert_eq!(p.call(&json!({"dropped": 4})).unwrap(), "2 of 4 done");
         let was = p.clone();
@@ -856,11 +863,16 @@ mod tests {
     #[test]
     fn a_call_that_cannot_begin_says_why() {
         let (crew, team) = (Arc::new(Crew::default()), Team::new(&Settings(json!({})), &lead(true), false, none).0);
-        let ask = |i: Value| begin(&crew, From { team: team.clone(), mode: "auto".into(), allowed: Default::default(), settings: Box::new(|_| {}) }, "c1", &i, |_| {}).unwrap_err();
+        let ask = |i: Value| begin(&crew, From { team: team.clone(), step: None, mode: "auto".into(), allowed: Default::default(), settings: Box::new(|_| {}) }, "c1", &i, |_| {}).unwrap_err();
         assert!(ask(json!({"role": "worker", "description": "x"})).contains("needs a prompt"));
         assert!(ask(json!({"role": "cook", "prompt": "x"})).contains("There is no helper “cook” here: reader, worker"));
-        assert!(ask(json!({"prompt": "x"})).contains("There is no helper “” here"), "two of them: which one");
         assert!(ask(json!({"to": "helper-9", "prompt": "x"})).contains("There is no helper “helper-9” to go on"));
+        // (without a role it is the worker's; with that one off, one of the others has to be named)
+        let mut s = Settings(json!({}));
+        for (role, model) in [("worker", "off"), ("reviewer", "same")] { s.change(&json!({"lead": "other", "role": role, "pick": {"model": model}})).unwrap() }
+        let team = Team::new(&s, &lead(true), false, none).0;
+        let two = begin(&crew, From { team, step: None, mode: "auto".into(), allowed: Default::default(), settings: Box::new(|_| {}) }, "c1", &json!({"prompt": "x"}), |_| {});
+        assert_eq!(two.unwrap_err(), "Which helper: reader, reviewer");
         let (tx, rx) = channel();
         held(&crew.at_work).insert("helper-1".into(), tx);
         assert!(ask(json!({"to": "helper-1", "prompt": "x"})).contains("still at work"));
