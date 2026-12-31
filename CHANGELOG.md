@@ -36,7 +36,7 @@ What changes for you, with any model but Claude, which has its own way to the we
 | Pages whose text came | 496 | 511 | 564 |
 | of the 275 from our own chats | 251 | 257 | 273 |
 
-Indented code samples that came exactly as Firecrawl has them: 0 of 3,539 before, 2,840 now. A page through Firecrawl took 7 seconds (median). Still not: Reddit, the New York Times and Reuters. Three more only met the limit of ten pages a minute of the account we tested with.
+Indented code samples that came exactly as Firecrawl has them: 0 of 3,539 before, 2,840 now. A page through Firecrawl took 7 seconds (median). A few large sites still can't be read. Three more only met the limit of ten pages a minute of the account we tested with.
 
 Fifty questions with a known official site, for the choice of the search: Exa had it first in 40 of the 46 it answered, Firecrawl in 37 of 50. So Exa stays the first to be asked. Asked three at a time, it refused 16 of the 50 at its free limit, Firecrawl none.
 
