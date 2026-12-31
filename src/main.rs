@@ -13743,6 +13743,7 @@ not json"#;
 
     /// What pictures would cost is asked in its own words, in the window and in the terminal; what is done with a card and what
     /// the agent hears of it; a conversation of pictures alone is read back from its recording.
+    #[cfg(unix)] // (the stand-in for claude is a shell script; on Windows desktop/review/makes.mjs has all of it)
     #[test]
     fn pictures_are_asked_about_and_the_agent_is_told_of_them_once() {
         let ask = json!({"request": {"tool_name": make::TOOL, "input": {"url": "Make 4 pictures for about $0.20?"}, "page": {"kind": "price", "title": "Make 4 pictures for about $0.20?", "text": "M through X.", "yes": "Make it", "no": "Don’t"}}});

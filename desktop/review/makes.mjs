@@ -54,7 +54,7 @@ const T = {
     stop(tid);
     const k = spawn(path.resolve(exe), ["app-server", "--allow-non-git", ...(profile ? ["--profile", profile] : [])], { cwd: cwd ?? s.home, env: { ...s.env, TAZUNA_NO_UPDATE_CHECK: "1" }, stdio: ["pipe", "pipe", "inherit"] });
     kids.set(tid, k); if (savedModel) say(tid, { op: "model", restore: true, ...savedModel });
-    createInterface({ input: k.stdout }).on("line", (l) => emit({ event: "tazuna-view", payload: { tid, msg: JSON.parse(l) } })); k.on("exit", () => kids.get(tid) === k && emit({ event: "tazuna-exit", payload: tid }));
+    createInterface({ input: k.stdout }).on("line", (l) => { let msg; try { msg = JSON.parse(l); } catch { return; } /* (one it ended in the middle of: the shell leaves it out too) */ emit({ event: "tazuna-view", payload: { tid, msg } }); }); k.on("exit", () => kids.get(tid) === k && emit({ event: "tazuna-exit", payload: tid }));
     return cwd ?? s.home;
   },
   op: ({ tid, msg }) => say(tid, msg), send: ({ tid, text, agent, draft }) => say(tid, { op: "send", text, agent, draft }), interrupt: ({ tid }) => say(tid, { op: "interrupt" }), stop: ({ tid }) => stop(tid),
