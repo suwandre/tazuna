@@ -378,6 +378,10 @@ page flashing before the chat):
   download's first open warns as before. (Since then macOS calls the downloaded .dmg "damaged" and offers only the
   Trash: `xattr -d com.apple.quarantine ~/Downloads/tazuna_*_aarch64.dmg` before opening it, as the README says.) The certificate is beside the updater's key (~/.tauri/tazuna-macos-signing.*)
   and in the repository's secrets; without it macOS asks once more after the next update, no more than that.
+- When GitHub has no macOS machine (the first try was enough for 24 of 52 desktop releases from 2026-12-21 to 31), the Mac files can be
+  built here: `./release-mac.sh desktop-vX.Y.Z` (or `vX.Y.Z` for the terminal) builds them from the tag and checks them, with `--publish` it uploads them
+  and has sign.yml sign and publish. About 9 minutes, up to 5 GB of disk. It takes Apple's SDK of the last public release: an app built with a newer one gets
+  another look and behavior from macOS.
 - Opening a saved conversation no longer shows the start screen for a moment first: its core comes up empty and its
   messages follow, and the window drew "What are we working on?" in between (0.8 s with a slow one, in the test; long
   enough to see while macOS asked its question).
