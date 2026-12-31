@@ -8,8 +8,8 @@ import { defineConfig, type Plugin } from "vite";
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 /** What the shared files take from the window a phone has its own of: the way into the core (which leads nowhere here), the
- * pictures of an answer and their viewer, the switch between two looks. */
-const OWN: Record<string, string> = { tazuna: "./core.ts", Pictures: "./pictures.tsx", Controls: "./controls.tsx" };
+ * pictures and sounds of an answer, the switch between two looks. */
+const OWN: Record<string, string> = { tazuna: "./core.ts", Pictures: "./pictures.tsx", Sounds: "./pictures.tsx", Controls: "./controls.tsx" };
 const own: Plugin = { name: "own", enforce: "pre", resolveId: (id, from) => {
   const to = from && /\/src\/(lib|components)\//.test(from) ? OWN[/^\.\.?\/(?:(?:lib|components)\/)?(\w+)$/.exec(id)?.[1] ?? ""] : null;
   return to ? here(to) : null;

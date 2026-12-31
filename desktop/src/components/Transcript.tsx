@@ -1,13 +1,15 @@
 import { ArrowDown, Check, ChevronRight, CircleAlert, CornerDownRight, FileText, GitFork, Info, LoaderCircle, MessageCircle, Minus, Pencil, RotateCcw, Square, SquareMousePointer, SquareTerminal, X } from "lucide-react";
-import { createContext, memo, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Slot } from "../lib/slots";
 import { CopyWords, useCopy } from "./Copied";
 import { sameRun, workSummary } from "../lib/worked";
 import { errorSaid, foldWorks, readableError, short } from "../lib/fromView";
 import { FindBar } from "./FindBar";
 import { Printed } from "./Printed";
-import { answerPics, Viewer, type Pic } from "./Pictures";
-import { elsewhere } from "../lib/elsewhere";
+import { answerPics, PicturesCtx, useNear, Viewer, type Pic } from "./Pictures";
+import { Sounds } from "./Sounds";
+import { elsewhere, SOUND } from "../lib/elsewhere";
+import { MarkdownPeekCtx } from "../lib/markdown";
 import { FarPagesCtx, OpenPage, PAGE } from "../lib/farpages";
 import { pickedOf } from "../lib/onpage";
 import { attachments, besidePrice, generated, IMAGE_FILE, pctText, tenths, unDot, usd, usdExact, type Change, type Checked, type Message, type Need, type ToolStep } from "../lib/types";
@@ -597,7 +599,8 @@ function Ticking({ since }: { since: number }) {
  * else the note itself, with a capital. */
 export function told(note: string): string {
   const undo = /^the user undid the file changes of your previous turn; these files are back as they were before it: (.*)$/.exec(note);
-  if (/^the user had pictures made without you/.test(note)) return "Told the model which pictures you had made";
+  const own = /^the user had (pictures|these) made without you/.exec(note);
+  if (own) return own[1] === "these" ? "Told the model what you had made" : "Told the model which pictures you had made";
   if (!undo) return `Told the model: ${note}`;
   const files = undo[1].split(", ").filter((f) => !generated(f)).length;
   return `Told the model you undid its last turn${files ? ` (${files} file${files === 1 ? "" : "s"} back)` : ""}`;
@@ -843,6 +846,24 @@ export function MessageImages({ message: m }: { message: Message }) {
       {show && <Viewer {...show} onClose={() => setShow(null)} />}
     </div>
   );
+}
+
+/** The sounds an answer only names (`out/theme.wav` in code marks), under it on one card as its pictures are: up to four, each
+ * only if it is there. One that plays in the answer (Sounds.tsx), or that its own card put there, does so once. */
+export function MessageSounds({ message: m }: { message: Message }) {
+  const from = useContext(PicturesCtx), canPeek = useContext(MarkdownPeekCtx), box = useRef<HTMLDivElement>(null), here = useRef(true);
+  const prose = m.role === "agent" ? m.prose.join("\n") : "";
+  const paths = !from?.sound ? [] : [...new Set([...prose.matchAll(/`([^`\n]+)`/g)].map((x) => x[1]).filter((p) => SOUND.test(p) && !/[*{}<>|]|^(https?|data):/.test(p) && !elsewhere(p) && !prose.includes(`](${p})`)
+    && !(m.role === "agent" && m.made?.some((x) => x.m.put === p))))].slice(0, 4);
+  // (read once, to see that it is there and to play it: a copy each time, as unpacking takes the bytes)
+  const [got, setGot] = useState<Record<string, ArrayBuffer>>({}), [near, setNear] = useState(false);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
+  useNear(box, paths.length > 0 && !near, () => setNear(true));
+  useEffect(() => { if (near) for (const p of paths) if (!got[p]) from!.sound!(p).then((b) => { if (here.current) setGot((g) => ({ ...g, [p]: b })); }, () => {}); }, [near, paths.join("|")]);
+  const there = paths.filter((p) => got[p]), source = useMemo(() => ({ ...from!, sound: async (p: string) => got[p].slice(0) }), [from, got]);
+  if (!paths.length) return null;
+  return <div ref={box}>{there.length > 0 && <PicturesCtx.Provider value={source}><div className="prose-answer"><Sounds list={there.map((target) => ({ alt: "", target }))}
+    onOpen={canPeek ? (path) => window.dispatchEvent(new CustomEvent("tazuna-peek", { detail: { path } })) : undefined} /></div></PicturesCtx.Provider>}</div>;
 }
 
 /** A turn that gave no answer and cost nothing has no receipt ("$0 | 0 s" under a failed attempt). */

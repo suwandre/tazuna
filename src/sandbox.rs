@@ -356,6 +356,7 @@ mod tests {
         std::fs::create_dir_all(dir.join(".git/hooks")).unwrap();
         let Some(probe) = wrap("true", &dir, &[]) else {
             let _ = std::fs::remove_dir_all(&dir);
+            assert!(std::env::var_os("TAZUNA_TEST_BWRAP").is_none(), "no bwrap to use, and this run was to have one");
             return;
         };
         let run = |cmd: &str| {
@@ -371,6 +372,35 @@ mod tests {
         assert!(!run("echo no > .git/hooks/pre-commit").status.success() && !dir.join(".git/hooks/pre-commit").exists());
         assert!(!run("mv .git .g").status.success() && dir.join(".git").is_dir());
         let _ = std::fs::remove_dir_all(&dir);
+        // under home, where nothing is made anew as /tmp is: no key read, nothing written beside the project, nobody reached
+        let base = crate::platform::home().unwrap().join(format!(".tazuna-linux-sbx-{}", std::process::id()));
+        let (home, proj) = (base.join("home"), base.join("proj"));
+        for d in [home.join(".ssh"), home.join(".cache"), proj.clone()] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(home.join(".ssh/id"), "k3y").unwrap();
+        std::fs::write(home.join(".netrc"), "k3y").unwrap();
+        std::fs::write(home.join("notes.txt"), "read me").unwrap();
+        let here = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let reach = format!("exec 3<>/dev/tcp/127.0.0.1/{}", here.local_addr().unwrap().port());
+        let said = |cmd: &str| {
+            let line = linux_bwrap_cmd(linux_bwrap_path().unwrap(), std::slice::from_ref(&proj), &proj, &home, cmd);
+            let o = std::process::Command::new("/bin/sh").arg("-c").arg(line).env("MY_API_KEY", "k3y").output().unwrap();
+            (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned())
+        };
+        let at = |p: &str| home.join(p).display().to_string();
+        assert_eq!(said(&format!("cat '{}'", at("notes.txt"))), (true, "read me".into()), "what is no key is read");
+        assert_eq!(said("pwd; echo x > made.txt"), (true, format!("{}\n", proj.display())));
+        assert!(proj.join("made.txt").exists() && said(&format!("echo x > '{}'", at(".cache/c"))).0);
+        for cmd in [format!("cat '{}'", at(".ssh/id")), format!("cat '{}'", at(".netrc")), "echo \"$MY_API_KEY\"".into()] {
+            assert!(!said(&cmd).1.contains("k3y"), "{cmd}");
+        }
+        for f in [at("other.txt"), base.join("other.txt").display().to_string()] {
+            assert!(!said(&format!("echo x > '{f}'")).0 && !Path::new(&f).exists(), "{f}");
+        }
+        assert!(std::process::Command::new("/bin/bash").args(["-c", &reach]).status().unwrap().success(), "outside it is reached");
+        assert!(!said(&reach).0, "no network, this computer's own neither");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

@@ -361,7 +361,7 @@ fn tool_list(mode: &str, web: bool) -> Vec<Value> {
         let t = crate::hear::tool();
         fns.push(json!({"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["inputSchema"]}}));
     }
-    // one that makes pictures (make.rs), likewise
+    // those that make pictures, music and voices (make.rs), likewise
     if std::env::var_os("TAZUNA_MAKER").is_some() {
         let t = crate::make::tool();
         fns.push(json!({"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["inputSchema"]}}));

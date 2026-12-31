@@ -6,15 +6,16 @@
 // markup. A web link opens in the browser through the core's opener (http and https only), never inside the window (in a
 // conversation on another computer: in the Browser tab, farpages.tsx); a link
 // to a file here opens the read-only preview, or a page, PDF or picture its app. A picture stands where it is named
-// (components/Pictures.tsx), a ```mermaid block is drawn (Diagram.tsx), a table sorts, copies and charts (AnswerTable.tsx).
+// (components/Pictures.tsx) and a sound plays there (Sounds.tsx), a ```mermaid block is drawn (Diagram.tsx), a table sorts, copies and charts (AnswerTable.tsx).
 import { createContext, Fragment, memo, useContext, useState, type ReactNode } from "react";
 import { Check, WrapText } from "lucide-react";
 import { AnswerTable } from "../components/AnswerTable";
 import { CopyWords, useCopy } from "../components/Copied";
 import { Diagram } from "../components/Diagram";
 import { Pictures, PicturesCtx } from "../components/Pictures";
+import { Sounds } from "../components/Sounds";
 import { CHAT_ID, mayName, Named } from "./chats";
-import { elsewhere } from "./elsewhere";
+import { elsewhere, SOUND } from "./elsewhere";
 import { FarPagesCtx, linkSaid, PAGE, PageName } from "./farpages";
 import { math } from "./math";
 import { core, inTauri } from "./tazuna";
@@ -49,7 +50,7 @@ const HTML = String.raw`<br\s*\/?>|<kbd>[^<\n]+<\/kbd>|<sub>[^<\n]+<\/sub>|<sup>
 const ENTITY: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", "#39": "'", nbsp: "\u00a0" };
 // a picture: its file's name may hold spaces (a Mac's screenshots do) and "(2)"; a title after it is not read. A badge is a
 // picture in a link: its words, linked
-const IMAGE = String.raw`!\[[^\]\n]*\]\((?:<[^<>\n]+>|(?:[^()\n]|\([^()\n]*\))*?\.[A-Za-z]{3,4}|${LINK_TARGET})(?:\s+"[^"\n]*")?\)`;
+const IMAGE = String.raw`!\[[^\]\n]*\]\((?:<[^<>\n]+>|(?:[^()\n]|\([^()\n]*\))*?\.[A-Za-z\d]{3,4}|${LINK_TARGET})(?:\s+"[^"\n]*")?\)`;
 const BADGE = String.raw`\[!\[[^\]\n]*\]\([^()\s]+\)\]\(${LINK_TARGET}\)`;
 const INLINE = new RegExp(String.raw`(\\[\\` + "`" + String.raw`*$~_\[\]<>#|&]|${CODE}|${TEX}|\\\(.+?\\\)|${IMAGE}|${BADGE}|${BOLD}|~~(?![\s~])[^~]+?(?<![\s~])~~|${ITALIC}|${HTML}|\[[^\]]+\]\(${LINK_TARGET}\)|${URL_BARE})`);
 
@@ -103,17 +104,23 @@ function localTarget(target: string): { path: string; line?: string; abs: boolea
 const VIEWER = /\.(?:html?|pdf|png|jpe?g|gif|webp)$/i;
 const openLocal = (path: string) => window.dispatchEvent(new CustomEvent("tazuna-open-local", { detail: { path } }));
 
-type Picture = { alt: string; target: string };
-/** A picture's mark: its words and where it is, a web address or an image file; null for what is neither. */
-function picture(mark: string): Picture | null {
+/** A picture or a sound that an answer shows. */
+type Shown = { alt: string; target: string; sound?: boolean };
+/** Its mark: its words and where it is, an image file or a sound file here, or a picture's web address; null for what is
+ * neither (a sound on the web too: it is a link). */
+function picture(mark: string): Shown | null {
   const m = /^!\[([^\]\n]*)\]\((?:<([^<>\n]+)>|([^]*?))(?:\s+"[^"\n]*")?\)$/.exec(mark), target = (m?.[2] ?? m?.[3] ?? "").trim();
+  if (m && SOUND.test(target.replace(/[?#].*$/, ""))) return /^(?!file:\/\/\/)[a-z][a-z0-9+.-]+:/i.test(target) ? null : { alt: m[1].trim(), target, sound: true };
   return m && (/^https?:\/\/./i.test(target) || (/\.(?:png|jpe?g|gif|webp|svg|bmp|avif)$/i.test(target) && !/^(?!file:\/\/\/)[a-z][a-z0-9+.-]+:/i.test(target))) ? { alt: m[1].trim(), target } : null;
 }
-/** A line's (or an item's) pictures, which stand under it, and its words without them: "The chart: ![…](…)" ends at its
- * colon, and one within a sentence leaves its description there. */
-function pictured(text: string): { words: string; pics: Picture[] } | null {
+/** A line's (or an item's) pictures and sounds, which stand under it, and its words without them: "The chart: ![…](…)" ends at
+ * its colon, and one within a sentence leaves its description there. A plain link to a sound that is all of the line plays there
+ * too (an agent that was not told of the window writes it so); not while the line is `open`: more of it may come. */
+function pictured(text: string, open = false): { words: string; pics: Shown[] } | null {
+  const link = open ? null : /^(?:[*][*])?\[([^\]\n]+)\]\(((?:[^\s()]|\([^\s()]*\))+)\)(?:[*][*])?$/.exec(text.trim());
+  if (link && SOUND.test(link[2]) && localTarget(link[2])) return { words: "", pics: [{ alt: plain(link[1]), target: link[2], sound: true }] };
   if (!text.includes("![")) return null;
-  const parts = text.split(INLINE), pics: Picture[] = [];
+  const parts = text.split(INLINE), pics: Shown[] = [];
   let said = parts[0];
   for (let i = 1; i < parts.length; i += 2) {
     const p = parts[i].startsWith("![") ? picture(parts[i]) : null;
@@ -125,6 +132,13 @@ function pictured(text: string): { words: string; pics: Picture[] } | null {
     said += parts[i + 1];
   }
   return pics.length ? { words: said.trim(), pics } : null;
+}
+
+/** What a line shows, in its order: pictures that follow each other side by side, sounds on one card. */
+function Showing({ list, small, canPeek }: { list: Shown[]; small?: boolean; canPeek: boolean }) {
+  const runs: Shown[][] = [];
+  for (const s of list) if (runs.length && !runs.at(-1)![0].sound === !s.sound) runs.at(-1)!.push(s); else runs.push([s]);
+  return <>{runs.map((r, i) => (r[0].sound ? <Sounds key={i} small={small} list={r} onOpen={canPeek ? peek : undefined} /> : <Pictures key={i} small={small} list={r} />))}</>;
 }
 
 /** A newline left in a paragraph's text is a line break (chat apps have it so; a haiku in a quote ran on as one line). */
@@ -321,9 +335,9 @@ const Row = memo(({ row, align, peek, pics, live }: { row: string; align: string
   const all = cells(row);
   return <tr>{all.map((c, j) => {
     // a cell that is a picture shows it (before and after beside each other)
-    const seen = pics ? pictured(c) : null, shown = seen && !seen.words && seen.pics.every((p) => !/^https?:/i.test(p.target));
+    const seen = pics ? pictured(c, true) : null, shown = seen && !seen.words && seen.pics.every((p) => !/^https?:/i.test(p.target));
     return <td key={j} style={{ textAlign: align[j] === "r" ? "right" : align[j] === "c" ? "center" : "left", whiteSpace: short(c) }}>
-      {shown ? <Pictures small list={seen.pics} /> : inline(live && j === all.length - 1 ? closed(c) : c, peek)}</td>;
+      {shown ? <Showing small list={seen.pics} canPeek={peek} /> : inline(live && j === all.length - 1 ? closed(c) : c, peek)}</td>;
   })}</tr>;
 });
 
@@ -332,6 +346,9 @@ type Item = (string | List)[];
 type List = { ordered: boolean; start: number; indent: number; items: Item[] };
 
 function drawList(l: List, key: number, peek: boolean, pics: boolean, live: boolean): ReactNode {
+  // a list of sounds and nothing else is one card, not a card at each bullet
+  const heard = pics ? l.items.map((it, i) => (it.length === 1 && typeof it[0] === "string" ? pictured(it[0], live && i === l.items.length - 1) : null)) : [];
+  if (heard.length && heard.every((s) => s && !s.words && s.pics.every((p) => p.sound))) return <Showing key={key} list={heard.flatMap((s) => s!.pics)} canPeek={peek} />;
   const items = l.items.map((it, i) => {
     // a task item: its box drawn, done or not (not a form's checkbox: nothing here can be ticked)
     const task = /^\[([ xX])\]\s+([^]*)/.exec(it[0] as string), apart = it.filter((b) => typeof b === "string").length > 1;
@@ -339,8 +356,8 @@ function drawList(l: List, key: number, peek: boolean, pics: boolean, live: bool
     return <li key={i} className={task ? "task" : undefined}>{it.map((b, j) => {
       const last = live && i === l.items.length - 1 && j === it.length - 1;
       if (typeof b !== "string") return drawList(b, j, peek, pics, last);
-      const all = task && !j ? task[2] : b, seen = pics ? pictured(all) : null, said = seen?.words ?? all, words = <>{!j && box}{inline(last ? closed(said) : said, peek)}</>;
-      return <Fragment key={j}>{apart ? <p>{words}</p> : words}{seen && <Pictures list={seen.pics} />}</Fragment>;
+      const all = task && !j ? task[2] : b, seen = pics ? pictured(all, last) : null, said = seen?.words ?? all, words = <>{!j && box}{inline(last ? closed(said) : said, peek)}</>;
+      return <Fragment key={j}>{apart ? <p>{words}</p> : words}{seen && <Showing list={seen.pics} canPeek={peek} />}</Fragment>;
     })}</li>;
   });
   return l.ordered ? <ol key={key} start={l.start === 1 ? undefined : l.start}>{items}</ol> : <ul key={key}>{items}</ul>;
@@ -360,7 +377,7 @@ const HELD_PICTURE = /^\s*!(?:\[[^\]\n]*(?:\](?:\([^\n]*)?)?)?$/;
 /** The blocks of a text. `pics`: pictures can be shown. `live`: its end is still being written. `depth`: how many quotes it
  * is in. */
 function blocks(text: string, peek: boolean, pics: boolean, live: boolean, depth = 0): ReactNode {
-  const out: { src: string; draw: (live: boolean) => ReactNode; pics?: Picture[] }[] = [];
+  const out: { src: string; draw: (live: boolean) => ReactNode; pics?: Shown[] }[] = [];
   const lines = text.split("\n"), end = lines.length;
   let para: string[] = [], list: List | null = null, quote: string[] = [], from = 0, blank = false;
   const push = (to: number, draw: (live: boolean) => ReactNode) => { out.push({ src: lines.slice(from, to).join("\n"), draw }); from = to; };
@@ -470,7 +487,7 @@ function blocks(text: string, peek: boolean, pics: boolean, live: boolean, depth
     }
     else {
       if (list || quote.length) flush(i);
-      const seen = pics ? pictured(line) : null, last = out.at(-1);
+      const seen = pics ? pictured(line, live && i === end - 1) : null, last = out.at(-1);
       if (!seen) para.push(line.trim());
       // a line's pictures stand right under it, and with the ones just before when it is nothing else (a row of them)
       else if (!seen.words && !para.length && last?.pics) { last.pics.push(...seen.pics); last.src += `\n${line}`; from = i + 1; }
@@ -478,7 +495,7 @@ function blocks(text: string, peek: boolean, pics: boolean, live: boolean, depth
         if (seen.words) para.push(seen.words);
         const t = para.join("\n"), all = seen.pics;
         para = [];
-        push(i + 1, (live) => <>{t && <p>{words(t, live)}</p>}<Pictures list={all} /></>);
+        push(i + 1, (live) => <>{t && <p>{words(t, live)}</p>}<Showing list={all} canPeek={peek} /></>);
         out.at(-1)!.pics = all;
       }
     }
@@ -508,12 +525,24 @@ export async function demo() {
     ["This is it: ![the phone](p.png)", "p.png|the phone", "<p>This is it:</p>"], ["As ![the phone](p.png) shows, it fits.", "p.png|the phone", "<p>As the phone shows, it fits.</p>"], ["- one: ![x](1.png)\n- two", "1.png|x", "<li>one:<div"],
     ["> ![in a quote](q.webp)", "q.webp|in a quote", ""], ["| Before | After |\n|---|---|\n| ![old](a.png) | ![new](b.png) |", "a.png|old + b.png|new", ""], ["Not `![a](b.png)`, nor ![a](b.pdf)", "", "<code>![a](b.png)</code>"],
   ] as const) { const h = seen(t); if (pics(h) !== want || !h.includes(words)) throw new Error(`markdown: pictures of ${JSON.stringify(t)}: ${pics(h)}\n${h}`); }
+  // sounds: a player where the answer names one, those that follow each other on one card; a link that is all of its line too
+  const heard = (h: string) => [h.split('<figure class="tz-sounds">').length - 1, [...h.matchAll(/data-sound="([^"]*)" class="tz-sound (small)?"/g)].map((m) => m[1] + (m[2] ? " small" : "")).join(" + ")].join(": ");
+  for (const [t, want, words] of [
+    ["The theme:\n\n![Forest, slow](out/forest theme (2).mp3)\n\nAnd more.", "1: out/forest theme (2).mp3", "<p>The theme:</p>"], ["[forest.wav](out/forest.wav)", "1: out/forest.wav", ""], ["**[`jump.m4a`](file:///tmp/a%20b/jump.m4a)**", "1: file:///tmp/a%20b/jump.m4a", ""],
+    ["![Jump](a.wav)\n![Coin](b.ogg)\n\n![](c.flac)", "1: a.wav + b.ogg + c.flac", ">c.flac</span>"], ["- ![Jump](a.wav)\n- [coin](b.mp3)", "1: a.wav + b.mp3", ""], ["- ![Jump](a.wav)\n- then more", "1: a.wav", "<li>then more</li>"],
+    ["- Jump: ![when it leaves the ground](a.wav)\n- Coin: ![Coin](b.wav)", "2: a.wav + b.wav", "<li>Jump:<figure"], ["| Sound | |\n|---|---|\n| Jump | ![Jump](a.wav) |\n| Coin | [b.wav](b.wav) |", "0: a.wav small", "b.wav"],
+    ["It is in [forest.wav](out/forest.wav), 26 s.", "0: ", "forest.wav"], ["![On the web](https://example.com/a.mp3)", "0: ", 'href="https://example.com/a.mp3"'], ["[x](https://example.com/a.mp3)", "0: ", "href="], ["[x](../a.wav)", "0: ", "[x](../a.wav)"], ["`out/a.wav`", "0: ", "<code>out/a.wav</code>"],
+  ] as const) { const h = seen(t); if (heard(h) !== want || !h.includes(words) || h.includes("data-pic")) throw new Error(`markdown: sounds of ${JSON.stringify(t)}: ${heard(h)}\n${h}`); }
+  { const h = seen("![Shot](a.png)\n![Theme](b.wav)\n![Shot](c.png)"); if (!/data-pic="a\.png"[^]*data-sound="b\.wav"[^]*data-pic="c\.png"/.test(h)) throw new Error(`markdown: a sound between pictures ${h}`); }
+  // (a link with more to come is not yet a player: it would be words again)
+  if (heard(seen("[a.wav](a.wav)", true)) !== "0: " || heard(seen("[a.wav](a.wav)\n", true)) !== "1: a.wav" || heard(seen("- [a.wav](a.wav)", true)) !== "0: " || heard(seen("![a](a.wav)", true)) !== "1: a.wav") throw new Error("markdown: a sound while written");
+  if (/data-sound|!\[/.test(renderToStaticMarkup(<Markdown text="![Theme](a.wav)" />))) throw new Error("markdown: a sound is its words where nothing can be shown");
   { const h = seen("![Sketch](https://example.com/s.png)"); // on the web: its address and a button, nothing loaded
     if (/<img|data-pic/.test(h) || !h.includes("https://example.com/s.png") || !h.includes("Load picture")) throw new Error(`markdown: a picture on the web ${h}`); }
   if (renderToStaticMarkup(<Markdown text="[![build](https://ci.dev/b.svg)](https://ci.dev)" />) !== '<p><a href="https://ci.dev" title="https://ci.dev">build</a></p>') throw new Error("markdown: a badge is its words, linked");
-  for (const t of ["One:\n\n![The list of it](out/a b.png)\n\nend", "Here: ![x y](https://a.b/c.png) and on"]) for (let n = 1; n <= t.length; n++) {
-    const h = seen(t.slice(0, n), true).replace(/<span class="block font-mono[^]*?<\/span>/g, "").replace(/<[^>]*>/g, "");
-    if (/[![\]()]|https|\.png/.test(h)) throw new Error(`markdown: ${JSON.stringify(t.slice(0, n))} shows ${JSON.stringify(h)} while written`);
+  for (const t of ["One:\n\n![The list of it](out/a b.png)\n\nend", "Here: ![x y](https://a.b/c.png) and on", "Heard:\n\n![The theme](out/a b.mp3)\n\nend"]) for (let n = 1; n <= t.length; n++) {
+    const h = seen(t.slice(0, n), true).replace(/<span class="(?:block font-mono|tz-sound-file)[^]*?<\/span>/g, "").replace(/<[^>]*>/g, "");
+    if (/[![\]()]|https|\.(?:png|mp3)/.test(h)) throw new Error(`markdown: ${JSON.stringify(t.slice(0, n))} shows ${JSON.stringify(h)} while written`);
   }
   if (plain("**`a|b`** [docs](x.md) ~~1~~ &lt;2 H<sub>2</sub>O[^1] ![pic](p.png) $x$") !== "a|b docs 1 <2 H2O pic $x$") throw new Error(`markdown: plain ${plain("**`a|b`** [docs](x.md) ~~1~~ &lt;2 H<sub>2</sub>O[^1] ![pic](p.png) $x$")}`);
   { const t = "| Case | Time |\n|---|--:|\n| a | 12 ms |\n| b | 9 ms |", h = renderToStaticMarkup(<Markdown text={t} />), w = renderToStaticMarkup(<Markdown text={t} live />); // while written it only reads

@@ -3,22 +3,12 @@
 // in the project, changed, more of them, stopped, one that fails, one that is asked about first, opened again, and deleted.
 //   npx vite build --outDir DIST && (cd .. && cargo build) && PW=playwright node review/makes.mjs DIST [SHOTS] [tazuna]
 // LOOK=light; ENGINE=webkit; PICS: a folder of pictures it gives in place of those it draws.
-import { spawn } from "node:child_process";
-import { createRequire } from "node:module";
 import { createServer } from "node:http";
-import { createInterface } from "node:readline";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
-import { asked, MODEL, ok, PLAY, sleep, stage, until as waits, wrong } from "../../bench/phone_stage.mjs";
-
-const require = createRequire(import.meta.url), pw = require(process.env.PW || "playwright"), audit = require("./audit.cjs"), look = process.env.LOOK || "dark", engine = process.env.ENGINE || "chromium";
-const [dist, shots, exe = "../target/debug/tazuna"] = process.argv.slice(2);
-if (!dist) throw new Error("the built page first: npx vite build --outDir DIST");
-if (shots) fs.mkdirSync(shots, { recursive: true });
-const slow = process.env.CI ? 3 : 1; // (a runner is slower than a Mac)
-setTimeout(() => { console.log("too long"); process.exit(1); }, 150_000 * slow).unref();
-const until = async (what, f, ms = 10_000) => { const v = await waits(what, f, ms * slow); if (!v) throw new Error(`stopped at "${what}"`); return v; };
+import { asked, MODEL, ok, PLAY, sleep, stage } from "../../bench/phone_stage.mjs";
+import { exe, files, until, windowOn } from "./made_window.mjs";
 
 // ── the one who draws: LATER waits, FAIL cannot, all others get a sheet of their own colour ──
 const drawn = [], HUES = [[234, 122, 60], [74, 144, 164], [122, 162, 84], [196, 92, 120], [150, 118, 190], [214, 168, 62]];
@@ -40,45 +30,17 @@ const draws = createServer((q, r) => { const parts = []; q.on("data", (d) => par
 await new Promise((r) => draws.listen(0, "127.0.0.1", r));
 const WHO = { id: "subrouter:stand-in", name: "Muse Image 2", via: "SubRouter", model: "muse-image-2", url: `http://127.0.0.1:${draws.address().port}/v1`, var: "SUBROUTER_API_KEY", price: 0.0059, edits: true, sizes: {} };
 
-const s = await stage(exe, null, { SUBROUTER_API_KEY: "test", OPENROUTER_API_KEY: "", MORTERA_API_KEY: "", TAZUNA_SYNC: "http://127.0.0.1:9" }, "foldfox");
-const setting = path.join(s.home, ".config/tazuna/jobs.json"), data = path.join(s.home, ".local/share/tazuna"), files = (d) => (fs.existsSync(d) ? fs.readdirSync(d) : []);
+const s = await stage(exe, null, { SUBROUTER_API_KEY: "test", OPENROUTER_API_KEY: "test", ANTSEED_API_KEY: "test", MORTERA_API_KEY: "", TAZUNA_SYNC: "http://127.0.0.1:9" }, "foldfox");
+const setting = path.join(s.home, ".config/tazuna/jobs.json"), data = path.join(s.home, ".local/share/tazuna");
 fs.mkdirSync(path.dirname(setting), { recursive: true }); fs.writeFileSync(setting, JSON.stringify({ picture: WHO })); fs.mkdirSync(data, { recursive: true });
+// (Antseed's market as the core keeps it, and OpenRouter's models that make pictures: one that only changes them, one by batch)
+const trader = (name, price, takes) => ({ peer: name[0].toLowerCase().repeat(40), name, service: "m", price, per: null, takes, image: takes.includes("image"), formats: [] });
+fs.writeFileSync(path.join(data, "antseed-makers.json"), JSON.stringify({ data: [{ id: "qwen-image-uncensored", name: "Qwen Image Uncensored", type: "image", voices: [], sellers: [trader("Aa", 0.004, ["size"])] },
+  { id: "gpt-image-2-6-flare-edit", name: "GPT Image 2 6 Flare Edit", type: "image", voices: [], sellers: [trader("Bb", 0.02, ["size", "image"])] }, { id: "z-image", name: "Z Image", type: "image", voices: [], sellers: [trader("Cc", 0, ["size"]), trader("Dd", 0.005, ["size"])] }] }));
+const drawer = (id, name) => ({ id, name, architecture: { input_modalities: ["text", "image"], output_modalities: ["image"] }, pricing: { image_output: "0.00000239520958083832" } });
+fs.writeFileSync(path.join(data, "openrouter-images.json"), JSON.stringify({ data: [drawer("openai/gpt-image-2.6-flare", "OpenAI: GPT Image 2.6 Flare"), drawer("openai/gpt-image-2.6-flare:batch", "OpenAI: GPT Image 2.6 Flare (batch)")] }));
 const seller = (o) => ({ category: "image", ...o }), sells = (model_name, ...provider_prices) => ({ model_name, supported_endpoint_types: ["image-generation"], provider_prices });
 fs.writeFileSync(path.join(data, "subrouter-pricing.json"), JSON.stringify({ data: [sells("seedream-5.5", seller({ is_per_call: true, fixed_price: 0.353 })), sells("grok-imagine-2.0", seller({ is_per_call: true, fixed_price: 0.0176 })), sells("gpt-image-2.6", seller({ is_per_call: true, fixed_price: 0.02 }), seller({ is_per_call: true, fixed_price: 0.04 }))] }));
-
-// ── the shell's part over HTTP, for one window (as in computers.mjs) ──
-const kids = new Map(), ears = new Set(), emit = (ev) => ears.forEach((r) => r.write(`data: ${JSON.stringify(ev)}\n\n`)), opened = [];
-const say = (tid, v) => { if (!kids.has(tid)) throw "that conversation is not running"; kids.get(tid).stdin.write(`${JSON.stringify(v)}\n`); }, stop = (tid) => { const k = kids.get(tid); kids.delete(tid); k?.stdin.end('{"op":"quit"}\n'); };
-const T = {
-  start: ({ tid, cwd, profile, savedModel }) => {
-    stop(tid);
-    const k = spawn(path.resolve(exe), ["app-server", "--allow-non-git", ...(profile ? ["--profile", profile] : [])], { cwd: cwd ?? s.home, env: { ...s.env, TAZUNA_NO_UPDATE_CHECK: "1" }, stdio: ["pipe", "pipe", "inherit"] });
-    kids.set(tid, k); if (savedModel) say(tid, { op: "model", restore: true, ...savedModel });
-    createInterface({ input: k.stdout }).on("line", (l) => { let msg; try { msg = JSON.parse(l); } catch { return; } /* (one it ended in the middle of: the shell leaves it out too) */ emit({ event: "tazuna-view", payload: { tid, msg } }); }); k.on("exit", () => kids.get(tid) === k && emit({ event: "tazuna-exit", payload: tid }));
-    return cwd ?? s.home;
-  },
-  op: ({ tid, msg }) => say(tid, msg), send: ({ tid, text, agent, draft }) => say(tid, { op: "send", text, agent, draft }), interrupt: ({ tid }) => say(tid, { op: "interrupt" }), stop: ({ tid }) => stop(tid),
-  image_data: ({ path: p, cwd }) => { const f = path.resolve(cwd ?? "/", p); if (!fs.existsSync(f)) throw "No such file"; return `data:image/png;base64,${fs.readFileSync(f).toString("base64")}`; },
-  open_in: ({ path: p, app }) => { if (app) opened.push([p, app]); return ["files", "vscode"]; }, widgets_list: () => [], pick_files: () => [], "plugin:app|version": () => "0.33.0", git_branch: () => "main",
-};
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2" };
-const web = createServer(async (q, r) => {
-  const u = q.url.split("?")[0];
-  if (u === "/events") { r.writeHead(200, { "content-type": "text/event-stream" }); ears.add(r); return q.on("close", () => ears.delete(r)); }
-  if (q.method === "POST") { let b = ""; for await (const c of q) b += c; const { cmd, args } = JSON.parse(b); try { r.end(JSON.stringify({ ok: (await T[cmd]?.(args ?? {})) ?? null })); } catch (e) { r.end(JSON.stringify({ err: String(e) })); } return; }
-  const f = path.join(dist, u === "/" ? "index.html" : path.normalize(u)); if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); }
-  r.writeHead(200, { "content-type": TYPES[path.extname(f)] ?? "application/octet-stream" }); r.end(fs.readFileSync(f));
-});
-await new Promise((r) => web.listen(0, "127.0.0.1", r));
-const inPage = ([projects, theme]) => {
-  Object.defineProperty(navigator, "userAgent", { get: () => "Mozilla/5.0 (X11; Linux x86_64) Chrome/140" });
-  if (!localStorage.getItem("tazuna.setup")) { localStorage.setItem("tazuna.setup", "1"); localStorage.setItem("tazuna.projects", JSON.stringify(projects)); localStorage.setItem("tazuna.theme", theme); }
-  const h = {}, cbs = {}; let n = 0;
-  new EventSource("/events").onmessage = (e) => { const ev = JSON.parse(e.data); for (const id of h[ev.event] || []) cbs[id]({ event: ev.event, id: 1, payload: ev.payload }); };
-  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
-  window.__TAURI_INTERNALS__ = { metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } }, transformCallback: (cb) => ((cbs[++n] = cb), n),
-    async invoke(cmd, args) { if (cmd === "plugin:event|listen") { (h[args.event] ??= []).push(args.handler); return n; } const r = await (await fetch("/", { method: "POST", body: JSON.stringify({ cmd, args }) })).json(); if (r.err) throw r.err; return r.ok; } };
-};
 
 Object.assign(PLAY, { DRAW: [[["make", { prompt: "a fox folded from orange paper", title: "Fox for the start page", count: 2, put: "assets/fox.png" }]], "-"],
   // (what it says once it has seen them: the own loop shows a tool's pictures in a message of their own)
@@ -86,21 +48,17 @@ Object.assign(PLAY, { DRAW: [[["make", { prompt: "a fox folded from orange paper
   DEAR: [[["make", { prompt: "a large poster of the forest", title: "Forest poster", count: 4 }]], "All right, that is that."], "Still there": [[], "Still here."], NAP: [[["bash", { command: "sleep 3" }]], "Slept."] });
 const first = s.openWindow(); await until("the core", () => first.view); first.say({ op: "model", ...MODEL }); first.say({ op: "mode", mode: "auto" }); first.say({ op: "send", text: "Which colours suit the start screen?" });
 await until("a chat from before", () => first.blocks.at(-1)?.kind === "done", 20_000); first.p.kill();
-const browser = await pw[engine].launch(engine === "chromium" && process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {}), errors = [];
-const c = await browser.newContext({ viewport: { width: 1280, height: 860 }, colorScheme: look, deviceScaleFactor: 1 }); await c.addInitScript(inPage, [[s.repo], look]);
-const p = await c.newPage(); p.setDefaultTimeout(9000 * slow); let over = false; p.on("pageerror", (e) => over || errors.push(String(e))); p.on("console", (m) => over || (m.type() === "error" && !/404/.test(m.text()) && errors.push(m.text())));
-const has = (t, o) => p.getByText(t, o).first().isVisible(), box = p.getByRole("textbox", { name: "Message", exact: true }), side = p.locator("aside[aria-label=Conversations]"), card = () => p.locator("[data-made=picture]").last(), btn = (n) => card().getByRole("button", { name: n });
-const shot = async (n, moves) => { await sleep(350); if (shots) await p.screenshot({ path: path.join(shots, `${look}-${n}.png`) }); if (moves) return; /* (words that shimmer have no colour of their own to measure) */ const a = await p.evaluate(audit); ok(`${n}: nothing is cut or too pale`, !a.overflowX && !Object.keys(a.contrast).length && !(a.unreadable ?? []).length, { contrast: a.contrast, unreadable: a.unreadable, x: a.overflowX }); };
+const { p, shot, opened, has, box, side, over } = await windowOn(s), card = () => p.locator("[data-made=picture]").last(), btn = (n) => card().getByRole("button", { name: n });
 const send = async (t) => { await box.fill(t); await box.press("Enter"); }, there = (n) => card().getByRole("radio", { name: /^Picture/ }).count().then((k) => k === n);
 
 try {
-  await p.goto(`http://127.0.0.1:${web.address().port}/`); await until("the chat is listed", () => side.getByText("Which colours suit").first().isVisible(), 20_000);
+  await until("the chat is listed", () => side.getByText("Which colours suit").first().isVisible(), 20_000);
   await side.getByText("Which colours suit").first().click(); await until("and opens", () => has("Hello from the stand-in."));
   // ── at the box ──
   await until("the picture model is known", async () => { await box.fill("/image a paper fox asleep under a leaf"); return has("It doesn’t use your plan."); });
   ok("with its price", /Four square pictures with Muse Image 2, about \$0\.02(36|4)\./.test((await p.locator("[data-composer]").innerText()).replace(/\s+/g, " ")), await p.locator("[data-composer]").innerText());
   await shot("1-box");
-  await box.fill("/"); await sleep(200); ok("only the commands that work are offered", (await has("/image")) && !(await p.getByText("/video").count()) && !(await p.getByText("/speak").count()));
+  await box.fill("/"); await sleep(200); ok("only the commands that work are offered", (await has("/image")) && (await has("/music")) && (await has("/speak")) && !(await p.getByText("/video").count()));
   await send("/image a paper fox asleep under a leaf"); await until("the card is there at once", () => has("Making 4 pictures"), 2000); await shot("2-making", true);
   await until("four pictures", () => there(4)); await until("done", () => btn("More like these").isVisible()); await shot("3-made");
   const turn = p.locator("[data-msg]").last(); ok("no receipt under it, the price on it", (await card().innerText()).includes("$0.024") && !/tokens|cached/.test(await turn.innerText()), await turn.innerText());
@@ -121,6 +79,11 @@ try {
   await send("DRAW a fox for the start page"); await until("its card", () => has("Fox for the start page")); await until("two of them, and its answer", async () => (await there(2)) && (await has("There they are.")), 20_000); await until("its receipt", () => btn("Put in the project").isVisible()); await shot("7-agent");
   const told = asked.at(-1).filter((m) => m.role === "tool").at(-1); ok("it got the files and a look at them", JSON.stringify(told).includes("Made by Muse Image 2 through SubRouter, $0.012") || JSON.stringify(asked.at(-1)).includes("Made by Muse Image 2 through SubRouter, $0.012"), JSON.stringify(told).slice(0, 300));
   await btn("Put in the project").click(); await until("at the place it named", () => fs.existsSync(path.join(s.repo, "assets/fox.png")));
+  // ── from a picture attached at the box ──
+  s.picks = [path.join(s.repo, "assets/fox.png")]; await p.getByRole("button", { name: /^Attach/ }).or(p.locator("button[title^=Attach]")).first().click(); await until("attached", () => p.getByRole("group", { name: "1 attachments" }).isVisible());
+  await box.fill("/image the same fox in blue"); await until("it says what it goes by", async () => /Four square pictures from the one you attached with Muse Image 2/.test((await p.locator("[data-composer]").innerText()).replace(/\s+/g, " "))); await shot("7-from-one");
+  const had = drawn.length; await box.press("Enter"); await until("four from it", () => there(4), 15_000); ok("the picture went along", drawn.slice(had).length === 4 && drawn.slice(had).every((x) => x.url === "/v1/images/edits" && x.body.includes("the same fox in blue") && x.body.includes("PNG")), drawn.slice(had).map((x) => x.url));
+  ok("and is off the box", !(await p.getByRole("group", { name: "1 attachments" }).count())); await until("done with them", () => btn("More like these").isVisible());
   // ── asked first ──
   const set = JSON.parse(fs.readFileSync(setting)); fs.writeFileSync(setting, JSON.stringify({ ...set, ask_from: 0.02 }));
   await send("DEAR one please"); await until("the question", () => has("Make 4 pictures for about $0.024?")); await shot("8-asked"); const before = drawn.length;
@@ -145,14 +108,20 @@ try {
   await d.getByRole("button", { name: /^Open in/ }).click(); await until("its folder opens", () => opened.at(-1)?.[0] === path.join(data, "made"));
   await d.getByRole("button", { name: /^Pictures:/ }).click(); const k = p.getByRole("dialog", { name: "Model for: Pictures" }); await k.waitFor(); await shot("13-picker"); ok("their prices", /Seedream 5\.5\s+\$0\.\d/.test(await k.innerText()) && /\s+not listed/.test(await k.innerText()), await k.innerText()); /* (SubRouter's list is public: the core has fetched today's by now) */
   const row = k.locator("[data-row]", { hasText: "GPT Image 2.6" }).first(), id = (await row.getAttribute("title")).split(",")[0]; await row.click(); await until("another is picked", () => d.getByRole("button", { name: /^Pictures: GPT Image 2\.6/ }).isVisible()); ok("and kept", JSON.parse(fs.readFileSync(setting)).picture.id === id, id);
+  // ── nobody is hidden: what one is for stands on it, and one that cannot be asked yet is there and says why ──
+  await d.getByRole("button", { name: /^Pictures:/ }).click(); const find = k.getByRole("textbox"), rows = async (q) => { await find.fill(q); await sleep(150); return (await k.locator("[data-row]:not([data-row=footer])").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim()); };
+  const un = await rows("uncensored antseed"), free = await rows("z image antseed"), ed = await rows("flare edit antseed"), late = await rows("2.6 flare openrouter"); await shot("13-search");
+  ok("uncensored ones", un.length === 1 && un[0] === "Qwen Image Uncensored $0.004", un); ok("free and paid apart", free.join("|") === "Z Image (free) free|Z Image $0.005", free); ok("one that only changes", ed.join() === "GPT Image 2.6 Flare Edit only changes pictures $0.02", ed);
+  ok("a batch, last", late.length === 2 && /\(batch\) only in batches, hours later/.test(late[1]), late); await k.locator("[data-row]", { hasText: "(batch)" }).click({ force: true }); await sleep(200); ok("is not picked", await k.isVisible());
+  await rows("flare edit antseed"); await k.locator("[data-row]").first().click(); await until("one for changes is picked", () => d.getByRole("button", { name: /^Pictures: GPT Image 2\.6 Flare Edit/ }).isVisible()); ok("kept with who sells it", JSON.parse(fs.readFileSync(setting)).picture.sellers?.[0]?.name === "Bb");
+  await p.keyboard.press("Escape"); await until("the box again", async () => { await box.fill("/image a boat"); return has("changes a picture you give it. Attach one, and write what should change."); }); await shot("13-needs-one"); const none = drawn.length; await box.press("Enter"); await sleep(400); ok("nothing goes out without one", drawn.length === none && (await box.inputValue()) === "/image a boat"); await box.fill("");
+  await side.getByRole("button", { name: /^Settings/ }).click(); await d.getByRole("button", { name: "Models by job" }).click();
   await d.getByRole("radio", { name: "Always" }).click(); await until("asked always", () => JSON.parse(fs.readFileSync(setting)).ask_from === 0); await d.getByRole("radio", { name: "Never" }).click(); await until("asked never", () => JSON.parse(fs.readFileSync(setting)).ask_from === null);
   await d.getByRole("button", { name: "Delete all…" }).click(); await shot("14-sure"); await d.getByRole("button", { name: "Cancel" }).click(); ok("not without a yes", files(path.join(data, "made")).length > 0);
   await d.getByRole("button", { name: "Delete all…" }).click(); await d.getByRole("button", { name: "Delete", exact: true }).click(); await until("none are left", () => d.getByText("Nothing yet").isVisible()); ok("the project's own stays", !files(path.join(data, "made")).length && fs.existsSync(path.join(s.repo, "assets/fox.png")));
   await d.getByRole("button", { name: /^Pictures:/ }).click(); await p.getByRole("button", { name: "Turn off" }).click(); await until("off", () => d.getByRole("button", { name: "Pictures: Off" }).isVisible()); await p.keyboard.press("Escape"); await sleep(300);
   await p.reload(); await side.getByText("a kite").first().click(); await until("a card without its pictures says so", () => has("Not here any more")); await shot("15-gone");
   await box.fill("/image a boat"); await until("off: it asks for a model", () => has("No model does this yet.")); await box.fill("");
-} catch (e) { ok(String(e), false); if (shots) await p.screenshot({ path: path.join(shots, `${look}-wrong.png`) }).catch(() => {}); console.log((await p.locator("main").innerText().catch(() => "")).slice(-900)); }
-ok("the page had no errors", !errors.length, errors.slice(0, 5));
+} catch (e) { await over.wrong(e); }
 ok("nobody but the stand-in was asked, with the right key", drawn.every((x) => x.key === "Bearer test"));
-over = true; await browser.close(); for (const t of [...kids.keys()]) stop(t); web.closeAllConnections(); web.close(); draws.close(); await s.stop();
-console.log(wrong.length ? `${wrong.length} wrong` : `all right (${engine}, ${look})`); process.exit(wrong.length ? 1 : 0);
+await over(() => draws.close());

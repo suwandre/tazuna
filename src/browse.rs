@@ -2214,7 +2214,7 @@ mod tests {
         let make = |n: u64, method: &str, stopped: bool| { message(&desk, &ask(json!({"id": n, "method": method, "params": {"name": "make", "arguments": {"prompt": "x"}}})), "auto", here, stopped, Offers { makes: true, ears: true, ..Default::default() }, say(&tx));
             rx.recv().unwrap()["answer"]["response"]["response"]["mcp_response"]["result"].clone() };
         assert_eq!(make(8, "tools/list", false)["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(), ["hear", "make"]);
-        assert!(make(9, "tools/call", false)["content"][0]["text"].as_str().unwrap().starts_with("Not made: no model makes pictures any more") && make(10, "tools/call", true)["content"][0]["text"] == STOPPED);
+        assert!(make(9, "tools/call", false)["content"][0]["text"].as_str().unwrap().starts_with("Not made: no model makes pictures: the user picked none or switched it off") && make(10, "tools/call", true)["content"][0]["text"] == STOPPED);
         // a recording of the page's is fetched out of the window first; without a page the same name is a file's
         let hear = |n: u64, page: bool, stopped: bool| message(&desk, &ask(json!({"id": n, "method": "tools/call", "params": {"name": "hear", "arguments": {"path": "heard"}}})), "auto", here, stopped, Offers { page, ears: true, ..Default::default() }, say(&tx));
         let told = || { let r = rx.recv().unwrap()["answer"]["response"]["response"]["mcp_response"]["result"].clone(); assert_eq!(r["isError"], true); r["content"][0]["text"].as_str().unwrap().to_string() };

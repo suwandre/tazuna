@@ -1,4 +1,4 @@
-import { Globe, Images, KeyRound, ListChecks, MessageCircleQuestion, ShieldQuestion } from "lucide-react";
+import { Globe, Images, KeyRound, ListChecks, MessageCircleQuestion, Mic, Music, ShieldQuestion } from "lucide-react";
 import { isMake } from "../lib/making";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useQuestions } from "../lib/asking";
@@ -232,7 +232,7 @@ function YesNo({ asking, onAnswer, onShow, keys = true, input, cwd, tid, on }: A
   // from the project's folder, wrapped where it is long: PathLabel's `wrap`)
   const tool = asking.tool.replace(/^mcp__(lean|tazuna_history|tazuna_window)__/, "");
   const what = asking.what;
-  const btn = cardButton, plan = asking.plan, notice = asking.notice, page = asking.page, inSightThere = usePageShown(tid), about = page && pageAsks(page, what, inSightThere);
+  const MakeIcon = asking.notice?.job === "voice" ? Mic : asking.notice?.job === "music" ? Music : Images, btn = cardButton, plan = asking.plan, notice = asking.notice, page = asking.page, inSightThere = usePageShown(tid), about = page && pageAsks(page, what, inSightThere);
   // a command without its `cd <project> &&` (review 16: half of it at 80 columns was the folder it already runs in); a cd
   // into a folder inside the project is said under it, one elsewhere stays in the command
   const cd = /^bash$/i.test(tool) ? stripCd(what, cwd) : null, shown = cd ? cd.cmd : what, dirSaid = cd?.dir || null;
@@ -241,7 +241,7 @@ function YesNo({ asking, onAnswer, onShow, keys = true, input, cwd, tid, on }: A
       {/* the one thing waiting on you: the warn colour on its edge, its words in ink (it read as one more card) */}
       <div className={cardShell}>
         <div className="mb-1.5 flex items-center gap-2 text-[12.5px] font-medium text-ink">
-          {plan != null ? <ListChecks size={15} strokeWidth={1.5} className="text-warn" /> : page?.kind === "login" ? <KeyRound size={15} strokeWidth={1.5} className="text-warn" /> : notice && isMake(asking.tool) ? <Images size={15} strokeWidth={1.5} className="text-warn" /> : page || notice ? <Globe size={15} strokeWidth={1.5} className="text-warn" /> : <ShieldQuestion size={15} strokeWidth={1.5} className="text-warn" />}
+          {plan != null ? <ListChecks size={15} strokeWidth={1.5} className="text-warn" /> : page?.kind === "login" ? <KeyRound size={15} strokeWidth={1.5} className="text-warn" /> : notice && isMake(asking.tool) ? <MakeIcon size={15} strokeWidth={1.5} className="text-warn" /> : page || notice ? <Globe size={15} strokeWidth={1.5} className="text-warn" /> : <ShieldQuestion size={15} strokeWidth={1.5} className="text-warn" />}
           {plan != null ? "Go ahead with this plan?" : notice ? `${notice.title}${on ? ` on ${on}` : ""}` : about ? <span className="min-w-0 [overflow-wrap:anywhere]">{about.title}</span> : `${/^bash$/i.test(tool) ? "Allow a shell command" : writes(asking.tool) ? "Allow this edit" : `Allow ${tool}`}${on ? ` on ${on}` : ""}?`}
           {asking.queued > 0 && <span className="flex items-center text-faint"><Sep />{asking.queued} more waiting</span>}
           {asking.reviewing && <span role="status" className="flex items-center text-muted"><Sep />the reviewer is checking it; you can answer first</span>}

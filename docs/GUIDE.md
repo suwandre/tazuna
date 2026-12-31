@@ -45,7 +45,7 @@ opens it for you alone, and what is only read online still goes the cheaper way,
 - **Sound.** "Give my button the click of this page" works too. tazuna listens while it uses the page: which sound plays when, its file, or how the page's script makes it (tone, length, volume). It can save each file as it is, and a recording of
   what the scripts played. The model reads this as text; for how it sounds, let [a model that hears](#let-a-model-that-hears-listen) listen. Videos and music that are protected against copying, as on Netflix or Spotify, cannot be saved. While tazuna works on a page you do not see, the page is quiet.
   A part of a page that comes from another site is not listened to; tazuna opens that one by itself if you want its sounds. What you type into a field is never part of what it hears.
-- **Too loud?** While a page plays, a speaker stands in its address bar: click it and the page is quiet, click again and it plays. A sound in your project opens in a small player when you click its name in an answer.
+- **Too loud?** While a page plays, a speaker stands in its address bar: click it and the page is quiet, click again and it plays. A sound the agent made or names [plays right in its answer](#a-model-without-a-music-setting-can-make-sounds-too).
 - **Pick an element** (the arrow in the tab's bar) and it goes along with your next message.
 - **Files and small windows.** A file a page offers lands in your downloads folder. A sign-in's small window opens as one, and closes itself when it is done.
 - **Sizes.** More → Phone, Tablet or Desktop shows a page as wide as there.
@@ -111,7 +111,7 @@ so nothing is added to the conversation and no tool runs. tazuna does this only
 ### Pause Claude at 99% of the plan
 
 Past 100% of the 5 hours or of the week Claude ends a run in the middle, or goes on as paid extra usage where your account has that on. With
-**Settings → General → Pause Claude at 99% of the plan** (`/pause-at-limit on` in the terminal app) tazuna stops before that. It is off until you switch it on.
+**Settings → General → Pause Claude at 99% of the plan** (or type `/pause-at-limit on`) tazuna stops before that. It is off until you switch it on.
 
 - Every open Claude chat on the plan waits between two of its steps, its subagents too, and goes on by itself about 20 seconds after the window has started again. The step it was about to take runs then.
 - A message sent meanwhile waits and goes then. Stop puts it back in the box.
@@ -136,7 +136,7 @@ works through the open items of a `TODO.md` in the folder.
 - **A server or another command** a subagent leaves running in the background ends with the subagent. One on Claude waits up to three minutes for it before it reports.
 - **`/rewind` in the terminal app** puts back files that Claude changed, not those of subagents on other models. The desktop app puts back both.
 
-Which model does what is up to you: **Settings → Subagents**, or `/subagents` in the terminal app. There are a reader, a worker and a reviewer, one list for when Claude leads and one for other
+Which model does what is up to you: **Settings → Subagents**, or typed, as in `/subagents auto`. There are a reader, a worker and a reviewer, one list for when Claude leads and one for other
 models, and roles you add yourself. A frontier model can lead while a cheap or free one works: `/subagents worker mortera-cloud`. A provider that isn't on your trusted list gets no code, as everywhere in tazuna.
 
 Without `/build` nothing changes: the model you picked does everything itself. **Auto** in the same place gives every new conversation its subagents; the lead then decides when a job is big enough.
@@ -168,14 +168,43 @@ Pick an image model once, and your agent can have pictures made while it works: 
 | Desktop | **Settings → Models by job → Pictures**, then ask in the chat, type `/image a paper fox`, or pick a picture model at the message box and just describe it |
 | Terminal | `/image` shows the models, `/image 1` picks the first, `/image find muse` searches, `/image a paper fox` makes one, `/image off` ends it |
 
-It is **off until you pick a model**, since what a picture should show then goes to that model's provider. OpenRouter, SubRouter and Mortera have such models; each is listed with its price where its provider names one.
+It is **off until you pick a model**, since what a picture should show then goes to that model's provider. OpenRouter, SubRouter, Mortera and Antseed have such models. **All of them are listed**, uncensored ones too, each with its price where its provider names one, and what is special about one stands beside it.
 
 - In the desktop app the pictures come on a card: pick one, **Change it…** ("taller ears"), **More like these**, or **Put in the project**. The agent sees them small, and can choose too.
+- **From a picture of yours**: attach it, then write what should change, or what it should be like. Some models only change pictures; the list says so, and the box asks you to attach one.
+- **Antseed is a market**: tazuna goes to the cheapest seller of a model and shows that price. If that one is gone or busy, the next is asked, unless it costs half as much again. The seller sees your words and your picture.
+- OpenRouter lists some models a second time, "(batch)": half the price, made hours later. tazuna cannot do that yet, so those cannot be picked.
 - **They are kept on your computer**, in `~/.local/share/tazuna/made`, a folder for each chat. Nothing goes into your project until you or the agent put one there, never over a file of yours. **Settings → Models by job** shows how much room they take and deletes them.
 - **You are asked first** from $0.10 on, and when the price is not known. You can set that to always, $1 or never. What it cost is on the card, and your spending cap counts it.
 - In a `/build` the lead has them made, not its subagents.
 - **Stop** returns at once. Pictures already on their way may still come, and are paid for.
 - `tazuna make "a paper fox" [how many]` does the same by hand.
+
+### Have a text read aloud, or music made
+
+The same for sound: a line for your game or video, a theme that loops, the click of a button. Pick who does it once, and your agent can ask for it, or you do.
+
+| Where | How |
+| --- | --- |
+| Desktop | **Settings → Models by job → Voices** or **Music and sounds**, then ask in the chat, or type `/speak The forest folds itself at dusk.` or `/music a slow theme for a forest, harp` |
+| Terminal | `/speak` and `/music` alone show the models, `/speak 1` picks the first, `/speak find sonic` searches, `/speak` and a text reads it, `/speak off` ends it |
+
+- **Several voices read your line**, three if you don't say otherwise. Play them one after the other on the card and choose. In the box you can change how many, or take the voice you chose last, so that a whole game speaks with one.
+- **Change it…** tells the same voice how to speak ("slower, like a secret"), where the model takes directions. **Other voices** has it read by others.
+- Some models name no voices. They go by your description, and the box says "three times" instead of "three voices".
+- **Music**: one track at a time. **Change it…** ("slower, with a flute") makes a new one, and the old one stays on the card.
+- The agent cannot hear what came out. It says what it asked for and leaves the choice to you.
+- **What it costs** stands in the box before you send: a voice by its letters, music by the track. A few make sounds by the second, and how long one gets is theirs to decide, 2 minutes at most: there the price of a second is shown, and what it cost afterwards.
+- OpenRouter, SubRouter, Mortera and Antseed have voices, some free. OpenRouter and SubRouter have music. All else is as with pictures: off until you pick a model, asked first from $0.10 on, kept in tazuna's own folder, never over a file of yours.
+- `tazuna make "Good night." 2 voice "a calm older man" "softly"` does the same by hand, `tazuna make "a slow theme, harp" music` for music.
+
+### A model without a music setting can make sounds too
+
+Claude, GPT and most others put out text only, but they can write a script that makes a sound: a chime, a jump, a short loop for a game. Just ask: "make a two-note chime as `assets/paid.wav`". It costs nothing beyond the chat itself, and changes are exact ("slower", "without the flute"). For real instruments and singing, pick a music model above.
+
+- **In the desktop app the sound stands in the answer** with a play button, its wave, and a button that plays it round and round. Several share one card. Nothing plays by itself.
+- MP3, WAV, OGG, FLAC, M4A and AIFF play, up to 64 MB. MIDI files do not: ask for a WAV.
+- In a chat on another computer it plays here too, up to 16 MB, once both have 0.37.0. The phone only names it.
 
 ### Let a model that hears listen
 
@@ -355,6 +384,21 @@ Esc stops the checks. Use `--review-model` with a model ID for a separate review
 In a folder tazuna hasn't worked in before, the project's own checks wait for your yes, since a project's tests can do anything on
 your computer: **Allow checks** in the desktop app, `/verify on` in the terminal. Once is enough for a repository and its worktrees.
 A folder you trusted, a command you name with `--verify` and an empty folder count as a yes.
+
+A project can name its own checks in a file `.tazuna.json` at its top. All of it is optional:
+
+```json
+{
+  "verify": "make test",
+  "typecheck": "mypy src",
+  "typecheck_extensions": [".py", "pyproject.toml"],
+  "worktree": { "include": ["local.settings.json"] }
+}
+```
+
+`verify` runs in place of the tests tazuna would pick; `--verify` and `--no-verify` still go first. `typecheck` runs after a change to a
+file with one of those endings, or to any file without a list, and only errors that are new count. `include` names files Git
+ignores that a new worktree gets too. The two commands run only in a folder you trusted.
 
 `tazuna --run task.txt` reads a prompt from a file and prints JSON. It runs without interactive approvals, even if
 `--mode ask` is set. Use it only in a trusted checkout. It starts on the same model and effort as a session, or on the ones

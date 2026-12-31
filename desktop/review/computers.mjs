@@ -158,6 +158,8 @@ try {
   await m.say("SHOWN please");
   await until("a picture of the PC's stands in the answer", () => m.p.evaluate(() => [...document.querySelectorAll("[data-pic] img, img[data-pic]")].some((i) => i.naturalWidth > 0)), 20_000);
   await m.look("5-picture");
+  const bell = m.p.locator('[data-sound="shots/bell.wav"]'); await bell.scrollIntoViewIfNeeded(); await until("a sound of the PC's too", () => bell.getByRole("button", { name: "Play", exact: true }).isEnabled(), 15_000);
+  await bell.getByRole("button", { name: "Play", exact: true }).click(); await until("and it plays here", async () => Number(await bell.getByRole("slider").getAttribute("aria-valuenow")) > 0.1); await m.look("5-sound");
   m.sh.menu("review"); await until("its uncommitted changes", () => m.has("retry.ts", { exact: false }), 15_000);
   await m.look("5-review"); ok("nothing is staged from here", !(await m.p.getByRole("button", { name: /^(Stage|Revert|Commit)/ }).count())); await m.p.keyboard.press("Escape");
   // a new one there
