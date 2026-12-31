@@ -1723,6 +1723,7 @@ pub fn refresh_openrouter() {
         let _ = refresh_public(name);
     }
     refresh_images();
+    refresh_writers();
     if voices_wanted() { refresh_voices() }
     // (its sellers and their prices change by the hour: only for who has something made there)
     if crate::make::uses("Antseed") { refresh_antseed_makers() }
@@ -1738,20 +1739,30 @@ pub const PUBLIC: [(&str, &str, &str); 3] = [("OpenRouter", "https://openrouter.
 /// OpenRouter's models that make pictures: its list above has only those that also write.
 pub const OPENROUTER_IMAGES: &str = "openrouter-images.json";
 
-/// That list again, for who has a key there (make.rs).
+/// Its models that write down speech, which are in neither.
+pub const OPENROUTER_WRITERS: &str = "openrouter-writers.json";
+
+/// The first of them again, for who has a key there (make.rs).
 pub fn refresh_images() {
-    const URL: &str = "https://openrouter.ai/api/v1/models?output_modalities=image";
+    refresh_made("https://openrouter.ai/api/v1/models?output_modalities=image", OPENROUTER_IMAGES);
+}
+
+pub fn refresh_writers() {
+    refresh_made("https://openrouter.ai/api/v1/models?output_modalities=transcription", OPENROUTER_WRITERS);
+}
+
+fn refresh_made(url: &str, file: &str) {
     if key("OPENROUTER_API_KEY").is_none() {
         return;
     }
-    let _ = list_body(URL, None, 10 << 20).and_then(|body| keep_list(OPENROUTER_IMAGES, &body, serde_json::from_str::<Value>(&body).is_ok_and(|v| v["data"].as_array().is_some_and(|d| !d.is_empty())), host_of(URL)));
+    let _ = list_body(url, None, 10 << 20).and_then(|body| keep_list(file, &body, serde_json::from_str::<Value>(&body).is_ok_and(|v| v["data"].as_array().is_some_and(|d| !d.is_empty())), host_of(url)));
 }
 
 /// OpenRouter's models that read aloud, with their voices: neither list above has them.
 pub const OPENROUTER_VOICES: &str = "openrouter-voices.json";
 
-/// Mistral's models that read aloud, and the voices they have.
-pub const MISTRAL_VOICES: &str = "mistral-voices.json";
+/// Mistral's models that read aloud and those that write down speech, and the voices it has.
+pub const MISTRAL_VOICES: &str = "mistral-sound.json";
 
 /// That list again, both parts of it with the key.
 pub fn refresh_mistral_voices() {
@@ -1759,7 +1770,7 @@ pub fn refresh_mistral_voices() {
     let Some(k) = key("MISTRAL_API_KEY") else { return };
     let get = |what: &str| list_body(&format!("{URL}/{what}"), Some(&k), 10 << 20).ok().and_then(|b| serde_json::from_str::<Value>(&b).ok());
     let (Some(models), Some(voices)) = (get("models"), get("audio/voices?limit=100")) else { return };
-    let v = serde_json::json!({"data": models["data"].as_array().into_iter().flatten().filter(|m| m["capabilities"]["audio_speech"] == true).collect::<Vec<_>>(), "voices": voices["items"]});
+    let v = serde_json::json!({"data": models["data"].as_array().into_iter().flatten().filter(|m| ["audio_speech", "audio_transcription", "audio_transcription_realtime"].iter().any(|c| m["capabilities"][*c] == true)).collect::<Vec<_>>(), "voices": voices["items"]});
     let _ = keep_list(MISTRAL_VOICES, &v.to_string(), v["data"].as_array().is_some_and(|d| !d.is_empty()), host_of(URL));
 }
 

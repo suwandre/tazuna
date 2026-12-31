@@ -1234,7 +1234,7 @@ const WARM_TIMES: u32 = 2;
 const WARM_LIMIT: f64 = 90.0;
 const WARM_SAID: &str = "Claude's cache kept warm while you were away";
 
-pub const OWN_COMMANDS: [&str; 49] = ["add-dir", "agent", "automations", "good", "bad", "boss", "build", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "exit", "explorer", "firecrawl", "hook", "id", "image", "jira", "keep-warm", "keys", "listen", "login", "loop", "mcp", "mode", "model", "music", "new", "pause-at-limit", "phone", "preset", "profile", "project", "recall", "resume", "review", "route", "verify", "rewind", "speak", "subagents", "sync", "usage", "update", "vim"];
+pub const OWN_COMMANDS: [&str; 50] = ["add-dir", "agent", "automations", "good", "bad", "boss", "build", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "exit", "explorer", "firecrawl", "hook", "id", "image", "jira", "keep-warm", "keys", "listen", "login", "loop", "mcp", "mode", "model", "music", "new", "pause-at-limit", "phone", "preset", "profile", "project", "recall", "resume", "review", "route", "verify", "rewind", "speak", "subagents", "sync", "transcribe", "usage", "update", "vim"];
 
 impl Session {
     pub fn new(prompt: &str, effort: &str) -> Self {
@@ -1655,7 +1655,9 @@ impl Session {
             None if first => {
                 let open: Vec<&Tool> = self.blocks.iter().filter_map(|b| if let Block::Tool(t) = b { Some(t) } else { None }).filter(|t| t.open() && !self.made.iter().any(|x| x.0 == t.id)).collect();
                 let mine = || open.iter().filter(|t| own_name(&t.name) == "make");
-                let Some(id) = mine().find(|t| t.input["prompt"] == m["call"]).or_else(|| mine().next()).or(open.last()).map(|t| t.id.clone()) else { return };
+                // (a recording is named as the call wrote its path, on the card it is whole)
+                let named = |t: &Tool| m["kind"] == "written" && m["call"].as_str().is_some_and(|p| [&t.input["from"], &t.input["from"][0]].iter().filter_map(|f| f.as_str()).any(|f| p.ends_with(f.trim_start_matches("./"))));
+                let Some(id) = mine().find(|t| t.input["prompt"] == m["call"] || named(t)).or_else(|| mine().next()).or(open.last()).map(|t| t.id.clone()) else { return };
                 self.made.push((id.clone(), m.clone()));
                 id
             }

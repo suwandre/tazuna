@@ -488,6 +488,27 @@ fn main() -> Result<()> {
         println!("{}", [" The user sees them on a card.", " The user hears it on a card.", " The user hears them on a card."].iter().fold(text, |t, w| t.replacen(w, "", 1)));
         std::process::exit(i32::from(failed));
     }
+    // `tazuna transcribe FILE`: what is said in a recording, by the model picked for it (make/stt.rs; /transcribe or the app's Settings).
+    // `tazuna dictate FILE`: the same for what the app's microphone took, as JSON; `tazuna secs FILE`: how long a recording is
+    if let Some((what @ ("transcribe" | "dictate" | "secs"), file)) = std::env::args().nth(1).as_deref().zip(std::env::args().nth(2).filter(|_| std::env::args().count() == 3)) {
+        let path = std::path::PathBuf::from(file);
+        if what == "secs" {
+            if let Some(s) = make::stt::secs(&path) { println!("{s:.2}") }
+            return Ok(());
+        }
+        let base = labels::dir()?;
+        if what == "dictate" {
+            let got = std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| make::stt::dictated(b, &base));
+            println!("{}", match got { Ok((text, cost)) => json!({"text": text, "cost": cost}), Err(why) => json!({"error": why}) });
+            return Ok(());
+        }
+        let place = make::Place { cwd: std::env::current_dir()?, base, chat: "terminal".into() };
+        let last = std::sync::Arc::new(std::sync::Mutex::new(serde_json::Value::Null));
+        let keep = last.clone();
+        let (said, failed) = make::call(&json!({"kind": "text", "from": [path]}), &place, &|_| Ok(true), &|| false, std::sync::Arc::new(move |mut v| if v["made"].is_object() { *keep.lock().unwrap() = v["made"].take() }));
+        if failed { eprintln!("{}", said[0]["text"].as_str().unwrap_or_default()) } else { println!("{}", make::words(&last.lock().unwrap())) }
+        std::process::exit(i32::from(failed));
+    }
     if std::env::args().nth(1).as_deref() == Some("automations") {
         // `tazuna automations [add|run|on|off|remove|closed]`: messages that send themselves (automations.rs)
         return automations::main(&std::env::args().skip(2).collect::<Vec<_>>());
@@ -3345,7 +3366,7 @@ fn app_server(a: &Args) -> Result<()> {
                         // pictures: asked for at the message box ("do": "new"), or what is done with a card ("id": its step)
                         Some("make") if cmd["do"] == "new" => match busy(&s) || !live.idle() || !live.pending.is_empty() {
                             true => {
-                                info(&mut s, match cmd["job"].as_str() { Some("voice" | "music") => "It is made as soon as this reply is done.", _ => "Your pictures are made as soon as this reply is done." }.into());
+                                info(&mut s, match cmd["job"].as_str() { Some("voice" | "music") => "It is made as soon as this reply is done.", Some("write") => "It is written down as soon as this reply is done.", _ => "Your pictures are made as soon as this reply is done." }.into());
                                 own_pictures.push(cmd);
                             }
                             false => own_picture(&mut live, &mut s, &cmd, &send_back),
@@ -8679,7 +8700,7 @@ fn run_live(
                     }
                     continue;
                 }
-                // /image, /music, /speak: who makes them (make.rs), as in the app's Settings; with words: made by it, without the agent
+                // /image, /music, /speak, /transcribe: who makes them (make.rs), as in the app's Settings; with words: made by it, without the agent
                 if let Some((job, arg)) = make::Job::ALL.into_iter().find_map(|j| { let r = text.strip_prefix('/')?.strip_prefix(j.command())?; (r.is_empty() || r.starts_with(' ')).then(|| (j, r.trim())) }) {
                     let find = arg.strip_prefix("find").filter(|r| r.is_empty() || r.starts_with(' ')).map(str::trim);
                     let no = match (arg.parse::<usize>(), arg, find) {
@@ -8690,7 +8711,7 @@ fn run_live(
                         _ => {
                             match live.make_own(&json!({"job": job.id(), "words": arg, "said": text, "want": 1})) {
                                 Ok((t, e)) => s.apply(&e, t),
-                                Err(why) => s.apply(&json!({"type": "harness_info", "text": format!("not made: {why}")}), live.elapsed_ms()),
+                                Err(why) => s.apply(&json!({"type": "harness_info", "text": format!("{}: {why}", if job == make::Job::Write { "not written down" } else { "not made" })}), live.elapsed_ms()),
                             }
                             continue;
                         }
@@ -10046,7 +10067,7 @@ fn own_picture(live: &mut live::Live, s: &mut Session, cmd: &serde_json::Value, 
     match live.make_own(cmd) {
         Ok((t, e)) => s.apply(&e, t),
         Err(why) => {
-            s.apply(&note(format!("not made: {why}"), true), live.elapsed_ms());
+            s.apply(&note(format!("{}: {why}", if cmd["job"] == "write" { "not written down" } else { "not made" }), true), live.elapsed_ms());
             // (what was attached comes back to the box with the words)
             let mut back = json!({"type": "send_rejected", "text": cmd["said"].as_str().or(cmd["words"].as_str())});
             if cmd["from"].is_array() { back["files"] = cmd["from"].clone() }
@@ -10061,6 +10082,9 @@ fn card_op(live: &mut live::Live, s: &mut Session, cmd: &serde_json::Value, cwd:
     let done = match cmd["do"].as_str() {
         Some("use") => make::put(&made, cmd, cwd).map(Some),
         Some("back") => make::back(&made, cwd).map(Some),
+        // (a recording's text: into the project, and who its speakers are)
+        Some("save") => make::stt::save(&made, cmd, cwd).map(Some),
+        Some("names") => make::stt::names(&made, cmd).map(Some),
         Some("change" | "more") => live.make_again(&made, cmd).map(|()| None),
         Some("stop") => {
             make::stop(made["id"].as_str().unwrap_or_default());
@@ -10074,7 +10098,7 @@ fn card_op(live: &mut live::Live, s: &mut Session, cmd: &serde_json::Value, cwd:
             s.apply(&e, t);
         }
         Ok(None) => {}
-        Err(why) => s.apply(&note(format!("{}: {why}", if matches!(made["kind"].as_str(), Some("music" | "voice")) { "sounds" } else { "pictures" }), true), live.elapsed_ms()),
+        Err(why) => s.apply(&note(format!("{}: {why}", match made["kind"].as_str() { Some("music" | "voice") => "sounds", Some("written") => "the recording", _ => "pictures" }), true), live.elapsed_ms()),
     }
 }
 

@@ -847,6 +847,7 @@ pub fn describe(cmd: &str) -> &'static str {
         "image" => "Pictures by an image model: /image and what it shows (alone: which model)",
         "music" => "Music or a sound: /music and what it should sound like (alone: which model)",
         "speak" => "A text read aloud, as a file: /speak and the words (alone: which model)",
+        "transcribe" => "A recording written down: /transcribe and its path (alone: which model)",
         "jira" => "A ticket's text as the message: /jira KEY [request]",
         "keep-warm" => "Whether Claude's cache is kept while you are away (on, off)",
         "keys" => "All keyboard shortcuts",

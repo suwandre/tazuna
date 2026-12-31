@@ -1195,6 +1195,7 @@ pub struct Live {
     ears: bool,
     /// Whether it was given a model that makes pictures (make.rs; `makes` when it was started).
     maker: bool,
+    /** and for what there was a model then: one picked since is told to the agent with the next message */ kinds: Vec<crate::make::Job>,
     /// This process's recording has a line in the run log, so its conversation finds it when it is opened again.
     in_log: bool,
     desk: std::sync::Arc<crate::browse::Desk>,
@@ -1489,6 +1490,7 @@ impl Live {
             page: false,
             ears: false,
             maker: false,
+            kinds: vec![],
             in_log: false,
             desk: Default::default(),
             left_out: vec![],
@@ -2019,9 +2021,11 @@ impl Live {
                 self.respawn(m, e);
             }
         }
-        // somebody listens to recordings since (hear.rs): the agent has the tool from this message on, resuming the session.
-        // Switched off it stays until the next process, and says so: its list begins the cached prompt
-        if self.child.is_some() && !self.ears && self.tasks.is_empty() && self.hears() {
+        // somebody listens to recordings since (hear.rs), or makes pictures, music, voices or texts (make.rs): the agent has the
+        // tool, in the words for what is on, from this message on, resuming the session. Switched off it stays until the next
+        // process, and says so: its list begins the cached prompt
+        let new_maker = || self.makes() && crate::make::on().iter().any(|j| !self.kinds.contains(j));
+        if self.child.is_some() && self.tasks.is_empty() && (!self.ears && self.hears() || new_maker()) {
             let (m, e) = (self.model.clone(), self.effort.clone());
             self.respawn(m, e);
         }
@@ -2106,6 +2110,8 @@ impl Live {
         let (mut content, notes) = if attach { user_content(text, &self.cwd) } else { (Value::Null, vec![]) };
         run.images = content.is_array();
         run.names = went.iter().flat_map(|r| &r.chats).map(|c| (c.handle.clone(), c.title.clone())).collect();
+        // (a recording among them, which no model here hears by itself: that it can be written down, for the model alone)
+        let sent = match attach.then(|| self.makes().then(|| crate::make::stt::note(&words(text), &self.cwd)).flatten()).flatten() { Some(n) => format!("{sent}\n\n{n}"), None => sent };
         match content.as_array_mut().and_then(|parts| parts.last_mut()) {
             Some(t) => t["text"] = json!(sent),
             None => content = json!(sent),
@@ -4948,6 +4954,7 @@ impl Live {
             // and who makes pictures (make.rs)
             cmd.env_remove("TAZUNA_MAKER");
             self.maker = self.makes();
+            self.kinds = if self.maker { crate::make::on() } else { vec![] };
             if self.maker {
                 cmd.env("TAZUNA_MAKER", "1");
             }
@@ -5021,6 +5028,7 @@ impl Live {
         let ears = if self.ears { crate::hear::TOOL } else { "" };
         // (nor making a picture: what it may cost is asked about by itself, make.rs)
         self.maker = self.makes();
+        self.kinds = if self.maker { crate::make::on() } else { vec![] };
         let maker = if self.maker { crate::make::TOOL } else { "" };
         let allowed = [self.turn_mode().1, if earlier.is_empty() { "" } else { &its }, page, ears, maker, if led.is_some() { crate::team::TOOLS } else { "" }].into_iter().filter(|a| !a.is_empty()).collect::<Vec<_>>().join(",");
         if !allowed.is_empty() {
@@ -8767,6 +8775,44 @@ mod tests {
         assert_eq!(lines(&dir), n + 1);
         crate::make::makes(None);
         drop((live, later));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A model picked in the middle of a conversation reaches the agent with the next message, whatever it is for; one switched off
+    /// costs no new process. A recording that is named goes with how to have it written down, for the agent alone.
+    #[cfg(unix)]
+    #[test]
+    fn what_is_picked_meanwhile_is_there_from_the_next_message_on() {
+        use crate::make::Job;
+        let (mut live, dir) = stub::live("maker-later");
+        let over = |live: &mut Live| { stub::feed(live, json!({"type": "result", "subtype": "success", "is_error": false, "result": "ok", "total_cost_usd": 0.01})); live.poll(); };
+        let made = |dir: &Path| stub::flag(&stub::started(dir), "--allowedTools").unwrap_or_default().split(',').any(|t| t == crate::make::TOOL);
+        crate::make::does(&[]);
+        live.send_typed("hello").unwrap();
+        stub::feed(&live, json!({"type": "system", "subtype": "init", "session_id": "c-1", "model": "claude-opus-5-5"}));
+        over(&mut live);
+        assert!(!made(&dir));
+        let mut n = live.generation;
+        for (on, anew) in [(&[Job::Picture][..], true), (&[Job::Picture], false), (&[Job::Picture, Job::Write], true), (&[Job::Write], false), (&[Job::Write, Job::Music], true), (&[], false), (&[Job::Write], false)] {
+            crate::make::does(on);
+            live.send_typed("go on").unwrap();
+            assert_eq!(live.generation != n, anew, "{on:?}");
+            n = live.generation;
+            over(&mut live);
+        }
+        assert!(made(&dir));
+        let call = dir.join("my call.wav");
+        std::fs::write(&call, "x").unwrap();
+        let text = format!("What do they want? \"{}\"", call.display());
+        let (_, e) = live.send_typed(&text).unwrap();
+        assert_eq!(e["text"], text.as_str(), "on screen as it was typed");
+        let sent = |w: &str| (0..200).any(|_| std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains(w)) || { std::thread::sleep(Duration::from_millis(10)); false });
+        assert!(sent("[tazuna: this is a recording that you cannot hear."));
+        over(&mut live);
+        crate::make::does(&[]);
+        live.send_typed(&format!("And here? {}", dir.join("other.wav").display())).unwrap();
+        assert!(sent("And here?") && std::fs::read_to_string(dir.join("stdin")).unwrap().matches("that you cannot hear").count() == 1);
+        drop(live);
         std::fs::remove_dir_all(&dir).ok();
     }
 

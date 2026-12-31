@@ -218,7 +218,8 @@ pub fn wav(pcm: &[u8], rate: u32, channels: u16) -> Vec<u8> {
     b
 }
 
-/// How long it is, in seconds: a WAV by its head, an MP3 by going through its frames. None: another kind, or a broken file.
+/// How long it is, in seconds: an MP3 by going through its frames, any other by what is written at its beginning (or, in an Ogg,
+/// at its end). None: a kind that is not known here, or a broken file.
 pub fn secs(b: &[u8]) -> Option<f64> {
     let le = |at: usize| Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?));
     let s = match kind(b)?.0 {
@@ -252,9 +253,40 @@ pub fn secs(b: &[u8]) -> Option<f64> {
             }
             s
         }
+        // (the samples are counted in its first block, after how many there are a second: 20 bits and 36)
+        "flac" => {
+            let n = b.get(18..26)?.iter().fold(0u64, |n, x| n << 8 | u64::from(*x));
+            (n & 0xf_ffff_ffff) as f64 / (n >> 44) as f64
+        }
+        // (each page says how many samples there were by its end: the last page's, less what is skipped at the start)
+        "ogg" => {
+            let last = b.windows(4).rposition(|w| w == b"OggS")?;
+            let all = u64::from_le_bytes(b.get(last + 6..last + 14)?.try_into().ok()?);
+            let head = b.get(28..76)?;
+            let (rate, skip) = if head.starts_with(b"OpusHead") { (48_000, u64::from(u16::from_le_bytes([head[10], head[11]]))) } else if head.starts_with(b"\x01vorbis") { (u32::from_le_bytes(head[12..16].try_into().ok()?), 0) } else { return None };
+            all.saturating_sub(skip) as f64 / f64::from(rate)
+        }
+        "m4a" => {
+            let h = inside(inside(b, b"moov")?, b"mvhd")?;
+            let be = |at: usize| Some(u64::from(u32::from_be_bytes(h.get(at..at + 4)?.try_into().ok()?)));
+            if h.first()? == &1 { (be(24)? << 32 | be(28)?) as f64 / be(20)? as f64 } else { be(16)? as f64 / be(12)? as f64 }
+        }
         _ => return None,
     };
     Some(s).filter(|s| s.is_finite() && *s > 0.0)
+}
+
+/// What is in the box `name` of an MP4 file, or of a box in it.
+fn inside<'a>(b: &'a [u8], name: &[u8; 4]) -> Option<&'a [u8]> {
+    let mut at = 0;
+    loop {
+        let h = b.get(at..at + 8)?;
+        let (long, head) = match u32::from_be_bytes(h[..4].try_into().ok()?) { 0 => (b.len() - at, 8), 1 => (usize::try_from(u64::from_be_bytes(b.get(at + 8..at + 16)?.try_into().ok()?)).ok()?, 16), n => (n as usize, 8) };
+        if long < head { return None }
+        let end = at.checked_add(long)?;
+        if &h[4..] == name { return b.get(at + head..end.min(b.len())) }
+        at = end;
+    }
 }
 
 /// `path` in another format, by the Mac's own `afconvert` (it writes no MP3).
@@ -314,6 +346,26 @@ pub mod tests {
     fn a_file_of_sound_says_what_it_is_and_how_long() {
         let w = wav(&vec![1; 24_001], 12_000, 1);
         assert_eq!((kind(&w).unwrap().0, secs(&w), w.len()), ("wav", Some(1.0), 24_044), "an odd byte is none of a sample's");
+        // a FLAC's first block, an Ogg's last page (Opus, with what is skipped at the start), an MP4's head: after the sound, with
+        // a large box before it, in either of its two sizes; a recorder's, which says no length
+        let mut f = b"fLaC\0\0\0\x22\x10\0\x10\0\0\0\0\0\0\0".to_vec();
+        f.extend((16_000u64 << 44 | 15 << 36 | 40_000).to_be_bytes());
+        assert_eq!((secs(&f), secs(&f[..20])), (Some(2.5), None));
+        let page = |n: u64, d: &[u8]| { let mut p = b"OggS\0\0".to_vec(); p.extend(n.to_le_bytes()); p.extend([0; 12]); p.extend([1, d.len() as u8]); p.extend(d); p };
+        let mut head = b"OpusHead\x01\x01\x38\x01\x80\xbb\0\0\0\0\0".to_vec();
+        head.resize(60, 0);
+        assert_eq!(secs(&[page(0, &head), page(48_312, b"x")].concat()), Some(1.0));
+        let mut v = b"\x01vorbis\0\0\0\0\x01".to_vec();
+        v.extend(44_100u32.to_le_bytes());
+        v.resize(60, 0);
+        assert_eq!((secs(&[page(0, &v), page(88_200, b"x")].concat()), secs(&page(5, &[7; 60]))), (Some(2.0), None));
+        let bx = |n: &[u8], d: &[u8]| [&(d.len() as u32 + 8).to_be_bytes()[..], n, d].concat();
+        let old = [&[0; 12][..], &600u32.to_be_bytes(), &1_500u32.to_be_bytes()].concat();
+        let new = [&[1, 0, 0, 0][..], &[0; 16], &1_000u32.to_be_bytes(), &7_000u64.to_be_bytes()].concat();
+        let big = [&1u32.to_be_bytes()[..], b"mdat", &24u64.to_be_bytes(), &[0; 8]].concat();
+        assert_eq!(secs(&[bx(b"ftyp", b"M4A "), big, bx(b"moov", &bx(b"mvhd", &old))].concat()), Some(2.5));
+        assert_eq!(secs(&[bx(b"ftyp", b"mp42"), bx(b"moov", &[bx(b"udta", b"x"), bx(b"mvhd", &new)].concat())].concat()), Some(7.0));
+        assert_eq!([secs(&bx(b"ftyp", b"M4A ")), secs(&[bx(b"ftyp", b"M4A "), bx(b"moov", &bx(b"mvhd", &[0; 20]))].concat()), secs(&[&bx(b"ftyp", b"M4A ")[..], &[0, 0, 0, 3, b'm', b'o', b'o', b'v']].concat())], [None; 3]);
         // an MP3 of ten frames at 128 kbit and 44.1 kHz, bare, with a tag before it, and with rubbish between two parts
         let frame = [&[0xff, 0xfb, 0x90, 0x44][..], &[0; 413]].concat();
         let bare = frame.repeat(10);
