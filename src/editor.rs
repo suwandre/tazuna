@@ -840,6 +840,7 @@ pub fn describe(cmd: &str) -> &'static str {
         "mode" => "The permission mode: auto, full, ask, edits, review or plan",
         "exit" => "Leave tazuna (ctrl-d too); tazuna -c comes back to it",
         "explorer" => "The model that searches the repo for the main one",
+        "firecrawl" => "Whether Firecrawl reads pages that block tazuna (on, off)",
         "id" => "Copy this chat's ID, to name it in a message of any other",
         "jira" => "A ticket's text as the message: /jira KEY [request]",
         "keep-warm" => "Whether Claude's cache is kept while you are away (on, off)",

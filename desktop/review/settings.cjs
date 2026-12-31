@@ -105,6 +105,19 @@ const tests = {
     check('after six seconds it says so', await t.until(async () => /Not saved/.test(await t.said(t.row('Answer general'))), 7000) && await route.getAttribute('aria-checked') === 'true');
     await t.done();
   },
+  // Firecrawl for blocked pages: on until switched off, beside who may see the code; a core before it has no such row
+  async firecrawl(b) {
+    const NAME = 'Read blocked pages through Firecrawl', t = await open(b, 'Privacy & spend'), one = sw(t, NAME);
+    same('on by default', await one.getAttribute('aria-checked'), 'true');
+    check('what goes there is said', /gets the page's address, never your code/.test(await t.said(t.row(NAME))), await t.said(t.row(NAME)));
+    await one.click(); await t.wait(200); same('off, and kept', [await one.getAttribute('aria-checked'), await t.ops('firecrawl')], ['false', [{ op: 'firecrawl', on: false }]]);
+    await t.core((w) => { window.__UNSAVED__ = w; }, NO_WRITE); await one.click(); await t.wait(250);
+    same('refused: as it was, with why', [await one.getAttribute('aria-checked'), /Not saved: /.test(await t.said(t.row(NAME)))], ['false', true]);
+    await t.core(() => { window.__UNSAVED__ = null; }); await one.click(); await t.wait(250); same('on again', [await one.getAttribute('aria-checked'), /Not saved/.test(await t.said())], ['true', false]);
+    await t.done();
+    const old = await open(b, 'Privacy & spend', { init: 'window.__OLD_CORE__ = true' }); same('an older core: no row', [await sw(old, NAME).count(), await old.d.getByText('Who may see your code').count() > 0], [0, true]);
+    await old.done();
+  },
   // a percent written by hand is a choice of its own; the quick ones around it
   async compact(b) {
     const t = await open(b, 'General', { init: 'window.__AUTOCOMPACT__ = 65' });

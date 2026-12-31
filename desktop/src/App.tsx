@@ -1917,6 +1917,7 @@ export default function App() {
     route: ["Whether general questions may go to a chat", () => settingsAt("General")],
     recall: ["Whether the agent may look up earlier conversations", () => settingsAt("General")],
     "keep-warm": ["Whether Claude's cache is kept while you are away", () => settingsAt("General")],
+    firecrawl: ["Whether Firecrawl reads pages that block tazuna", () => settingsAt("Privacy & spend")],
     phone: ["Your conversations on your phone", () => settingsAt("Phone")],
     usage: ["Cost by day and model, cache, plan", () => setOverlay("usage")],
     keys: ["All keyboard shortcuts", () => setOverlay("shortcuts")],

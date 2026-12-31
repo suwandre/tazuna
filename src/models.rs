@@ -2670,7 +2670,7 @@ thread_local! {
     static SAVED: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) };
 }
 
-fn saved_key(var: &str) -> Option<String> {
+pub(crate) fn saved_key(var: &str) -> Option<String> {
     let of = |v: &Value| v[var].as_str().map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
     SAVED.with_borrow(|s| s.as_ref().map(of)).unwrap_or_else(|| of(&saved_keys()))
 }

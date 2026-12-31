@@ -239,6 +239,8 @@ export type Settings = { providers: Provider[]; data_any: boolean; route: boolea
   ears?: Ears | null;
   /** whether a paused Claude conversation's cache is kept warm (absent: a core before it) */
   keep_warm?: boolean;
+  /** whether Firecrawl reads the pages tazuna cannot (absent: a core before it) */
+  firecrawl?: boolean;
   /** core 0.11 on: why the last setting sent was not kept (said once); why keys.json cannot be read; the model in use is not
    * one the data policy lets see the code, so nothing is sent */
   unsaved?: string | null; keys_error?: string | null; model_blocked?: boolean };
@@ -547,6 +549,8 @@ export const core = {
   setAutocompact: (value: number | null) => to("op", { msg: { op: "autocompact", value } }),
   /** a paused Claude conversation's cache kept warm: every open conversation follows it */
   setKeepWarm: (on: boolean) => to("op", { msg: { op: "keep_warm", on } }),
+  /** Firecrawl for the pages tazuna cannot read: taken at the next page */
+  setFirecrawl: (on: boolean) => to("op", { msg: { op: "firecrawl", on } }),
   /** reasoning as text where a provider drops it: auto (the default), off or on; taken as each own-loop engine starts */
   setRecall: (on: boolean) => to("op", { msg: { op: "recall", on } }),
   /** who listens: played a test sound first (the answer is the next settings) */

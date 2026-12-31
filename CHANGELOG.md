@@ -16,6 +16,30 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.32.0 (not released yet): pages that block tazuna
+
+What changes for you, with any model but Claude, which has its own way to the web:
+
+- **Pages that turned tazuna away can be read.** Stack Overflow, npm, X and others block programs, some pages are empty without a browser, and PDFs could not be read at all. tazuna now asks [Firecrawl](https://www.firecrawl.dev) for such a page, and the step says "(through Firecrawl)".
+- **Web search goes on when Exa's free limit is reached**, through Firecrawl too.
+- **It gets the page's address or the search's words, nothing else**, and no address that looks private: with a token, a key or an e-mail address in it, a long random ID, on Jira, Slack, SharePoint or Google Docs, or on your own network. Behind a proxy it is never asked.
+- On by default, free up to a daily limit, no account needed. Desktop **Settings → Privacy & spend → Read blocked pages through Firecrawl**, terminal `/firecrawl off`. [More](docs/GUIDE.md#pages-that-block-tazuna)
+- A page that stays unread now says why, where an empty one looked like a page with nothing on it. crates.io no longer answers "not found".
+
+Fourteen public pages, nine of them picked because they are hard (blocked, scripts alone, a PDF), read once by each on 2026-12-31:
+
+| | before | now |
+|---|---:|---:|
+| Pages whose text came | 5 of 14 | 12 of 14 |
+
+Still not: Reddit, which Firecrawl doesn't read either, and OpenAI's API prices, whose address leads to another page. In everyday chats most pages could be read before, so expect less there: of 45 read in our own projects, 3 had failed, 2 of them because they were gone.
+
+| | 0.30.6 | with this |
+|---|---:|---:|
+| binary, both built here without the phone's page | 11,907,920 bytes | 11,940,992 bytes |
+| memory in the terminal | 9.9 MB | 10.0 MB |
+
+What is sent to the models for a normal run is unchanged.
 ## 0.31.1 (2026-12-31): the Browser tab keeps its size, and links open where they belong
 
 What changes for you:

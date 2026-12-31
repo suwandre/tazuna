@@ -244,6 +244,7 @@ const PROVIDERS = [["SubRouter", "subrouter.ai", "sk-..."], ["Mortera", "mortera
       setTimeout(() => { E.trying = null; r.tried = /mortera:gpt/.test(r.id) ? "silent" : "heard"; if (r.tried === "heard") E.pick = r.id; again(); }, window.__EARS_MS__ ?? 1600); return null;
     }
     if (cmd === "op" && args.msg.op === "keep_warm") return keep({ keep_warm: args.msg.on });
+    if (cmd === "op" && args.msg.op === "firecrawl") return keep({ firecrawl: args.msg.on });
     if (cmd === "op" && args.msg.op === "spend_cap") return keep({ spend_cap: args.msg.value });
     if (cmd === "op" && args.msg.op === "data") { K.data_any = args.msg.policy === "any"; return null; }
     // Claude's auto-compact (newer cores): kept here; `__SETTINGS_MS__` holds the reply back, for its pending state;
@@ -252,7 +253,7 @@ const PROVIDERS = [["SubRouter", "subrouter.ai", "sk-..."], ["Mortera", "mortera
     // reasoning as text where a provider drops it: "auto" (the default), "off" or "on"
     if (cmd === "op" && args.msg.op === "reasoning_as_text") { window.__REASONING_AS_TEXT__ = args.msg.value; return null; }
     if (cmd === "op" && args.msg.op === "settings") { setTimeout(() => T.emit("tazuna-view", { tid: args.tid, msg: { type: "settings", version: "0.1.176", data_any: kept.data_any, route: kept.route, spend_cap: kept.spend_cap, spent_24h: kept.spent_24h, unsaved: kept.unsaved ?? null, keys_error: kept.keys_error ?? null, model_blocked: !!kept.model_blocked,
-      ears: window.__EARS__ === undefined ? null : JSON.parse(JSON.stringify(window.__EARS__)), recall: kept.recall ?? true, keep_warm: kept.keep_warm ?? true, autocompact: window.__AUTOCOMPACT__ ?? null, reasoning_as_text: window.__REASONING_AS_TEXT__ ?? "auto", providers: PROVIDERS } }), window.__SETTINGS_MS__ ?? 20); delete K.unsaved; return null; }
+      ears: window.__EARS__ === undefined ? null : JSON.parse(JSON.stringify(window.__EARS__)), recall: kept.recall ?? true, keep_warm: kept.keep_warm ?? true, firecrawl: window.__OLD_CORE__ ? undefined : kept.firecrawl ?? true, autocompact: window.__AUTOCOMPACT__ ?? null, reasoning_as_text: window.__REASONING_AS_TEXT__ ?? "auto", providers: PROVIDERS } }), window.__SETTINGS_MS__ ?? 20); delete K.unsaved; return null; }
     // a sign-in: ChatGPT through the browser, then its welcome; Copilot and SuperGrok show their code and wait there
     if (cmd === "op" && args.msg.op === "login" && PROVIDERS.find((x) => x.name === args.msg.provider)?.sign_in) {
       const p = PROVIDERS.find((x) => x.name === args.msg.provider), say = (o, ms = 20) => setTimeout(() => T.emit("tazuna-view", { tid: args.tid, msg: { type: "signin", provider: p.name, ok: null, first: false, ...o } }), ms);

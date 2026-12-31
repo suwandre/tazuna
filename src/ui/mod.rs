@@ -3776,11 +3776,13 @@ pub fn run_key(t: &Tool, cwd: &str) -> String {
 pub fn fetch_label(t: &Tool) -> String {
     let url = t.input["url"].as_str().unwrap_or_default();
     let title = t.result.as_deref().and_then(|r| r.lines().next()).and_then(|l| l.split_once(" titled \"").or_else(|| l.split_once(" · \""))).and_then(|(_, r)| r.split_once("\", HTTP")).map(|(t, _)| t.to_string());
+    // (who read it, where that was not tazuna: its address went there, firecrawl.rs)
+    let by = if t.result.as_deref().and_then(|r| r.lines().next()).is_some_and(|l| l.starts_with("[fetched ") && l.contains(", HTTP 200 through Firecrawl, as ")) { " (through Firecrawl)" } else { "" };
     title.unwrap_or_else(|| {
         let bare = url.split_once("://").map_or(url, |(_, r)| r);
         let bare = bare.split(['?', '#']).next().unwrap_or(bare).trim_end_matches('/');
         bare.chars().take(80).collect()
-    })
+    }) + by
 }
 
 /// A recording that was listened to: its file, or that it is the page's, the part, and how long it is (src/hear.rs says it).
@@ -9168,6 +9170,8 @@ mod tests {
         let tool = |result: &str, url: &str| Tool { id: "f".into(), name: "fetch".into(), input: serde_json::json!({"url": url}), result: Some(result.into()), error: false, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None, tests: None, word: None, lines: None };
         assert_eq!(fetch_label(&tool("[fetched https://x.com/a titled \"Crypto prices today\", HTTP 200: web content]\nbody", "https://x.com/a")), "Crypto prices today");
         assert_eq!(fetch_label(&tool("[fetched https://x.com/a · \"Crypto prices today\", HTTP 200: web content]\nbody", "https://x.com/a")), "Crypto prices today", "a recording from before 0.3.7");
+        assert_eq!(fetch_label(&tool("[fetched https://x.com/a titled \"Prices\", HTTP 200 through Firecrawl, as the page is a PDF: web content]\nbody", "https://x.com/a")), "Prices (through Firecrawl)");
+        assert_eq!(fetch_label(&tool("[fetched https://x.com/a, HTTP 200 through Firecrawl, as the page is a PDF: web content]\nbody", "https://x.com/a")), "x.com/a (through Firecrawl)");
         assert_eq!(fetch_label(&tool("[fetched https://api.coingecko.com/api/v3/global, HTTP 200: web content]\n{}", "https://api.coingecko.com/api/v3/global?x=1")), "api.coingecko.com/api/v3/global");
         let mut p = ListPanel { title: "fetch".into(), head: "  #   took     what".into(), rows: vec![(format!("{:>3}  {:>7}  {}  {}", 1, "0.5s", "✓", "Crypto prices today"), Tone::Plain)], scroll: 0,
             links: vec![Some("https://x.com/a".into())], link_from: 17, hscroll: 0, details: vec![None], open: Default::default(), pending: false };

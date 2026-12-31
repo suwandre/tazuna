@@ -28,6 +28,7 @@ mod diag;
 mod editor;
 mod engine;
 mod far;
+mod firecrawl;
 mod hooks;
 mod labels;
 mod lessons;
@@ -2083,8 +2084,8 @@ impl std::io::Write for Answer<'_> {
 }
 
 /// What a window may ask of its tazuna, by name; anything else is left out.
-const OPS: [&str; 80] = ["phone", "sync", "computers", "pic", "alone", "allow_checks", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "seller_costs", "seller_facts", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "chats", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
-    "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "git", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall", "keep_warm", "ears",
+const OPS: [&str; 81] = ["phone", "sync", "computers", "pic", "alone", "allow_checks", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "seller_costs", "seller_facts", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "chats", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
+    "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "git", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall", "keep_warm", "firecrawl", "ears",
     "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_restore", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
 
 /// `tazuna app-server [flags]` (2026-11-15): tazuna's core behind the desktop app (docs/DESKTOP.md). Commands come as JSON
@@ -3123,7 +3124,7 @@ fn app_server(a: &Args) -> Result<()> {
                             let _ = writeln!(o, "{}", json!({"type": "settings", "providers": providers, "data_any": live.data_any, "route": route_on(),
                                 "unsaved": unsaved.take(), "keys_error": models::keys_unreadable(), "model_blocked": untrusted_in_use(&live).is_some(),
                                 "version": env!("CARGO_PKG_VERSION"), "spend_cap": live::spend_cap(), "spent_24h": live::paid_since(&labels::dir()?.join("runs.jsonl"), now.saturating_sub(86_400)),
-                                "autocompact": live::autocompact(), "recall": recall::enabled(), "keep_warm": live::keeps_warm(), "ears": hear::view(|| app_catalog().unwrap_or_default()), "reasoning_as_text": match live::reasoning_as_text() { Some(true) => "on", Some(false) => "off", None => "auto" }}));
+                                "autocompact": live::autocompact(), "recall": recall::enabled(), "keep_warm": live::keeps_warm(), "firecrawl": firecrawl::on(), "ears": hear::view(|| app_catalog().unwrap_or_default()), "reasoning_as_text": match live::reasoning_as_text() { Some(true) => "on", Some(false) => "off", None => "auto" }}));
                             let _ = o.flush();
                         }
                         // a provider's key from the settings page: saved and its host trusted, as /login does
@@ -3279,6 +3280,10 @@ fn app_server(a: &Args) -> Result<()> {
                         // whether a paused Claude conversation's cache is kept warm: every open conversation follows it
                         Some("keep_warm") => {
                             unsaved = keep_setting(live::keep_warm_file(), (cmd["on"] != true).then_some("off")).err().map(|e| format!("{e:#}"));
+                        }
+                        // whether Firecrawl reads the pages tazuna cannot: taken at the next page
+                        Some("firecrawl") => {
+                            unsaved = keep_setting(firecrawl::file(), (cmd["on"] != true).then_some("off")).err().map(|e| format!("{e:#}"));
                         }
                         // MCP servers for every model (~/.config/tazuna/mcp.json), as the terminal's /mcp: the settings page lists
                         // them, adds, removes and checks one (logging in where it asks), and switches them on or off (remembered)
@@ -8575,6 +8580,20 @@ fn run_live(
                     }}), at);
                     continue;
                 }
+                // /firecrawl on|off: whether Firecrawl reads the pages tazuna cannot. Kept, as in the app's Settings
+                if text == "/firecrawl" || text.starts_with("/firecrawl ") {
+                    let at = live.elapsed_ms();
+                    let saved = match text["/firecrawl".len()..].trim() {
+                        "on" => keep_setting(firecrawl::file(), None),
+                        "off" => keep_setting(firecrawl::file(), Some("off")),
+                        _ => Ok(()),
+                    };
+                    s.apply(&json!({"type": "harness_info", "text": match saved {
+                        Ok(()) => format!("firecrawl: {}, a page that blocks tazuna, needs a browser or is a PDF is read by Firecrawl, which gets its address and nothing else. It also searches when Exa's free limit is reached. Free up to a daily limit (/firecrawl on, /firecrawl off)", if firecrawl::on() { "on" } else { "off" }),
+                        Err(e) => format!("firecrawl: not saved: {e:#}"),
+                    }}), at);
+                    continue;
+                }
                 // /explorer [on|off|MODEL], /verify [on|off], /review [on|off|MODEL]: as their flags at start, for the rest of
                 // the session (claude restarts with them and resumes the conversation)
                 if ["/explorer", "/verify", "/review"].iter().any(|c| text == *c || text.starts_with(&format!("{c} "))) {
@@ -8617,9 +8636,11 @@ fn run_live(
                 if text == "/data" || text.starts_with("/data ") {
                     let at = live.elapsed_ms();
                     let info = match text["/data".len()..].trim() {
-                        // where else data goes: a hand-off turn's web search (engine.rs `tool_list`) sends its query alone
+                        // where else data goes: a hand-off turn's web search (engine.rs `tool_list`) sends its query alone, a page
+                        // tazuna cannot read its address (firecrawl.rs)
                         "" => format!("data: {}, /data trusted (only providers on the trusted list) or /data any; a web search in a turn handed \
-                            to the agent sends its query to Exa (own loop) or Anthropic (Claude); {}", if live.data_any { "any" } else { "trusted" }, kept_keys(live)),
+                            to the agent sends its query to Exa (own loop) or Anthropic (Claude){}; {}", if live.data_any { "any" } else { "trusted" },
+                            if firecrawl::on() { "; Firecrawl gets the address of a page tazuna cannot read itself, and the query when Exa does not answer (/firecrawl off)" } else { "" }, kept_keys(live)),
                         "trusted" => {
                             live.data_any = false;
                             let untrusted = live.provider.as_ref().is_some_and(|p| check_data(&p.0, false).is_err());
