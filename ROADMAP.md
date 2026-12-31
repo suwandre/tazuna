@@ -342,6 +342,10 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-31, models for single jobs, pictures first (the user: tazuna "all in one"). A model that draws, speaks or writes down cannot lead a conversation, so it is no choice in the model picker's list of chat models: it is picked once for its job, and
+  the one you talk to calls it, or you do without it. Off until picked: 413 tokens a conversation while on, none while off. One tool, `make`, for all that follows (music, voices, video), so more kinds cost words, not tools. What is made lies in
+  tazuna's own folder, not in the project: the user chooses first, and a project's git stays clean. A stop does not pretend: what a provider has begun is paid for, so it is kept when it comes. Prices are the providers' own lists; one that names none is
+  asked about, then goes by what the last one cost. Not taken: a default model (the first test decides that), a gallery of all pictures (each stands in its chat), syncing them.
 - 2026-12-31, Firecrawl as the second way to a page for the own loop (the user's idea and yes; `src/firecrawl.rs`), asked only when `fetch` falls short: turned away, empty without a browser, a PDF, too slow; and for a search when Exa does not
   answer, which 2026-11-22 left open. No key needed. Of 14 pages picked to be hard, `fetch` alone read 5 and both together 12. Not for Claude's own loop: 8 of 321 reads there since 2026-11-26 failed in a way it could mend, and
   it hands over whole pages where WebFetch gives an answer. Not their code (AGPL). A key counts only when saved in tazuna: one in the environment is a project's.

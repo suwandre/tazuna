@@ -16,6 +16,22 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Not released yet: pictures, made by a model you pick
+
+What changes for you:
+
+- **Your agent can have pictures made while it works**: a logo, art for a game, a header for a page. It sees them small and can choose. Pick who makes them once: desktop **Settings → Models by job**, terminal `/image`. OpenRouter, SubRouter and Mortera have such models, listed with their prices.
+- **Or ask for one yourself**, without the agent and without using your plan: `/image a paper fox`, or pick a picture model at the message box and just describe it. The agent is told with your next message which pictures you had made.
+- **On a card in the answer** (desktop): choose one, have it changed ("taller ears"), have more like these, or put it in the project, never over a file of yours.
+- **The files stay on your computer**, in tazuna's own folder, until one is put in a project. Settings shows how much room they take and deletes them.
+- **You are asked first** from $0.10 on (or always, from $1, never) and when no price is known. Each cost is on its card, and your spending cap counts it.
+- **Off until you pick a model.** [More](docs/GUIDE.md#have-pictures-made)
+
+| Tokens in a conversation's first call (Claude Haiku 5.5, small repo, 2026-12-31) | |
+|---|---:|
+| no model picked | 3,685, as before |
+| one picked | 4,098 (+413) |
+
 ## 0.33.0 (2026-12-31): web pages, read properly
 
 What changes for you, with any model but Claude, which has its own way to the web:
