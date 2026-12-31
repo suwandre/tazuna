@@ -1,5 +1,5 @@
 // What comes up from the bottom: usage, the model, where to begin, the computers, more of a conversation, a step.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { idText } from "../src/lib/chats";
 import { usd } from "../src/lib/types";
 import { withModel } from "../src/lib/startPick";
@@ -8,7 +8,6 @@ import { daysAgo, folderOf, Icon, modelSaid, Path, since, type IconName } from "
 import { accountsOf, Bar } from "./home";
 import { Glide, In, Stay, Swap, usePull } from "./move";
 import { toInstall } from "./pair";
-import { touched } from "./state";
 import { StepSheet } from "./step";
 import { can, denied, set, want, type Want } from "./tell";
 
@@ -110,20 +109,56 @@ function Mode({ c }: { c: string }) {
 }
 
 function More({ c, dir }: { c: string; dir: string | null }) {
-  const a = useApp(), t = a.talks.get(c), b = a.home?.running.find((r) => sameTalk(r, c)), n = touched(t?.top).files, row = a.home?.list.find((r) => r.ids.includes(c) || b?.ids.some((i) => r.ids.includes(i))), id = row?.handle && idText(row.handle);
+  const a = useApp(), t = a.talks.get(c), b = a.home?.running.find((r) => sameTalk(r, c)), row = a.home?.list.find((r) => r.ids.includes(c) || b?.ids.some((i) => r.ids.includes(i))), id = row?.handle && idText(row.handle);
   const copy = () => void navigator.clipboard.writeText(id!).then(() => { a.set({ sheet: null }); a.say(`Copied “${id}”. Paste it into any message.`); }, () => a.say("Your browser did not let it be copied."));
   return (<><h3>{b?.title || "This conversation"}</h3>
-    {folderOf(t?.top.cwd ?? dir) !== "Chat" && <Pick icon="diff" sub={n ? `${n} file${n === 1 ? "" : "s"} by this conversation` : "Since the last commit"} onClick={() => a.go({ page: "review", c, dir }, "in")}>Changes</Pick>}
-    <Pick icon="hand" sub={MODES.find(([x]) => x === t?.top.mode)?.[2] ?? "Never asks"} onClick={() => a.set({ sheet: { is: "mode" } })}>What it may do: {modeName(t?.top.mode)}</Pick>
+    {folderOf(t?.top.cwd ?? dir) !== "Chat" && <Pick icon="diff" sub="Since the last commit" onClick={() => a.go({ page: "review", c, dir }, "in")}>All uncommitted changes</Pick>}
+    {!a.readOnly && <Pick icon="hand" sub={MODES.find(([x]) => x === t?.top.mode)?.[2] ?? "Never asks"} onClick={() => a.set({ sheet: { is: "mode" } })}>What it may do: {modeName(t?.top.mode)}</Pick>}
     <Pick icon="bars" sub={t ? `${usd(t.top.cost)} so far` : undefined} onClick={() => a.set({ sheet: { is: "use" } })}>Usage</Pick>
     <Pick icon="copy" off={!id} sub={id ?? (row ? "Your computer's tazuna is too old for it" : "After its first reply")} onClick={copy}>Copy chat ID</Pick></>);
 }
 
+function Outbox() {
+  const a = useApp(), pc = a.pc;
+  return <><h3>Outbox</h3>
+    {a.queue.filter((w) => w.pc === pc?.id).map((w) => <div className="outbox-row" key={w.id}>
+      <Pick icon="clock" sub={`${a.sending === w.id ? "Sending to" : w.attempted ? "Awaiting confirmation from" : "Queued for"} ${pc?.name}`} onClick={() => a.go({ page: "talk", c: w.c, dir: w.dir }, "in")}>{w.text || w.files?.[0]?.name}</Pick>
+      {!w.attempted && <button className="link" disabled={a.sending === w.id} onClick={() => a.unsend(w)}>Take back</button>}
+    </div>)}
+    {a.unaddressed.length > 0 && <p className="us sub">These older items have no computer assigned. Recover them as drafts to check before you send.</p>}
+    {pc && a.unaddressed.map((w) => <Pick key={w.id} sub={`Recover as a draft for ${pc.name}`} onClick={() => a.recover(w, pc.id)}>{w.text || w.files?.[0]?.name}</Pick>)}
+  </>;
+}
+
 export function Sheets() {
-  const a = useApp(), s = a.sheet, shut = () => a.set({ sheet: null }), hold = usePull(shut), c = "c" in a.at ? a.at.c : "", dir = "dir" in a.at ? a.at.dir : null, box = useRef<HTMLDivElement>(null);
-  const names = { use: "Usage", model: "Model", place: "Where", pc: "Computers", tell: "Notifications", more: "More", mode: "What it may do", step: "Step" } as const;
-  useEffect(() => { if (!s) return; const esc = (e: KeyboardEvent) => { if (e.key === "Escape") shut(); }; addEventListener("keydown", esc); box.current?.focus({ preventScroll: true }); return () => removeEventListener("keydown", esc); }, [!!s]);
-  const what = s && { use: <Usage />, model: <Model />, place: <Place />, pc: <Computers />, tell: <Tell />, more: <More c={c} dir={dir} />, mode: <Mode c={c} />, step: <StepSheet c={c} i={Number(s.step)} /> }[s.is];
+  const a = useApp(), s = a.sheet, shut = () => a.set({ sheet: null }), hold = usePull(shut), c = "c" in a.at ? a.at.c : "", dir = "dir" in a.at ? a.at.dir : null, box = useRef<HTMLDivElement>(null), was = useRef(false);
+  const names = { use: "Usage", model: "Model", place: "Where", pc: "Computers", tell: "Notifications", more: "More", mode: "What it may do", step: "Step", outbox: "Outbox" } as const;
+  useLayoutEffect(() => {
+    if (!s) {
+      if (was.current && a.sheetFrom?.isConnected && !a.sheetFrom.closest("[inert]")) a.sheetFrom.focus({ preventScroll: true });
+      was.current = false;
+      return;
+    }
+    was.current = true;
+    box.current?.focus({ preventScroll: true });
+    const keys = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.preventDefault(); shut(); return; }
+      if (e.key !== "Tab") return;
+      const dialog = box.current?.closest(".sheet");
+      if (!dialog) return;
+      const items = [...dialog.querySelectorAll<HTMLElement>("button, input, textarea, select, a[href], [tabindex]")]
+        .filter((el) => el.tabIndex >= 0 && !el.matches(":disabled") && !el.closest("[inert]") && el.getClientRects().length && getComputedStyle(el).visibility === "visible");
+      const i = items.indexOf(document.activeElement as HTMLElement);
+      // Safari's native Tab policy can skip buttons and jump to browser chrome even with an inert page.
+      e.preventDefault();
+      const next = i < 0 ? (e.shiftKey ? items.length - 1 : 0) : (i + items.length + (e.shiftKey ? -1 : 1)) % items.length;
+      (items[next] ?? box.current)?.focus();
+    };
+    addEventListener("keydown", keys);
+    return () => removeEventListener("keydown", keys);
+  }, [s?.is, s?.step]);
+  useEffect(() => { if (a.readOnly && (s?.is === "model" || s?.is === "mode" || s?.is === "place")) shut(); }, [a.readOnly, s?.is]);
+  const what = s && { use: <Usage />, model: <Model />, place: <Place />, pc: <Computers />, tell: <Tell />, more: <More c={c} dir={dir} />, mode: <Mode c={c} />, step: <StepSheet c={c} i={Number(s.step)} />, outbox: <Outbox /> }[s.is];
   return <Stay>{s ? [<In key="scrim" way="fade" className="scrim" onClick={shut}>{null}</In>,
-    <In key="sheet" way="up" className="sheet" role="dialog" aria-modal="true" aria-label={names[s.is]}><div className="grip" {...hold} aria-hidden="true" /><Glide on={`${s.is}${s.step ?? ""}`}><div ref={box} tabIndex={-1} className="in-sheet-all" key={`${s.is}${s.step ?? ""}`}>{what}</div></Glide></In>] : null}</Stay>;
+    <In key="sheet" way="up" className="sheet" role="dialog" aria-modal="true" aria-label={names[s.is]}><div className="sheet-top"><div className="grip" {...hold} aria-hidden="true" /><button className="ib" aria-label="Close" onClick={shut}><Icon n="x" size={18} /></button></div><Glide on={`${s.is}${s.step ?? ""}`}><div ref={box} tabIndex={-1} className="in-sheet-all" key={`${s.is}${s.step ?? ""}`}>{what}</div></Glide></In>] : null}</Stay>;
 }

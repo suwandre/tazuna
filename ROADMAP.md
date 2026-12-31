@@ -342,6 +342,7 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-31, an Outbox for each computer after the phone review. Switching computers used to send offline work to whichever connection was open. Bind the message and attachments to the selected computer at enqueue, and recover old unaddressed items by hand rather than guessing. Keep review about the whole repository and label the chat's own count separately. No broader CLI or desktop redesign in this update.
 - 2026-12-31, models for single jobs, pictures first (the user: tazuna "all in one"). A model that draws, speaks or writes down cannot lead a conversation, so it is no choice in the model picker's list of chat models: it is picked once for its job, and
   the one you talk to calls it, or you do without it. Off until picked: 413 tokens a conversation while on, none while off. One tool, `make`, for all that follows (music, voices, video), so more kinds cost words, not tools. What is made lies in
   tazuna's own folder, not in the project: the user chooses first, and a project's git stays clean. A stop does not pretend: what a provider has begun is paid for, so it is kept when it comes. Prices are the providers' own lists; one that names none is
