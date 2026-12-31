@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, X } from "lucide-react";
-import { MenuRule, menuItem, menuRow, PopMenu, quietButton, Segmented, word } from "./Controls";
+import { MenuRule, menuItem, menuRow, PopMenu, quietButton, Segmented } from "./Controls";
 import { isFree, ModelPicker, price } from "./ModelPicker";
 import { Row, Section } from "./SettingsView";
 import type { ModelChoice, Models, Team, TeamPick, TeamRole, TeamWhen } from "../lib/tazuna";
@@ -75,19 +75,21 @@ function Pick({ role, lead, models, onModels, onPick }: { role: TeamRole; lead: 
   );
 }
 
-const WHEN: [TeamWhen, string, string][] = [["helps", "when it helps", "The lead decides"], ["end", "at the end of every build", "One more run each time"], ["asked", "only when you ask", "You name it in your message"]];
-/** When a role runs, as a sentence with its choice in it: "Runs at the end of every build." */
-function When({ title, when, onPick }: { title: string; when: TeamWhen; onPick: (w: TeamWhen) => void }) {
-  const [at, setAt] = useState<{ x: number; y: number } | null>(null), button = useRef<HTMLButtonElement>(null), said = WHEN.find(([w]) => w === when)![1], name = title.trim() || "tester";
+const WHEN: [TeamWhen, string, string][] = [["helps", "when it helps", "The lead decides"], ["end", "at the end of every build", "One more run each time"], ["asked", "only when you ask", "Name it in your message: “use the tester”"]];
+/** When a role runs: a button as its model and its effort are, under them and as wide as both. */
+function When({ title, when, onPick, className = "" }: { title: string; when: TeamWhen; onPick: (w: TeamWhen) => void; className?: string }) {
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null), button = useRef<HTMLButtonElement>(null), said = WHEN.find(([w]) => w === when)![1], who = title.trim() || "The new role";
   return (
-    <>Runs <button ref={button} type="button" aria-haspopup="menu" aria-expanded={!!at} aria-label={`${title.trim() || "The new role"} runs ${said}`} className={`${word} text-ink-2`}
-      onClick={(e) => { e.currentTarget.focus(); const r = button.current!.getBoundingClientRect(); setAt(at ? null : { x: r.left - 8, y: r.bottom + 6 }); }}>{said}</button>
-      {when === "helps" ? ": the lead decides." : when === "end" ? ": one more run each time." : `: write “use the ${name.toLowerCase()}”, for example.`}
-      {at && <PopMenu at={at} anchor={button.current} onClose={() => setAt(null)} label={`When ${title.trim() || "the new role"} runs`}>
+    <>
+      <button ref={button} type="button" aria-haspopup="menu" aria-expanded={!!at} aria-label={`${who} runs ${said}`} className={`${quietButton} flex items-center gap-1.5 ${className}`}
+        onClick={(e) => { e.currentTarget.focus(); const r = button.current!.getBoundingClientRect(); setAt(at ? null : { x: r.left, y: r.bottom + 6 }); }}>
+        <span className="min-w-0 flex-1 truncate text-left"><span className="text-muted">Runs</span> {said}</span><ChevronDown size={13} strokeWidth={1.5} className="flex-none text-faint" /></button>
+      {at && <PopMenu at={at} anchor={button.current} onClose={() => setAt(null)} label={`When ${who} runs`}>
         {WHEN.map(([w, label, about]) => <button key={w} type="button" role="menuitem" onClick={() => { setAt(null); onPick(w); }} className={`${menuRow} items-start py-[6px]`}>
           <Check size={13} strokeWidth={1.75} className={`mt-[3px] flex-none ${w === when ? "text-accent-ink" : "invisible"}`} />
           <span><span className="block text-ink">{label[0].toUpperCase() + label.slice(1)}</span><span className="block text-[11.5px] text-faint">{about}</span></span></button>)}
-      </PopMenu>}</>
+      </PopMenu>}
+    </>
   );
 }
 
@@ -124,17 +126,18 @@ export function SubagentSettings({ title, team, models, onModels, onChange, refu
         <Segmented label="The lead" value={lead} options={[["claude", "When Claude leads"], ["other", "Other models"]]} onChange={setLead} /></div>
       {t[lead].map((r) => (
         <Row key={lead + r.id} title={r.own ? <span className="inline-flex items-center gap-1">{r.title}<button onClick={() => change({ remove: r.id })} aria-label={`Remove ${r.title}`} title="Remove this role" className="grid size-5 place-items-center rounded text-faint hover:bg-hover hover:text-ink"><X size={12} strokeWidth={1.75} /></button></span> : r.title}
-          note={<>{r.does}<Told role={r} models={models} />{r.when && r.model !== "off" && <span className="block"><When title={r.title} when={r.when} onPick={(when) => change({ role: r.id, when })} /></span>}</>}>
-          <Pick role={r} lead={lead} models={models} onModels={onModels} onPick={(pick) => change({ lead, role: r.id, pick })} />
+          note={<>{r.does}<Told role={r} models={models} /></>}>
+          <div className="flex flex-col items-end gap-1.5"><div className="flex items-center gap-2"><Pick role={r} lead={lead} models={models} onModels={onModels} onPick={(pick) => change({ lead, role: r.id, pick })} /></div>
+            {r.when && r.model !== "off" && <When title={r.title} when={r.when} onPick={(when) => change({ role: r.id, when })} className="w-[300px]" />}</div>
         </Row>
       ))}
       {adding ? (
         <form onSubmit={(e) => { e.preventDefault(); add(); }} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setAdding(null); } }} className="flex flex-wrap items-center gap-2 px-4 py-3">
           <input autoFocus aria-label="The role's name" value={adding.name} maxLength={40} onChange={(e) => setAdding({ ...adding, name: e.target.value })} placeholder="Name, such as Tester" className={`${input} w-[170px]`} />
           <input aria-label="What it does" value={adding.does} maxLength={300} onChange={(e) => setAdding({ ...adding, does: e.target.value })} placeholder="What it does, in a sentence the lead reads" className={`${input} min-w-[220px] flex-1`} />
-          <span className="min-w-[220px] flex-1 text-[12px] text-muted"><When title={adding.name} when={adding.when} onPick={(when) => setAdding({ ...adding, when })} /></span>
-          <button type="button" onClick={() => setAdding(null)} className="rounded px-1.5 text-[12.5px] text-muted hover:text-ink">Cancel</button>
-          <button type="submit" disabled={!adding.name.trim() || !adding.does.trim()} className={quietButton}>Add</button>
+          <When title={adding.name} when={adding.when} onPick={(when) => setAdding({ ...adding, when })} className="w-[250px]" />
+          <span className="ml-auto flex items-center gap-2"><button type="button" onClick={() => setAdding(null)} className="rounded px-1.5 text-[12.5px] text-muted hover:text-ink">Cancel</button>
+            <button type="submit" disabled={!adding.name.trim() || !adding.does.trim()} className={quietButton}>Add</button></span>
         </form>
       ) : <button onClick={() => setAdding({ name: "", does: "", when: "helps" })} className="block w-full rounded-b-lg px-4 py-2.5 text-left text-[12.5px] text-accent-ink hover:bg-hover">Add a role…</button>}
     </Section>

@@ -14,7 +14,7 @@ main { flex:1; min-height:0; display:flex; flex-direction:column; align-items:ce
 <script>
 const $ = (s) => document.querySelector(s), of = new URLSearchParams(location.search), S = { which: of.get("s") ?? "settings", look: of.get("look") ?? "dark" };
 const WHICH = [["settings", "1 The page"], ["looks", "2 A model that can't see gets help"], ["nobody", "3 Nobody picked yet"]];
-const HINT = { settings: "New: scroll down to Tester. “Runs at the end of every build” is a choice: click the underlined words. Turn Reviewer on, or add a role, and it has the same choice. Nothing is saved.",
+const HINT = { settings: "New: scroll down to Tester. The button “Runs at the end of every build” sets when it runs. Turn Reviewer on, or add a role, and it has the same button. Nothing is saved.",
   looks: "DeepSeek can't see pictures. GPT-6.3 Astra looks at the screenshot for it, and later at a picture of the fixed page. Click “Looked at…” to read what DeepSeek was told.",
   nobody: "A picture is in the box and nobody looks yet. Click “Pick one…”. Then “Change…” turns it off again." };
 const seg = (id, list, now, pick) => $(id).replaceChildren(...list.map(([v, label]) => { const b = document.createElement("button"); b.textContent = label; b.setAttribute("aria-pressed", String(v === now)); b.onclick = () => pick(v); return b; }));
