@@ -85,7 +85,7 @@ export const foot = (e: HTMLElement | null) => {
  * is its title there, in one piece, as in the window's box (lib/chatbox.ts); the draft keeps the ID. */
 export function Composer({ c, ph, chips, busy, stopping, onSend }: { c: string; ph: string; chips?: ReactNode; busy?: boolean; stopping?: boolean; onSend: (text: string) => void }) {
   const ta = useRef<HTMLTextAreaElement>(null), [, again] = useReducer((n: number) => n + 1, 0);
-  const text = app.drafts[c] ?? "", held = app.atts[c] ?? [], some = !!text.trim() || held.length > 0, stop = busy && !some, pick = useRef<HTMLInputElement>(null);
+  const readOnly = app.readOnly, text = app.drafts[c] ?? "", held = app.atts[c] ?? [], some = !!text.trim() || held.length > 0, stop = busy && !some, pick = useRef<HTMLInputElement>(null);
   const add = (l: FileList | null | undefined) => { if (l?.length) void app.attach(c, [...l]); };
   const known = useContext(ChatsCtx), { none } = useAsked(), v = useMemo(() => inBox(text, known, none), [text, known, none]), under = useRef<HTMLDivElement>(null);
   // `at`: the caret, in the message. `typed`: the box's words as the keyboard left them; others are put there from here
@@ -117,6 +117,7 @@ export function Composer({ c, ph, chips, busy, stopping, onSend }: { c: string; 
   }, [v]);
   const send = () => {
     const t = text.trim();
+    if (app.readOnly || !app.pc) return;
     if (!t && !held.length) return ta.current?.focus();
     if (app.making) return app.say("Your picture is still being made ready.");
     app.draft(c, "");
@@ -125,18 +126,19 @@ export function Composer({ c, ph, chips, busy, stopping, onSend }: { c: string; 
   };
   return (
     <div className="box" ref={foot}><div className="comp">
+      {readOnly && <p className="none" role="status">Read only on {app.pc?.name}. Your draft stays on this phone.</p>}
       <Stay>{(held.length > 0 || app.making > 0) && <In key="held" way="grow"><div className="helds"><Stay>{[...held.map((a) => <In key={a.id} way="show"><Held c={c} a={a} /></In>), app.making > 0 && <In key="making" way="none"><span className="held doc pulse" role="status">Getting it ready</span></In>]}</Stay></div></In>}</Stay>
       {v.missing.length > 0 && <p className="none" role="status">No {[...new Set(v.missing.map((m) => idText(m.handle)))].join(", ")} on your computer</p>}
       <div className="words">{v.pieces.length + v.missing.length > 0 && <div ref={under} className="under" aria-hidden="true"><Under v={v} /></div>}
-      <textarea ref={ta} rows={1} placeholder={ph} aria-label="Message" value={v.value} onScroll={beside} onChange={(e) => {
+      <textarea ref={ta} rows={1} placeholder={readOnly ? "Write a draft" : ph} aria-label="Message" value={v.value} onScroll={beside} onChange={(e) => {
         const { value, selectionStart } = e.currentTarget, n = edited(v, value, selectionStart, names.current, (e.nativeEvent as InputEvent).inputType === "insertFromPaste");
         typed.current = value; at.current = n.at; app.draft(c, n.text); again(); }}
         onPaste={(e) => { if (e.clipboardData?.files.length) { e.preventDefault(); add(e.clipboardData.files); } }}
         onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } }} /></div>
-      <div className="tools"><button className="ib add" aria-label="Add pictures or files" onClick={() => pick.current?.click()}><Icon n="plus" size={21} /></button>{chips}
+      <div className="tools">{!readOnly && <><button className="ib add" aria-label="Add pictures or files" onClick={() => pick.current?.click()}><Icon n="plus" size={21} /></button>{chips}</>}
         <input ref={pick} type="file" multiple hidden tabIndex={-1} aria-hidden="true" onChange={(e) => { add(e.currentTarget.files); e.currentTarget.value = ""; }} />
-        {stop ? <button className="send stop" aria-label={stopping ? "Stopping" : "Stop"} disabled={stopping} onClick={() => void app.do(c, { op: "interrupt" })}><svg width="13" height="13" aria-hidden="true"><rect width="13" height="13" rx="3" fill="currentColor" /></svg></button>
-          : <button className={`send ${some ? "" : "idle"}`} aria-label="Send" onClick={send}><Icon n="up" w={2.25} /></button>}
+        {stop && !readOnly ? <button className="send stop" aria-label={stopping ? "Stopping" : "Stop"} disabled={stopping} onClick={() => void app.do(c, { op: "interrupt" })}><svg width="13" height="13" aria-hidden="true"><rect width="13" height="13" rx="3" fill="currentColor" /></svg></button>
+          : <button className={`send ${some ? "" : "idle"}`} aria-label="Send" disabled={readOnly} onClick={send}><Icon n="up" w={2.25} /></button>}
       </div>
     </div></div>
   );

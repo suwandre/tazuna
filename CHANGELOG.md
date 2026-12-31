@@ -16,6 +16,18 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.36.0 (2026-12-31): an Outbox for each computer
+
+What changes for you:
+
+- **Offline messages and files stay with the computer you chose.** Switching computers no longer sends them to the wrong one. The Outbox shows what is waiting; take back a message before its send is attempted. Older queued items with no recorded destination can be recovered as drafts and never send on their own.
+- **Review shows all uncommitted changes** in the repository, separately from the files touched in the chat. The last review can be read offline, and notes and unfinished edits stay on your phone.
+- **Read-only phones keep local drafts** without offering actions they cannot take. Dialogs keep keyboard focus and return it when closed. Photo thumbnails stay in their message, and diagrams without a preview offer their source.
+
+The embedded phone page is 284,431 bytes, up from 281,819 (+0.93%), built with the same tools. The model loop is unchanged.
+
+QA: the installed iPhone simulator upgrade and two-computer delivery passed, as did real iPhone push and chat opening with one computer. A notification from one computer while another is selected on a physical iPhone, and push on a physical Android phone, remain unverified.
+
 ## 0.35.0 (2026-12-31): pictures, made by a model you pick
 
 What changes for you:
