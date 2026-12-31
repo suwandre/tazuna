@@ -16,6 +16,17 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Next: /build, one big job with subagents
+
+- **`/build` and what you want** gives a big job to one lead with subagents: it plans, builds the base, hands out the parts that don't depend on each other, up to three at a time, and checks them. `/build` alone works through a `TODO.md`.
+- **You see the plan** as a list with who is at which step: over the message box and in the work panel, in the terminal with `ctrl-p`.
+- **You pick the model for each part** in **Settings → Subagents** or with `/subagents`: a reader, a worker, a reviewer, and roles of your own. Opus can lead while a free model does the work.
+- A subagent asks you what it may not decide, keeps to your mode and your "always" answers, and stops alone or with everything. The receipt says what each provider was paid for it.
+- Without `/build` everything works and costs as before: one model does it all. **Auto** gives every new conversation subagents.
+- The cost of a running turn is counted at its own model's prices, also for subagents on Opus 5.6 and Sonnet 5.6. [More](docs/GUIDE.md#big-jobs-with-build)
+
+`/build` in a Claude conversation that is already going keeps its cache: 22,675 of 22,675 tokens were read from it (Haiku 5.5, 2026-12-31). Small checks with real models: three files with tests by three subagents in 39 s for $0.01 at API prices (Haiku 5.5), the same with Claude leading and a free model working, and with the free model alone. On a big job so far one round: copying a small website, Opus 5.6 at xhigh with three subagents at low was the quickest and 12% cheaper than alone, and the copies were level. One round proves little; the next follows.
+
 ## 0.33.0 (2026-12-31): web pages, read properly
 
 What changes for you, with any model but Claude, which has its own way to the web:

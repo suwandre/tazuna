@@ -1,7 +1,7 @@
 //! `/build`: one lead and its helpers. The lead (the conversation's own model) plans, builds what everything else needs,
 //! hands parts that do not depend on each other to helpers and checks them; its plan stands as a list on screen.
 //!
-//! What this is built on (bench/LOOPS.md, copies of a website and a game, 2026-12-30/31): building item by item in fresh
+//! What this is built on (copies of a website and a game, 2026-12-30/31): building item by item in fresh
 //! conversations lost clearly on both loops, one lead that knows the whole and up to three helpers did not, and was the
 //! quickest. So nothing here is on by itself: "One model" is the default, and says and costs what it did before (no tool, no
 //! rule). `/build` turns it on for its conversation, Settings > Subagents ("Auto") for every new one.
@@ -346,7 +346,7 @@ fn rule_of(id: &str, does: &str) -> String {
     match id {
         "reader" => "You explore a codebase for another agent. Answer its question with file paths, line numbers and short quotes of the lines that matter: complete, but brief. Do not edit anything.".into(),
         "reviewer" => format!("You review finished work for the agent that leads it. Read the changes and what they touch, against the request in the brief. Report only what is wrong or missing, the worst first, each with file:line and how it fails; say so when there is nothing. {PART} Do not edit anything."),
-        "worker" => format!("You do one part of a job for a lead agent that plans and reviews. Do what its brief asks, completely, and only that, by the rules it gives you. {PART} Write the least code that does it. Read what the brief names and what you must know, not the whole area. Run a check when your part is done and again only after a repair; do not wait for or repair files that others change at the same time. Do not commit. End with a report of at most ten lines: what you changed and where (file:line), what you ran and its result, what is open."),
+        "worker" => format!("You do one part of a job for a lead agent that plans and reviews. Do what its brief asks, completely, and only that, by the rules it gives you. {PART} Write the least code that does it. Read what the brief names and what you must know, not the whole area. Run the tests that cover your part, not the whole repository's, when it is done and again only after a repair; do not wait for or repair files that others change at the same time. Do not commit. End with a report of at most ten lines: what you changed and where (file:line), what you ran and its result, what is open."),
         _ => format!("You work for a lead agent that plans and reviews. Your job: {does} Do what its brief asks, and only that. {PART} Leave files that others change at the same time alone. Do not commit. End with a report of at most ten lines: what you did and where (file:line), what you ran and its result, what is open."),
     }
 }

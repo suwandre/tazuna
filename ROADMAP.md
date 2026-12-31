@@ -342,6 +342,9 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-31, `/build` with subagents on models of the user's choice (the user's idea and yes; `src/team.rs`). They want it as an option even where tests show no gain: a frontier model can lead while free ones work. Tests set what is suggested, not whether it exists.
+  "One model" stays the default. One lead that plans, builds the base and checks, with up to three subagents beside it: item by item in fresh conversations (`/loop`'s way) lost clearly on both loops. On Claude they are Claude Code's own subagents; on any
+  other model tazuna runs them as conversations of their own, answered over the channel the browser uses. Suggested where Claude leads: Haiku 5.5 reads, the lead's own model at low works, no reviewer (it found nothing in two rounds); elsewhere the lead's own model, so that no provider gets code nobody picked.
 - 2026-12-31, Firecrawl as the second way to a page for the own loop (the user's idea and yes; `src/firecrawl.rs`), asked only when `fetch` falls short: turned away, empty without a browser, a PDF, too slow; and for a search when Exa does not
   answer, which 2026-11-22 left open. No key needed. Of 14 pages picked to be hard, `fetch` alone read 5 and both together 12. Not for Claude's own loop: 8 of 321 reads there since 2026-11-26 failed in a way it could mend, and
   it hands over whole pages where WebFetch gives an answer. Not their code (AGPL). A key counts only when saved in tazuna: one in the environment is a project's.
