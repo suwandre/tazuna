@@ -342,7 +342,7 @@ fn native_name(id: &str) -> &str {
 
 /// What each helper is told about its job, before its brief.
 fn rule_of(id: &str, does: &str) -> String {
-    const PART: &str = "Settle small questions yourself and say how; if the brief contradicts the code or itself, say so instead of guessing.";
+    const PART: &str = "Settle small questions yourself and say how; if the brief contradicts the code or itself, say so instead of guessing. What you start in the background ends with your report: name the command instead.";
     match id {
         "reader" => "You explore a codebase for another agent. Answer its question with file paths, line numbers and short quotes of the lines that matter: complete, but brief. Do not edit anything.".into(),
         "reviewer" => format!("You review finished work for the agent that leads it. Read the changes and what they touch, against the request in the brief. Report only what is wrong or missing, the worst first, each with file:line and how it fails; say so when there is nothing. {PART} Do not edit anything."),
@@ -726,6 +726,7 @@ impl Work {
                         // (an agent that did not answer in time: by what its calls said)
                         let cost = live.last_log.as_ref().and_then(|r| r["cost_usd"].as_f64()).filter(|c| *c > 0.0).unwrap_or(s.cost());
                         self.paid(&live, cost, say);
+                        live.finish();
                         return Ok((String::new(), true));
                     }
                     Word::GoOn => if let Err(e) = live.go_on() { eprintln!("{}: {e:#}", self.id) },
@@ -764,6 +765,7 @@ impl Work {
         }
         self.session = live.session_id().map(String::from);
         self.numbers(&s, None, say);
+        live.finish();
         self.paid(&live, s.cost(), say);
         let r = live.last_result.clone().unwrap_or_default();
         let text = r["result"].as_str().unwrap_or_default().trim().to_string();

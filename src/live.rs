@@ -2920,6 +2920,30 @@ impl Live {
         Some(self.record(json!({"type": "harness_task_stop", "task": id})))
     }
 
+    /// Ends a helper that is over (team.rs), and with it what it still runs in the background, a server or a watcher: an agent
+    /// that is killed leaves that on its port with nobody who knows of it. claude says a command is stopped before it is, and
+    /// the own loop ends what it started as it ends itself, so both get a moment to end by themselves.
+    pub fn finish(&mut self) {
+        let running: Vec<String> = self.tasks.keys().cloned().collect();
+        if running.is_empty() && !self.own_engine {
+            return;
+        }
+        for id in &running {
+            self.stop_task(id);
+        }
+        let begun = Instant::now();
+        let within = |ms| begun.elapsed() < std::time::Duration::from_millis(ms);
+        while !self.tasks.is_empty() && self.child.is_some() && within(1000) {
+            self.poll();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        self.stdin = None;
+        // (shorter than the lead waits for it as it goes itself: `drop`)
+        while self.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None))) && within(1800) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     /// The user's stop (esc, ctrl-c in the terminal): `interrupt`, and the messages typed behind the run that the agent has
     /// not taken yet come back (`harness_unqueued`, into the box) instead of each starting a turn once the stop ends the
     /// run, as the window's Stop gives back its queue (design review 13). They are in the agent's queue (claude's and the own
@@ -6369,10 +6393,13 @@ mod tests {
             + &l(json!({"type": "assistant", "message": {"id": "m1", "role": "assistant", "content": [{"type": "text", "text": "On it."}], "usage": {"input_tokens": 100_000, "output_tokens": 2000}}, "parent_tool_use_id": null}));
         std::fs::write(dir.join("replies"), begins.clone() + &l(json!({"type": "system", "subtype": "task_started", "task_id": "b1", "task_type": "local_bash", "description": "npm start"}))
             + &l(json!({"type": "result", "subtype": "success", "is_error": false, "result": "The server runs.", "total_cost_usd": 0.25}))).unwrap();
+        std::fs::write(dir.join("ends"), "").unwrap();
         calls(&live, "h1", "helper", json!({"description": "serve it", "prompt": "Start it."}));
         let mut out = vec![];
         assert!(until(&mut live, &mut out, |l, o| !l.crew.working() && o.iter().any(|e| e["type"] == "harness_helped")), "{out:?}");
         assert!(stub::sent(&dir, "helper-1 reports:\nThe server runs.\n[It had left something running in the background, which ended with it.]"));
+        assert!(std::fs::read_to_string(dir.join("stdin")).unwrap().contains(r#""subtype":"stop_task","task_id":"b1""#), "claude ends it: it would run on without anyone");
+        assert_eq!(std::fs::read_to_string(dir.join("ends")).unwrap().lines().count(), 1, "and gets to: it says so before it does it");
         // the lead's process goes: the helper at work ends too, and nothing is reported to the one that comes after it
         std::fs::write(dir.join("replies"), &begins).unwrap();
         std::fs::write(dir.join("stops"), l(json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "result": "[interrupted]", "total_cost_usd": 0.1}))).unwrap();
@@ -8393,7 +8420,8 @@ mod tests {
         assert_eq!(e["recap_gone"], 1);
         // a command stays one
         live.send_typed(&format!("/check chat {b}")).unwrap();
-        let sent = last(&dir);
+        // (to a new process, which a busy computer starts late)
+        let sent = (0..40).map(|_| last(&dir)).find(|s| s.starts_with("/check")).unwrap_or_else(|| last(&dir));
         assert!(sent.starts_with(&format!("/check chat {b}\n\nThe user's message names another conversation")) && sent.contains("Banker's"), "{sent}");
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
@@ -8813,7 +8841,7 @@ pub(crate) mod stub {
             use std::os::unix::fs::PermissionsExt;
             let bin = std::env::temp_dir().join(format!("tazuna-stub-claude-{}", std::process::id()));
             std::fs::create_dir_all(&bin).unwrap();
-            std::fs::write(bin.join("claude"), "#!/bin/sh\n[ -e stub ] || exec cat > /dev/null\nprintf '%s' \"$CLAUDE_CODE_ARTIFACT\" > artifact_env\nprintf '%s\\n' \"$@\" > args.$$ && mv args.$$ args\n[ -e replies ] || exec cat >> stdin\nwhile IFS= read -r l; do printf '%s\\n' \"$l\" >> stdin; case \"$l\" in *'\"type\":\"user\"'*) cat replies;; *control_response*) cat replies2;; *'\"interrupt\"'*) [ -e stops ] && cat stops;; esac; done\n").unwrap();
+            std::fs::write(bin.join("claude"), "#!/bin/sh\n[ -e stub ] || exec cat > /dev/null\nprintf '%s' \"$CLAUDE_CODE_ARTIFACT\" > artifact_env\nprintf '%s\\n' \"$@\" > args.$$ && mv args.$$ args\n[ -e replies ] || exec cat >> stdin\nwhile IFS= read -r l; do printf '%s\\n' \"$l\" >> stdin; case \"$l\" in *'\"type\":\"user\"'*) cat replies;; *control_response*) cat replies2;; *'\"interrupt\"'*) [ -e stops ] && cat stops;; esac; done\n[ -e ends ] && echo $$ >> ends\n").unwrap();
             std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
             // SAFETY: set once, and only prepended: everything else is found as before
             unsafe { std::env::set_var("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default())) };

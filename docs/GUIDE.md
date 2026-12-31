@@ -132,7 +132,9 @@ works through the open items of a `TODO.md` in the folder.
 - **The plan** is a list you can follow: above the message box and in the work panel in the desktop app, one row that `ctrl-p` opens in the terminal app. It says who is at which step.
 - **A subagent** is a row under the conversation. Click it to see what it does, and to stop only that one. Stop ends them all; your next message goes on with the plan.
 - **What it would ask you**, you are asked, with the subagent's name. It has your conversation's mode and your "always" answers.
-- **What it costs** is in the receipt, on a line of its own where a subagent was paid to another provider.
+- **What it costs** is in the receipt, on a line of its own where a subagent was paid to another provider. Lead and subagents share your cap on API spend.
+- **A server or another command** a subagent leaves running in the background ends with the subagent. One on Claude waits up to three minutes for it before it reports.
+- **`/rewind` in the terminal app** puts back files that Claude changed, not those of subagents on other models. The desktop app puts back both.
 
 Which model does what is up to you: **Settings → Subagents**, or `/subagents` in the terminal app. There are a reader, a worker and a reviewer, one list for when Claude leads and one for other
 models, and roles you add yourself. A frontier model can lead while a cheap or free one works: `/subagents worker mortera-cloud`. A provider that isn't on your trusted list gets no code, as everywhere in tazuna.
