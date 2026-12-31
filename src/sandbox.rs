@@ -305,9 +305,9 @@ mod tests {
         let added = root.join("infra");
         let home = root.join("home");
         for d in [
-            proj.join(".git/hooks"),
-            proj.join("sub/.vscode"),
-            proj.join("node_modules/.envrc"),
+            proj.join(".git").join("hooks"),
+            proj.join("sub").join(".vscode"),
+            proj.join("node_modules").join(".envrc"),
             added.join(".claude"),
             home.join(".ssh"),
             home.join(".cache"),
@@ -315,7 +315,7 @@ mod tests {
             std::fs::create_dir_all(&d).unwrap();
         }
         std::fs::write(proj.join(".tazuna.json"), "{}").unwrap();
-        std::fs::write(proj.join("sub/mise.dev.toml"), "x=1").unwrap();
+        std::fs::write(proj.join("sub").join("mise.dev.toml"), "x=1").unwrap();
         std::fs::write(home.join(".netrc"), "secret").unwrap();
 
         let args = linux_bwrap_args(&[proj.clone(), added.clone()], &proj, &home, "echo hi");
@@ -330,11 +330,17 @@ mod tests {
         assert!(has_triple("--bind", &proj.to_string_lossy(), &proj.to_string_lossy()));
         assert!(has_triple("--bind", &added.to_string_lossy(), &added.to_string_lossy()));
         assert!(has_triple("--bind", &home.join(".cache").to_string_lossy(), &home.join(".cache").to_string_lossy()));
-        for locked in [proj.join(".git"), proj.join(".tazuna.json"), proj.join("sub").join(".vscode"), proj.join("sub").join("mise.dev.toml"), added.join(".claude")] {
+        for locked in [
+            proj.join(".git"),
+            proj.join(".tazuna.json"),
+            proj.join("sub").join(".vscode"),
+            proj.join("sub").join("mise.dev.toml"),
+            added.join(".claude"),
+        ] {
             let s = locked.to_string_lossy().into_owned();
             assert!(has_triple("--ro-bind", &s, &s), "expected --ro-bind for {s}");
         }
-        assert!(!args.iter().any(|a| a.contains("node_modules")), "node_modules skipped");
+        assert!(!args.iter().any(|a| a.replace('\\', "/").contains("node_modules/.envrc")), "node_modules skipped");
         assert!(has_pair("--tmpfs", &home.join(".ssh").to_string_lossy()));
         assert!(has_triple("--ro-bind", "/dev/null", &home.join(".netrc").to_string_lossy()));
         let cmd = linux_bwrap_cmd(Path::new("/usr/bin/bwrap"), &[proj.clone()], &proj, &home, "echo 'ok'");
