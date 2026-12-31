@@ -19,6 +19,56 @@ pub(crate) fn older(a: &str, b: &str) -> bool {
 /// GitHub's releases of tazuna, which CI builds per version tag (.github/workflows/release.yml, 2026-11-08): `tazuna
 /// upgrade` replaces the running binary with the newest, and a live session says once a day when one is out.
 const REPO: &str = "suwandre/tazuna";
+const CHECKSUMS_ASSET: &str = "SHA256SUMS.txt";
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let d = ring::digest::digest(&ring::digest::SHA256, bytes);
+    let mut out = String::with_capacity(d.as_ref().len() * 2);
+    for b in d.as_ref() {
+        use std::fmt::Write;
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
+/// Looks up the expected 64-char hex SHA-256 for `asset` in a `sha256sum`-format manifest.
+fn checksum_for<'a>(manifest: &'a str, asset: &str) -> Option<&'a str> {
+    for line in manifest.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        let hash = parts.next()?;
+        let name = parts.next()?.trim_start_matches('*').trim_start_matches("./");
+        if name == asset && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Some(hash);
+        }
+    }
+    None
+}
+
+/// Verifies `bytes` against `SHA256SUMS.txt` when present (or fails when `required` is set and the manifest is missing).
+fn verify_checksum(bytes: &[u8], asset: &str, manifest: Option<&str>, required: bool) -> anyhow::Result<()> {
+    let Some(text) = manifest else {
+        if required {
+            anyhow::bail!("release has no {CHECKSUMS_ASSET} (TAZUNA_REQUIRE_CHECKSUM is set)");
+        }
+        return Ok(());
+    };
+    let expected = checksum_for(text, asset)
+        .ok_or_else(|| anyhow::anyhow!("{CHECKSUMS_ASSET} has no valid entry for {asset}"))?;
+    let actual = sha256_hex(bytes);
+    anyhow::ensure!(
+        actual.eq_ignore_ascii_case(expected),
+        "checksum mismatch for {asset}: expected {expected}, got {actual}"
+    );
+    Ok(())
+}
+
+fn require_checksum_env() -> bool {
+    std::env::var_os("TAZUNA_REQUIRE_CHECKSUM").is_some_and(|v| !v.is_empty() && v != "0")
+}
 
 /// The public half of the key every release is signed with (.github/workflows/sign.yml), the same as the desktop's updater
 /// has (tauri.conf.json, `pubkey`), and the first version whose terminal archives carry a signature. A connection to GitHub
@@ -395,9 +445,13 @@ pub fn upgrade_cli(args: &[String], back: bool) -> anyhow::Result<()> {
             return Ok(());
         }
         ui.line(&ui.paint("1", &format!("Upgrading tazuna {current} → {version}")));
+        let sums_url = format!("https://github.com/{REPO}/releases/download/v{version}/{CHECKSUMS_ASSET}");
+        let sums = github_get(&sums_url, "text/plain", None)
+            .ok()
+            .and_then(|mut r| r.body_mut().read_to_string().ok());
         let r = github_get(&url, "application/octet-stream", None)?;
         let size = r.headers().get("content-length").and_then(|h| h.to_str().ok()).and_then(|n| n.parse().ok()).unwrap_or(0);
-        install_archive(&ui, &exe, asset, &version, r, size, signature(&format!("{url}.sig"), None)?.as_deref())?;
+        install_archive(&ui, &exe, asset, &version, r, size, signature(&format!("{url}.sig"), None)?.as_deref(), sums.as_deref())?;
         ui.line(&format!("{} Upgraded to tazuna {version} {}", ui.paint("32", "✓"), ui.paint("2", &format!("({})", exe.display()))));
         record_upgrade(current, &version);
         return Ok(());
@@ -448,9 +502,12 @@ pub fn upgrade_cli(args: &[String], back: bool) -> anyhow::Result<()> {
         note = None;
     }
     let (url, size) = built(&release, asset).context("no archive")?;
+    let sums = built(&release, CHECKSUMS_ASSET)
+        .and_then(|(u, _)| github_get(&u, "application/octet-stream", token.as_deref()).ok())
+        .and_then(|mut r| r.body_mut().read_to_string().ok());
     let r = github_get(&url, "application/octet-stream", token.as_deref())?;
     let sig = built(&release, &format!("{asset}.sig")).map_or(Ok(None), |(url, _)| signature(&url, token.as_deref()))?;
-    install_archive(&ui, &exe, asset, &version, r, size, sig.as_deref())?;
+    install_archive(&ui, &exe, asset, &version, r, size, sig.as_deref(), sums.as_deref())?;
     ui.line(&format!("{} {} {}", ui.paint("32", "✓"), if back { format!("Rolled back to tazuna {version}") } else { format!("Upgraded to tazuna {version}") },
         ui.paint("2", &format!("({})", exe.display()))));
     if back {
@@ -481,7 +538,7 @@ pub fn upgrade_cli(args: &[String], back: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn install_archive(ui: &Ui, exe: &Path, asset: &str, version: &str, mut r: ureq::http::Response<ureq::Body>, size: u64, sig: Option<&str>) -> anyhow::Result<()> {
+fn install_archive(ui: &Ui, exe: &Path, asset: &str, version: &str, mut r: ureq::http::Response<ureq::Body>, size: u64, sig: Option<&str>, checksums: Option<&str>) -> anyhow::Result<()> {
     use anyhow::Context;
     let mut reader = r.body_mut().with_config().limit(200 << 20).reader();
     let mut bytes = Vec::with_capacity(size as usize);
@@ -513,6 +570,7 @@ fn install_archive(ui: &Ui, exe: &Path, asset: &str, version: &str, mut r: ureq:
     }
     // before a byte of it is unpacked or run
     trusted(&bytes, sig, asset, version)?;
+    verify_checksum(&bytes, asset, checksums, require_checksum_env())?;
     let spin = ui.spin(&format!("Installing tazuna {version}…"));
     // unpacked beside the binary: the rename that swaps it in stays on one filesystem
     let dir = exe.parent().context("the binary's folder")?.join(format!(".tazuna-upgrade-{}", std::process::id()));
@@ -932,5 +990,26 @@ mod tests {
         assert!(notices(None, None, &state, SystemTime::UNIX_EPOCH).iter().any(|n| n.starts_with("tazuna was rebuilt")));
         assert!(older("2.1.99", "2.1.292") && !older("2.1.318", "2.1.292") && !older("2.2.0", "2.1.292"));
         let _ = std::fs::remove_file(&state);
+    }
+
+    #[test]
+    fn verifies_release_sha256_checksums() {
+        let empty_sha = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        let abc_sha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert_eq!(sha256_hex(b""), empty_sha);
+        assert_eq!(sha256_hex(b"abc"), abc_sha);
+
+        let manifest = format!(
+            "# comment\n{empty_sha}  tazuna-x86_64-unknown-linux-gnu.tar.gz\n{abc_sha} *./tazuna-aarch64-apple-darwin.tar.gz\nnot-hex  bad.tar.gz\n"
+        );
+        assert_eq!(checksum_for(&manifest, "tazuna-x86_64-unknown-linux-gnu.tar.gz"), Some(empty_sha));
+        assert_eq!(checksum_for(&manifest, "tazuna-aarch64-apple-darwin.tar.gz"), Some(abc_sha));
+        assert_eq!(checksum_for(&manifest, "bad.tar.gz"), None);
+
+        assert!(verify_checksum(b"abc", "tazuna-aarch64-apple-darwin.tar.gz", Some(&manifest), true).is_ok());
+        assert!(verify_checksum(b"xyz", "tazuna-aarch64-apple-darwin.tar.gz", Some(&manifest), false).is_err());
+        assert!(verify_checksum(b"abc", "missing.tar.gz", Some(&manifest), false).is_err());
+        assert!(verify_checksum(b"abc", "tazuna-aarch64-apple-darwin.tar.gz", None, false).is_ok());
+        assert!(verify_checksum(b"abc", "tazuna-aarch64-apple-darwin.tar.gz", None, true).is_err());
     }
 }

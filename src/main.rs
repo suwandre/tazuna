@@ -79,6 +79,7 @@ mod continuity;
 mod recall;
 mod rec;
 mod recap;
+mod repo_config;
 mod versions;
 mod worktree;
 

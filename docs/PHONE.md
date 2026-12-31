@@ -96,6 +96,12 @@ iOS 26 and later lays a blur over the clock and 40 points below it, a screen's t
 iOS paints the strip
 under the clock in the bar's color and follows it, so the bar goes darker with the page when a sheet opens. The simulator draws the blur weaker than a phone does below the clock: ask for the view, not for how a picture looks.
 
+## Offline messages and review
+
+The Outbox keeps each message and its attachments for the computer that was selected when you sent it. Switch back to that computer to deliver it, or use **Take back** before it goes. If it may have arrived but the connection broke before the computer confirmed it, the Outbox says so and retries on that computer alone. Items from older pages without a known destination can be recovered as drafts; they are never sent on their own.
+
+**Review all uncommitted changes** opens the whole repository diff, not just files touched in the chat. The last review opened on each computer can be read offline if it fit in the phone's storage. Kept notes and unfinished note edits stay on the phone until sent or removed.
+
 ## What it costs
 
 On an M-series Mac, release build: the host holds 2.5 MB of memory and uses 0.2 ms of CPU a second with a phone looking on, and none that can be measured without one. A window or terminal is unchanged at 27 MB, and
@@ -114,3 +120,4 @@ All of them run on stand-ins and cost nothing:
 | `node bench/relay_check.mjs` | through the real worker, and through Tailscale's stand-in. `SLEEP=1`: also a relay that slept |
 | `node bench/relay_units.mjs` | what the relay lets strangers do |
 | `node desktop/review/phone.mjs` | the page on an iPhone and an Android phone. `PAGE=1`: the page from the binary |
+| `node desktop/review/phone-outbox.mjs` | two paired computers, offline delivery and uploads, review notes, keyboard focus and live permissions; requires the built-in page. `ENGINE=chromium` checks Android |

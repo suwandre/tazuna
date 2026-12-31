@@ -11,6 +11,7 @@ use std::{
     collections::BTreeMap,
     io::Read,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 /// Tool calls that can change files, in every profile.
@@ -19,8 +20,10 @@ const MAX_SHOWN: usize = 30;
 
 /// The session's starting point: the working tree snapshot now, and the type check output (written when it finishes).
 pub fn prepare(cwd: &Path) -> Result<PathBuf> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
-    let dir = std::env::temp_dir().join(format!("tazuna-diag-{}-{nanos}", std::process::id()));
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("tazuna-diag-{}-{nanos}-{seq}", std::process::id()));
     crate::platform::private_dir(&dir, false)?;
     write_snapshot(&dir, &runlog::git_snapshot(cwd).unwrap_or_default())?;
     if let Some(cmd) = verify::typecheck_command(&verify::Mode::Auto, cwd) {
@@ -69,7 +72,7 @@ fn check(dir: &Path, cwd: &Path) -> Result<Option<String>> {
     }
     write_snapshot(dir, &now)?;
     let mut found: Vec<(String, Vec<String>)> = Vec::new();
-    if verify::touches_types(&changed)
+    if verify::touches_typecheck(cwd, &changed)
         && let Some(cmd) = verify::typecheck_command(&verify::Mode::Auto, cwd)
         && let Ok(baseline) = std::fs::read_to_string(dir.join("baseline.txt"))
     {
@@ -81,6 +84,13 @@ fn check(dir: &Path, cwd: &Path) -> Result<Option<String>> {
         let cmd = format!("go vet {}", pkgs.join(" "));
         // a Go tree compiles before the agent starts, so every error in a file it touched is its own
         let errors = verify::run_raw(cwd, &cmd).1.lines().filter(|l| changed.iter().any(|f| f.ends_with(".go") && l.trim_start_matches("./").starts_with(&format!("{f}:")))).map(String::from).collect();
+        found.push((cmd, errors));
+    }
+    if cwd.join("Cargo.toml").exists() && changed.iter().any(|f| f.ends_with(".rs") && cwd.join(f).exists()) {
+        let cmd = "cargo check --quiet --message-format=short".to_string();
+        let errors = verify::run_raw(cwd, &cmd).1.lines()
+            .filter(|l| l.contains(": error") && changed.iter().any(|f| f.ends_with(".rs") && l.trim_start_matches("./").starts_with(&format!("{f}:"))))
+            .map(String::from).collect();
         found.push((cmd, errors));
     }
     let errors: Vec<String> = found.iter().flat_map(|(_, e)| e.iter().cloned()).collect();
@@ -161,6 +171,27 @@ mod tests {
         assert_eq!(check(&dir, &repo).unwrap(), None, "fixed: nothing to say");
         let s: Value = serde_json::from_str(&settings(Path::new("/x/it's/tazuna"), &dir)).unwrap();
         assert!(s["hooks"]["PostToolUse"][0]["hooks"][0]["command"].as_str().unwrap().starts_with(r"'/x/it'\''s/tazuna' diag '"));
+        std::fs::remove_dir_all(&repo).ok();
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn reports_new_rust_compile_errors_in_changed_files() {
+        let repo = std::env::temp_dir().join(format!("tazuna-diag-rs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&repo);
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        std::fs::write(repo.join("Cargo.toml"), "[package]\nname = \"diag_fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+        std::fs::write(repo.join("src/lib.rs"), "pub fn ok() -> i32 { 1 }\n").unwrap();
+        sh(&repo, "git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm base");
+        let dir = prepare(&repo).unwrap();
+        assert_eq!(check(&dir, &repo).unwrap(), None);
+        std::fs::write(repo.join("src/lib.rs"), "pub fn ok() -> i32 { \"nope\" }\n").unwrap();
+        let msg = check(&dir, &repo).unwrap().expect("rust compile error should be reported");
+        assert!(msg.contains("cargo check") && msg.contains("src/lib.rs:") && msg.contains("error[E0308]"), "{msg}");
+        std::fs::write(repo.join("README.md"), "hi\n").unwrap();
+        assert_eq!(check(&dir, &repo).unwrap(), None);
+        std::fs::write(repo.join("src/lib.rs"), "pub fn ok() -> i32 { 2 }\n").unwrap();
+        assert_eq!(check(&dir, &repo).unwrap(), None);
         std::fs::remove_dir_all(&repo).ok();
         std::fs::remove_dir_all(&dir).ok();
     }

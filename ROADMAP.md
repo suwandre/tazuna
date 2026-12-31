@@ -346,6 +346,28 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
   more. Several voices read a line, since nobody can say beforehand which one suits; tazuna picks them by the text's language and the words asked for, from the provider's own list, a woman and a man in turn. No list of all voices to scroll through (one
   model has over 500): the voice chosen last is offered by name instead. The agent hears nothing, so it is told to leave the choice to the user and not to make more to compare (a free model had one line read six times to find out whether two readings were
   two voices). What is paid by the second has no price beforehand, only that of a second. Not taken: a default model, a voice cloned from a recording (someone else's voice is not ours to offer), songs written with lyrics of their own.
+- 2026-12-31: add release SHA-256 verification, Homebrew/Winget manifest rendering, and build provenance.
+  Added `SHA256SUMS.txt` verification alongside minisign in `src/versions.rs` (`tazuna upgrade`/`rollback`),
+  plus `install.sh` and `install.ps1` (fail-closed on mismatch or when `TAZUNA_REQUIRE_CHECKSUM=1`,
+  backward-compatible with older releases), added `packaging/render.py` and `packaging/README.md` for
+  Homebrew (`tazuna.rb`) and Winget manifests, and wired provenance attestation into
+  `.github/workflows/release.yml` and checksum/manifest publishing into `.github/workflows/sign.yml`.
+
+- 2026-12-31: add Windows PowerShell/MSYS guard parity and fail-closed Linux `bwrap` sandbox.
+  `risky.rs` parses PowerShell/cmd destructive commands (`Remove-Item`/`ri`/`del`/`erase`/`rd`/`Clear-Content`/`clc`,
+  `Set-Acl`/`icacls`/`takeown`, `runas`, `Format-Volume`/`Clear-Disk`/`Stop-Computer`/`Restart-Computer`/`diskpart`,
+  `powershell`/`pwsh -Command`/`-EncodedCommand`, `cmd /c`, `Set-Location`/`sl`/`chdir`) and normalizes Git Bash
+  MSYS paths (`/c/proj` <-> `C:\proj`). `sandbox.rs` adds a fail-closed Linux `bwrap` sandbox (`--unshare-net/pid/ipc/uts`,
+  `--ro-bind / /`, fresh `/dev`/`/proc`/`/tmp`/`/var/tmp`/`/run`, `CREDENTIALS` masking, writable project/added/cache
+  roots, existing `RUN_LATER` `--ro-bind` locks, cached runtime probe, and env scrubbing).
+
+- 2026-12-31: add declarative `.tazuna.json` repo contract + universal diagnostics/verification.
+  `.tazuna.json` lets any language/monorepo declare `verify`, `typecheck`, `typecheck_extensions`, and
+  `worktree.include` behind the existing repo trust gate (`trust.rs`), `verify::new_type_errors` diffs
+  `path:line[:col]: error` / ` - error` diagnostics across TypeScript, Rust, mypy, and pyright, and `diag`
+  runs `cargo check --message-format=short` on `.rs` edits.
+
+- 2026-12-31, an Outbox for each computer after the phone review. Switching computers used to send offline work to whichever connection was open. Bind the message and attachments to the selected computer at enqueue, and recover old unaddressed items by hand rather than guessing. Keep review about the whole repository and label the chat's own count separately. No broader CLI or desktop redesign in this update.
 - 2026-12-31, models for single jobs, pictures first (the user: tazuna "all in one"). A model that draws, speaks or writes down cannot lead a conversation, so it is no choice in the model picker's list of chat models: it is picked once for its job, and
   the one you talk to calls it, or you do without it. Off until picked: 413 tokens a conversation while on, none while off. One tool, `make`, for all that follows (music, voices, video), so more kinds cost words, not tools. What is made lies in
   tazuna's own folder, not in the project: the user chooses first, and a project's git stays clean. A stop does not pretend: what a provider has begun is paid for, so it is kept when it comes. Prices are the providers' own lists; one that names none is

@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Next (0.36.0): voices and music, by models you pick
+## Next (0.37.0): voices and music, by models you pick
 
 What changes for you:
 
@@ -32,7 +32,7 @@ What changes for you:
 - One sound plays at a time: starting another stops the first, on every card and preview.
 - A card of a chat on another computer plays here, once both have this version. On the phone you see that something was made, not yet the sounds. [More](docs/GUIDE.md#have-a-text-read-aloud-or-music-made)
 
-| Asked for a chime as `assets/paid.wav` (Opus 5.6 low, 3 runs each, 2026-12-31) | 0.35.0 | 0.36.0 |
+| Asked for a chime as `assets/paid.wav` (Opus 5.6 low, 3 runs each, 2026-12-31) | 0.35.0 | 0.37.0 |
 |---|---:|---:|
 | the answer shows the sound | 0 of 3 | 3 of 3 |
 | the sentence that tells the agent so, tokens a request (cached) | about 95 | about 101 |
@@ -46,7 +46,7 @@ The sentence was the one about pictures and diagrams, so those were asked for ag
 | voices alone, or music alone | 22 or 93 fewer than pictures |
 | all three | 228 more than pictures |
 
-| | 0.35.0 | 0.36.0 |
+| | 0.35.0 | 0.35.0 with these changes |
 |---|---|---|
 | binary, both built without the phone's page | 12,602,400 bytes | 12,718,192 bytes |
 | memory in the terminal, at rest after a start in an empty home folder (median of 3) | 16.0 MB | 16.2 MB |
@@ -58,6 +58,18 @@ Also in this version, settings typed in the desktop app:
 - **A setting typed with its value works in the desktop app and on the phone**, as in the terminal: `/subagents auto`, `/firecrawl off`, `/keep-warm`, `/recall`, `/route`, `/pause-at-limit`, `/listen`. Only the name alone was known there; with a value the line went to the model as a message. A typo comes back into the box and says what the setting takes.
 - **`/login`, `/mcp`, `/data`, `/hook`, `/model` and `/effort` with words after them open their page**, and the words stay in the box. `/resume` and words searches your chats for them.
 - **A key typed after `/login` no longer goes to the model**, in the terminal too.
+
+## 0.36.0 (2026-12-31): an Outbox for each computer
+
+What changes for you:
+
+- **Offline messages and files stay with the computer you chose.** Switching computers no longer sends them to the wrong one. The Outbox shows what is waiting; take back a message before its send is attempted. Older queued items with no recorded destination can be recovered as drafts and never send on their own.
+- **Review shows all uncommitted changes** in the repository, separately from the files touched in the chat. The last review can be read offline, and notes and unfinished edits stay on your phone.
+- **Read-only phones keep local drafts** without offering actions they cannot take. Dialogs keep keyboard focus and return it when closed. Photo thumbnails stay in their message, and diagrams without a preview offer their source.
+
+The embedded phone page is 284,431 bytes, up from 281,819 (+0.93%), built with the same tools. The model loop is unchanged.
+
+QA: the installed iPhone simulator upgrade and two-computer delivery passed, as did real iPhone push and chat opening with one computer. A notification from one computer while another is selected on a physical iPhone, and push on a physical Android phone, remain unverified.
 
 ## 0.35.0 (2026-12-31): pictures, made by a model you pick
 

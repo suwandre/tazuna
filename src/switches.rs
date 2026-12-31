@@ -1,5 +1,5 @@
 //! Settings typed with their value: `/firecrawl off`, `/subagents auto`. The terminal, the app and the phone take them the
-//! same way. In the app only a name typed alone was known until 0.36.0 (it opened the settings), and one with its value
+//! same way. In the app only a name typed alone was known until 0.37.0 (it opened the settings), and one with its value
 //! went on to the model as a message (the user's `/subagents auto`, 2026-12-31).
 
 use crate::live::Live;

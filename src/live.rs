@@ -4328,7 +4328,7 @@ impl Live {
         let tests = verify::command(&mode, &self.cwd, &changed);
         // the baseline stays with the run, so fix rounds compare against the state before the run too. Waited for on
         // verification's thread: here it froze the screen until the type check ended, after every reply (2026-11-11)
-        let types = verify::typecheck_command(&mode, &self.cwd).filter(|_| verify::touches_types(&changed)).zip(run.types_before.clone());
+        let types = verify::typecheck_command(&mode, &self.cwd).filter(|_| verify::touches_typecheck(&self.cwd, &changed)).zip(run.types_before.clone());
         if tests.is_none() && types.is_none() {
             // (what was not there at the start: said once)
             let held = if self.checks_held.is_none() && !matches!(self.verify, verify::Mode::Off) && matches!(mode, verify::Mode::Off) { verify::would(&self.verify, &self.cwd, Some(&changed)) } else { None };

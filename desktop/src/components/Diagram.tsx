@@ -21,7 +21,7 @@ const useColours = () => useSyncExternalStore((f) => { drawnFor.add(f); return (
 type Result = Drawing | { wrong: string };
 const kept = new Map<string, Result>(), under = new Map<string, Promise<Result>>();
 /** (a phone without a network, or whose page comes from its computer, where Mermaid's megabyte is not) */
-const NONE: Result = { wrong: "The part that draws diagrams did not load, so here is its source." };
+const NONE: Result = { wrong: "Diagram preview is unavailable here. You can still view or copy its source." };
 /** `source` drawn once in these colours; the last forty are kept. */
 function drawing(source: string, colours: string): Promise<Result> {
   const key = colours + source, had = kept.get(key);

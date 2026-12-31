@@ -53,7 +53,7 @@ const parts = {
     await drag('drop', ['/a/hidden.png']); await t.k.press('Escape'); await t.wait(400); same('a drop there does not go into the box behind', (await t.chips()).length, 3);
   },
   // a command with words after it: its page opens and the words stay, a switch goes to the core with its value, and none of
-  // them is a message for the model (`/login KEY` was one until 0.36.0)
+  // them is a message for the model (`/login KEY` was one until 0.37.0)
   async commands(t) {
     const went = () => t.p.evaluate(() => (window.__went ?? []).splice(0)), enter = async (s) => { await t.box.fill(s); await t.k.press('Escape'); await t.k.press('Enter'); await t.wait(450); };
     const page = () => t.p.evaluate(() => document.querySelector('[role=dialog] [role=tab][aria-selected=true], [role=dialog] nav [aria-current]')?.innerText.trim() ?? null), shut = async () => { await t.k.press('Escape'); await t.wait(350); };

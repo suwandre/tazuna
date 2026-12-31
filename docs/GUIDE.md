@@ -204,7 +204,7 @@ Claude, GPT and most others put out text only, but they can write a script that 
 
 - **In the desktop app the sound stands in the answer** with a play button, its wave, and a button that plays it round and round. Several share one card. Nothing plays by itself.
 - MP3, WAV, OGG, FLAC, M4A and AIFF play, up to 64 MB. MIDI files do not: ask for a WAV.
-- In a chat on another computer it plays here too, up to 16 MB, once both have 0.36.0. The phone only names it.
+- In a chat on another computer it plays here too, up to 16 MB, once both have 0.37.0. The phone only names it.
 
 ### Let a model that hears listen
 
