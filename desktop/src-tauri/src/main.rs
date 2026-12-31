@@ -463,6 +463,32 @@ fn ui_log(msg: String) {
     eprintln!("tazuna desktop (page): {}", msg.chars().take(500).collect::<String>());
 }
 
+/// What the page's own storage would not take (src/lib/stored.ts): for the next start, by key, null for one taken out.
+fn unsaved_file() -> std::path::PathBuf {
+    desktop_dir().join("unsaved.json")
+}
+
+#[tauri::command]
+fn unsaved() -> Option<serde_json::Value> {
+    serde_json::from_slice(&std::fs::read(unsaved_file()).ok()?).ok()
+}
+
+/// (words not sent yet are in it: for the user alone)
+#[tauri::command]
+fn keep_unsaved(left: Option<serde_json::Value>) -> Result<(), String> {
+    let path = unsaved_file();
+    let Some(left) = left else {
+        return match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        };
+    };
+    write_atomic(&path, &left)?;
+    #[cfg(unix)]
+    let _ = std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600));
+    Ok(())
+}
+
 fn home_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_else(|_| ".".into()))
 }
@@ -2720,8 +2746,12 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--phone-host") {
         std::process::exit(unseen(&["phone", "host", "--stay"]));
     }
-    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, web_image, read_file, sound_data, heard_data, open_file, open_local, open_cli, handed, paste_image, paste_clipboard_image, copied_files, copy_picture, save_picture, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, widgets_restore, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, clock24, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, busy, leave, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill, web::browser];
-    tauri::Builder::default()
+    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, unsaved, keep_unsaved, stop, send, op, trust, pick_folder, pick_files, image_data, web_image, read_file, sound_data, heard_data, open_file, open_local, open_cli, handed, paste_image, paste_clipboard_image, copied_files, copy_picture, save_picture, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, widgets_restore, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, clock24, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, busy, leave, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill, web::browser];
+    let app = tauri::Builder::default();
+    // (a check's window is not in sight: it must not take the keyboard from who works there, whose keys ended up in its box)
+    #[cfg(all(feature = "probe", target_os = "macos"))]
+    let app = app.activate_ignoring_other_apps(false);
+    app
         .register_uri_scheme_protocol("tzwidget", |ctx, req| {
             // the main window's alone (a panel's frame is inside it): a console page gets nothing
             if ctx.webview_label() != "main" {
