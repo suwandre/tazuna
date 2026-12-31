@@ -370,11 +370,13 @@ pub fn command(arg: &str, claude: bool, all: &[crate::models::Choice]) -> Result
     let on = |c: Value, said: String| set(&c).map(|_| Some(said));
     match words {
         [] => Ok(None),
-        ["auto"] => on(json!({"auto": true}), "Every new conversation has helpers from now on, for its big jobs.".into()),
-        ["one"] => on(json!({"auto": false}), "The model you pick does everything itself. /build still has helpers.".into()),
+        ["auto"] => on(json!({"auto": true}), "Every new conversation has subagents from now on, for its big jobs.".into()),
+        ["one"] => on(json!({"auto": false}), "The model you pick does everything itself. /build still has subagents.".into()),
         ["most", n] => on(json!({"most": n.parse::<u64>().map_err(|_| "At most at once: a number from 1 to 8")?}), format!("At most {n} work at once.")),
         ["add", ..] => {
-            let (name, does) = arg.trim_start_matches("add").split_once(':').ok_or("/subagents add NAME: what it does")?;
+            // (from the words: "claude add NAME: …" too, though a role is there for both kinds of lead)
+            let rest = words[1..].join(" ");
+            let (name, does) = rest.split_once(':').ok_or("/subagents add NAME: what it does")?;
             on(json!({"add": {"name": name.trim(), "does": does.trim()}}), format!("{} is there from the next conversation on, on the lead's own model.", name.trim()))
         }
         ["remove", id] => on(json!({"remove": id}), format!("{id} is gone.")),
@@ -511,6 +513,8 @@ pub enum Word {
     /// "Always", said to the lead or another helper: it holds for all of them.
     Allowed(String),
     Mode(String),
+    /// The user goes on although the plan is nearly used up (pause.rs).
+    GoOn,
 }
 
 /// The helpers at work in a conversation, and those that reported (for `to`).
@@ -520,6 +524,14 @@ pub struct Crew {
     done: Mutex<HashMap<String, (Hand, Option<String>)>>,
     slots: Mutex<usize>,
     n: std::sync::atomic::AtomicUsize,
+    /// What each of them spends (`spends`).
+    spends: std::sync::OnceLock<Option<PathBuf>>,
+}
+
+impl Drop for Crew {
+    fn drop(&mut self) {
+        if let Some(Some(d)) = self.spends.get() { let _ = std::fs::remove_dir_all(d); }
+    }
 }
 
 fn held<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -538,6 +550,30 @@ impl Crew {
 
     pub fn working(&self) -> bool {
         !held(&self.at_work).is_empty()
+    }
+
+    /// One of them has worked here, or does: some of what the conversation changed is its.
+    pub fn has_worked(&self) -> bool {
+        self.n.load(std::sync::atomic::Ordering::SeqCst) > 0
+    }
+
+    /// The next one's number comes after `id`'s: a conversation opened again has rows of the helpers it had, and a second
+    /// `helper-1` would go on in the first one's.
+    pub fn after(&self, id: &str) {
+        if let Some(n) = id.strip_prefix("helper-").and_then(|n| n.parse().ok()) {
+            self.n.fetch_max(n, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// The file one of them (`who`) keeps what its message has cost in, beside the others': they share one cap on spend
+    /// (engine.rs `Others`). None where the folder could not be made: each then has the cap for itself.
+    pub fn spends(&self, who: &str) -> Option<PathBuf> {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let next = || N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.spends.get_or_init(|| {
+            let d = std::env::temp_dir().join(format!("tazuna-spends-{}-{}-{}", std::process::id(), next(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
+            crate::platform::private_dir(&d, false).ok().map(|_| d)
+        }).as_ref().map(|d| d.join(format!("{who}-{}", next())))
     }
 }
 
@@ -580,9 +616,10 @@ pub fn begin(crew: &Arc<Crew>, from: From, call: &str, i: &Value, say: impl Fn(V
     std::thread::spawn(move || {
         let t0 = Instant::now();
         say(json!({"task": {"type": "system", "subtype": "task_started", "task_type": "local_agent", "task_id": id, "tool_use_id": call, "description": title, "subagent_type": hand.id, "prompt": prompt}}));
-        let mut w = Work { id: id.clone(), call, hand, t0, tools: 0, session, sent: None };
+        let mut w = Work { id: id.clone(), call, hand, t0, tools: 0, session, sent: None, ended: false };
         let end = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let slot = Slot::take(&crew, from.team.most, &rx)?;
+            let mut from = from;
+            let slot = match Slot::take(&crew, &mut from, &rx) { Ok(s) => s, Err(ended) => { w.ended = ended; return None } };
             let end = w.run(from, &title, &prompt, &rx, &say);
             drop(slot);
             Some(end)
@@ -606,7 +643,8 @@ pub fn begin(crew: &Arc<Crew>, from: From, call: &str, i: &Value, say: impl Fn(V
             _ => format!("{id} ({}) could not finish: {report}\nDo this part yourself, or give it to another helper. What it had changed is still there.", w.hand.who.name),
         };
         say(json!({"task": {"type": "system", "subtype": "task_notification", "task_id": id, "status": status, "summary": report, "usage": {"tool_uses": w.tools, "duration_ms": t0.elapsed().as_millis() as u64}}}));
-        say(json!({"report": [said, status == "failed"]}));
+        // (the agent that asked for it is gone: another one, started since, would take it for an answer of its own)
+        if !w.ended { say(json!({"report": [said, status == "failed"]})) }
     });
     Ok(name)
 }
@@ -615,16 +653,21 @@ pub fn begin(crew: &Arc<Crew>, from: From, call: &str, i: &Value, say: impl Fn(V
 struct Slot<'a>(&'a Crew);
 
 impl<'a> Slot<'a> {
-    /// None: stopped while it waited.
-    fn take(crew: &'a Crew, most: usize, rx: &Receiver<Word>) -> Option<Slot<'a>> {
+    /// `Err`: stopped while it waited, true where the lead is gone. What the user changes meanwhile (the mode, an "always")
+    /// holds for it as for those at work.
+    fn take(crew: &'a Crew, from: &mut From, rx: &Receiver<Word>) -> Result<Slot<'a>, bool> {
+        use std::sync::mpsc::RecvTimeoutError;
         loop {
             {
                 let mut n = held(&crew.slots);
-                if *n < most.max(1) { *n += 1; return Some(Slot(crew)) }
+                if *n < from.team.most.max(1) { *n += 1; return Ok(Slot(crew)) }
             }
             match rx.recv_timeout(Duration::from_millis(100)) {
-                Ok(Word::Stop | Word::End) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return None,
-                _ => {}
+                Ok(Word::Stop) => return Err(false),
+                Ok(Word::End) | Err(RecvTimeoutError::Disconnected) => return Err(true),
+                Ok(Word::Mode(m)) => from.mode = m,
+                Ok(Word::Allowed(key)) => drop(from.allowed.insert(key)),
+                Ok(Word::Answer { .. } | Word::GoOn) | Err(RecvTimeoutError::Timeout) => {}
             }
         }
     }
@@ -645,7 +688,13 @@ struct Work {
     session: Option<String>,
     /// Its question the user has before them, by the id the lead's conversation knows it by.
     sent: Option<Value>,
+    /// The lead's agent is gone (`Word::End`).
+    ended: bool,
 }
+
+/// How long a helper whose turn is over waits for a command it left running in the background: a long test wakes it up
+/// again, a server never does, and its lead waits for the report.
+const LEFT_RUNNING: Duration = if cfg!(test) { Duration::from_millis(600) } else { Duration::from_secs(180) };
 
 impl Work {
     /// The helper's conversation from its brief to its report: (its words, whether the user stopped it), or why it failed.
@@ -666,10 +715,20 @@ impl Work {
         if let Some(why) = crate::untrusted_in_use(&live) { return Err(why) }
         let begun = live.send(&first).map_err(|e| format!("{e:#}"))?;
         s.apply(&begun.1, begun.0);
+        let (mut left, mut still): (Option<Instant>, bool) = (None, false);
         loop {
             for w in rx.try_iter() {
                 match w {
-                    Word::End => return Err("tazuna closed".into()),
+                    Word::End => {
+                        // its run is logged as far as it came, and what that cost still reaches the lead's sums
+                        self.ended = true;
+                        live.leave("");
+                        // (an agent that did not answer in time: by what its calls said)
+                        let cost = live.last_log.as_ref().and_then(|r| r["cost_usd"].as_f64()).filter(|c| *c > 0.0).unwrap_or(s.cost());
+                        self.paid(&live, cost, say);
+                        return Ok((String::new(), true));
+                    }
+                    Word::GoOn => if let Err(e) = live.go_on() { eprintln!("{}: {e:#}", self.id) },
                     Word::Stop => { stopped = true; if let Some((t, e)) = live.stop() { s.apply(&e, t) } }
                     Word::Answer { id, allow, input } => if live.asks_now().is_some_and(|q| q["request_id"] == id.as_str()) {
                         self.sent = None;
@@ -697,20 +756,27 @@ impl Work {
                 }
             }
             if live.idle() && !live.is_settling() || stopped && !live.at_work() { break }
+            left = if live.only_commands() { left.or_else(|| Some(Instant::now())) } else { None };
+            if left.is_some_and(|t| t.elapsed() > LEFT_RUNNING) { still = true; break }
             // (its numbers, while it writes a long answer without a call)
             if s.usage.output > told + 2000 { told = s.usage.output; self.numbers(&s, None, say) }
             std::thread::sleep(Duration::from_millis(40));
         }
         self.session = live.session_id().map(String::from);
         self.numbers(&s, None, say);
-        let (cost, plan) = (s.cost(), live.is_on_plan());
-        if cost > 0.0 { say(json!({"helped": {"cost": cost, "plan": plan, "model": who.model, "via": live.paid_to(), "id": self.id}})) }
+        self.paid(&live, s.cost(), say);
         let r = live.last_result.clone().unwrap_or_default();
         let text = r["result"].as_str().unwrap_or_default().trim().to_string();
         // (a loop's own word for a stop is no last word of the helper's)
         if stopped { return Ok((if text == "[interrupted]" { String::new() } else { text }, true)) }
+        let text = if still { format!("{text}\n[It had left something running in the background, which ended with it.]") } else { text };
         if r["subtype"] != "success" || r["is_error"] == true { return Err(if text.is_empty() { "it ended without a report".into() } else { text }) }
         Ok((if text.is_empty() { "It ended without a word: look at what it changed.".into() } else { text }, false))
+    }
+
+    /// What it cost, for the lead's sums.
+    fn paid(&self, live: &Live, cost: f64, say: &impl Fn(Value)) {
+        if cost > 0.0 { say(json!({"helped": {"cost": cost, "plan": live.is_on_plan(), "model": self.hand.who.model, "via": live.paid_to(), "id": self.id}})) }
     }
 
     /// An event of its own into the lead's conversation: what it calls, as a step of the subagent's.
@@ -910,11 +976,37 @@ mod tests {
     fn no_more_than_the_limit_work_at_once() {
         let crew = Crew::default();
         let (tx, rx) = channel();
-        let first = Slot::take(&crew, 1, &rx).unwrap();
-        tx.send(Word::Stop).unwrap();
-        assert!(Slot::take(&crew, 1, &rx).is_none(), "stopped while it waited");
+        let mut from = From { team: Team { hands: vec![], most: 1 }, step: None, mode: "bypassPermissions".into(), allowed: Default::default(), settings: Box::new(|_| {}) };
+        let first = Slot::take(&crew, &mut from, &rx).unwrap();
+        // what the user changes while it waits holds for it: it started in full after they had gone back to asking
+        for w in [Word::Mode("default".into()), Word::Allowed("read".into()), Word::GoOn, Word::Stop] { tx.send(w).unwrap() }
+        assert!(matches!(Slot::take(&crew, &mut from, &rx), Err(false)), "stopped while it waited");
+        assert!(from.mode == "default" && from.allowed.contains("read"));
+        tx.send(Word::End).unwrap();
+        assert!(matches!(Slot::take(&crew, &mut from, &rx), Err(true)), "its lead is gone");
         drop(first);
-        assert!(Slot::take(&crew, 1, &rx).is_some() && *held(&crew.slots) == 0);
+        assert!(Slot::take(&crew, &mut from, &rx).is_ok() && *held(&crew.slots) == 0);
+    }
+
+    #[test]
+    fn numbers_go_on_and_what_each_spends_has_a_file() {
+        let crew = Crew::default();
+        assert!(!crew.has_worked());
+        for id in ["helper-4", "helper-2", "a81", "helper-x"] { crew.after(id) }
+        assert_eq!(crew.n.load(std::sync::atomic::Ordering::SeqCst), 4);
+        assert!(crew.has_worked());
+        let (a, b) = (crew.spends("lead").unwrap(), crew.spends("helper").unwrap());
+        assert!(a != b && a.parent() == b.parent() && a.parent().unwrap().is_dir());
+        let dir = a.parent().unwrap().to_path_buf();
+        drop(crew);
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn a_role_is_added_with_either_lead_named() {
+        // (a test has no settings to save to: how far it came says what it understood)
+        for t in ["add tester: runs the tests", "claude add tester: runs the tests"] { assert!(!command(t, true, &[]).is_err_and(|e| e.contains("NAME")), "{t}") }
+        assert!(command("claude add tester", true, &[]).unwrap_err().contains("add NAME: what it does"));
     }
 
     #[test]

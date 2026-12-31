@@ -2838,10 +2838,22 @@ impl Session {
                 self.cost_base += c;
                 *(if plan { &mut self.plan_base } else { &mut self.paid_base }) += c;
                 self.exact_cost = Some(self.exact_cost.unwrap_or(0.0) + c);
-                match self.run_helped.iter_mut().find(|h| h.0 == via && h.2 == plan) {
+                // one that was stopped says it after the turn it worked in has ended: that turn's all the same
+                let late = self.blocks.iter().rposition(|b| matches!(b, Block::Done(_) | Block::Prompt(_))).filter(|i| matches!(self.blocks[*i], Block::Done(_)) && matches!(self.activity, Activity::Ready | Activity::Done));
+                let to = match late.and_then(|i| self.blocks.get_mut(i)) {
+                    Some(Block::Done(d)) => &mut d.helped,
+                    _ => &mut self.run_helped,
+                };
+                match to.iter_mut().find(|h| h.0 == via && h.2 == plan) {
                     Some(h) => h.1 += c,
-                    None if c > 0.0 => self.run_helped.push((via, c, plan)),
+                    None if c > 0.0 => to.push((via, c, plan)),
                     None => {}
+                }
+                if let Some(at) = late {
+                    if let Some(x) = &mut self.cut_at {
+                        x.0 += c;
+                    }
+                    self.cost_late(at, c);
                 }
             }
             (Some("harness_plan"), _) => self.planned(e, at_ms),
@@ -3521,7 +3533,15 @@ impl Session {
         }
         let Some(at) = self.blocks.iter().rposition(|b| matches!(b, Block::Done(d) if d.settling.as_ref() == Some(&id))) else { return };
         if let Some(Block::Done(d)) = self.blocks.get_mut(at) {
-            (d.settling, d.basis, d.run_cost) = (None, basis, d.run_cost.map(|c| c + add));
+            (d.settling, d.basis) = (None, basis);
+        }
+        self.cost_late(at, add);
+    }
+
+    /// `add` more for the turn that ended at block `at`, and in every sum that has it.
+    fn cost_late(&mut self, at: usize, add: f64) {
+        if let Some(Block::Done(d)) = self.blocks.get_mut(at) {
+            d.run_cost = d.run_cost.map(|c| c + add);
         }
         // the conversation's total at its end and at each end since
         for i in at..self.blocks.len() {
@@ -6490,12 +6510,17 @@ mod tests {
         let d = dones(&s.view())[0].1.clone();
         assert!((d["run_cost"].as_f64().unwrap() - 2.55).abs() < 1e-9);
         assert_eq!(d["helped"], json!([["SubRouter", 0.05, false], ["Claude", 0.5, true]]), "a free one is not named");
+        // one that says it after the turn's end (it was stopped): still that turn's, and not the next one's
+        on(&mut s, json!({"type": "harness_helped", "cost": 0.1, "plan": false, "model": "m", "via": "SubRouter", "id": "helper-1"}));
+        let d = dones(&s.view())[0].1.clone();
+        assert!((d["run_cost"].as_f64().unwrap() - 2.65).abs() < 1e-9 && (d["helped"][0][1].as_f64().unwrap() - 0.15).abs() < 1e-9 && (s.cost() - 2.65).abs() < 1e-9, "{d}");
         // the next message: its receipt starts anew; an unfinished plan stays, a finished one goes
         on(&mut s, json!({"type": "harness_user", "text": "go on"}));
         assert_eq!(s.plan.len(), 2);
         on(&mut s, plan(["done", "done"]));
         on(&mut s, json!({"type": "result", "subtype": "success", "total_cost_usd": 2.1}));
-        assert!(dones(&s.view())[1].1["helped"].as_array().is_none_or(Vec::is_empty) && (s.cost() - 2.65).abs() < 1e-9);
+        let next = dones(&s.view())[1].1.clone();
+        assert!(next["helped"].as_array().is_none_or(Vec::is_empty) && (next["run_cost"].as_f64().unwrap() - 0.1).abs() < 1e-9 && (s.cost() - 2.75).abs() < 1e-9, "{next}");
         on(&mut s, json!({"type": "harness_user", "text": "/build more"}));
         assert!(s.view()["plan"].as_array().unwrap().is_empty());
         // a plan of its own: the first one's helper worked on another step two

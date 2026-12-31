@@ -636,9 +636,9 @@ fn always_scope(tool: &str) -> &'static str {
 
 /// claude's own tools and the own loop's that change nothing of the user's by themselves; what an agent of theirs does is
 /// asked about on its own.
-const QUIET: [&str; 37] = ["Read", "Glob", "Grep", "LS", "NotebookRead", "LSP", "WebFetch", "WebSearch", "Agent", "Task", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate", "TaskOutput", "TaskStop", "TodoWrite", "TodoRead",
+const QUIET: [&str; 39] = ["Read", "Glob", "Grep", "LS", "NotebookRead", "LSP", "WebFetch", "WebSearch", "Agent", "Task", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate", "TaskOutput", "TaskStop", "TodoWrite", "TodoRead",
     "BashOutput", "KillShell", "KillBash", "Skill", "ToolSearch", "ListMcpResourcesTool", "ReadMcpResourceTool", "ReadMcpResourceDirTool", "EnterPlanMode", "StructuredOutput", "PushNotification",
-    "read", "search", "list", "grep", "glob", "fetch", "agent", "earlier"];
+    "read", "search", "list", "grep", "glob", "fetch", "agent", "earlier", crate::team::PLAN, crate::team::HELPER];
 
 /// Why an automation's run (automations.rs) may not make this call, with nobody there to ask: None where it may. A question
 /// to the user never; the rest in "all". Else no destructive command and nothing outside its folder, and in "read" no
@@ -664,7 +664,7 @@ fn alone_refuses(may: &str, tool: &str, input: &Value, cwd: &std::path::Path, ad
             None => Some(format!("{path} is outside its folder")),
         });
     }
-    if name == tool || tool.starts_with("mcp__lean__") || (name == "earlier" && tool == format!("mcp__{HISTORY}__earlier")) {
+    if name == tool || tool.starts_with("mcp__lean__") || (name == "earlier" && tool == format!("mcp__{HISTORY}__earlier")) || crate::team::TOOLS.split(',').any(|t| t == tool) {
         return (!QUIET.contains(&name)).then(|| format!("{name} is not for a run with nobody there"));
     }
     if may != "read" {
@@ -1327,6 +1327,8 @@ pub struct Live {
     team: Option<crate::team::Team>,
     plan: crate::team::Plan,
     crew: std::sync::Arc<crate::team::Crew>,
+    /// Where its own loop says what the message at work has cost, for the others of a `/build` (team.rs `Crew::spends`).
+    pub spent_file: Option<PathBuf>,
     /// What its helpers cost, for `--run`'s last line.
     pub helped: f64,
     /// This conversation is itself a helper's, by its id: in no list, its questions the lead's.
@@ -1515,6 +1517,7 @@ impl Live {
             team: None,
             plan: Default::default(),
             crew: Default::default(),
+            spent_file: None,
             helped: 0.0,
             helper: None,
         })
@@ -1724,6 +1727,9 @@ impl Live {
         }
         if e["type"] == "harness_plan" {
             self.plan = crate::team::Plan::read(&e["steps"]);
+        }
+        if e["subtype"] == "task_started" {
+            self.crew.after(e["task_id"].as_str().unwrap_or_default());
         }
         if e["type"] == "harness_dirs" {
             self.add_dirs = e["dirs"].as_array().into_iter().flatten().filter_map(|d| d.as_str().map(PathBuf::from)).collect();
@@ -2172,6 +2178,7 @@ impl Live {
             if asks { drop(std::thread::spawn(end)) } else { end() }
         }
         self.generation += 1;
+        self.crew.tell_all(|| crate::team::Word::End); // (none is at work where this one rests)
     }
 
     /// `/model`: the rest of the session on another model. Between Claude models the conversation goes on, resumed on the
@@ -2422,6 +2429,7 @@ impl Live {
         // a conversation's own: a resumed one gets its folders back from its recordings (`heard_before`)
         self.add_dirs.clear();
         (self.led, self.team, self.plan) = (None, None, Default::default());
+        (self.crew, self.spent_file) = (Default::default(), None); // (`respawn` has ended them)
         (self.carry, self.continues, self.earlier, self.resume_at, self.pending_resume) = (Vec::new(), None, Vec::new(), None, None);
         (self.recap, self.recap_sent, self.earlier_tool) = (None, vec![], None);
         self.recall = crate::recall::enabled();
@@ -2964,7 +2972,10 @@ impl Live {
         self.unanswered = self.runs.front().filter(|r| r.unanswered() && !is_command(&r.prompt)).map(|r| r.prompt.clone());
         if !self.runs.is_empty() || !self.held.is_empty() {
             let logged = self.logs.len();
-            let _ = self.stop();
+            // (one stopped just before is on its way to say what it cost: a second stop would kill it first)
+            if self.interrupting.is_none() {
+                let _ = self.stop();
+            }
             self.held.clear(); // a chat's hand-off: nothing starts now
             // its result, for the cost
             let until = Instant::now() + std::time::Duration::from_millis(500);
@@ -3361,10 +3372,12 @@ impl Live {
                 let team = self.team().clone();
                 let (cwd, dirs, alone, note, mode, cap) = (self.cwd.clone(), self.add_dirs.clone(), self.alone.clone(), self.alone_note.clone(), self.mode, self.bash_cap);
                 let (user_settings, instructions, any, pauses) = (self.user_settings, self.project_instructions, self.data_any, self.plan_full);
+                let (log, spent) = (self.runs_log.clone(), self.crew.spends("helper"));
                 let step = p["arguments"]["description"].as_str().and_then(crate::team::step_of).filter(|n| (1..=self.plan.0.len()).contains(n));
                 let from = crate::team::From { team, step, mode: self.permission_mode.clone(), allowed: self.allowed.clone(), settings: Box::new(move |l: &mut Live| {
                     (l.cwd, l.add_dirs, l.alone, l.alone_note, l.mode, l.bash_cap) = (cwd, dirs, alone, note, mode, cap);
                     (l.user_settings, l.project_instructions, l.data_any, l.plan_full) = (user_settings, instructions, any, pauses);
+                    (l.runs_log, l.spent_file) = (log, spent);
                 }) };
                 let (tx, g, e2) = (self.tx.clone(), self.generation, e.clone());
                 let say = move |v: Value| {
@@ -3422,6 +3435,12 @@ impl Live {
 
     pub fn at_work(&self) -> bool {
         !self.runs.is_empty()
+    }
+
+    /// Its turn is over, and all that is left is commands it started in the background.
+    pub fn only_commands(&self) -> bool {
+        self.runs.is_empty() && !self.verifying && self.held.is_empty() && self.pending.is_empty() && !self.tasks.is_empty()
+            && self.tasks.keys().all(|id| self.bg.iter().any(|t| t.id == *id && t.kind != "local_agent"))
     }
 
     /// Nothing of it is billed: Claude on the plan, or a provider's plan.
@@ -3496,6 +3515,10 @@ impl Live {
                 if let Msg::Line(l) = &msg && let Ok(e) = serde_json::from_str::<Value>(l) && e["type"] == "system" && e["subtype"] == "cost_settled" {
                     self.settled(&e);
                     out.push(self.record(e));
+                }
+                // what a helper of the agent that was left had cost (`kill`): money, whoever hears of it
+                if let Msg::Page(v) = &msg && v.get("helped").is_some() {
+                    out.extend(self.page_says(v.clone()));
                 }
                 continue;
             }
@@ -3734,7 +3757,8 @@ impl Live {
                         }
                         if rid.starts_with("rewind-") {
                             let ok = e["response"]["subtype"] == "success" && r["canRewind"] == true;
-                            let text = if ok { "files restored".to_string() } else { format!("file rewind failed: {}", r["error"].as_str().or(e["response"]["error"].as_str()).unwrap_or("unknown")) };
+                            // (claude keeps what its own agents changed: a helper tazuna runs has none of its checkpoints)
+                            let text = if ok && self.crew.has_worked() { "files restored, except what subagents on other models changed: claude has no copies of those".to_string() } else if ok { "files restored".to_string() } else { format!("file rewind failed: {}", r["error"].as_str().or(e["response"]["error"].as_str()).unwrap_or("unknown")) };
                             out.push(self.record(json!({"type": "harness_info", "text": text})));
                             self.resume_before();
                             continue;
@@ -3860,7 +3884,8 @@ impl Live {
                 Msg::Reviewed(r) => out.extend(self.after_review(r)),
                 Msg::Page(v) => out.extend(self.page_says(v)),
                 Msg::Exited(stderr) => {
-                    // the process and its commands are gone
+                    // the process and its commands are gone; its helpers have nobody to report to
+                    self.crew.tell_all(|| crate::team::Word::End);
                     self.tasks.clear();
                     for t in self.bg.iter_mut().filter(|t| t.ended.is_none()) {
                         (t.status, t.ended) = ("lost".into(), Some(Instant::now())); // the process that ran it is gone
@@ -3976,6 +4001,7 @@ impl Live {
         }
         self.go_on_until = f.until;
         self.pause_looked = None;
+        self.crew.tell_all(|| crate::team::Word::GoOn);
         Ok(())
     }
 
@@ -4492,6 +4518,10 @@ impl Live {
         self.last_log = Some(line.clone());
         self.logs.push(line.clone());
         self.append_log(&line);
+        // in the log now, where the others of its /build read it (a headless task has no log for its cap: it stays there)
+        if let Some(f) = self.spent_file.as_ref().filter(|_| self.mode != "headless") {
+            let _ = std::fs::remove_file(f);
+        }
     }
 
     fn append_log(&self, line: &Value) {
@@ -4745,6 +4775,14 @@ impl Live {
             if let Some(t) = self.team.as_ref().filter(|_| led.is_some()) {
                 cmd.env("TAZUNA_TEAM", json!(t.tools(false)).to_string());
             }
+            // one cap for the lead and its helpers (engine.rs `Others`)
+            cmd.env_remove("TAZUNA_SPENT");
+            if self.leads() && self.spent_file.is_none() {
+                self.spent_file = self.crew.spends("lead");
+            }
+            if let Some(f) = &self.spent_file {
+                cmd.env("TAZUNA_SPENT", f);
+            }
             cmd.args(["engine", "--url", &url, "--key-env", &key_env, "--model", &self.model, "--effort", &self.effort, "--permission-mode", self.turn_mode().0])
                 .env("TAZUNA_SYSTEM_PROMPT", &prompt)
                 .env("LEAN_BASH_CAP", self.bash_cap.to_string());
@@ -4799,8 +4837,10 @@ impl Live {
                     cmd.env("TAZUNA_ROUTES", fb);
                 }
             }
-            if self.mode == "headless" && self.helper.is_none() {
-                cmd.env("TAZUNA_HEADLESS", "1"); // a task, not a conversation: stopping without a change gets a nudge
+            if self.mode == "headless" {
+                if self.helper.is_none() {
+                    cmd.env("TAZUNA_HEADLESS", "1"); // a task, not a conversation: stopping without a change gets a nudge
+                }
             } else {
                 cmd.env("TAZUNA_CAP_LOG", &self.runs_log); // each message's cap: what is left of the user's (engine.rs `task_cap`)
             }
@@ -5160,7 +5200,8 @@ impl Drop for Live {
         for d in [self.diag_dir.take(), self.pause_dir.take()].into_iter().flatten() {
             let _ = std::fs::remove_dir_all(d);
         }
-        if !self.quiet() {
+        // (a helper's too: what it cost so far is in no other log)
+        if !self.quiet() || self.helper.is_some() {
             self.leave("");
         }
         // its helpers end with it, each with its own process
@@ -5168,6 +5209,12 @@ impl Drop for Live {
         let until = Instant::now() + std::time::Duration::from_secs(2);
         while self.crew.working() && Instant::now() < until {
             std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // what they had cost, for this conversation when it is opened again
+        while let Ok((_, m)) = self.rx.try_recv() {
+            if let Msg::Page(v) = m && v.get("helped").is_some() {
+                self.page_says(v);
+            }
         }
         if self.helper.is_none() {
             crate::sync::leave();
@@ -6204,6 +6251,8 @@ mod tests {
         later.profile = Profile::Repo;
         later.heard_before(&json!({"type": "harness_team", "on": true, "first": false, "auto": false}));
         later.heard_before(&json!({"type": "harness_plan", "steps": [{"text": "the base", "status": "done"}]}));
+        later.heard_before(&json!({"type": "system", "subtype": "task_started", "task_id": "helper-2"}));
+        assert!(later.crew.has_worked(), "its next helper is the third");
         assert!(later.leads() && later.plan.0 == [("the base".to_string(), "done")]);
         // a new conversation starts without them
         live.restart(None).unwrap();
@@ -6303,6 +6352,47 @@ mod tests {
         assert!(until(&mut live, &mut out, |l, o| !l.crew.working() && o.iter().any(|e| e["task_id"] == "helper-2" && e["status"] == "failed")), "{out:?}");
         assert!(stub::sent(&dir, "helper-2 (M) could not finish: not sent: nobody-trusts.example.invalid is not on the trusted list"));
         drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The ends a helper does not choose: a command left running keeps no lead waiting, a lead whose process is gone keeps no
+    /// helper, and what one had cost when the conversation is closed is in the log and in the conversation.
+    #[cfg(unix)]
+    #[test]
+    fn a_helper_ends_with_what_it_worked_for() {
+        let (mut live, dir) = stub::live("helper-ends");
+        (live.profile, live.mode, live.permission_mode) = (Profile::Lean, "live", "auto".into());
+        live.send_typed("/build two parts").unwrap();
+        stub::started(&dir);
+        let l = |e: Value| format!("{e}\n");
+        let begins = l(json!({"type": "system", "subtype": "init", "session_id": "h-1"}))
+            + &l(json!({"type": "assistant", "message": {"id": "m1", "role": "assistant", "content": [{"type": "text", "text": "On it."}], "usage": {"input_tokens": 100_000, "output_tokens": 2000}}, "parent_tool_use_id": null}));
+        std::fs::write(dir.join("replies"), begins.clone() + &l(json!({"type": "system", "subtype": "task_started", "task_id": "b1", "task_type": "local_bash", "description": "npm start"}))
+            + &l(json!({"type": "result", "subtype": "success", "is_error": false, "result": "The server runs.", "total_cost_usd": 0.25}))).unwrap();
+        calls(&live, "h1", "helper", json!({"description": "serve it", "prompt": "Start it."}));
+        let mut out = vec![];
+        assert!(until(&mut live, &mut out, |l, o| !l.crew.working() && o.iter().any(|e| e["type"] == "harness_helped")), "{out:?}");
+        assert!(stub::sent(&dir, "helper-1 reports:\nThe server runs.\n[It had left something running in the background, which ended with it.]"));
+        // the lead's process goes: the helper at work ends too, and nothing is reported to the one that comes after it
+        std::fs::write(dir.join("replies"), &begins).unwrap();
+        std::fs::write(dir.join("stops"), l(json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "result": "[interrupted]", "total_cost_usd": 0.1}))).unwrap();
+        calls(&live, "h2", "helper", json!({"description": "part two", "prompt": "Write it."}));
+        assert!(until(&mut live, &mut out, |_, o| o.iter().any(|e| e["type"] == "assistant" && e["parent_tool_use_id"] == "toolu-h2")), "{out:?}");
+        live.child.as_mut().unwrap().kill().unwrap();
+        assert!(until(&mut live, &mut out, |l, o| !l.crew.working() && o.iter().any(|e| e["task_id"] == "helper-2" && e["status"] == "stopped")), "{out:?}");
+        live.poll();
+        assert!(!std::fs::read_to_string(dir.join("stdin")).unwrap().contains("helper-2"));
+        let rows = |dir: &Path| crate::runlog::rows_since(&dir.join("runs.jsonl"), 0).filter(|r| r.cost_usd.is_some_and(|c| c > 0.0) && r.prompt.as_deref().is_some_and(|p| p.starts_with("You do one part"))).count();
+        assert_eq!(rows(&dir), 2, "one that was ended is in the log with what it came to");
+        // the conversation is closed while one works
+        live.tasks_done = None;
+        live.send_typed("go on").unwrap();
+        calls(&live, "h3", "helper", json!({"description": "part three", "prompt": "Write it."}));
+        assert!(until(&mut live, &mut out, |_, o| o.iter().any(|e| e["type"] == "assistant" && e["parent_tool_use_id"] == "toolu-h3")), "{out:?}");
+        let rec = live.rec_path.clone();
+        drop(live);
+        assert_eq!(rows(&dir), 3);
+        assert!(std::fs::read_to_string(rec).unwrap().lines().filter(|l| l.contains("harness_helped")).count() == 3, "and in the conversation, for when it is opened again");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -8715,14 +8805,15 @@ pub(crate) mod stub {
     /// The stand-in, first on PATH for the whole test run and never removed (no test may reach the real claude): in a folder
     /// with a `stub` file it writes its arguments to `args` and what it is sent to `stdin` there. It says nothing itself:
     /// a test gives its events (`feed`). With a `replies` file there as it starts it answers each message with that file's
-    /// lines, and each answer to a question with those of `replies2` (a helper's own agent: nobody can feed it).
+    /// lines, each answer to a question with those of `replies2`, and a stop with those of `stops` (a helper's own agent:
+    /// nobody can feed it).
     fn claude() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             use std::os::unix::fs::PermissionsExt;
             let bin = std::env::temp_dir().join(format!("tazuna-stub-claude-{}", std::process::id()));
             std::fs::create_dir_all(&bin).unwrap();
-            std::fs::write(bin.join("claude"), "#!/bin/sh\n[ -e stub ] || exec cat > /dev/null\nprintf '%s' \"$CLAUDE_CODE_ARTIFACT\" > artifact_env\nprintf '%s\\n' \"$@\" > args.$$ && mv args.$$ args\n[ -e replies ] || exec cat >> stdin\nwhile IFS= read -r l; do printf '%s\\n' \"$l\" >> stdin; case \"$l\" in *'\"type\":\"user\"'*) cat replies;; *control_response*) cat replies2;; esac; done\n").unwrap();
+            std::fs::write(bin.join("claude"), "#!/bin/sh\n[ -e stub ] || exec cat > /dev/null\nprintf '%s' \"$CLAUDE_CODE_ARTIFACT\" > artifact_env\nprintf '%s\\n' \"$@\" > args.$$ && mv args.$$ args\n[ -e replies ] || exec cat >> stdin\nwhile IFS= read -r l; do printf '%s\\n' \"$l\" >> stdin; case \"$l\" in *'\"type\":\"user\"'*) cat replies;; *control_response*) cat replies2;; *'\"interrupt\"'*) [ -e stops ] && cat stops;; esac; done\n").unwrap();
             std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
             // SAFETY: set once, and only prepended: everything else is found as before
             unsafe { std::env::set_var("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default())) };
