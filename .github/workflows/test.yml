@@ -34,7 +34,8 @@ jobs:
           bwrap --version
           bwrap --unshare-net --unshare-pid --ro-bind / / --dev /dev --proc /proc -- /bin/true
       - name: Run cross-platform unit tests
-        run: cargo test --bin tazuna -- sandbox:: repo_config:: route:: diag:: worktree:: risky:: versions:: trust:: verify::tests::repo_config verify::tests::diffs_diagnostics
+        run: |
+          cargo test --bin tazuna -- sandbox:: repo_config:: route:: diag:: worktree:: risky:: versions:: trust:: verify::tests::repo_config verify::tests::diffs_diagnostics
       - name: Check install.sh and packaging renderer (Linux)
         if: runner.os == 'Linux'
         run: |
