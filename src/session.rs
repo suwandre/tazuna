@@ -3305,8 +3305,11 @@ impl Session {
             }
             (Some("harness_effort"), _) => {
                 self.effort = s(&e["effort"]);
-                // claude starts again at the new level and writes its cache anew (the own loop has no `cache`)
-                self.cold_since = Some(at_ms);
+                // claude starts again at the new level and counts its cost from $0 (recordings from before `tazuna_anew`);
+                // its cache stays warm. The own loop's engine goes on, its count too
+                if self.on_claude() {
+                    self.close_process();
+                }
                 if let Some(m) = e["model"].as_str() {
                     self.model = m.to_string(); // a level that is its own id (OmniRoute's)
                 }
@@ -3506,6 +3509,10 @@ impl Session {
                     }
                 }
                 let (mut priced, mut estimate) = (true, false);
+                // the first result of a process that took over (live.rs `respawn`): what the one before it reported is final
+                if e["tazuna_anew"] == true {
+                    self.close_process();
+                }
                 if let Some(mut c) = e["total_cost_usd"].as_f64() {
                     let paid = !self.on_plan(e["tazuna_paid"] == true);
                     let prev = if paid { self.paid_now } else { self.plan_now };
@@ -5313,6 +5320,46 @@ mod tests {
         assert_eq!(text.as_deref(), Some("Hello"), "the text after the notice is not lost");
     }
 
+    /// A claude that takes over in a running conversation (another effort, a folder, a `/build`) counts its cost from $0: each
+    /// receipt has its own reply's cost and the total goes on. It stood still, and receipts had none (measured 2026-12-31:
+    /// $0.51 shown of $1.01). The own loop's engine goes on over an effort change, and so does its count.
+    #[test]
+    fn a_restarted_claude_adds_to_what_was_spent() {
+        let turn = |s: &mut Session, at: f64, total: f64, anew: bool| {
+            s.apply(&json!({"type": "harness_user", "text": "go"}), at);
+            s.apply(&json!({"type": "stream_event", "event": {"type": "message_start"}}), at + 1.0);
+            s.apply(&json!({"type": "stream_event", "event": {"type": "message_delta", "usage": {"input_tokens": 2, "cache_read_input_tokens": 36_000, "cache_creation_input_tokens": 800, "output_tokens": 500}}}), at + 2.0);
+            let mut r = json!({"type": "result", "subtype": "success", "num_turns": 1, "total_cost_usd": total});
+            if anew { r["tazuna_anew"] = json!(true) }
+            s.apply(&r, at + 3.0);
+        };
+        let costs = |s: &Session| -> Vec<f64> { s.blocks.iter().filter_map(|b| if let Block::Done(d) = b { Some((d.run_cost.unwrap_or(-1.0) * 100.0).round() / 100.0) } else { None }).collect() };
+        let effort = json!({"type": "harness_effort", "effort": "low", "text": "effort: low"});
+        // `said`: the result says so; without it, a recording from before that
+        for said in [true, false] {
+            let mut s = Session::new("", "xhigh");
+            s.model = "claude-opus-5-6".into();
+            turn(&mut s, 0.0, 0.50, false);
+            s.apply(&effort, 10.0);
+            turn(&mut s, 20.0, 0.22, said); // less than before it, then more
+            turn(&mut s, 30.0, 0.51, false);
+            assert_eq!((costs(&s), (s.cost() * 100.0).round()), (vec![0.5, 0.22, 0.29], 101.0), "said: {said}");
+            assert!((s.split_cost().1 - 1.01).abs() < 1e-9, "all of it the plan's");
+        }
+        // a restart no other event tells of (a `/build` in a running chat, the first recording to listen to)
+        let mut s = Session::new("", "xhigh");
+        s.model = "claude-opus-5-6".into();
+        turn(&mut s, 0.0, 0.50, false);
+        turn(&mut s, 10.0, 0.70, true);
+        assert_eq!((costs(&s), (s.cost() * 100.0).round()), (vec![0.5, 0.7], 120.0));
+        let mut o = Session::new("", "high");
+        (o.model, o.price_m) = ("deepseek-v4.1-flash".into(), Some((0.02, 0.002, 0.07)));
+        turn(&mut o, 0.0, 0.10, false);
+        o.apply(&effort, 10.0);
+        turn(&mut o, 20.0, 0.30, false);
+        assert_eq!((costs(&o), (o.cost() * 100.0).round()), (vec![0.1, 0.2], 30.0), "one engine, one count");
+    }
+
     /// When a paused conversation's cache is kept warm: in the last ten minutes of the hour it was written for, by the wall
     /// clock, twice in a pause; not a small one, a five-minute one, one that is cold, another program's model, nor with the
     /// plan nearly used up.
@@ -5401,11 +5448,14 @@ mod tests {
         let warm = until(&s).unwrap();
         assert!(warm > wall_ms() + 290_000.0, "warm after a call");
         assert!(s.view()["cache"]["plan"] == true && s.view()["compact"] == true, "{}", s.view()["cache"]);
-        // an effort change: cold at once, its life kept; the next call's end makes it warm again
-        s.apply(&json!({"type": "harness_effort", "effort": "high", "text": "effort: high"}), 5_000.0);
+        // an effort change keeps it; another model or tools (`cold`) make it cold at once, its life kept, and the next
+        // call's end makes it warm again
+        s.apply(&json!({"type": "harness_effort", "effort": "high", "text": "effort: high"}), 4_000.0);
+        assert!((until(&s).unwrap() - warm).abs() < 2.0, "as warm as before /effort");
+        s.apply(&json!({"type": "harness_info", "text": "MCP on: docs (the conversation goes on)", "cold": true}), 5_000.0);
         // (cold since the change itself, where the window's clock is: before now)
         let at = |s: &Session, ms: f64| s.epoch_ms + ms;
-        assert!((until(&s).unwrap() - at(&s, 5_000.0)).abs() < 1.0 && s.view()["cache"]["ttl_ms"] == 300_000.0, "cold after /effort");
+        assert!((until(&s).unwrap() - at(&s, 5_000.0)).abs() < 1.0 && s.view()["cache"]["ttl_ms"] == 300_000.0, "cold after a restart with other tools");
         assert_eq!(s.cache_left(6_000.0), Some(0.0));
         s.apply(&ev(json!({"type": "message_start"})), 7_000.0);
         assert!(until(&s).unwrap() > wall_ms() + 290_000.0, "a call in flight renews it");
@@ -5442,8 +5492,8 @@ mod tests {
         let before = until(&s).unwrap();
         s.apply(&json!({"type": "system", "subtype": "call_retry", "message": "HTTP 529: overloaded, trying again in 2s"}), 410_000.0);
         assert!((until(&s).unwrap() - before).abs() < 2.0, "{before} moved to {:?}", until(&s));
-        // a stopped call after an effort change wrote the cache all the same: warm again
-        s.apply(&json!({"type": "harness_effort", "effort": "max", "text": "effort: max"}), 420_000.0);
+        // a stopped call after such a restart wrote the cache all the same: warm again
+        s.apply(&json!({"type": "harness_info", "text": "MCP off (the conversation goes on)", "cold": true}), 420_000.0);
         assert_eq!(s.cache_left(420_500.0), Some(0.0), "cold after the change");
         s.apply(&ev(json!({"type": "message_start"})), 421_000.0);
         s.apply(&json!({"type": "result", "subtype": "success", "num_turns": 1, "total_cost_usd": 0.1}), 422_000.0);

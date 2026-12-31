@@ -1102,6 +1102,9 @@ pub struct Live {
     runs: VecDeque<Run>,
     /// claude reports cost cumulatively per process; this is the last total seen.
     proc_cost: f64,
+    /// The process was ended for another one (`respawn`: another effort, folder, MCP setting, a /build in a running chat),
+    /// which counts its cost from $0: its first result says so (`tazuna_anew`), for the totals (session.rs).
+    counts_anew: bool,
     /// Runs whose cost the own loop still asks SubRouter's account for (engine.rs `cost_settled`): its name for each, the
     /// run's id in the log once it is there, and the `generation` of the process that asks (None: a router's chat answer's own).
     settling: Vec<(String, Option<String>, Option<u64>)>,
@@ -1426,6 +1429,7 @@ impl Live {
             t0: Instant::now(),
             runs: VecDeque::new(),
             proc_cost: 0.0,
+            counts_anew: false,
             settling: vec![],
             runs_log: data.join("runs.jsonl"),
             mode: "live",
@@ -2177,7 +2181,7 @@ impl Live {
 
     fn respawn(&mut self, model: String, effort: String) {
         self.end_child();
-        self.proc_cost = 0.0;
+        (self.proc_cost, self.counts_anew) = (0.0, true);
         (self.model, self.effort) = (model, effort);
     }
 
@@ -2284,11 +2288,8 @@ impl Live {
         self.team = None;
         // a model without levels: "none", never "effort:  for the rest of the session" (design review 14)
         let level = if effort.is_empty() { "none" } else { effort.as_str() };
-        let text = if self.provider.is_some() {
-            format!("effort: {level} for the rest of the session (the conversation goes on)")
-        } else {
-            format!("effort: {level} for the rest of the session (the conversation goes on; Claude rebuilds its cache once)")
-        };
+        // (claude's cache stays: measured on Opus 5.6 and 5.5, Sonnet 5.6, Haiku 5.5 and Fable 5.2, claude 2.1.358, 2026-12-31)
+        let text = format!("effort: {level} for the rest of the session (the conversation goes on)");
         Ok(self.record(json!({"type": "harness_effort", "effort": effort, "model": model, "text": text})))
     }
 
@@ -3975,6 +3976,9 @@ impl Live {
                             run.add_cost(if total >= self.proc_cost { total - self.proc_cost } else { total });
                         }
                         self.proc_cost = total;
+                        if std::mem::take(&mut self.counts_anew) {
+                            e["tazuna_anew"] = json!(true);
+                        }
                         if let Some(id) = e["tazuna_settling"].as_str() {
                             self.settling.push((id.into(), None, Some(self.generation)));
                         }
@@ -6544,6 +6548,27 @@ mod tests {
     #[cfg(unix)]
     fn result(live: &Live, r: &str) {
         stub::feed(live, json!({"type": "result", "subtype": "success", "is_error": false, "result": r, "total_cost_usd": 0.0}));
+    }
+
+    /// Another effort ends claude's process, and the next one counts its cost from $0: its first result says so, for the
+    /// session's totals. Only the first, and none where the process stayed.
+    #[cfg(unix)]
+    #[test]
+    fn the_first_result_after_a_restart_says_the_count_is_new() {
+        let (mut live, dir) = stub::live("counts-anew");
+        live.profile = Profile::Repo;
+        let turn = |live: &mut Live, text: &str| {
+            live.send_typed(text).unwrap();
+            result(live, "ok");
+            let mut out = vec![];
+            assert!(until(live, &mut out, |l, o| l.idle() && o.iter().any(|e| e["type"] == "result")), "{out:?}");
+            out.iter().find(|e| e["type"] == "result").unwrap()["tazuna_anew"] == true
+        };
+        assert_eq!([turn(&mut live, "change a.rs"), turn(&mut live, "and b.rs")], [false, false], "one process");
+        let said = live.set_effort("low".into()).unwrap().1;
+        assert!(!said["text"].as_str().unwrap().contains("cache"), "its cache stays: {said}");
+        assert_eq!([turn(&mut live, "and c.rs"), turn(&mut live, "and d.rs")], [true, false], "another process, then the same");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A message sent while a turn runs: claude's echo before that turn's result means it folded the message into the turn
