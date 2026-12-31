@@ -16,6 +16,20 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.31.1 (2026-12-31): the Browser tab keeps its size, and links open where they belong
+
+What changes for you:
+
+- **A page in the Browser tab no longer gets stuck too large** (Windows). After the window was resized a page could stay at twice its size, or as wide as it was before, cut off on the right with no way to scroll there. It happened on screens at 100% scaling, when a menu or a message of tazuna's lay over the page meanwhile: a picture stands for the page then, and of two such pictures at once the second put the enlargement of the first back for good.
+- **A link in a chat of another computer opens in the Browser tab**, live from that computer. `http://localhost:5173` there means your PC's port, not this computer's. The same for a link in that computer's terminal, and for one on a page of its. With Ctrl (`⌘` on a Mac) held, a link opens in your own browser. Only the computer you sit at needs this version.
+- In the terminal app a click on such a `localhost` address opens it from the other computer too, in your browser.
+- An `http://` address that stood before an `https://` one in the same answer was no link in the terminal app. It is one now.
+- When you link a phone, a very quick yes on the computer no longer leaves the phone waiting.
+
+The page's size was measured on the screen of a Windows machine, after 24 resizes in a row: 0.30.6 was wrong in 3 of 3 runs, this version in none.
+
+What is sent to the models is unchanged, so are tokens, cost and quality.
+
 ## 0.31.0 (2026-12-31): Antseed sellers in a window of their own
 
 What changes for you:
