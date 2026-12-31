@@ -169,6 +169,7 @@ and the step says "(through Firecrawl)". It also searches the web when Exa, whic
 - An address that looks private stays here: with a token, a key or an e-mail address in it, a long random ID, or on Jira, Slack, SharePoint or Google Docs. So does any address on your own network.
 - Behind a proxy (`HTTPS_PROXY`) Firecrawl is never asked, so what your company blocks stays blocked.
 - It needs no account and is free up to a daily limit. For more, save the key of a Firecrawl account as `FIRECRAWL_API_KEY` in `~/.config/tazuna/keys.json`; its pages then count against that account. A key in the environment isn't used.
+- tazuna is a hobby project, and Firecrawl's free access isn't meant for commercial use. If you use tazuna for work, save a key of your own or turn it off.
 
 `/firecrawl off` ends it, `/firecrawl on` brings it back; in the desktop app it is a switch in **Settings → Privacy & spend**. `TAZUNA_FIRECRAWL=0` turns it off for one start.
 

@@ -17,8 +17,11 @@ const WAIT: Duration = Duration::from_secs(35);
 const FRESH_MS: u64 = 600_000;
 /// Pages of a PDF, each counted as one: more than `fetch` shows of nearly any.
 const PDF_PAGES: u64 = 15;
-/// Not asked again for this long once it said its limit is reached.
+/// Not asked again for this long once it said its limit is reached; an account's limit counts by the minute (ten pages on
+/// the free plan, met by 3 of 67 pages read in a row, 2026-12-31).
 const PAUSE: Duration = Duration::from_secs(600);
+const PAUSE_KEY: Duration = Duration::from_secs(60);
+/// Until when.
 static PAUSED: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// Where the switch is kept (Settings: "Read blocked pages through Firecrawl", /firecrawl, the app-server's `firecrawl` op):
@@ -40,7 +43,7 @@ fn on_in(env: Option<&str>, file: Option<&str>) -> bool {
 /// benchmark's) proxy blocks stays blocked, and its refusal looks like the site's.
 fn ready() -> bool {
     on() && std::env::var_os("TAZUNA_NO_WEB").is_none() && ureq::Proxy::try_from_env().is_none()
-        && PAUSED.lock().unwrap_or_else(|e| e.into_inner()).is_none_or(|t| t.elapsed() > PAUSE)
+        && PAUSED.lock().unwrap_or_else(|e| e.into_inner()).is_none_or(|t| Instant::now() > t)
 }
 
 /// Places where an address opens nothing without an account, so Firecrawl would only see a sign-in, and learn a ticket's or
@@ -134,8 +137,13 @@ fn ask(api: &str, what: &str, key: Option<String>, body: &Value) -> Result<Value
     match status {
         200..300 if v["success"] == true => Ok(v),
         402 | 429 => {
-            *PAUSED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
-            Err(if key.is_some() { "the saved key's credits or its rate limit are used up" } else { "its free daily limit is reached" }.into())
+            let (pause, why) = match (key, status) {
+                (None, _) => (PAUSE, "its free daily limit is reached"),
+                (_, 429) => (PAUSE_KEY, "the saved key's limit for one minute is reached"),
+                _ => (PAUSE, "the saved key's credits are used up"),
+            };
+            *PAUSED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + pause);
+            Err(why.into())
         }
         401 => Err("it refused the saved key".into()),
         _ => Err(format!("it could not read it ({})", v["error"].as_str().map_or(format!("HTTP {status}"), |e| e.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect()))),
@@ -292,6 +300,8 @@ mod tests {
             (200, json!({"success": true, "data": {"web": [{"url": "https://a.dev/", "title": "A", "description": "first\n---\nline"}, {"url": "https://b.dev/", "title": "B"}]}})),
             (200, json!({"success": true, "data": {}})),
             (429, json!({"success": false, "error": "Rate limit exceeded"})),
+            (429, json!({"success": false, "error": "Rate limit exceeded"})),
+            (402, json!({"success": false, "error": "Insufficient credits"})),
         ]);
         let page = |key: Option<&str>| page_at(&api, key.map(String::from), "https://a.dev/x");
         assert_eq!(page(None), Ok(Page { title: Some("React".into()), text: "React is a library".into() }));
@@ -305,6 +315,9 @@ mod tests {
         assert!(PAUSED.lock().unwrap().is_none());
         assert_eq!(page(None).unwrap_err(), "its free daily limit is reached");
         assert!(PAUSED.lock().unwrap().is_some() && !ready(), "left alone for a while");
+        let minutes = || PAUSED.lock().unwrap().unwrap().duration_since(Instant::now()).as_secs().div_ceil(60);
+        assert_eq!((minutes(), page(Some("fc-1")).unwrap_err(), minutes()), (10, "the saved key's limit for one minute is reached".into(), 1));
+        assert_eq!((page(Some("fc-1")).unwrap_err(), minutes()), ("the saved key's credits are used up".into(), 10));
         *PAUSED.lock().unwrap() = None;
         let sent = t.join().unwrap();
         assert_eq!(sent[0].1, json!({"url": "https://a.dev/x", "formats": ["markdown"], "onlyMainContent": true, "timeout": 30_000, "maxAge": 600_000, "storeInCache": false, "parsers": [{"type": "pdf", "maxPages": 15}]}));

@@ -1877,6 +1877,15 @@ pub(crate) fn gunzip(b: &[u8]) -> Option<Vec<u8>> {
     miniz_oxide::inflate::decompress_to_vec_with_limit(gz_data(b)?, 64 << 20).ok()
 }
 
+/// The first `most` bytes of what is packed in `b`, or as far as it unpacks; `b` itself when it is not packed after all.
+pub(crate) fn gunzip_start(b: &[u8], most: usize) -> Vec<u8> {
+    use std::io::Read;
+    let Some(packed) = gz_data(b) else { return b.to_vec() };
+    let mut out = Vec::new();
+    let _ = Inflate::new(packed).take(most as u64).read_to_end(&mut out);
+    out
+}
+
 /// Deflate data read as it inflates: the refresh parses models.dev's catalog from it without holding the 6.5 MB it
 /// inflates to (0.1.196's refresh peaked 13 MB over the start's, review 11). A packed recording is read this way too (rec.rs).
 pub(crate) struct Inflate<R> {
@@ -3720,6 +3729,19 @@ mod tests {
         let rows = modelsdev_choices(&t, &serde_json::json!({}), &|_: &str| true);
         assert!(rows.iter().any(|c| c.model == "new-model") && rows.iter().any(|c| c.place == "Moonshot"));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_start_of_something_packed() {
+        let text = "a page ".repeat(10_000).into_bytes();
+        let mut gz = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3];
+        gz.extend(miniz_oxide::deflate::compress_to_vec(&text, 6));
+        gz.extend([0; 8]);
+        assert_eq!(super::gunzip_start(&gz, 1 << 20), text);
+        assert_eq!(super::gunzip_start(&gz, 1000), text[..1000], "no more than asked for, however much it unpacks to");
+        let half = super::gunzip_start(&gz[..gz.len() / 2], 1 << 20);
+        assert!(!half.is_empty() && text.starts_with(&half), "cut off");
+        assert_eq!(super::gunzip_start(b"<html>not packed</html>", 1000), b"<html>not packed</html>");
     }
 
     #[test]

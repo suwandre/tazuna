@@ -30,6 +30,7 @@ mod engine;
 mod far;
 mod firecrawl;
 mod hooks;
+mod html;
 mod labels;
 mod lessons;
 mod live;

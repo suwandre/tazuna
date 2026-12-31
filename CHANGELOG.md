@@ -16,28 +16,34 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## 0.32.0 (not released yet): pages that block tazuna
+## 0.32.0 (not released yet): web pages, read properly
 
 What changes for you, with any model but Claude, which has its own way to the web:
 
 - **Pages that turned tazuna away can be read.** Stack Overflow, npm, X and others block programs, some pages are empty without a browser, and PDFs could not be read at all. tazuna now asks [Firecrawl](https://www.firecrawl.dev) for such a page, and the step says "(through Firecrawl)".
+- **Code on a page arrives as it was written.** It used to lose its indentation and gain spaces: `print ( 'x' )`. Headings, numbered steps, tables and formulas keep their form too, and menus are left out.
+- **Long pages no longer end at 20,000 characters.** The agent still gets that much at once; the whole page is in a file it can search.
+- **More pages come without any help:** those that have moved, those over 5 MB, old ones in another encoding, and large ones that took too long (they are now sent compressed). OpenAI's price page came with 500 characters of 17,500, because the rest is delivered out of order.
 - **Web search goes on when Exa's free limit is reached**, through Firecrawl too.
-- **It gets the page's address or the search's words, nothing else**, and no address that looks private: with a token, a key or an e-mail address in it, a long random ID, on Jira, Slack, SharePoint or Google Docs, or on your own network. Behind a proxy it is never asked.
+- **Firecrawl gets the page's address or the search's words, nothing else**, and no address that looks private: with a token, a key or an e-mail address in it, a long random ID, on Jira, Slack, SharePoint or Google Docs, or on your own network. Behind a proxy it is never asked.
 - On by default, free up to a daily limit, no account needed. Desktop **Settings → Privacy & spend → Read blocked pages through Firecrawl**, terminal `/firecrawl off`. [More](docs/GUIDE.md#pages-that-block-tazuna)
-- A page that stays unread now says why, where an empty one looked like a page with nothing on it. crates.io no longer answers "not found".
+- A page that stays unread now says why, where an empty one looked like a page with nothing on it.
 
-Fourteen public pages, nine of them picked because they are hard (blocked, scripts alone, a PDF), read once by each on 2026-12-31:
+599 addresses on 2026-12-30 and 31: 297 that had come up in our own chats and 302 common ones for developers. 26 of them no longer exist. Of the other 573:
 
-| | before | now |
-|---|---:|---:|
-| Pages whose text came | 5 of 14 | 12 of 14 |
+| | 0.30.6 | now, alone | now, with Firecrawl |
+|---|---:|---:|---:|
+| Pages whose text came | 496 | 511 | 564 |
+| of the 275 from our own chats | 251 | 257 | 273 |
 
-Still not: Reddit, which Firecrawl doesn't read either, and OpenAI's API prices, whose address leads to another page. In everyday chats most pages could be read before, so expect less there: of 45 read in our own projects, 3 had failed, 2 of them because they were gone.
+Indented code samples that came exactly as Firecrawl has them: 0 of 3,539 before, 2,840 now. A page through Firecrawl took 7 seconds (median). Still not: Reddit, the New York Times and Reuters. Three more only met the limit of ten pages a minute of the account we tested with.
+
+Fifty questions with a known official site, for the choice of the search: Exa had it first in 40 of the 46 it answered, Firecrawl in 37 of 50. So Exa stays the first to be asked. Asked three at a time, it refused 16 of the 50 at its free limit, Firecrawl none.
 
 | | 0.30.6 | with this |
 |---|---:|---:|
-| binary, both built here without the phone's page | 11,907,920 bytes | 11,940,992 bytes |
-| memory in the terminal | 9.9 MB | 10.0 MB |
+| binary, both built here without the phone's page | 11,907,920 bytes | BINARY bytes |
+| memory in the terminal | 9.9 MB | MEMORY MB |
 
 What is sent to the models for a normal run is unchanged.
 ## 0.31.1 (2026-12-31): the Browser tab keeps its size, and links open where they belong
