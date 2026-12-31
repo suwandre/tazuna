@@ -23,7 +23,24 @@ export type Earlier = { id: string; title: string };
 
 /** The thread commands go to: the one on screen. */
 let current = "";
-const to = <T = unknown>(cmd: string, args: Record<string, unknown> = {}) => invoke<T>(cmd, { tid: current, ...args });
+const to = <T = unknown>(cmd: string, args: Record<string, unknown> = {}) => tell<T>(cmd, { tid: current, ...args });
+/** The threads whose core is being started, until it is there. An op meant for one waits for it, as does its end: the shell
+ * refused the op ("that conversation is not running") and nobody asked again, so on a busy computer a conversation stood
+ * there without knowing who makes its pictures; an end that came that early left the core running. A message does not wait:
+ * refused, it is back in the box. */
+const starting = new Map<string, Promise<void>>();
+const tell = <T = unknown>(cmd: string, args: Record<string, unknown> & { tid: string }): Promise<T> => {
+  const there = cmd === "op" || cmd === "stop" ? starting.get(args.tid) : undefined;
+  return there ? there.then(() => invoke<T>(cmd, args)) : invoke<T>(cmd, args);
+};
+const begun = (tid: string, up: Promise<unknown>) => {
+  const there: Promise<void> = new Promise((go) => {
+    // (what waited goes a moment later: first what the starter has to say, the conversation it resumes)
+    const end = () => { if (starting.get(tid) === there) starting.delete(tid); setTimeout(go, 0); };
+    up.then(end, end);
+  });
+  starting.set(tid, there);
+};
 export type Handed = { id: string | null; dir: string; home?: boolean; mode: string; model: string; effort: string; url: string | null; key_env: string | null };
 
 /** A message from a thread's core, unwrapped: `type` says what it is (view, models, diff, settings, sessions). */
@@ -42,7 +59,7 @@ const answered = async (type: string, msg: Record<string, unknown>, tid = curren
   // listening before it is sent: a quick answer is not missed. Its own answer: of two asked at once, each took the first
   const off = await on<Moved>(type, (m, from) => { if (from === tid && m.req === req) answer(m); });
   try {
-    await invoke("op", { tid, msg: { ...msg, req } });
+    await tell("op", { tid, msg: { ...msg, req } });
     const m = await reply;
     if (!m.ok) throw new Error(m.error ?? "not done");
     return m;
@@ -436,29 +453,32 @@ export const core = {
   /** the conversation on screen, for what may be taken back after another one came up (Undo) */
   now: () => current,
   /** Starts thread `tid`'s core; resolves to the folder it runs in. */
-  start: (tid: string, cwd?: string, profile?: string, savedModel?: StartPick | null) =>
-    (forgetSeqs(tid), invoke<string>("start", { tid, cwd, profile, savedModel }).then((dir) => {
+  start: (tid: string, cwd?: string, profile?: string, savedModel?: StartPick | null) => {
+    forgetSeqs(tid);
+    const up = invoke<string>("start", { tid, cwd, profile, savedModel }); begun(tid, up);
+    return up.then((dir) => {
       // (each core says how the user's other computers stand, now and as that changes: the one that did may close)
       void core.opIn(tid, { op: "computers", do: "look" }).catch(() => {});
       return dir;
-    })),
+    });
+  },
   /** Ends thread `tid`'s core. */
-  stop: (tid: string) => (forgetView(tid), forgetDiffs(tid), forgetSeqs(tid), invoke("stop", { tid })),
+  stop: (tid: string) => (forgetView(tid), forgetDiffs(tid), forgetSeqs(tid), tell("stop", { tid })),
   /** Resumes a conversation in thread `tid` (right after its start, before it is the current one). */
   /** `mode`: the permission mode its page here says ("" with none of it on screen): the core goes on in the one it was left
    * in, in full only where that page still said so (continuity.rs `mode_left`) */
-  resumeIn: (tid: string, id: string, mode = "") => (forgetDiffs(tid), invoke("op", { tid, msg: { op: "resume", id, mode } })),
+  resumeIn: (tid: string, id: string, mode = "") => (forgetDiffs(tid), tell("op", { tid, msg: { op: "resume", id, mode } })),
   /** A message to thread `tid` whether or not it is on screen (creator mode's first message). */
   sendIn: (tid: string, text: string, agent = true) => invoke("send", { tid, text, agent }),
-  modeIn: (tid: string, mode: string) => invoke("op", { tid, msg: { op: "mode", mode } }),
+  modeIn: (tid: string, mode: string) => tell("op", { tid, msg: { op: "mode", mode } }),
   /** any of the window's ops to thread `tid` (the side chat's) */
-  opIn: (tid: string, msg: Record<string, unknown>) => invoke("op", { tid, msg }),
+  opIn: (tid: string, msg: Record<string, unknown>) => tell("op", { tid, msg }),
   interruptIn: (tid: string) => invoke("interrupt", { tid, clickedW: Date.now() }),
   /** a conversation's model changed, its last message asked again (on screen or not) */
-  setModelIn: (tid: string, c: ModelChoice, effort?: string) => invoke("op", { tid, msg: { op: "model", model: c.model, url: c.url, key_env: c.key_env, effort } }),
-  retryIn: (tid: string) => (forgetDiffs(tid), invoke("op", { tid, msg: { op: "retry" } })),
+  setModelIn: (tid: string, c: ModelChoice, effort?: string) => tell("op", { tid, msg: { op: "model", model: c.model, url: c.url, key_env: c.key_env, effort } }),
+  retryIn: (tid: string) => (forgetDiffs(tid), tell("op", { tid, msg: { op: "retry" } })),
   /** creator mode: writes inside this folder (a panel's or plugin's own) need no question; the core checks the real path */
-  allowRootIn: (tid: string, path: string) => invoke("op", { tid, msg: { op: "allow_root", path } }),
+  allowRootIn: (tid: string, path: string) => tell("op", { tid, msg: { op: "allow_root", path } }),
   setMode: (mode: string) => to("op", { msg: { op: "mode", mode } }),
   /** `id`: the question it is for. A phone may have answered it a moment ago, and another be open by now */
   answer: (allow: boolean, always = false, id?: string) => to("op", { msg: { op: "answer", allow, always, id } }),
@@ -524,7 +544,7 @@ export const core = {
         resolve((got.done = f));
       };
       const late = setTimeout(() => end(null), 15_000);
-      off.then(() => invoke("op", { tid, msg: { op: "review", scope: "turn", turn, path } })).catch(() => end(null));
+      off.then(() => tell("op", { tid, msg: { op: "review", scope: "turn", turn, path } })).catch(() => end(null));
     });
     turnDiffs.set(id, got);
     if (turnDiffs.size > 64) turnDiffs.delete(turnDiffs.keys().next().value!);
@@ -556,11 +576,11 @@ export const core = {
   onWorktreeRemoved: (cb: (w: { path: string; error?: string }, tid: string) => void) => on<{ path: string; error?: string }>("worktree_removed", cb),
   /** /create for behaviour (src/create.rs): a command, skill or tool made in thread `tid`'s fresh conversation; enable or
    * discard what it made */
-  createIn: (tid: string, ask: string) => invoke("op", { tid, msg: { op: "create", ask } }),
-  createDoneIn: (tid: string, enable: boolean) => invoke("op", { tid, msg: { op: enable ? "create_enable" : "create_discard" } }),
+  createIn: (tid: string, ask: string) => tell("op", { tid, msg: { op: "create", ask } }),
+  createDoneIn: (tid: string, enable: boolean) => tell("op", { tid, msg: { op: enable ? "create_enable" : "create_discard" } }),
   onCreation: (cb: (c: { state: string; dir?: string }, tid: string) => void) => on<{ state: string; dir?: string }>("creation", cb),
   /** the pull request of thread `tid`'s branch (gh) */
-  prIn: (tid: string) => invoke("op", { tid, msg: { op: "pr" } }),
+  prIn: (tid: string) => tell("op", { tid, msg: { op: "pr" } }),
   onPr: (cb: (p: import("./pr").Pr, tid: string) => void) => on<import("./pr").Pr>("pr", cb),
   /** A commit's, push's or pull request's steps in the thread on screen as this is called (lib/commit.ts), whichever is on
    * screen by the time one is done. Its answer comes as it is, a refusal too; `said` hears what git or a hook prints. A core
@@ -576,7 +596,7 @@ export const core = {
         on<{ req: number; line: string }>("git_said", (r, from) => { if (from === tid && r.req === req) said?.(r.line); }),
         listen<string>("tazuna-exit", (e) => { if (e.payload === tid) answer({ ok: false, why: "gone", error: "tazuna's core for this conversation stopped. Look at the changes again before you go on." }); })]);
       try {
-        await invoke("op", { tid, msg: { op: "git", ...msg, req } });
+        await tell("op", { tid, msg: { op: "git", ...msg, req } });
         return await reply;
       } catch (e) { return { ok: false, error: String(e) }; } finally { offs.forEach((off) => off()); }
     };
@@ -619,7 +639,7 @@ export const core = {
   mcpAdd: (name: string, target: string) => to("op", { msg: { op: "mcp_add", name, target } }),
   mcpRemove: (name: string) => to("op", { msg: { op: "mcp_remove", name } }),
   /** the server last removed in conversation `tid`, back in its place with its login */
-  mcpRestoreIn: (tid: string) => invoke("op", { tid, msg: { op: "mcp_restore" } }),
+  mcpRestoreIn: (tid: string) => tell("op", { tid, msg: { op: "mcp_restore" } }),
   mcpCheck: (name: string, login = false) => to("op", { msg: { op: "mcp_check", name, login } }),
   onMcp: (cb: (m: Mcp) => void) => on<Mcp>("mcp", cb),
   onMcpStatus: (cb: (m: McpStatus) => void) => on<McpStatus>("mcp_status", cb),
@@ -727,14 +747,14 @@ export const core = {
   /** a console window closed (Done, its own close, a reading's end) */
   onConsoleClosed: (cb: (provider: string) => void) => listen<string>("console-closed", (e) => cb(e.payload)),
   /** a subagent's own conversation, by the call that started it (the step's id): answered as an `agent` line */
-  agentIn: (tid: string, call: string) => invoke("op", { tid, msg: { op: "agent", call } }),
+  agentIn: (tid: string, call: string) => tell("op", { tid, msg: { op: "agent", call } }),
   onAgent: (cb: (a: { call: string; view: View & { from?: number } }, tid: string) => void) => on<{ call: string; view: View & { from?: number } }>("agent", cb),
   /** a subagent the window shows whole (its detail): its transcript read on, its steps from `from` on */
-  subIn: (tid: string, id: string, from: number) => invoke("op", { tid, msg: { op: "sub", id, from } }),
+  subIn: (tid: string, id: string, from: number) => tell("op", { tid, msg: { op: "sub", id, from } }),
   onSub: (cb: (m: { id: string; sub: Sub & { steps: SubStep[]; steps_from: number; prompt: string; result: string } }, tid: string) => void) =>
     on<{ id: string; sub: Sub & { steps: SubStep[]; steps_from: number; prompt: string; result: string } }>("sub", cb),
   /** stops one background task; the reply and the other tasks go on */
-  taskStopIn: (tid: string, task: string) => invoke("op", { tid, msg: { op: "task_stop", task } }),
+  taskStopIn: (tid: string, task: string) => tell("op", { tid, msg: { op: "task_stop", task } }),
   onAccounts: (cb: (a: Accounts) => void) => on<Accounts>("accounts", cb),
   /** the plan alone, a second or so before the rest of an accounts reading (the credits and OmniRoute ask other servers) */
   onAccountsPlan: (cb: (a: Pick<Accounts, "plan" | "plan_notes">) => void) => on<Pick<Accounts, "plan" | "plan_notes">>("accounts_plan", cb),
@@ -821,7 +841,7 @@ export const core = {
       });
       const end = (costs: SellerCosts | null) => { clearTimeout(late); off.then((u) => u(), () => {}); resolve(costs); };
       const late = setTimeout(() => end(null), 60_000); // (a gateway elsewhere: up to 13 s seen)
-      off.then(() => invoke("op", { tid, msg: { op: "seller_costs", model, url, req } })).catch(() => end(null));
+      off.then(() => tell("op", { tid, msg: { op: "seller_costs", model, url, req } })).catch(() => end(null));
     });
   },
   /** Told in steps, as they come: what was kept, the checks, how much each is used, the cache rates (null: none to be had, `error` why). Returns the stop; an older core never replies. */
@@ -833,14 +853,14 @@ export const core = {
     });
     const end = () => { clearTimeout(late); off.then((u) => u(), () => {}); };
     const late = setTimeout(() => { say(null, true); end(); }, 60_000);
-    off.then(() => invoke("op", { tid, msg: { op: "seller_facts", model, url, req } })).catch(() => { say(null, true); end(); });
+    off.then(() => tell("op", { tid, msg: { op: "seller_facts", model, url, req } })).catch(() => { say(null, true); end(); });
     return end;
   },
   /** one provider's model list again, or every one (free requests: the providers' lists alone) */
   refreshModelList: (provider?: string) => to("op", { msg: { op: "refresh_model_list", ...(provider ? { provider } : {}) } }),
   saveModelServer: (tid: string, req: number, server: { name: string; url: string; key?: string; model?: string; efforts?: string[] }) =>
-    invoke("op", { tid, msg: { op: "model_server", req, ...server } }),
-  removeModelServer: (tid: string, req: number, url: string) => invoke("op", { tid, msg: { op: "model_server", req, url, remove: true } }),
+    tell("op", { tid, msg: { op: "model_server", req, ...server } }),
+  removeModelServer: (tid: string, req: number, url: string) => tell("op", { tid, msg: { op: "model_server", req, url, remove: true } }),
   onModelServer: (cb: (m: ModelServerResult, tid: string) => void) => on<ModelServerResult>("model_server", cb),
   setModel: (c: ModelChoice, effort?: string) => to("op", { msg: { op: "model", model: c.model, url: c.url, key_env: c.key_env, effort } }),
   setEffort: (effort: string) => to("op", { msg: { op: "effort", effort } }),
@@ -863,7 +883,7 @@ export const core = {
     return on<View & { from?: number; calls_from?: number; subagents_from?: number }>("view", (p, tid) => {
       const old = blocks.get(tid) ?? [], from = p.from ?? 0, oldCalls = calls.get(tid) ?? [], callsFrom = p.calls_from ?? 0;
       const mergedSubs = mergeList(subs.get(tid) ?? [], p.subagents ?? [], p.subagents_from ?? 0);
-      if (from > old.length || callsFrom > oldCalls.length || !mergedSubs) { invoke("op", { tid, msg: { op: "full" } }); return; }
+      if (from > old.length || callsFrom > oldCalls.length || !mergedSubs) { tell("op", { tid, msg: { op: "full" } }).catch(() => {}); return; } // (one just closed may still have sent this)
       const merged = old.slice(0, from).concat(p.blocks), mergedCalls = oldCalls.slice(0, callsFrom).concat(p.calls ?? []);
       blocks.set(tid, merged);
       calls.set(tid, mergedCalls);

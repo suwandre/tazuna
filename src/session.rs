@@ -5742,7 +5742,7 @@ mod tests {
             old(&format!("{}-{name}.jsonl", now - age));
         }
         assert_eq!(last_limits(&dir).unwrap().2, now - 600 + 5);
-        let later = ev(0.4, now + 99).replace("5000", "7190000");
+        let later = ev(0.4, now + 99).replace(r#""t":5000"#, r#""t":7190000"#); // (by its name: the time now may have a 5000 in it)
         std::fs::write(dir.join(format!("{}-a-1.jsonl", now - 7200)), format!("{later}\n{}", &later[..later.len() / 2])).unwrap();
         let (h5, _, at, reset) = last_limits(&dir).unwrap();
         assert_eq!((h5, at, reset), (40.0, now - 10, Some(now + 99)));

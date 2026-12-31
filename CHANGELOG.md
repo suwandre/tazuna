@@ -58,6 +58,7 @@ Also in this version, settings typed in the desktop app:
 - **A setting typed with its value works in the desktop app and on the phone**, as in the terminal: `/subagents auto`, `/firecrawl off`, `/keep-warm`, `/recall`, `/route`, `/pause-at-limit`, `/listen`. Only the name alone was known there; with a value the line went to the model as a message. A typo comes back into the box and says what the setting takes.
 - **`/login`, `/mcp`, `/data`, `/hook`, `/model` and `/effort` with words after them open their page**, and the words stay in the box. `/resume` and words searches your chats for them.
 - **A key typed after `/login` no longer goes to the model**, in the terminal too.
+- **`/image`, `/speak` and `/music` know their model from the start on a busy computer too.** A window asked for it before the conversation was up, was refused and did not ask again, so it could say that no model is picked. A conversation closed that early left its program running until you quit.
 
 With `--diagnostics` (off by default), the errors an edit brings are shown to the model right after it:
 

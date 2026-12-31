@@ -38,14 +38,17 @@ export async function windowOn(s) {
   const kids = new Map(), ears = new Set(), emit = (ev) => ears.forEach((r) => r.write(`data: ${JSON.stringify(ev)}\n\n`)), opened = [];
   const say = (tid, v) => { if (!kids.has(tid)) throw "that conversation is not running"; kids.get(tid).stdin.write(`${JSON.stringify(v)}\n`); }, stop = (tid) => { const k = kids.get(tid); kids.delete(tid); k?.stdin.end('{"op":"quit"}\n'); };
   const T = {
-    start: ({ tid, cwd, profile, savedModel }) => {
+    start: async ({ tid, cwd, profile, savedModel }) => {
       stop(tid);
+      await new Promise((r) => setTimeout(r, 60)); // (a busy computer: what the window asks meanwhile has to wait for it)
       const k = spawn(path.resolve(exe), ["app-server", "--allow-non-git", ...(profile ? ["--profile", profile] : [])], { cwd: cwd ?? s.home, env: { ...s.env, TAZUNA_NO_UPDATE_CHECK: "1" }, stdio: ["pipe", "pipe", "inherit"] });
       kids.set(tid, k); if (savedModel) say(tid, { op: "model", restore: true, ...savedModel });
       createInterface({ input: k.stdout }).on("line", (l) => { let msg; try { msg = JSON.parse(l); } catch { return; } /* (one it ended in the middle of: the shell leaves it out too) */ emit({ event: "tazuna-view", payload: { tid, msg } }); }); k.on("exit", () => kids.get(tid) === k && emit({ event: "tazuna-exit", payload: tid }));
       return cwd ?? s.home;
     },
-    op: ({ tid, msg }) => say(tid, msg), send: ({ tid, text, agent, draft }) => say(tid, { op: "send", text, agent, draft }), interrupt: ({ tid }) => say(tid, { op: "interrupt" }), stop: ({ tid }) => stop(tid),
+    op: ({ tid, msg }) => say(tid, msg), send: ({ tid, text, agent, draft }) => say(tid, { op: "send", text, agent, draft }), interrupt: ({ tid }) => say(tid, { op: "interrupt" }), 
+    // (a core sends what changed; what it still had to say as it was closed joins nothing the window has, and is nobody's any more)
+    stop: ({ tid }) => { stop(tid); emit({ event: "tazuna-view", payload: { tid, msg: { type: "view", from: 9, blocks: [] } } }); },
     image_data: ({ path: p, cwd }) => { const f = path.resolve(cwd ?? "/", p); if (!fs.existsSync(f)) throw "No such file"; return `data:image/png;base64,${fs.readFileSync(f).toString("base64")}`; },
     // (as the shell has it, src-tauri `sound_data`: from the conversation's folder, or by its whole path)
     sound_data: ({ path: p, cwd }) => { if (!cwd && !path.isAbsolute(p)) throw "a relative path needs its folder"; const f = path.resolve(cwd ?? "/", p); if (!fs.existsSync(f)) throw "it is not here any more"; return fs.readFileSync(f); },
