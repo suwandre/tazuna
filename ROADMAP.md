@@ -342,6 +342,13 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-31: add release SHA-256 verification, Homebrew/Winget manifest rendering, and build provenance.
+  Added `SHA256SUMS.txt` verification alongside minisign in `src/versions.rs` (`tazuna upgrade`/`rollback`),
+  plus `install.sh` and `install.ps1` (fail-closed on mismatch or when `TAZUNA_REQUIRE_CHECKSUM=1`,
+  backward-compatible with older releases), added `packaging/render.py` and `packaging/README.md` for
+  Homebrew (`tazuna.rb`) and Winget manifests, and wired provenance attestation into
+  `.github/workflows/release.yml` and checksum/manifest publishing into `.github/workflows/sign.yml`.
+
 - 2026-12-31: add Windows PowerShell/MSYS guard parity and fail-closed Linux `bwrap` sandbox.
   `risky.rs` parses PowerShell/cmd destructive commands (`Remove-Item`/`ri`/`del`/`erase`/`rd`/`Clear-Content`/`clc`,
   `Set-Acl`/`icacls`/`takeown`, `runas`, `Format-Volume`/`Clear-Disk`/`Stop-Computer`/`Restart-Computer`/`diskpart`,

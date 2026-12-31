@@ -13,8 +13,32 @@
     $tmp = Join-Path ([IO.Path]::GetTempPath()) "tazuna-install-$PID"
     New-Item -ItemType Directory -Force $tmp | Out-Null
     try {
-        $zip = Join-Path $tmp 'tazuna.zip'
-        Invoke-WebRequest -UseBasicParsing "https://github.com/$repo/releases/latest/download/tazuna-x86_64-pc-windows-msvc.zip" -OutFile $zip
+        $archive = 'tazuna-x86_64-pc-windows-msvc.zip'
+        $base = if ($env:TAZUNA_VERSION) { "https://github.com/$repo/releases/download/v$($env:TAZUNA_VERSION.TrimStart('v'))" } else { "https://github.com/$repo/releases/latest/download" }
+        $zip = Join-Path $tmp $archive
+        Invoke-WebRequest -UseBasicParsing "$base/$archive" -OutFile $zip
+        $sums = Join-Path $tmp 'SHA256SUMS.txt'
+        $hasSums = $false
+        try {
+            Invoke-WebRequest -UseBasicParsing "$base/SHA256SUMS.txt" -OutFile $sums
+            $hasSums = $true
+        } catch {
+            if ($env:TAZUNA_REQUIRE_CHECKSUM -and $env:TAZUNA_REQUIRE_CHECKSUM -ne '0') {
+                throw "SHA256SUMS.txt not found (TAZUNA_REQUIRE_CHECKSUM is set)"
+            }
+        }
+        if ($hasSums) {
+            $expected = $null
+            foreach ($line in Get-Content $sums) {
+                if ($line -match '^([0-9a-fA-F]{64})\s+\*?(\.\/)?(.+)$' -and $Matches[3].Trim() -eq $archive) {
+                    $expected = $Matches[1].ToLowerInvariant()
+                    break
+                }
+            }
+            if (-not $expected) { throw "checksum error: $archive not listed in SHA256SUMS.txt" }
+            $actual = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash.ToLowerInvariant()
+            if ($actual -ne $expected) { throw "checksum mismatch for ${archive}: expected $expected, got $actual" }
+        }
         Expand-Archive -Path $zip -DestinationPath $tmp -Force
         $exe = Join-Path $dir 'tazuna.exe'
         # a running tazuna cannot be overwritten but can be moved aside; it is removed on its next start or here next time
