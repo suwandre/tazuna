@@ -40,12 +40,15 @@ Indented code samples that came exactly as Firecrawl has them: 0 of 3,539 before
 
 Fifty questions with a known official site, for the choice of the search: Exa had it first in 40 of the 46 it answered, Firecrawl in 37 of 50. So Exa stays the first to be asked. Asked three at a time, it refused 16 of the 50 at its free limit, Firecrawl none.
 
-| | 0.30.6 | with this |
-|---|---:|---:|
-| binary, both built here without the phone's page | 11,907,920 bytes | BINARY bytes |
-| memory in the terminal | 9.9 MB | MEMORY MB |
+Also fixed, in the desktop app on Linux: a page in the Browser tab could keep its old size when the window was resized while something lay over the page. Of 180 such resizes 45 went wrong before, now none of 135.
 
-What is sent to the models for a normal run is unchanged.
+| | 0.31.1 | with this |
+|---|---:|---:|
+| binary, both built here without the phone's page | 11,990,560 bytes | 12,040,192 bytes |
+| memory in the terminal, 12 s after a start in an empty home folder (median of 6) | 18.2 MB | 18.5 MB |
+
+The memory is the same within noise (18.0 to 19.1 MB and 17.8 to 18.8 MB). What is sent to the models for a normal run is unchanged.
+
 ## 0.31.1 (2026-12-31): the Browser tab keeps its size, and links open where they belong
 
 What changes for you:
