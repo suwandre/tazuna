@@ -16,6 +16,22 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.32.0 (2026-12-31): Claude can pause at 99% of your plan
+
+What changes for you:
+
+- **Claude's chats can pause at 99% of the plan's 5 hours or week and go on after the reset.** It is off until you switch it on: **Settings → General → Pause Claude at 99% of the plan**, or `/pause-at-limit on` in the terminal. All open Claude chats on the plan then wait between two steps, their subagents too, and go on by themselves about 20 seconds after the reset. So a run doesn't break off in the middle or go on as paid extra usage.
+  - A message sent meanwhile waits and goes then. **Go on now** (`/pause-at-limit skip`) lets one chat go on; **Stop** puts a waiting message back in the box.
+  - The sidebar has such chats under **Paused**, with the time they go on. The phone shows it too.
+  - Automations start after the reset. Chats on other models go on as before.
+  - tazuna has to stay open, and an answer already being written is finished first: a very long one can still pass 100%. After more than an hour Claude's cache is gone, so the first call after a pause stores the conversation again.
+- **A very large picture no longer hangs a chat on tazuna's own loop.** GPT-6.3 Astra at Mortera never answered a call with a picture of 5120x6800 pixels, and tazuna sent it again and again. Pictures of more than 25 million pixels are made smaller on a Mac now, and the model is told so. Where that is not possible, tazuna says why the picture did not go along.
+- **The Browser tab on Linux keeps its size**: a page resized while a menu or a message lay over it could stay at its old size. Of 180 such resizes 45 went wrong before, of 135 now none.
+
+The pause was tried with the real `claude` (2.1.358, Haiku 5.5) and a plan that was said to be full, not at a real 99%.
+
+What is sent to the models is unchanged but for such pictures, so are tokens, cost and quality.
+
 ## 0.31.1 (2026-12-31): the Browser tab keeps its size, and links open where they belong
 
 What changes for you:
