@@ -41,12 +41,12 @@ Indented code samples that came exactly as Firecrawl has them: 0 of 3,539 before
 
 Fifty questions with a known official site, for the choice of the search: Exa had it first in 40 of the 46 it answered, Firecrawl in 37 of 50. So Exa stays the first to be asked. Asked three at a time, it refused 16 of the 50 at its free limit, Firecrawl none.
 
-| | 0.31.1 | with this |
+| | 0.32.0 | with this |
 |---|---:|---:|
-| binary, both built here without the phone's page | 11,990,560 bytes | 12,040,192 bytes |
-| memory in the terminal, 12 s after a start in an empty home folder (median of 6) | 18.2 MB | 18.5 MB |
+| binary, both built here without the phone's page | 12,023,664 bytes | 12,106,336 bytes |
+| memory in the terminal, 12 s after a start in an empty home folder (median of 12) | 17.4 MB | 17.5 MB |
 
-The memory is the same within noise (18.0 to 19.1 MB and 17.8 to 18.8 MB). What is sent to the models for a normal run is unchanged.
+The memory is the same within noise (17.0 to 18.2 MB and 16.6 to 18.4 MB; one start of each came out at half of that). What is sent to the models for a normal run is unchanged.
 
 ## 0.32.0 (2026-12-31): Claude can pause at 99% of your plan
 
