@@ -16,6 +16,39 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.31.0 (2026-12-31): Antseed sellers in a window of their own
+
+What changes for you:
+
+- **Any seller** (or the pinned seller's name) **opens a window instead of a menu**: all sellers of the model side by side, each column sorts. It has a search and filters for verified models, free calls and sellers used today. The first click tells of a seller in sentences, the second one or **Use this seller** pins it. In narrow windows it shows a group of columns at a time, on phones a card a seller.
+- **Free calls**: how many a seller gives away a day, and what staking ANTS on it adds, step by step.
+- **Tokens/s over the whole call**, the wait for the first token included: 1,000 tokens in 10 seconds are 100 a second. It comes from your own calls of the last seven days where there are five of 150 tokens and more; with a `~` it is worked out from the seller's report. Antseed's own figure divides by the time after the first token alone, so a seller that holds its answer back and sends it in one go shows thousands.
+- **TTFT** (time to first token) takes the place of **Wait**.
+- **Use and trust**: calls in the last hour and in 24 hours, when it last served, its success rate, and its trust score with the points it is made of.
+- **Models that Antseed's auditors do not check** show how the seller's other models did, such as "12 of 13 right".
+- **Figures nobody measured are left out.** A seller that reports the very same calls, success, TTFT and speed for five models or more shows none of them, and its sentences say so. One does for over 40, picture and film models among them.
+- In the terminal's `/model`, Ctrl+O also sorts by TTFT and by calls in 24 hours, and a seller's line tells its free calls.
+
+Fixed: in a chat of another computer the sellers had no numbers, and the menu blamed Antseed's explorer. The question went to the computer in front of you, which does not know the other one's sellers. The other computer is asked now. **Both computers need this version**; where one is older, the window says so.
+
+Also fixed: a slow line or a gateway far away often left the speeds out (5 seconds a question, 20 now), and a second look at the sellers waited for the first.
+
+Browsing sellers also reads the times and token counts of your own calls from your gateway's log (no word of what was said), and use and trust from antscan.co. No prompt is sent.
+
+Measured on 2026-12-31 without a paid call, on 2,026 calls in a gateway's log that have both a claimed speed and a start and an end:
+
+| | Antseed's figure | over the whole call |
+|---|---:|---:|
+| middle call | 267 tokens/s | 107 tokens/s |
+| fastest call | 147,250 tokens/s | 402 tokens/s |
+| calls over 300 tokens/s | 36% | 1% |
+
+Worked out from the report instead of measured, the speed was within 4% of the real one in the middle and 38% off at worst (11 pairs of seller and model, 8 calls and more each). A seller changes over a week, so today's report can be further from your last seven days. For DeepSeek V4.1 Flash 34 of 37 cache rates stand after 2.4 s, before it was 20 s and more.
+
+| | 0.30.6 | 0.31.0 |
+|---|---:|---:|
+| binary, both built here without the phone's page | 11,907,920 bytes | 11,990,560 bytes |
+
 ## 0.30.6 (2026-12-30): why nothing came from the cache
 
 What changes for you, in conversations on tazuna's own loop (GPT, DeepSeek, Muse and all others but Claude, whose cache was shown already):
