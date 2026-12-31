@@ -59,6 +59,11 @@ Also in this version, settings typed in the desktop app:
 - **`/login`, `/mcp`, `/data`, `/hook`, `/model` and `/effort` with words after them open their page**, and the words stay in the box. `/resume` and words searches your chats for them.
 - **A key typed after `/login` no longer goes to the model**, in the terminal too.
 
+With `--diagnostics` (off by default), the errors an edit brings are shown to the model right after it:
+
+- **Go's compile errors are among them now.** Only what `go vet` finds itself was, since 0.0.12: before a compile error it puts another word.
+- **Rust's are too, on Windows as well**, where cargo writes `src\lib.rs`.
+
 ## 0.36.0 (2026-12-31): an Outbox for each computer
 
 What changes for you:
