@@ -1,9 +1,10 @@
 // Settings, Models by job: the model you talk to is picked at the message box; here is who does the single jobs around it.
 // Every one of them is off until a model is picked, and says what one of it costs there.
-import { Check, ChevronDown } from "lucide-react";
-import { useRef, useState } from "react";
+import { ChevronDown } from "lucide-react";
+import { useState } from "react";
 import { jobOf, modelOf, priceOf, type Job, type JobId, type Jobs } from "../lib/making";
-import { MenuRule, menuItem, PopMenu, quietButton, Segmented, Switch } from "./Controls";
+import { quietButton, Segmented, Switch } from "./Controls";
+import { JobDialog } from "./JobPicker";
 import { Row, Section } from "./SettingsView";
 
 export const JOBS_TAB = "Models by job";
@@ -29,24 +30,13 @@ const LEAD = new Set<JobId>(["plan", "build", "check"]);
 function Key({ k }: { k: string }) { return <code className="rounded bg-field px-1 py-px font-mono text-[11px] text-ink-2">{k}</code>; }
 
 function Pick({ job, name, onPick, onProviders }: { job: Job; name: string; onPick: (id: string | null) => void; onProviders: () => void }) {
-  const [at, setAt] = useState<{ x: number; y: number } | null>(null), button = useRef<HTMLButtonElement>(null), m = modelOf(job), none = LEAD.has(job.id) ? "Same as the lead" : "Off";
-  const item = (id: string | null, title: string, via?: string, price?: string, best?: boolean) => (
-    <button key={id ?? "-"} role="menuitem" onClick={() => { onPick(id); setAt(null); }} className={menuItem}>
-      <Check size={13} strokeWidth={1.75} className={`flex-none self-start translate-y-[4px] ${id === job.pick ? "text-accent-ink" : "invisible"}`} />
-      <span className="min-w-0 flex-1"><span className="block">{title}</span>{via && <span className="block text-[11.5px] text-faint">through {via}</span>}</span>
-      <span className="max-w-[128px] flex-none text-right text-[11.5px] leading-[1.55] tabular-nums">{price && <span className={`block ${price === "Free" ? "text-ok" : "text-muted"}`}>{price}</span>}{best && <span className="block text-faint">Suggested</span>}</span>
-    </button>
-  );
+  const [open, setOpen] = useState(false), m = modelOf(job), none = LEAD.has(job.id) ? "Same as the lead" : "Off";
   return (
     <span className="flex w-[196px] flex-col items-stretch gap-[3px]">
-      <button ref={button} type="button" aria-haspopup="menu" aria-expanded={!!at} aria-label={`${name}: ${m?.name ?? none}`} className={`${quietButton} flex items-center gap-1.5`}
-        onClick={() => { const r = button.current!.getBoundingClientRect(); setAt(at ? null : { x: r.right - 300, y: r.bottom + 6 }); }}>
+      <button type="button" aria-haspopup="dialog" aria-expanded={open} aria-label={`${name}: ${m?.name ?? none}`} onClick={(e) => { e.currentTarget.focus(); /* (WebKit gives a clicked button no focus to come back to) */ setOpen(true); }} className={`${quietButton} flex items-center gap-1.5`}>
         <span className={`min-w-0 flex-1 truncate text-left ${m ? "" : "text-muted"}`}>{m?.name ?? none}</span><ChevronDown size={13} strokeWidth={1.5} className="flex-none text-faint" /></button>
       {m && <span className="tz-fade truncate px-1 text-right text-[11.5px] tabular-nums text-faint" title={`through ${m.via}, ${priceOf(m)}`}>{m.price === 0 ? <span className="text-ok">Free</span> : priceOf(m)}</span>}
-      {at && <PopMenu at={at} anchor={button.current} onClose={() => setAt(null)} label={`Who does it: ${name}`}>
-        <span className="block w-[300px]">{item(null, none)}<MenuRule />{job.models.map((x) => item(x.id, x.name, x.via, priceOf(x), x.best))}<MenuRule />
-          <button role="menuitem" onClick={() => { setAt(null); onProviders(); }} className={`${menuItem} text-muted!`}><span className="w-[13px]" />Add a provider for more</button></span>
-      </PopMenu>}
+      {open && <JobDialog job={job} now={job.pick} onPick={onPick} onClose={() => setOpen(false)} onProviders={onProviders} onOff={m && [LEAD.has(job.id) ? "Same as the lead" : "Turn off", () => onPick(null)]} />}
     </span>
   );
 }

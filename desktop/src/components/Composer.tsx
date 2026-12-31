@@ -1,4 +1,4 @@
-import { ArrowUp, Check, ChevronDown, Clock, FileText, FolderOpen, Gauge, GitBranch, LoaderCircle, MessageCircle, MessageCircleOff, Paperclip, Plus, Shield, Square, SquareMousePointer, Store, X, Zap } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Clock, FileText, FolderOpen, Gauge, GitBranch, Images, LoaderCircle, MessageCircle, MessageCircleOff, Mic, Music, Paperclip, Plus, Shield, Square, SquareMousePointer, Store, Video, X, Zap } from "lucide-react";
 import type { Picked } from "../lib/onpage";
 import { ask as askFor, chatsIn, ChatsCtx, idsIn, idText, openEarlier, useAsked, type ChatRef } from "../lib/chats";
 import { edited, shown, snapped, toShown, toText, type Piece, type Shown } from "../lib/chatbox";
@@ -18,7 +18,7 @@ import { Sellers } from "./Sellers";
 import { Sep } from "./Sep";
 import { Part } from "./Stopped";
 import { cutWord, KeyHints, MenuRule, menuItem, menuRow, word, wordAt } from "./Controls";
-import { DIRECT_ABOUT, directOf, jobOf, JobsCtx, modelOf } from "../lib/making";
+import { DIRECT_ABOUT, directOf, jobOf, JobsCtx, modelOf, WRITE_IT, type JobModel, type MakeId, type Making } from "../lib/making";
 import { DIRECT, MakeSentence, type Direct } from "./MakeSentence";
 import { Viewer } from "./Pictures";
 
@@ -46,8 +46,10 @@ export type ComposerBag = {
   /** a model whose provider has no key: Settings on that provider */
   onAddKey?: (provider: string) => void;
   onPickEffort?: (e: string) => void; onMode?: (mode: string) => void; onPickFiles?: () => Promise<string[]>; attach: (paths: string[]) => void;
-  /** counts the `/model` (or `/effort`) asks: the model picker opens at each new one */
-  picker?: number;
+  /** counts the `/model` (or `/effort`) asks: the model picker opens at each new one, `pickerAt` a job's models */
+  picker?: number; pickerAt?: MakeId | null;
+  /** the model for making things that what is written goes to, in place of the one you talk to (null: none) */
+  making?: { job: MakeId; m: JobModel } | null; onMaking?: (m: Making | null) => void;
   /** the palette's "Try on several models…", the model picker's last row in a project (design review 14) */
   onBestOf?: (models?: ModelChoice[]) => void;
   /** what is in the box, sent later: at a time, or on the automations page to pick one (`null`) or to repeat it ("repeat").
@@ -130,6 +132,7 @@ const pushHistory = (prompt: string) => {
 };
 
 export type Completions = { commands: [string, string][]; files: string[] };
+const MAKING = "tazuna.making.";
 // the window's own commands, there before (and without) the core's list
 const FIRST = ["/model", "/compact", "/review", "/image", "/mcp", "/agent", "/create"];
 const OWN: [string, string][] = [["/create", "Make a command, skill, tool, panel or plugin"], ["/agent", "Send to the coding agent, past the chat router"]];
@@ -240,12 +243,25 @@ export function Composer({ session, where, chat, noModel, busy, paused, stopping
   const [caret, setCaret] = useState(text.length), [sel, setSel] = useState(0), [shut, setShut] = useState(!!text), [away, setAway] = useState(false);
   // the box's own: `/model` and `/effort` open the model pill's picker (the effort levels are at its top)
   const [picker, setPicker] = useState(0);
-  const ask = () => setPicker((n) => n + 1);
+  const [pickerAt, setPickerAt] = useState<MakeId | null>(null), ask = () => { setPickerAt(null); setPicker((n) => n + 1); };
   // "Choose another model" from a refused send or a call being tried again (App, the transcript): the same picker
   useEffect(() => { window.addEventListener(PICK_MODEL, ask); return () => window.removeEventListener(PICK_MODEL, ask); }, []);
   const mine: Record<string, [string, () => void]> = onPickModel ? { model: ["Pick the model and its effort", ask], effort: ["The model's effort level", ask], ...commands } : commands;
   // (what a model for one job makes straight from the box: lib/making.ts)
-  const jobs = useContext(JobsCtx), direct = jobs && !there ? directOf(text) : null, [how, setHow] = useState<Direct>(DIRECT);
+  const jobs = useContext(JobsCtx), typedJob = jobs && !there ? directOf(text) : null, [how, setHow] = useState<Direct>(DIRECT);
+  // or a model for it was picked as the box's own: no command then, all that is written is for it, until the one you talk to is
+  // picked again. Kept with the conversation: what was picked never goes back by itself
+  const [picked, setPicked] = useState<Making | null>(() => { try { return draftKey ? JSON.parse(localStorage.getItem(MAKING + draftKey) ?? "null") : null; } catch { return null; } }), pickedAt = useRef(draftKey);
+  useEffect(() => {
+    if (pickedAt.current && pickedAt.current !== draftKey) localStorage.removeItem(MAKING + pickedAt.current);
+    pickedAt.current = draftKey;
+    if (draftKey) { if (picked) keep(MAKING + draftKey, JSON.stringify(picked)); else localStorage.removeItem(MAKING + draftKey); }
+  }, [picked, draftKey]);
+  const modelIn = (job: MakeId, id: string | null) => jobOf(jobs, job)?.models.find((m) => m.id === id);
+  const making = useMemo(() => { const m = picked && !there && modelIn(picked.job, picked.model); return m ? { job: picked.job, m } : null; }, [picked, jobs, there]);
+  const direct = typedJob ?? (making && !text.startsWith("/") ? { job: making.job, words: text.trim() } : null);
+  const maker = !direct ? undefined : typedJob ? modelIn(direct.job, how.model) ?? modelOf(jobOf(jobs, direct.job)) : making!.m;
+  const onMaking = (m: Making | null) => { if (m && typedJob?.job === m.job) return setHow({ ...how, model: m.model }); if (m && typedJob) setText(typedJob.words); setPicked(m); };
   const extra = useMemo(() => [...Object.entries(mine).map(([n, [about]]) => [`/${n}`, about] as [string, string]), ...(jobs ? DIRECT_ABOUT : [])], [commands, !!onPickModel, !!jobs]);
   const found = useMemo(() => (shut || away || readOnly ? null : completions(text, caret, complete, extra, earlier)), [text, caret, complete, shut, away, extra, readOnly, earlier]);
   // show explicit "No command/file matches" when a `/` or `@` token has zero matches (matching CLI)
@@ -422,7 +438,7 @@ export function Composer({ session, where, chat, noModel, busy, paused, stopping
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [readOnly, onMode, asking, nextMode]);
-  const bag: ComposerBag = { readOnly, where, chat, noModel, session, busy, sendBlocked, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, attach: (p) => { attachTo(kept, p); box.current?.focus(); }, picker, onBestOf,
+  const bag: ComposerBag = { making, onMaking: jobs && !there ? onMaking : undefined, pickerAt, readOnly, where, chat, noModel, session, busy, sendBlocked, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, attach: (p) => { attachTo(kept, p); box.current?.focus(); }, picker, onBestOf,
     later: onLater && { ready: !pasting && !from && (!!text.trim() || files.length > 0), resetAt, send: (when) => { onLater(composed({ text, files }), when); setText(""); setFiles([]); put(0); } } };
   // a message sent during a reply waits behind it (the core queues it, as the terminal does)
   // attachments go in the message as paths after its text (quoted when they hold a space): the core sends images as images
@@ -431,9 +447,8 @@ export function Composer({ session, where, chat, noModel, busy, paused, stopping
   const send = (now = false) => {
     if (readOnly || pasting || (!files.length && !from && run(text.trim())) || sendBlocked || (from && busy)) return;
     if (direct) {
-      const model = how.model ?? modelOf(jobOf(jobs, direct.job))?.id;
-      if (!direct.words || !model) return;
-      pushHistory(text); void core.make("new", null, { job: direct.job, words: direct.words, ...how, model }); setText(""); put(0); window.dispatchEvent(new Event("tazuna-sent"));
+      if (!direct.words || !maker) return;
+      pushHistory(text); void core.make("new", null, { job: direct.job, words: direct.words, said: text.trim(), ...how, model: maker.id }); setText(""); put(0); window.dispatchEvent(new Event("tazuna-sent"));
       if (draftKey) keep(DRAFT + draftKey, "");
       return;
     }
@@ -614,10 +629,11 @@ export function Composer({ session, where, chat, noModel, busy, paused, stopping
             if (e.key === "Escape" && busy && !document.querySelector("[role=dialog]:not(.tz-out), [role=menu], .tz-pop:not(.tz-out)")) onStop?.();
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(busy && !paused && (e.metaKey || e.ctrlKey)); } }}
           data-hint={hint} placeholder={readOnly ? "Try writing here. Nothing will be sent." : paused ? "Type your next message: it goes once Claude goes on" : busy ? `Type your next message: it goes after this reply. ${keysOf("⌘↵")} sends it now`
-            : hint ?? (earlier?.length ? "/ for commands, @ for files and earlier conversations" : "/ for commands, @ for files")} className="relative max-h-[40vh] w-full resize-none overflow-y-auto bg-transparent pb-3 pt-0.5 text-ink outline-none placeholder:text-faint" />
+            : making ? `${WRITE_IT[making.job]}. / for commands` : hint ?? (earlier?.length ? "/ for commands, @ for files and earlier conversations" : "/ for commands, @ for files")} className="relative max-h-[40vh] w-full resize-none overflow-y-auto bg-transparent pb-3 pt-0.5 text-ink outline-none placeholder:text-faint" />
         {held && <ChatCard ref={about} piece={held} at={() => under.current?.querySelectorAll<HTMLElement>("[data-chat]")[view.pieces.indexOf(held)]} onLeave={() => setAway(true)} onRemove={() => takeOut(held)} />}
         </div>
-        {direct && <MakeSentence jobs={jobs} job={direct.job} words={direct.words} how={how} onHow={(h) => { setHow(h); box.current?.focus(); }} onSet={() => window.dispatchEvent(new Event("tazuna-jobs"))} />}
+        {direct && <MakeSentence job={direct.job} model={maker} words={direct.words} how={how} onHow={(h) => { setHow(h); box.current?.focus(); }} onModel={() => { setPickerAt(direct.job); setPicker((n) => n + 1); }}
+          back={typedJob ? undefined : [modelLabel(models?.choices.find((m) => m.current)?.model ?? session.model), () => { setPicked(null); box.current?.focus(); }]} />}
         {/* a container: the mode pill says more where the row has room (design review 13, D4). A narrow box has the sentence in
             its whole width, its buttons under it */}
         <div className={`tz-pills @container flex gap-1.5 ${said.length ? "flex-wrap items-end justify-end" : "items-center"}`}>
@@ -770,10 +786,10 @@ const lastSaid = (): Record<string, [string, string, string?]> => { try { return
  * that names it is here: the lines break where they will, and nothing is said that may be another. */
 function StartSentence({ composer: c, ids }: { composer: ComposerBag; ids: string[] }) {
   const w = c.where!, has = (id: string) => ids.includes(`composer.${id}`), on = useContext(OnCtx), kind = `${w.folder ? "project" : "chat"}${on ? ` on ${on}` : ""}`;
-  const model = c.sendBlocked || on && !c.models ? "" : modelSaid(c), server = serverOf(c), mode = MODES.find(([m]) => m === c.session.mode)?.[2] ?? "", [last] = useState(() => lastSaid()[kind] ?? ["Opus 5.6, high", MODES[0][2]]);
-  const from = has("seller") && sellersOf(c), at = !c.models ? last[2] : server ? `on ${bareName(server)}` : from ? `from ${sellerOf(c)}` : "";
+  const model = c.making ? c.making.m.name : c.sendBlocked || on && !c.models ? "" : modelSaid(c), server = serverOf(c), mode = MODES.find(([m]) => m === c.session.mode)?.[2] ?? "", [last] = useState(() => lastSaid()[kind] ?? ["Opus 5.6, high", MODES[0][2]]);
+  const from = !c.making && has("seller") && sellersOf(c), at = !c.models ? last[2] : server ? `on ${bareName(server)}` : from ? `from ${sellerOf(c)}` : "";
   const [, way, who] = (!c.models && (!model || model === last[0]) && /^(on|from) (.+)$/.exec(last[2] ?? "")) || [];
-  useEffect(() => { if (model && mode) localStorage.setItem(LAST_SAID, JSON.stringify({ ...lastSaid(), [kind]: [model, mode, at] })); }, [model, mode, at, kind]);
+  useEffect(() => { if (model && mode && !c.making) localStorage.setItem(LAST_SAID, JSON.stringify({ ...lastSaid(), [kind]: [model, mode, at] })); }, [model, mode, at, kind]);
   const bar = (words: string, plain = false) => <span aria-hidden="true" className={plain ? "tz-soon" : "tz-soon px-px"}>{words}</span>;
   // (each word with what follows it on one line: a full stop never starts the next one, and "It" never ends one alone)
   return (
@@ -785,7 +801,7 @@ function StartSentence({ composer: c, ids }: { composer: ComposerBag; ids: strin
       {has("model") && server && <> on <span title={server}>{bareName(server)}</span>.</>}
       {has("model") && from && <> from <span className="whitespace-nowrap"><SellerPill composer={c} word />.</span></>}
       {has("where") && !has("model") && "."}
-      {has("mode") && <> <span className="whitespace-nowrap">It {mode ? <ModePill composer={c} word /> : bar(last[1])}.</span></>}
+      {has("mode") && !c.making && <> <span className="whitespace-nowrap">It {mode ? <ModePill composer={c} word /> : bar(last[1])}.</span></>}
     </p>
   );
 }
@@ -850,6 +866,8 @@ export function WherePill({ composer: c, word: said }: { composer: ComposerBag; 
 
 export function ModePill({ composer: c, word: said }: { composer: ComposerBag; word?: boolean }) {
   const [open, setOpen] = useState(false), full = c.session.mode === "full", modes = useModes();
+  // (a model that makes pictures runs no commands)
+  if (c.making) return null;
   // in a plain chat too: a question it hands to the agent asks for each command (in every mode but full), and a chat in
   // the home folder, not a repo, starts in ask; hidden there, 17 questions came with no way to see or change the mode
   // (the user, 2026-11-24)
@@ -886,27 +904,29 @@ const bareName = (server: string) => server.replace(/ \([^)]*\)$/, "");
 const modelSaid = (c: ComposerBag) => { const name = modelLabel(currentOf(c)?.model ?? c.session.model), effort = effortOf(c); return name && effort && effort !== "default" ? `${name}, ${effort}` : name; };
 /** A model server's name, as you gave it: the pill and the sentence say which computer it is (until review 55 a line under
  * the box did, which came in after the list of models and pushed the box up). */
-const serverOf = (c: ComposerBag) => { const now = currentOf(c); return !c.sendBlocked && now?.model_server ? now.provider : ""; };
+const serverOf = (c: ComposerBag) => { const now = currentOf(c); return !c.making && !c.sendBlocked && now?.model_server ? now.provider : ""; };
 
+const MAKE_ICON: Record<MakeId, typeof Zap> = { picture: Images, video: Video, music: Music, voice: Mic };
 /** The model and its effort in one pill, both chosen in its picker: the effort levels at the top. */
 export function ModelPill({ composer: c, word: said }: { composer: ComposerBag; word?: boolean }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(false), [at, setAt] = useState<MakeId | null>(null), jobs = useContext(JobsCtx), making = c.making, Kind = making ? MAKE_ICON[making.job] : Zap;
   const current = currentOf(c), effort = effortOf(c), server = serverOf(c);
-  const toggle = () => { c.onModels?.(); setOpen(!open); };
+  const toggle = () => { c.onModels?.(); setAt(null); setOpen(!open); };
   // each ask once, when no reply runs: Change model stops the reply first, and the picker opens as it ends
   const answered = useRef(0);
-  useEffect(() => { if (c.picker && c.picker !== answered.current && !c.busy && c.onPickModel) { answered.current = c.picker; c.onModels?.(); setOpen(true); } }, [c.picker, c.busy]);
+  useEffect(() => { if (c.picker && c.picker !== answered.current && !c.busy && c.onPickModel) { answered.current = c.picker; c.onModels?.(); setAt(c.pickerAt ?? null); setOpen(true); } }, [c.picker, c.busy]);
   return (
     <span className={said ? wordAt : "relative"}>
       <button tabIndex={0} disabled={c.busy || !c.onPickModel} onClick={toggle} aria-haspopup="dialog" aria-expanded={open} title={c.readOnly ? "Model and effort — available in the desktop app" : "Model and effort"} className={said ? word : pill}>
-        {said ? <span className="inline-block max-w-[34ch] truncate align-bottom" title={current?.model ?? c.session.model}>{c.sendBlocked ? "a model to choose" : c.noModel ? "no model yet" : modelSaid(c)}</span> : <>
-        <Zap size={14} strokeWidth={1.5} /><span className="min-w-0 truncate" title={current?.model ?? c.session.model}>{c.sendBlocked ? "Choose model" : modelLabel(current?.model ?? c.session.model)}</span>
+        {said ? <span className="inline-block max-w-[34ch] truncate align-bottom" title={making?.m.id ?? current?.model ?? c.session.model}>{making ? making.m.name : c.sendBlocked ? "a model to choose" : c.noModel ? "no model yet" : modelSaid(c)}</span> : <>
+        <Kind size={14} strokeWidth={1.5} /><span className="min-w-0 truncate" title={making?.m.id ?? current?.model ?? c.session.model}>{making ? making.m.name : c.sendBlocked ? "Choose model" : modelLabel(current?.model ?? c.session.model)}</span>
         {server && <span className="min-w-0 truncate text-faint" title={server}>on {bareName(server)}</span>}
-        {!c.sendBlocked && effort && effort !== "default" && <span className="flex items-center text-faint"><Sep />{effort}</span>}
+        {!making && !c.sendBlocked && effort && effort !== "default" && <span className="flex items-center text-faint"><Sep />{effort}</span>}
         <ChevronDown size={13} strokeWidth={1.5} className="text-faint" /></>}
       </button>
       {/* guarded here too: the slot's own guard took this button away with it */}
-      {open && <Guard id="composer.model" source="tazuna" fallback={(again) => <PickerFailed onAgain={again} onClose={() => setOpen(false)} />}><ModelPicker models={c.models ?? null} current={c.session.model} onClose={(kept) => { setOpen(false); if (kept) toBox(); }} onPick={(m) => { setOpen(false); c.onPickModel?.(m); toBox(); }}
+      {open && <Guard id="composer.model" source="tazuna" fallback={(again) => <PickerFailed onAgain={again} onClose={() => setOpen(false)} />}><ModelPicker models={c.models ?? null} current={c.session.model} onClose={(kept) => { setOpen(false); if (kept) toBox(); }} onPick={(m) => { setOpen(false); c.onMaking?.(null); c.onPickModel?.(m); toBox(); }}
+        jobs={jobs} making={making && { job: making.job, model: making.m.id }} startAt={at} onMaking={c.onMaking && ((m) => { setOpen(false); c.onMaking!(m); toBox(); })} onJobs={() => { setOpen(false); window.dispatchEvent(new Event("tazuna-jobs")); }}
         onKey={c.onAddKey && ((p) => { setOpen(false); c.onAddKey!(p); })} onBestOf={c.onBestOf && ((ms) => { setOpen(false); c.onBestOf!(ms); })}
         onRefreshModelList={c.onRefreshModelList} onModelServers={c.onModelServers && (() => { setOpen(false); c.onModelServers!(); })}
         efforts={current?.efforts ?? []} effort={effort} onEffort={c.onPickEffort} /></Guard>}
@@ -919,7 +939,7 @@ export function ModelPill({ composer: c, word: said }: { composer: ComposerBag; 
 export function SellerPill({ composer: c, word: said }: { composer: ComposerBag; word?: boolean }) {
   const [open, setOpen] = useState(false);
   const current = currentOf(c);
-  if (!current?.sellers?.length || c.sendBlocked) return null;
+  if (!current?.sellers?.length || c.sendBlocked || c.making) return null;
   const pick = (model: string) => {
     setOpen(false);
     const seller = current.sellers?.find((s) => s.model === model);
@@ -955,7 +975,7 @@ export function EffortPill({ composer: c }: { composer: ComposerBag }) {
 export function LaterButton({ composer: c }: { composer: ComposerBag }) {
   const [open, setOpen] = useState(false), now = new Date(), day = (add: number, h: number) => Math.floor(new Date(now.getFullYear(), now.getMonth(), now.getDate() + add, h).getTime() / 1000);
   const later = c.later;
-  if (!later) return null;
+  if (!later || c.making) return null;
   const row = (label: string, hint: string, when: When | null | "repeat") => (
     <button role="menuitem" onClick={() => { setOpen(false); later.send(when); }} className={menuItem}><span className="flex-1">{label}</span><span className="text-[11.5px] tabular-nums text-faint">{hint}</span></button>);
   return (

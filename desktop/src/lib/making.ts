@@ -2,7 +2,7 @@
 // can lead a conversation (they take no tools and answer no question), so they are not in the model picker; the model you talk
 // to calls them, or you do (`/image`). Each is off until you pick one, and what is off adds nothing to a conversation.
 import { createContext } from "react";
-import { usd } from "./types";
+import { matchesWords, usd } from "./types";
 
 export type JobId = "picture" | "video" | "music" | "voice" | "write" | "hear" | "watch" | "near" | "decide" | "plan" | "build" | "check";
 /** A model that can do a job: what one of `unit` costs there in dollars (0: free, null: not known). */
@@ -14,6 +14,26 @@ export type Jobs = { ask_from: number | null; list: Job[] };
 export const JobsCtx = createContext<Jobs | null>(null);
 export const jobOf = (jobs: Jobs | null | undefined, id: JobId) => jobs?.list.find((j) => j.id === id);
 export const modelOf = (job: Job | undefined) => job?.models.find((m) => m.id === job.pick);
+
+/** The jobs whose models the box can ask by itself, in the model picker's order; what each is called, and what to write for it. */
+export type MakeId = "picture" | "video" | "music" | "voice";
+export const MAKES: MakeId[] = ["picture", "video", "music", "voice"];
+export const JOB_NAME: Record<JobId, string> = { picture: "Pictures", video: "Video", music: "Music and sounds", voice: "Voices", write: "Recordings to text", hear: "How something sounds", watch: "Screen recordings", near: "Search by meaning", decide: "Yes or no", plan: "Plans", build: "Builds", check: "Checks" };
+export const WRITE_IT: Record<MakeId, string> = { picture: "Describe the picture", video: "Describe the video", music: "Describe the music or the sound", voice: "Write what is read aloud" };
+/** A model picked at the box for making things: what is written there goes to it, until the one you talk to is picked again. */
+export type Making = { job: MakeId; model: string };
+/** What one costs, without its unit (the column over it has that). */
+export const costSaid = (m: JobModel) => (m.price == null ? m.about ?? "by its tokens" : m.price === 0 ? "free" : m.price < 0.001 ? "under $0.001" : usd(m.price));
+export const unitOf = (job: Job) => { const u = job.models.find((m) => m.unit)?.unit; return u ? `$ ${u}` : "$ per M, in / out"; };
+/** A job's models as its picker lists them. Nothing typed: the one in use, those suggested, then each provider's, the cheapest
+ * first (those with no price of that kind last). Typed: each provider's that match, by name, ID or provider ("free" too). */
+export function groupsOf(job: Job, now: string | null, q = "", chip = "All"): [string, JobModel[]][] {
+  const f = q.trim(), pool = job.models.filter((m) => (chip === "All" || (chip === "Free" ? m.price === 0 : `provider:${m.via}` === chip)) && matchesWords(f, `${m.name} ${m.id} ${m.via} ${m.price === 0 ? "free" : ""}`));
+  const cur = f ? undefined : pool.find((m) => m.id === now), best = f ? [] : pool.filter((m) => m.best && m !== cur), by = new Map<string, JobModel[]>();
+  for (const m of pool) if (m !== cur && !best.includes(m)) by.set(m.via, [...(by.get(m.via) ?? []), m]);
+  const cost = (m: JobModel) => m.price ?? Infinity;
+  return [...(cur ? [["Current", [cur]] as [string, JobModel[]]] : []), ...(best.length ? [["Suggested", best] as [string, JobModel[]]] : []), ...[...by].map(([v, r]) => [v, r.sort((a, b) => (cost(a) === cost(b) ? 0 : cost(a) - cost(b)))] as [string, JobModel[]])];
+}
 
 export type MadeKind = "picture" | "video" | "music" | "voice" | "written" | "watched";
 export type MadeFile = { path: string; name?: string; note?: string; secs?: number };
@@ -53,9 +73,9 @@ export const MADE_NOW: Record<string, string> = { Made: "Making", "Wrote down": 
 export const MADE_WAIT: Record<string, string> = { Made: "Make", "Wrote down": "Write down", Watched: "Watch" };
 
 /** What the box asks a job for itself, without the model you talk to: "/image a paper fox". */
-const DIRECT: Record<string, JobId> = { image: "picture", video: "video", music: "music", speak: "voice" };
+const DIRECT: Record<string, MakeId> = { image: "picture", video: "video", music: "music", speak: "voice" };
 export const DIRECT_ABOUT: [string, string][] = [["/image", "Make pictures, straight from the image model"], ["/video", "Make a short video"], ["/music", "Make music or a sound"], ["/speak", "Have a text read aloud, as a file"]];
-export function directOf(text: string): { job: JobId; words: string } | null {
+export function directOf(text: string): { job: MakeId; words: string } | null {
   const m = /^\/(image|video|music|speak)(?:\s+([\s\S]*))?$/.exec(text);
   return m && (m[2] !== undefined || /\s$/.test(text)) ? { job: DIRECT[m[1]], words: (m[2] ?? "").trim() } : null;
 }
@@ -74,5 +94,9 @@ export function demo() {
   is([about(0), about(0.0004), about(0.0059), about(null)], ["free", "under $0.001", "about $0.0059", ""], "prices");
   is(askPrice({ model: "b", secs: 5, size: "720p", models: [{ id: "b", name: "", via: "", secs: [5], price: { "720p": 0.08 } }] }), 0.4, "the question's price");
   is(textOf({ ...m, lines: [[0, 0, "Hi."], [2, 1, "Hello."]] }, ["Ana"]), "Ana: Hi.\nSpeaker 2: Hello.", "copied with its names");
+  const x = (id: string, via: string, price: number | null, best?: boolean): JobModel => ({ id, name: id.toUpperCase(), via, price, unit: "a picture", best }), job: Job = { id: "picture", pick: "b", models: [x("a", "One", 0.02, true), x("b", "Two", 0.01), x("c", "One", null), x("d", "One", 0), x("e", "Two", 0.005)] };
+  const ids = (...a: [string?, string?]) => groupsOf(job, "b", ...a).map(([t, r]) => `${t}: ${r.map((m) => m.id)}`);
+  is(ids(), ["Current: b", "Suggested: a", "One: d,c", "Two: e"], "its list"); is([ids("two"), ids("free"), ids("", "Free"), ids("zz")], [["Two: e,b"], ["One: d"], ["One: d"], []], "searched");
+  is([costSaid(job.models[0]), costSaid(job.models[2]), costSaid(job.models[3]), unitOf(job)], ["$0.02", "by its tokens", "free", "$ a picture"], "its prices");
   console.log("making ok");
 }

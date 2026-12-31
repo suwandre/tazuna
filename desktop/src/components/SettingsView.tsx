@@ -363,7 +363,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
     core.hook().catch(() => {});
     const esc = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (document.querySelector("[aria-labelledby=plan-welcome], [aria-label$=' key']:focus, [data-listens]")) return;
+      if (document.querySelector("[aria-labelledby=plan-welcome], [data-job-models], [aria-label$=' key']:focus, [data-listens]")) return;
       // only out of one that is on screen: one left open on another page, or under the folded More providers, took the first
       // Escape and nothing one could see happened (review 55); a key typed there is said as Settings closes ("Not saved")
       const st_ = subStateRef.current, seen = (k: string) => !!document.querySelector(`[data-inner=${k}]`);
