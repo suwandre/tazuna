@@ -810,9 +810,9 @@ impl Round {
 
     /// One answer, if it comes within `most`.
     fn take(&mut self, rx: &Receiver<Answer>, got: &mut Got, most: Duration) {
-        let (i, r) = match rx.recv_timeout(most) { Ok(r) => r, Err(RecvTimeoutError::Timeout) => return, Err(_) => { got.left = 0; return } };
+        let (slot, r) = match rx.recv_timeout(most) { Ok(r) => r, Err(RecvTimeoutError::Timeout) => return, Err(_) => { got.left = 0; return } };
         got.left -= 1;
-        let (it, picture) = (&self.ones[i], self.maker.job == Job::Picture);
+        let (it, picture) = (&self.ones[slot], self.maker.job == Job::Picture);
         let mut long = None;
         let kept = r.and_then(|(b, cost)| {
             // (paid, whatever becomes of the file)
@@ -834,7 +834,10 @@ impl Round {
                 if !it.note.is_empty() { one["note"] = json!(it.note) }
                 if let Some(s) = long { one["secs"] = json!((s * 100.0).round() / 100.0) }
                 if let Some(v) = &it.ask.voice { one["voice"] = json!(v) }
-                if let Some(f) = t["files"].as_array_mut() { f.push(one) }
+                // (voices stand as they suit, the best first, whichever came first; pictures as they come)
+                let at = if it.ask.voice.is_some() { got.slots.iter().filter(|s| **s < slot).count() } else { n };
+                got.slots.push(slot);
+                if let Some(f) = t["files"].as_array_mut() { f.insert(at.min(n), one) }
                 t["cost"] = json!(got.cost);
                 if got.unknown { t["unpriced"] = json!(true) }
                 (self.say)(json!({"made": self.made}));
@@ -877,7 +880,7 @@ impl Round {
 }
 
 #[derive(Default)]
-struct Got { left: usize, came: usize, cost: f64, /** one came without what it cost */ unknown: bool, whys: Vec<String> }
+struct Got { left: usize, came: usize, cost: f64, /** one came without what it cost */ unknown: bool, /** which of those asked for are there */ slots: Vec<usize>, whys: Vec<String> }
 
 impl Got {
     fn whys_n(&self, n: usize, made: &Value) -> u64 {
@@ -963,18 +966,19 @@ fn question(m: &Maker, want: usize, size: f64, v: &Value) -> Option<Value> {
         (Job::Picture, 1) => "a picture".to_string(),
         (Job::Picture, _) => format!("{want} pictures"),
         (Job::Music, _) => if m.each == Each::Second { "this sound" } else { "this track" }.into(),
-        (Job::Voice, 1) => "a voice read this".into(),
+        (Job::Voice, 1) => "this read aloud".into(),
         (Job::Voice, _) => format!("{want} voices read this"),
     };
+    let verb = if m.job == Job::Voice { "Have" } else { "Make" };
     let one = match m.job { Job::Picture => "a picture", Job::Music => "a track", Job::Voice => "a text read" };
     let (title, text) = match each.map(|c| c * want as f64 * size) {
         Some(c) if c < from => return None,
         Some(0.0) if from > 0.0 => return None,
-        Some(c) => (format!("Make {what} for about {}?", dollars(c)), format!("{} through {}{}.", m.name, m.via, if listed { "".into() } else if m.each == Each::Second { ", as much as last time: how long it gets is its own to say".to_string() } else { format!(", {}: its list has no price for {one}", if m.job == Job::Voice { "going by last time" } else { "as much as last time" }) })),
-        None if m.each == Each::Second => (format!("Make {what}? The price depends on how long it gets"), format!("{} takes {} a second from {}, for 2 minutes at most. What it cost is shown afterwards.", m.via, dollars(m.price.unwrap_or(0.0)), m.name)),
-        None => (format!("Make {what}? The price is not known"), format!("{} lists no price for {one} from {}. What it cost is shown afterwards.", m.via, m.name)),
+        Some(c) => (format!("{verb} {what} for about {}?", dollars(c)), format!("{} through {}{}.", m.name, m.via, if listed { "".into() } else if m.each == Each::Second { ", as much as last time: how long it gets is its own to say".to_string() } else { format!(", {}: its list has no price for {one}", if m.job == Job::Voice { "going by last time" } else { "as much as last time" }) })),
+        None if m.each == Each::Second => (format!("{verb} {what}? The price depends on how long it gets"), format!("{} takes {} a second from {}, for 2 minutes at most. What it cost is shown afterwards.", m.via, dollars(m.price.unwrap_or(0.0)), m.name)),
+        None => (format!("{verb} {what}? The price is not known"), format!("{} lists no price for {one} from {}. What it cost is shown afterwards.", m.via, m.name)),
     };
-    Some(json!({"kind": "price", "tool": TOOL, "title": title, "text": text, "yes": "Make it", "no": "Don’t"}))
+    Some(json!({"kind": "price", "job": m.job.id(), "tool": TOOL, "title": title, "text": text, "yes": "Make it", "no": "Don’t"}))
 }
 
 /// One call of the agent's. `ask`: a question to the user, yes or no (an error: the reply was stopped); `over`: it was stopped.
@@ -1788,7 +1792,7 @@ mod tests {
         assert!(run(json!({"kind": "voice"}), true).0.contains("prompt has the words to read") && run(json!({"kind": "music", "prompt": " "}), true).0.contains("what it should sound like"));
         sounds(&url, v.clone(), m.clone());
         let (t, failed, card, asked, _) = run(json!({"kind": "voice", "prompt": "word ".repeat(1000).trim(), "count": 3}), false);
-        assert!(failed && t.contains("the user said no") && asked[0]["title"] == "Make 3 voices read this for about $0.15?" && card["state"] == "failed" && seen.lock().unwrap().len() == before, "{asked:?}");
+        assert!(failed && t.contains("the user said no") && asked[0]["title"] == "Have 3 voices read this for about $0.15?" && card["state"] == "failed" && seen.lock().unwrap().len() == before, "{asked:?}");
         // music: one at a time, whatever is asked for
         let (t, failed, card, ..) = run(json!({"kind": "music", "prompt": "a calm harp, no vocals", "title": "Theme", "count": 3, "put": "assets/theme.png"}), true);
         assert_eq!((t, failed), (format!("Made by Lyre through X, $0.04. The user hears it on a card.\n1. {}{sep}theme-1.mp3", base.display()), false));

@@ -4719,6 +4719,7 @@ fn asking_view(req: &serde_json::Value) -> serde_json::Value {
     if p["kind"] == "price" {
         a["page"] = serde_json::Value::Null;
         a["notice"] = json!({"title": p["title"], "text": p["text"], "yes": p["yes"], "no": p["no"]});
+        if p["job"].is_string() { a["notice"]["job"] = p["job"].clone() }
     }
     // no permission but something to know, with its own two answers
     if let Some(title) = notice_title(req) {
@@ -10080,7 +10081,7 @@ fn card_op(live: &mut live::Live, s: &mut Session, cmd: &serde_json::Value, cwd:
             s.apply(&e, t);
         }
         Ok(None) => {}
-        Err(why) => s.apply(&note(format!("{}: {why}", if made["kind"] == "picture" { "pictures" } else { "sounds" }), true), live.elapsed_ms()),
+        Err(why) => s.apply(&note(format!("{}: {why}", if matches!(made["kind"].as_str(), Some("music" | "voice")) { "sounds" } else { "pictures" }), true), live.elapsed_ms()),
     }
 }
 
@@ -13751,7 +13752,7 @@ not json"#;
         assert_eq!(s.blocks.len(), n);
         op(&mut s, json!({"do": "use", "id": "made-1", "take": 3, "one": 0}));
         op(&mut s, json!({"do": "change", "id": "made-1", "take": 0, "one": 0, "text": "x"}));
-        assert!(matches!(&s.blocks[n], session::Block::Notice { text, error: true, .. } if text == "pictures: there is no such picture") && matches!(&s.blocks[n + 1], session::Block::Notice { text, .. } if text.contains("no model makes pictures any more")));
+        assert!(matches!(&s.blocks[n], session::Block::Notice { text, error: true, .. } if text == "pictures: there is no such one") && matches!(&s.blocks[n + 1], session::Block::Notice { text, .. } if text.contains("no model makes pictures any more")));
         // asked for at the box with nobody to make them: the words go back there
         let sent = std::cell::RefCell::new(vec![]);
         super::own_picture(&mut live, &mut s, &json!({"words": "a fox", "said": "/image a fox", "draft": 3}), &|e: &serde_json::Value, d: &serde_json::Value| sent.borrow_mut().push((e.clone(), d.clone())));

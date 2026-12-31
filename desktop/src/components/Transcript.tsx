@@ -597,7 +597,8 @@ function Ticking({ since }: { since: number }) {
  * else the note itself, with a capital. */
 export function told(note: string): string {
   const undo = /^the user undid the file changes of your previous turn; these files are back as they were before it: (.*)$/.exec(note);
-  if (/^the user had pictures made without you/.test(note)) return "Told the model which pictures you had made";
+  const own = /^the user had (pictures|these) made without you/.exec(note);
+  if (own) return own[1] === "these" ? "Told the model what you had made" : "Told the model which pictures you had made";
   if (!undo) return `Told the model: ${note}`;
   const files = undo[1].split(", ").filter((f) => !generated(f)).length;
   return `Told the model you undid its last turn${files ? ` (${files} file${files === 1 ? "" : "s"} back)` : ""}`;

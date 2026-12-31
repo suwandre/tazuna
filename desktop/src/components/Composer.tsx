@@ -19,7 +19,7 @@ import { Sep } from "./Sep";
 import { Part } from "./Stopped";
 import { cutWord, KeyHints, MenuRule, menuItem, menuRow, word, wordAt } from "./Controls";
 import { directAbout, directOf, jobOf, JobsCtx, modelOf, WRITE_IT, type JobModel, type MakeId, type Making } from "../lib/making";
-import { DIRECT, MakeSentence, type Direct } from "./MakeSentence";
+import { DIRECT, MakeSentence, toMake, type Direct } from "./MakeSentence";
 import { Viewer } from "./Pictures";
 
 /** What the controls under the message box get (the `composer.pills` spot's props): the session, the catalog and the
@@ -465,7 +465,7 @@ export function Composer({ session, where, chat, noModel, busy, paused, stopping
     if (readOnly || pasting || (!files.length && !from && run(text.trim())) || sendBlocked || (from && busy)) return;
     if (direct) {
       if (!direct.words || !maker) return;
-      pushHistory(text); void core.make("new", null, { job: direct.job, words: direct.words, said: text.trim(), ...how, model: maker.id }); setText(""); put(0); window.dispatchEvent(new Event("tazuna-sent"));
+      pushHistory(text); void core.make("new", null, { ...toMake(direct.job, how, maker), words: direct.words, said: text.trim() }); setText(""); put(0); window.dispatchEvent(new Event("tazuna-sent"));
       if (draftKey) keep(DRAFT + draftKey, "");
       return;
     }

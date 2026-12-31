@@ -25,7 +25,11 @@ export const WRITE_IT: Record<MakeId, string> = { picture: "Describe the picture
 export type Making = { job: MakeId; model: string };
 /** What one costs, without its unit (the column over it has that). */
 export const costSaid = (m: JobModel) => (m.price == null ? (m.last != null ? `~${usd(m.last)}` : m.about ?? "not listed") : m.price === 0 ? "free" : m.price < 0.001 ? "under $0.001" : usd(m.price));
-export const unitOf = (job: Job) => { const u = job.models.find((m) => m.unit)?.unit; return u ? `$ ${u}` : "$ per M, in / out"; };
+export const unitOf = (job: Job) => { const u = job.models.find((m) => m.unit)?.unit; return mixed(job) ? "$" : u ? `$ ${u}` : "$ per M, in / out"; };
+/** Not all of them are paid for by the same thing (a track here, a second there): then each row says it. */
+export const mixed = (job: Job) => new Set(job.models.filter((m) => m.price).map((m) => m.unit)).size > 1;
+/** What it costs cannot be said before: it is paid by the second, and how long it gets is the model's to say. */
+export const bySecond = (m: JobModel) => m.unit === "a second";
 /** A job's models as its picker lists them. Nothing typed: the one in use, those suggested, then each provider's, the cheapest
  * first (those with no price of that kind last). Typed: each provider's that match, by name, ID or provider ("free" too). */
 export function groupsOf(job: Job, now: string | null, q = "", chip = "All"): [string, JobModel[]][] {
@@ -37,7 +41,7 @@ export function groupsOf(job: Job, now: string | null, q = "", chip = "All"): [s
 }
 
 export type MadeKind = "picture" | "video" | "music" | "voice" | "written" | "watched";
-export type MadeFile = { path: string; name?: string; note?: string; secs?: number };
+export type MadeFile = { path: string; name?: string; note?: string; secs?: number; /** a voice, as its provider calls it */ voice?: string };
 /** One round of it: the first, then one for each change asked for. */
 export type Take = { said: string; files: MadeFile[]; cost: number; /** some of it was paid for without a word on how much */ unpriced?: boolean; /** the one it was changed from: which round, which of it */ from?: [number, number] | null };
 export type Made = { kind: MadeKind; title: string; by: string; via?: string; state: "asks" | "making" | "done" | "stopped" | "failed"; why?: string;
@@ -80,7 +84,7 @@ export function madeSaid(m: Made): { verb: string; target: string; detail?: stri
   if (m.kind === "written") return { verb: "Wrote down", target: m.title, detail };
   if (m.kind === "watched") return { verb: "Watched", target: m.title, detail };
   const came = m.takes.reduce((k, t) => k + t.files.length, 0), n = came || m.want;
-  if (!came && (m.state === "failed" || m.state === "stopped")) return { verb: "Made", target: `no ${m.kind === "picture" ? "pictures" : m.kind}`, detail };
+  if (!came && (m.state === "failed" || m.state === "stopped")) return { verb: "Made", target: `no ${m.kind === "picture" ? "pictures" : m.kind === "voice" ? "voices" : m.kind}`, detail };
   return { verb: "Made", target: m.kind === "picture" ? plural(n, "picture") : m.kind === "video" ? "a video" : m.kind === "music" ? "music" : `${plural(n, "voice")}`, detail };
 }
 export const MADE_NOW: Record<string, string> = { Made: "Making", "Wrote down": "Writing down", Watched: "Watching" };
@@ -96,6 +100,16 @@ export function directOf(text: string): { job: MakeId; words: string } | null {
   return m && (m[2] !== undefined || /\s$/.test(text)) ? { job: DIRECT[m[1]], words: (m[2] ?? "").trim() } : null;
 }
 export const SHAPES: [string, number][] = [["square", 1], ["wide", 16 / 9], ["tall", 9 / 16], ["4:3", 4 / 3]];
+
+/** The voice last chosen of each model, so that the next line can be read by the same one. */
+const VOICES = "tazuna-voices";
+export type Voice = { id: string; name: string };
+const voices = (): Record<string, Voice> => { try { return JSON.parse(localStorage.getItem(VOICES) ?? "{}") ?? {}; } catch { return {}; } };
+export const lastVoice = (maker: string | undefined): Voice | undefined => (maker ? voices()[maker] : undefined);
+export function keepVoice(maker: string | undefined, f: MadeFile | undefined) {
+  if (!maker || !f?.voice) return;
+  try { localStorage.setItem(VOICES, JSON.stringify({ ...voices(), [maker]: { id: f.voice, name: f.name ?? f.voice } })); } catch { /* the box offers no name then */ }
+}
 
 /** The names a recording's speakers were given, in what is copied of it. */
 export const textOf = (m: Made, who: string[]) => (m.lines ?? []).map(([, w, t]) => `${who[w] ?? `Speaker ${w + 1}`}: ${t}`).join("\n");
@@ -115,6 +129,8 @@ export function demo() {
   const ids = (...a: [string?, string?]) => groupsOf(job, "b", ...a).map(([t, r]) => `${t}: ${r.map((m) => m.id)}`);
   is(ids(), ["Current: b", "Suggested: a", "One: d,c", "Two: e"], "its list"); is([ids("two"), ids("free"), ids("", "Free"), ids("zz")], [["Two: e,b"], ["One: d"], ["One: d"], []], "searched");
   is([costSaid(job.models[0]), costSaid(job.models[2]), costSaid(job.models[3]), unitOf(job)], ["$0.02", "not listed", "free", "$ a picture"], "its prices");
+  const tune: Job = { id: "music", pick: null, models: [{ ...x("a", "One", 0.04), unit: "a track" }, { ...x("b", "One", 0.0025), unit: "a second" }, { ...x("c", "One", null), unit: "a track" }] };
+  is([unitOf(tune), mixed(tune), mixed(job), mixed({ ...tune, models: [tune.models[0], tune.models[2]] }), bySecond(tune.models[1]), bySecond(tune.models[0])], ["$", true, false, false, true, false], "paid by different things");
   const seen = { ...job.models[2], last: 0.04 }; is([costSaid(seen), priceOf(seen), priceOf(job.models[2]), eachOf(seen), eachOf(job.models[2]), eachOf(job.models[3]), eachOf(undefined)], ["~$0.04", "$0.04 last time", "Price not listed", 0.04, null, 0, null], "one without a price in its list");
   const paid = (...t: [number, boolean?][]) => paidSaid({ ...m, takes: t.map(([cost, unpriced]) => ({ said: "", files: [{ path: "a" }], cost, unpriced })) });
   is([paid([0.02], [0.005]), paid([0, true]), paid([0.02], [0, true]), paid([0]), paidSaid({ ...m, takes: [] }), paidSaid({ ...m, late: 2 }), paidSaid({ ...m, takes: [], late: 2 })], ["$0.025", "price not said", "$0.02 and more", "free", "nothing paid", "$0.025 so far", ""], "what it cost");

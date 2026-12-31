@@ -5,7 +5,7 @@ import { Check, Plus, Power, Search, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { floatsOn, useDialog } from "../lib/dialog";
-import { costSaid, groupsOf, JOB_NAME, unitOf, type Job, type JobModel } from "../lib/making";
+import { costSaid, groupsOf, JOB_NAME, mixed, unitOf, type Job, type JobModel } from "../lib/making";
 import { ProviderTabs } from "./ModelPicker";
 import { dialogShell } from "./Controls";
 import { Sep } from "./Sep";
@@ -56,7 +56,7 @@ export function JobList({ job, now, inSettings, onPick, onProviders, onOff, quie
         {groups.map(([title, rows]) => (
           <div key={title} role="group" aria-label={title}>
             <div className="px-3 pb-0.5 pt-2.5 text-[13px] font-semibold text-muted">{inSettings && title === "Current" ? "Picked in Settings" : title}{rows[0].via === title && <><Sep /><span className="font-normal">{rows.length}</span></>}</div>
-            {rows.map((m) => <JobRow key={`${m.via}|${m.id}`} m={m} on={m.id === now && !inSettings} via={m.via !== title} onPick={() => onPick(m.id)} />)}
+            {rows.map((m) => <JobRow key={`${m.via}|${m.id}`} m={m} on={m.id === now && !inSettings} via={m.via !== title} unit={mixed(job)} onPick={() => onPick(m.id)} />)}
           </div>
         ))}
       </div>

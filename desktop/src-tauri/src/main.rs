@@ -1104,12 +1104,25 @@ async fn read_file(path: String, cwd: Option<String>, extra_dirs: Option<Vec<Str
     Ok(serde_json::json!({ "path": rel, "abs": plain_path(&real), "text": text, "lines": lines }))
 }
 
-/// A sound file of the project, its bytes, for the preview to play (components/Sound.tsx): inside the project as `read_file`,
-/// by its extension, up to 64 MB (what the browser saves at most). It is unpacked whole there: a packed file of an hour would
+/// A file of tazuna's own folder of things made (`share`/made), where `path` names one: it belongs to a card and to no project.
+/// None: `path` is somewhere else, which the project's rules are for.
+fn made_file(path: &str, share: &std::path::Path) -> Option<Result<std::path::PathBuf, String>> {
+    let made = share.join("made");
+    if !std::path::Path::new(path).starts_with(&made) { return None; }
+    let gone = |_| "it is not here any more".to_string();
+    Some(std::fs::canonicalize(&made).map_err(gone).and_then(|made| {
+        let real = std::fs::canonicalize(path).map_err(gone)?;
+        // (a link or a ".." out of it is not in it)
+        if real.starts_with(&made) { Ok(real) } else { Err("the file is outside tazuna's folder".into()) }
+    }))
+}
+
+/// A sound file of the project, its bytes, for the preview to play (components/Sound.tsx), or one a card has (Made.tsx): inside
+/// the project as `read_file`, or in tazuna's own folder, by its extension, up to 64 MB (what the browser saves at most). It is unpacked whole there: a packed file of an hour would
 /// take a gigabyte, so one that is longer than about 15 minutes is for another program.
 #[tauri::command]
 async fn sound_data(path: String, cwd: Option<String>, extra_dirs: Option<Vec<String>>) -> Result<tauri::ipc::Response, String> {
-    let (_, real) = resolve_project_file(&path, cwd, extra_dirs)?;
+    let real = match made_file(&path, &share_dir()) { Some(real) => real?, None => resolve_project_file(&path, cwd, extra_dirs)?.1 };
     let kind = real.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
     if !matches!(kind.as_deref(), Some("mp3" | "wav" | "ogg" | "oga" | "opus" | "m4a" | "aac" | "flac" | "weba" | "aif" | "aiff")) { return Err("not a sound".into()); }
     let meta = std::fs::metadata(&real).map_err(|e| e.to_string())?;
@@ -2809,6 +2822,25 @@ mod tests {
     fn a_recording_is_found_by_what_was_told_of_it() {
         assert_eq!(super::heard_name("abc"), "e71fa2190541574b.wav");
         assert_eq!(super::heard_name("Heard by A through B, $0.007. é"), super::heard_name(" Heard by A through B, $0.007. é\n"));
+    }
+
+    #[test]
+    fn a_card_plays_what_was_made_and_nothing_beside_it() {
+        let share = std::env::temp_dir().join(format!("tz-made-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&share);
+        std::fs::create_dir_all(share.join("made/chat")).unwrap();
+        for f in ["made/chat/a line.mp3", "secret.mp3"] { std::fs::write(share.join(f), "x").unwrap(); }
+        let at = |p: &str| super::made_file(&share.join(p).to_string_lossy(), &share);
+        assert!(at("made/chat/a line.mp3").unwrap().unwrap().ends_with("a line.mp3"));
+        assert_eq!(at("made/chat/gone.mp3").unwrap().unwrap_err(), "it is not here any more");
+        assert_eq!(at("made/../secret.mp3").unwrap().unwrap_err(), "the file is outside tazuna's folder");
+        assert!(at("secret.mp3").is_none() && super::made_file("made/chat/a line.mp3", &share).is_none() && super::made_file("", &share).is_none());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(share.join("secret.mp3"), share.join("made/chat/link.mp3")).unwrap();
+            assert!(at("made/chat/link.mp3").unwrap().is_err());
+        }
+        std::fs::remove_dir_all(&share).unwrap();
     }
 
     #[test]

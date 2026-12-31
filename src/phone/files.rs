@@ -118,6 +118,13 @@ fn kind(b: &[u8], path: &Path) -> Option<&'static str> {
     })
 }
 
+/// The same for a sound a model made here, which another computer's window plays on its card: in tazuna's own folder `made`
+/// alone, so nothing of a project's goes this way.
+fn sound(b: &[u8], path: &Path, made: Option<&Path>) -> Option<&'static str> {
+    if !made.is_some_and(|m| path.starts_with(m)) { return None }
+    crate::sound::kind(b).map(|k| k.1)
+}
+
 /// On another computer ("//server/share"): Windows asks for that by itself, and signs in there with the user's name.
 pub fn elsewhere(path: &str) -> bool {
     path.starts_with(['/', '\\']) && path[1..].starts_with(['/', '\\'])
@@ -152,7 +159,8 @@ pub fn picture(cwd: &Path, path: &str, v: &Value) -> Result<Value> {
     let of = meta.len();
     let mut first = [0; 16];
     let n = f.read(&mut first)?;
-    let kind = kind(&first[..n], &there).context("This is no picture.")?;
+    let made = crate::labels::dir().ok().map(|d| d.join("made"));
+    let kind = kind(&first[..n], &there).or_else(|| sound(&first[..n], &there, made.as_deref())).context("This is no picture.")?;
     ensure!(of <= PICTURE, "It is larger than {} MB.", PICTURE >> 20);
     let when = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
     if v["most"].as_u64().is_some_and(|m| of > m) {
@@ -218,6 +226,15 @@ mod tests {
             assert!(get(path, json!({})).unwrap_err().to_string().contains(why), "{path}");
         }
         std::fs::remove_dir_all(&cwd).unwrap();
+    }
+
+    #[test]
+    fn a_sound_goes_to_another_computer_only_from_the_folder_of_made_things() {
+        let made = Path::new("/t/made");
+        for (bytes, path, is) in [(&b"ID3\x04\0\0\0\0\0\0"[..], "/t/made/c/a.mp3", Some("audio/mpeg")), (b"RIFF\0\0\0\0WAVEfmt ", "/t/made/c/a.wav", Some("audio/wav")), (b"ID3\x04\0\0\0\0\0\0", "/work/a.mp3", None), (b"-----BEGIN KEY-", "/t/made/c/a.mp3", None)] {
+            assert_eq!(sound(bytes, Path::new(path), Some(made)), is, "{path}");
+        }
+        assert_eq!(sound(b"ID3\x04\0\0\0\0\0\0", Path::new("/t/made/c/a.mp3"), None), None);
     }
 
     #[test]

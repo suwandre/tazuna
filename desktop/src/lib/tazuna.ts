@@ -146,7 +146,7 @@ export type View = {
     /** in the browser: whether the agent may use a site at all, or press something there that sends, buys or deletes (`shot`: a
      * picture of that place on the page) */ page?: Asked;
     /** no permission but something to know, with its own two answers: Firecrawl is about to be asked for the first time */
-    notice?: { title: string; text: string; yes: string; no: string };
+    notice?: { title: string; text: string; yes: string; no: string; /** what is to be made (making.ts) */ job?: string };
     /** before something dear is made (lib/making.ts) */ make?: import("./making").MakeAsk } | null;
   /** the turns that changed files: where their card goes (`at_block`, a done block) and what they changed */
   changes?: { turn: number; at_block: number; undone: boolean; can_undo: boolean; can_redo?: boolean; files: { path: string; added: number | null; removed: number | null; status: string; /** another conversation in the folder may have written it: Undo leaves it alone (newer cores) */ shared?: boolean; /** over 10 MB and not in git: no copy of it, `shared` too */ big?: boolean }[] }[];
@@ -414,6 +414,21 @@ const forgetDiffs = (tid: string) => { for (const k of [...turnDiffs.keys()]) if
 // and one opened again counted twice (2026-12-28)
 const held = { blocks: new Map<string, ViewBlock[]>(), calls: new Map<string, NonNullable<View["calls"]>>(), subs: new Map<string, Sub[]>() };
 const forgetView = (tid: string) => { held.blocks.delete(tid); held.calls.delete(tid); held.subs.delete(tid); };
+
+/** A file of the conversation on another computer, over there: its media type and its bytes, one a letter. */
+async function fromFar(path: string): Promise<[string, string]> {
+  const tid = current, parts: string[] = [];
+  type Part = { of: number; type: string; when: number; at: number; data: string };
+  let head: Part | null = null;
+  for (let at = 0; !head || at < head.of;) {
+    const p = ((await answered("pic", { op: "pic", path, at }, tid)) as unknown as { part: Part }).part;
+    if (head && p.when !== head.when || p.at <= at) throw new Error("it changed meanwhile");
+    head ??= p;
+    parts.push(atob(p.data));
+    at = p.at;
+  }
+  return [head.type, parts.join("")];
+}
 
 export const core = {
   /** Commands from now on go to thread `tid`. */
@@ -759,19 +774,9 @@ export const core = {
   /** an image file as a data URL (the page may not read files): `cwd` for a path an answer gives from its folder */
   imageData: (path: string, cwd?: string) => invoke<string>("image_data", { path, cwd }).then(sized),
   /** the same for a conversation on another computer, over there: in pieces (src/far.rs) */
-  farImage: async (path: string) => {
-    const tid = current, parts: string[] = [];
-    type Part = { of: number; type: string; when: number; at: number; data: string };
-    let head: Part | null = null;
-    for (let at = 0; !head || at < head.of;) {
-      const p = ((await answered("pic", { op: "pic", path, at }, tid)) as unknown as { part: Part }).part;
-      if (head && p.when !== head.when || p.at <= at) throw new Error("it changed meanwhile");
-      head ??= p;
-      parts.push(atob(p.data));
-      at = p.at;
-    }
-    return sized(`data:${head.type};base64,${btoa(parts.join(""))}`);
-  },
+  farImage: async (path: string) => { const [type, data] = await fromFar(path); return sized(`data:${type};base64,${btoa(data)}`); },
+  /** a sound on a card of such a conversation */
+  farSound: async (path: string) => Uint8Array.from((await fromFar(path))[1], (c) => c.charCodeAt(0)).buffer as ArrayBuffer,
   /** a picture on the web as a data URL, on the user's click alone (Pictures.tsx) */
   webImage: (url: string) => invoke<string>("web_image", { url }).then(sized),
   /** a pasted image's bytes saved as a file (src-tauri paste_image): its path, for the message */
