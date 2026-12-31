@@ -45,14 +45,22 @@ impl Page<'_> {
     /// "P:1" in it): where each one's content is, by its number. On OpenAI's price page it was nearly all of it.
     fn late_parts(&self) -> std::collections::HashMap<&str, (usize, usize)> {
         let mut parts = std::collections::HashMap::new();
+        let mut done = 0;
         for (at, _) in self.lower.match_indices(" id=\"s:") {
-            let Some(open) = self.lower[..at].rfind('<') else { continue };
+            // (they stand side by side, never one in the other)
+            if at < done {
+                continue;
+            }
+            let Some(open) = self.lower.as_bytes()[at.saturating_sub(100)..at].iter().rposition(|b| *b == b'<').map(|n| at.saturating_sub(100) + n) else { continue };
             let Some(tag) = tag_at(self.lower, open).filter(|t| t.end > at) else { continue };
             let id = self.lower[at + 7..].split('"').next().unwrap_or_default();
             match matching(self.lower, tag.end, tag.name) {
-                Some(end) => parts.insert(id, (tag.end, end)),
+                Some(end) => {
+                    parts.insert(id, (tag.end, end));
+                    done = end;
+                }
                 None => break,
-            };
+            }
         }
         parts
     }
@@ -550,11 +558,11 @@ mod tests {
     #[test]
     fn no_page_keeps_it_busy() {
         let start = std::time::Instant::now();
-        for part in ["<", "<a", "<a href=\"", "<!--", "</", "<span aria-hidden=\"true\">", "<math>", "<pre>", "<svg", "&", "<main", "<sup>", "<td>", "<nav>", "<ol><li>", "<template id=\"b:1\">", "<div id=\"s:1\">", "<p id=\"s:1\"></p><template id=\"p:1\">", "<main><article>x</article>"] {
+        for part in ["<", "<a", "<a href=\"", "<!--", "</", "<span aria-hidden=\"true\">", "<math>", "<pre>", "<svg", "&", "<main", "<sup>", "<td>", "<nav>", "<ol><li>", "<template id=\"b:1\">", "<div id=\"s:1\">", "<p id=\"s:1\"></p><template id=\"p:1\">", "<main><article>x</article>", " id=\"s:"] {
             let page = part.repeat((1 << 20) / part.len());
             let _ = (text(&page), refresh(&page));
         }
-        for (open, close) in [("<nav>", "</nav>"), ("<math>", "</math>"), ("<span aria-hidden=\"true\">", "</span>"), ("<nav><pre>", "</pre></nav>")] {
+        for (open, close) in [("<nav>", "</nav>"), ("<math>", "</math>"), ("<span aria-hidden=\"true\">", "</span>"), ("<nav><pre>", "</pre></nav>"), ("<div id=\"s:1\">", "</div>"), ("<template id=\"b:1\"><div id=\"s:1\">", "</div></template>")] {
             let n = (1 << 20) / (open.len() + close.len());
             let _ = text(&format!("{}<pre>x</pre>{}", open.repeat(n), close.repeat(n)));
         }
