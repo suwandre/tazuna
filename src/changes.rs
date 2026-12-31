@@ -12,6 +12,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+pub mod branch;
 pub mod commit;
 
 /// The text of a whole review, one file's share of it, and a file asked for alone; past them a file is told by its counts.

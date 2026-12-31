@@ -363,6 +363,10 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
   `path:line[:col]: error` / ` - error` diagnostics across TypeScript, Rust, mypy, and pyright, and `diag`
   runs `cargo check --message-format=short` on `.rs` edits.
 
+- 2026-12-31, every branch in the window (the user: "shouldn't it show all git branches?"; `src/changes/branch.rs`, `Branches.tsx`). It showed only the one the folder is on. Now a list, and a pick either switches the folder or starts a new branch in a folder of its
+  own. git decides whether a switch goes through: nothing is stashed, forced or overwritten, ignored files included, and a refusal names the files. A folder of its own is made by the first message, so looking around leaves no folders behind. A branch switched since the
+  last reply is told to the model once, in one line, and only then: nothing is added otherwise. The user's yes to a project covers its own branches; a new folder from a branch only the remote has asks again, as nobody here has read its settings. Not taken: deleting,
+  renaming and merging branches (the terminal has them), and the list in the terminal and on the phone for now.
 - 2026-12-31, an Outbox for each computer after the phone review. Switching computers used to send offline work to whichever connection was open. Bind the message and attachments to the selected computer at enqueue, and recover old unaddressed items by hand rather than guessing. Keep review about the whole repository and label the chat's own count separately. No broader CLI or desktop redesign in this update.
 - 2026-12-31, models for single jobs, pictures first (the user: tazuna "all in one"). A model that draws, speaks or writes down cannot lead a conversation, so it is no choice in the model picker's list of chat models: it is picked once for its job, and
   the one you talk to calls it, or you do without it. Off until picked: 413 tokens a conversation while on, none while off. One tool, `make`, for all that follows (music, voices, video), so more kinds cost words, not tools. What is made lies in

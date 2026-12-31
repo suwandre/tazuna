@@ -10,7 +10,7 @@ import { answerPics, Viewer, type Pic } from "./Pictures";
 import { elsewhere } from "../lib/elsewhere";
 import { FarPagesCtx, OpenPage, PAGE } from "../lib/farpages";
 import { pickedOf } from "../lib/onpage";
-import { attachments, besidePrice, generated, IMAGE_FILE, pctText, tenths, unDot, usd, usdExact, type Change, type Checked, type Message, type Need, type ToolStep } from "../lib/types";
+import { attachments, besidePrice, generated, IMAGE_FILE, notesOf, pctText, tenths, unDot, usd, usdExact, type Change, type Checked, type Message, type Need, type ToolStep } from "../lib/types";
 import { AnswerSlip, asideOf, dur, nearOf, onPlanToo, ownOf, priceSaid, refless, tok } from "./Receipt";
 import { Parts, Sep, WrapParts } from "./Sep";
 import { exactly, goesOnAt } from "../lib/health";
@@ -598,6 +598,8 @@ function Ticking({ since }: { since: number }) {
 export function told(note: string): string {
   const undo = /^the user undid the file changes of your previous turn; these files are back as they were before it: (.*)$/.exec(note);
   if (/^the user had pictures made without you/.test(note)) return "Told the model which pictures you had made";
+  const on = /^this folder is on the branch (.*) now\. It was on (.*) at your last reply/.exec(note);
+  if (on) return `Told the model this folder is on ${on[1]} now, not ${on[2]}`;
   if (!undo) return `Told the model: ${note}`;
   const files = undo[1].split(", ").filter((f) => !generated(f)).length;
   return `Told the model you undid its last turn${files ? ` (${files} file${files === 1 ? "" : "s"} back)` : ""}`;
@@ -608,8 +610,7 @@ export function UserMessage({ message: m }: { message: Message }) {
   const [all, setAll] = useState(false);
   if (m.role !== "user") return null;
   // the note tazuna adds after an undo ("[tazuna: ...]") is shown as what it is, apart from the message
-  const note = m.text.match(/^\[tazuna: ([\s\S]*?)\]\n\n/);
-  const text = note ? m.text.slice(note[0].length) : m.text;
+  const { notes, text } = notesOf(m.text);
   // the files it carries show as tiles under it, not as their paths in its text (the user, 2026-11-24)
   const onPage = pickedOf(text), { text: said, files } = attachments(onPage.text);
   const long = said.length > 600 || said.split("\n").length > 6;
@@ -617,8 +618,8 @@ export function UserMessage({ message: m }: { message: Message }) {
     <>
       {/* what tazuna told the model with this message, as a note of its own with room under it (review 16: "told the model:
           the user undid…" sat on the message's edge, its files listed .pyc and all); the whole of it on hover */}
-      {note && <div title={note[1]} className="mb-2 flex items-center gap-1.5 text-[11.5px] text-faint"><Info size={12} strokeWidth={1.5} className="flex-none" aria-hidden="true" />
-        <span className="truncate">{told(note[1])}</span></div>}
+      {notes.map((note, i) => <div key={i} title={note} className="mb-2 flex items-center gap-1.5 text-[11.5px] text-faint"><Info size={12} strokeWidth={1.5} className="flex-none" aria-hidden="true" />
+        <span className="truncate">{told(note)}</span></div>)}
       <div className="flex items-start gap-1">
         {/* a long message (a pasted log, eight lines of links) folds to six lines; all of it on a click (design review 5) */}
         <div className="min-w-0">

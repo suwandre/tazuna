@@ -95,7 +95,7 @@ import { HOTKEY, composed, core, defaultHotkey, inTauri, menuKeys, mergeAgent, m
 import { keepPick, savedPick, startPick, type StartPick, withEffort, withModel } from "./lib/startPick";
 import { once } from "./lib/once";
 import { listen } from "@tauri-apps/api/event";
-import { Branches, type BranchPlace } from "./components/Branches";
+import { Branches, type BranchPlace, type Start as StartBranch } from "./components/Branches";
 import { CheckRow, MenuRule, PopMenu, Segmented, accentButton, menuItem, quietButton } from "./components/Controls";
 // the work panel's Terminal tab: xterm.js and its shells load the first time it shows (components/Terminal.tsx)
 const TerminalPane = lazy(() => import("./components/Terminal"));
@@ -1308,7 +1308,22 @@ export default function App() {
   const worktreeNew = () => { core.worktreeNew(null).catch(() => {}); };
   // the start page's "a new branch from main": which branch, by folder, until its first message goes; that message waits for
   // the worktree and is the first one there
-  const [startFrom, setStartFrom] = useState<Record<string, string>>({}), firstThere = useRef<{ text: string; draft: SendDraft } | null>(null);
+  const [startFrom, setStartFrom] = useState<Record<string, StartBranch>>({}), firstThere = useRef<{ tid: string; folder: string; from: StartBranch; draft: SendDraft; text: string; mode?: string; dirs: string[] } | null>(null);
+  /** No worktree after all: what was written is back in its box, to be sent again or elsewhere. */
+  const backFromThere = () => {
+    const f = firstThere.current;
+    firstThere.current = null;
+    if (!f) return;
+    setStartFrom((m) => ({ ...m, [f.folder]: f.from }));
+    restoreDraft(f.tid, f.draft);
+  };
+  const backFromThereNow = useRef(backFromThere);
+  backFromThereNow.current = backFromThere;
+  useEffect(() => {
+    if (!inTauri) return;
+    const off = core.onExit((tid) => { if (firstThere.current?.tid === tid) { backFromThereNow.current(); setWt(null); } });
+    return () => { off.then((f) => f()); };
+  }, []);
   // the folder menu's Add folder… (the native picker, as Open folder's) and its folders' ×; the core refuses what is too wide
   const addFolder = () => { core.pickFolder().then((p) => p && core.addDir(p)).catch(() => {}); };
   const removeFolder = (p: string) => { core.addDir(p, true).catch(() => {}); };
@@ -1329,7 +1344,7 @@ export default function App() {
   // (a folder whose pull request reply has an empty branch is not a git repository; gh missing says nothing either way)
   const changes = changedCount(view, folder && bare(folder), work.files.map((f) => f.path), !(pr && pr.branch === "" && !pr.headRefName));
   // worktrees (src/worktree.rs): a new conversation in a worktree of this project; its setup script runs on the user's word
-  const [wt, setWt] = useState<{ ask?: boolean; script?: string; id?: string; error?: string; remove?: { path: string; dirty?: string } } | null>(null);
+  const [wt, setWt] = useState<{ /** the branch one is being made from, for a first message */ making?: string; from?: StartBranch; ask?: boolean; script?: string; id?: string; error?: string; remove?: { path: string; dirty?: string } } | null>(null);
   const [wtNotes, setWtNotes] = useState<Record<string, string>>({});
   /** the folders whose checks are left alone for now ("Not now"): asked again the next time tazuna starts */
   const [uncheckedLater, setUncheckedLater] = useState<string[]>([]);
@@ -1363,11 +1378,13 @@ export default function App() {
     if (!inTauri) return;
     const offs = [
       core.onWorktree((w) => {
-        if (w.ask_setup) { setWt({ ask: true, script: w.script, id: w.id }); return; }
+        if (w.ask_setup) { setWt({ ask: true, script: w.script, id: w.id, from: w.from ? { name: w.from, far: w.far } : undefined }); return; }
         if (w.error || !w.path) {
           // a lane's worktree failed: the lanes not started yet are dropped
           if (laneQueue.current.length) { laneQueue.current = []; setLanes((ls) => ls && { ...ls, lanes: ls.lanes.filter((l) => l.tid) }); }
-          setWt({ error: w.error ?? "no worktree made" }); return;
+          setWt({ error: w.error ?? "no worktree made" });
+          backFromThereNow.current();
+          return;
         }
         setWt(null);
         const parts = [`Branch ${w.branch}`, `ports ${w.port}-${(w.port ?? 0) + 9} (TAZUNA_PORT)`, w.copied?.length ? `copied ${w.copied.join(", ")}` : "no local files to copy"];
@@ -1390,7 +1407,12 @@ export default function App() {
         }
         const first = firstThere.current;
         firstThere.current = null;
-        open(w.path, undefined, first ? { then: (tid) => { deliver(tid, first.text, { draft: first.draft }).catch((e) => { restoreDraft(tid, first.draft); notSent(e); }); } } : {});
+        open(w.path, undefined, first ? { then: (tid) => {
+          // (as it was set on the start page: what it may do, and the folders added. Its model is the project's pick)
+          if (first.mode) core.modeIn(tid, first.mode).catch(() => {});
+          for (const path of first.dirs) core.opIn(tid, { op: "add_dir", path }).catch(() => {});
+          deliver(tid, first.text, { draft: first.draft }).catch((e) => { restoreDraft(tid, first.draft); notSent(e); });
+        } } : {});
       }),
       core.onWorktreeRemoved((r) => {
         if (r.error) { setWt({ remove: { path: r.path, dirty: r.error } }); return; }
@@ -1523,6 +1545,15 @@ export default function App() {
       setCreateAsk(text.slice(8).trim()); return;
     }
     if (!busy && creator === "edit" && !view?.blocks.some(went)) { post(creatorMessage(text, true), true, draft); return; }
+    // to a new branch in a folder of its own: made first, then it goes there (`onWorktree`)
+    const from = fresh && branches?.from;
+    if (from) {
+      firstThere.current = { tid: active, folder: branches.folder, from, text, draft, mode: view?.mode, dirs: view?.add_dirs ?? [] };
+      branches.onFrom(null);
+      setWt({ making: from.name });
+      core.worktreeNew(null, undefined, from).catch((e) => { setWt(null); backFromThere(); notSent(e); });
+      return;
+    }
     if (busy || !editing) { post(text, false, draft); return; }
     const { cp, keep } = editing, tid = active;
     setEditing(null);
@@ -1908,7 +1939,7 @@ export default function App() {
   const listsRead = !!Object.keys(sessions).length && (!folder || !!sessions[folder]);
   const recents = listsRead ? startRecent : lastRecents(folder);
   useEffect(() => { if (fresh && listsRead) keepRecents(folder, startRecent); });
-  const branches: BranchPlace | undefined = inTauri && folderHere && branch ? { folder: folderHere, name: placeName(folderHere), from: startFrom[folderHere] ?? null,
+  const branches: BranchPlace | undefined = inTauri && folderHere && branch && view ? { folder: folderHere, name: placeName(folderHere), from: startFrom[folderHere] ?? null,
     working: Object.values(threads).filter((t) => t.tid !== active && t.folder === folderHere && keepsWorking(t.view)).length,
     onFrom: (b) => { setStartFrom(({ [folderHere]: _, ...m }) => (b ? { ...m, [folderHere]: b } : m)); if (b && view?.blocks.some((x) => x.kind === "prompt")) open(folderHere); },
     onSwitched: () => setGitDone((n) => n + 1), onOpen: (path) => open(path), onReview: () => setReviewing({ scope: "uncommitted" }) } : undefined;
@@ -2107,11 +2138,9 @@ export default function App() {
               if (asksPaid()) { setPaidAsk({ text, draft, now: true }); return; }
               const whole = taking(text); hold(active, whole); sendHeldHere(whole);
             } : undefined}
-            onLater={inTauri && !far ? (text, when) => sendLater(taking(text), when) : undefined} resetAt={(planView?.limits_reset ?? 0) * 1000 > Date.now() ? planView!.limits_reset! : undefined}
+            onLater={inTauri && !far && !(fresh && branches?.from) ? (text, when) => sendLater(taking(text), when) : undefined} resetAt={(planView?.limits_reset ?? 0) * 1000 > Date.now() ? planView!.limits_reset! : undefined}
             onSend={inTauri ? (text, draft) => {
               if (asksPaid()) { setPaidAsk({ text, draft }); return; }
-              const from = fresh && folderHere ? startFrom[folderHere] : undefined;
-              if (from) { branches?.onFrom(null); firstThere.current = { text, draft }; core.worktreeNew(null, undefined, from).catch(notSent); return; }
               sendNow(text, draft);
             } : undefined} cache={fresh ? null : cacheOf(view)}
             below={modelRestore ? (
@@ -2456,12 +2485,13 @@ export default function App() {
               {wt.ask && <><span className="flex-1">This project has <span className="font-mono">.tazuna/setup.sh</span>. Run it in the new worktree (installs and the like)?
                 {wt.script != null && <pre className="mt-1.5 max-h-60 overflow-auto whitespace-pre-wrap rounded bg-field px-2 py-1.5 font-mono text-[11.5px] text-ink">{wt.script}</pre>}
                 <span className="mt-1 block text-[11.5px] text-muted">This is the whole script; exactly this runs.</span></span>
-                <button onClick={() => core.worktreeNew(true, wt.id).catch(() => {})} className={accentButton}>Run it</button>
-                <button onClick={() => core.worktreeNew(false).catch(() => {})} className={quietButton}>Skip</button></>}
+                <button onClick={() => { core.worktreeNew(true, wt.id, wt.from).catch(() => {}); if (wt.from) setWt({ making: wt.from.name }); }} className={accentButton}>Run it</button>
+                <button onClick={() => { core.worktreeNew(false, undefined, wt.from).catch(() => {}); if (wt.from) setWt({ making: wt.from.name }); }} className={quietButton}>Skip</button></>}
               {wt.error && <span className="flex-1 text-bad">The worktree was not made: {wt.error}</span>}
               {wt.remove && <><span className="flex-1">{wt.remove.dirty ? `It has changes that are not committed: ${wt.remove.dirty.slice(0, 160)}` : "Remove this worktree? Its folder goes; its branch and commits stay."}</span>
                 <button onClick={() => core.worktreeRemove(wt.remove!.path, !!wt.remove!.dirty).catch(() => {})} className={`${quietButton} font-medium text-bad!`}>{wt.remove.dirty ? "Remove anyway" : "Remove"}</button></>}
-              <button onClick={() => setWt(null)} className={quietButton}>{wt.ask ? "Cancel" : "Close"}</button>
+              {wt.making ? <span role="status" className="flex-1"><span className="tz-live">Making a folder for a new branch from {wt.making}…</span></span>
+                : <button onClick={() => { setWt(null); if (wt.ask) backFromThere(); }} className={quietButton}>{wt.ask ? "Cancel" : "Close"}</button>}
             </div>
           )}
           {inTauri && safeMode() && userWidgets.some((w) => w.kind === "plugin") && (

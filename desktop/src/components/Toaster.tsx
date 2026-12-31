@@ -66,7 +66,9 @@ export function Toaster() {
       // 2026-12-27), the notice that a folder isn't trusted (one lay on the folder's name, review 56), whatever is there
       const over = [...document.querySelector("[data-foot]")?.children ?? []].find((e) => !e.contains(box ?? null) && e.getBoundingClientRect().height > 0)?.getBoundingClientRect();
       // the start page has its box in the middle: at the window's foot, off the "Today" line over the box (review 36)
-      const up = !r || r.top <= 0 || r.top >= innerHeight ? 112 : r.bottom < innerHeight - 140 ? Math.max(44, over ? Math.round(innerHeight - over.top + 12) : 0)
+      // (a menu open under it, its branches or its models: over the box then, off the menu's rows and its switch, 2026-12-31)
+      const menu = r && box?.querySelector(".tz-pop")?.getBoundingClientRect(), below = !!menu && menu.top >= r.bottom - 1 && r.top > 120;
+      const up = !r || r.top <= 0 || r.top >= innerHeight ? 112 : below ? Math.round(innerHeight - r.top + 12) : r.bottom < innerHeight - 140 ? Math.max(44, over ? Math.round(innerHeight - over.top + 12) : 0)
         : Math.max(16, Math.round(innerHeight - (over && over.bottom <= r.top + 1 ? Math.max(64, over.top) : r.top) + 12));
       // a page over it all that reaches down there: under its foot, or at the window's edge (one snackbar is some 42 px;
       // "Removed… Undo" sat on Settings' rows, review 36)

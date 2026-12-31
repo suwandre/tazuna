@@ -254,12 +254,12 @@ impl Desk {
 }
 
 /// Not done: `why` for what the window offers next, `said` for the user.
-fn no(why: &str, said: &str) -> Result<Value> {
+pub(super) fn no(why: &str, said: &str) -> Result<Value> {
     Ok(json!({"ok": false, "why": why, "error": said}))
 }
 
 /// The same, with the last lines of what was printed.
-fn no_with(why: &str, said: &str, output: &str) -> Result<Value> {
+pub(super) fn no_with(why: &str, said: &str, output: &str) -> Result<Value> {
     let lines: Vec<&str> = output.lines().collect();
     let last = lines[lines.len().saturating_sub(60)..].join("\n");
     let from = last.len().saturating_sub(6000);
@@ -271,13 +271,15 @@ fn no_with(why: &str, said: &str, output: &str) -> Result<Value> {
 /// What this returns does it and answers as a `git` line. `tell`: what git, a hook or gh prints meanwhile.
 pub fn begin(cwd: &Path, cmd: &Value, desk: &Desk) -> impl FnOnce(&dyn Fn(&str)) -> Value + Send + use<> {
     let (cwd, cmd, desk) = (cwd.to_path_buf(), cmd.clone(), desk.clone());
-    let reads = cmd["do"] == "state";
+    let reads = matches!(cmd["do"].as_str(), Some("state" | "branches"));
     let hold = if reads { None } else { desk.take() };
     move |tell| {
         let r = match cmd["do"].as_str().unwrap_or_default() {
             "state" => state(&cwd),
+            "branches" => super::branch::list(&cwd),
             _ if hold.is_none() => no("busy", "The last step is still at work."),
             "commit" => commit(&cwd, &cmd, &desk, tell),
+            "switch" => super::branch::switch(&cwd, &cmd),
             "undo" => undo(&cwd, &desk),
             "identity" => identity(&cwd, &cmd),
             "push" => push(&cwd, &cmd, &desk, tell),
@@ -304,7 +306,7 @@ fn asked(repo: &Repo, args: &[&str]) -> Option<String> {
 
 /// git as in the user's terminal: none of the settings the review reads with (hooks would get them too), and no question
 /// on a terminal that is not there.
-fn own(repo: &Repo) -> Command {
+pub(super) fn own(repo: &Repo) -> Command {
     let mut c = platform::git();
     c.current_dir(&repo.top).env("GIT_TERMINAL_PROMPT", "0").env("GIT_EDITOR", "true");
     c
@@ -323,7 +325,7 @@ fn under_way(repo: &Repo) -> &'static str {
     [("MERGE_HEAD", "merge"), ("CHERRY_PICK_HEAD", "cherry-pick"), ("REVERT_HEAD", "revert")].into_iter().find(|(f, _)| there(f)).map_or("", |(_, w)| w)
 }
 
-fn branch_of(repo: &Repo) -> Option<String> {
+pub(super) fn branch_of(repo: &Repo) -> Option<String> {
     asked(repo, &["symbolic-ref", "-q", "HEAD"]).map(|r| short(&r).to_string())
 }
 
@@ -345,7 +347,7 @@ fn called(address: &str) -> String {
 }
 
 /// The remote a branch goes to, as git picks it: the one set for its pushes, for all pushes, the branch's own, else origin.
-fn remote_of(repo: &Repo, branch: Option<&str>) -> Option<String> {
+pub(super) fn remote_of(repo: &Repo, branch: Option<&str>) -> Option<String> {
     let all = asked(repo, &["remote"])?;
     let set = |k: String| asked(repo, &["config", "--get", &k]).filter(|r| all.lines().any(|a| a == r));
     branch.and_then(|b| set(format!("branch.{b}.pushRemote")))
@@ -368,7 +370,7 @@ fn page(url: &str) -> Option<(String, String)> {
 }
 
 /// The remote's default branch: as it says itself, else one of the usual names it has (or, with no remote, this repository).
-fn default_of(repo: &Repo, remote: Option<&str>) -> Option<String> {
+pub(super) fn default_of(repo: &Repo, remote: Option<&str>) -> Option<String> {
     let is = |r: String| asked(repo, &["rev-parse", "-q", "--verify", &r]).is_some();
     let Some(r) = remote else { return ["main", "master"].into_iter().find(|b| is(format!("refs/heads/{b}"))).map(String::from) };
     asked(repo, &["symbolic-ref", "-q", &format!("refs/remotes/{r}/HEAD")]).and_then(|h| h.strip_prefix(&format!("refs/remotes/{r}/")).map(String::from))
@@ -424,7 +426,7 @@ fn head_of(repo: &Repo) -> Head {
 }
 
 /// Where `rev` points; None: nowhere.
-fn tip(repo: &Repo, rev: &str) -> Option<String> {
+pub(super) fn tip(repo: &Repo, rev: &str) -> Option<String> {
     asked(repo, &["rev-parse", "-q", "--verify", &format!("{rev}^{{commit}}")])
 }
 

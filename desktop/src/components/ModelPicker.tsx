@@ -55,6 +55,8 @@ export function usePlace(box: RefObject<HTMLElement | null>, want = 420, { width
     const resized = new ResizeObserver(measure);
     resized.observe(boundary);
     resized.observe(card);
+    // (what stands around the box: a line that came over it moved the box down, and the open menu's foot was cut off, 2026-12-31)
+    if (clip?.firstElementChild) resized.observe(clip.firstElementChild);
     window.addEventListener("resize", measure);
     // closed: focus back on the button that opened it (it fell to the page)
     // (after the commit, and only if it is really gone: a development remount ran this and took the focus from its search)

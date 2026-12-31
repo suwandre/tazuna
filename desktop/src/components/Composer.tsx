@@ -812,7 +812,7 @@ function StartSentence({ composer: c, ids }: { composer: ComposerBag; ids: strin
 /** The branch a new conversation works on: the folder's own, any other of its repository, or a new one from one of them, in a
  * worktree beside the folder (made when the first message goes). */
 function BranchWord({ composer: c }: { composer: ComposerBag }) {
-  const [open, setOpen] = useState(false), w = c.where!, from = w.branches?.from, says = from ? `a new branch from ${from}` : w.branch;
+  const [open, setOpen] = useState(false), w = c.where!, from = w.branches?.from, says = from ? `a new branch from ${from.name}` : w.branch;
   const row = (on: boolean, label: ReactNode, about: string, go?: () => void) => (
     <button role="menuitemradio" aria-checked={on} onClick={() => { setOpen(false); go?.(); toBox(); }} className={`${menuRow} items-start py-[6px]`}>
       <span className="mt-0.5 w-3.5 flex-none text-accent">{on && <Check size={14} strokeWidth={1.75} />}</span>

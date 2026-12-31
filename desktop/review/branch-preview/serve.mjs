@@ -9,13 +9,13 @@ async function branches() {
   const [refs, on, head, dirty] = await Promise.all([git("for-each-ref", "--sort=-committerdate", "--format=%(refname)%09%(committerdate:unix)%09%(worktreepath)", "refs/heads", "refs/remotes"), git("branch", "--show-current"),
     git("symbolic-ref", "refs/remotes/origin/HEAD").catch(() => ""), git("diff", "--name-only", "HEAD")]), list = [], here = new Set();
   for (const l of lines(refs)) { const [ref, at, tree] = l.split("\t"); if (ref.startsWith("refs/heads/")) { const name = ref.slice(11); here.add(name); list.push({ name, at: +at, folder: name === on.trim() ? null : said(tree) }); } }
-  for (const l of lines(refs)) { const [ref, at] = l.split("\t"), m = /^refs\/remotes\/[^/]+\/(.+)$/.exec(ref); if (m && m[1] !== "HEAD" && !here.has(m[1])) { here.add(m[1]); list.push({ name: m[1], at: +at, far: true }); } }
+  for (const l of lines(refs)) { const [ref, at] = l.split("\t"), m = /^refs\/remotes\/([^/]+)\/(.+)$/.exec(ref); if (m && m[2] !== "HEAD" && !here.has(m[2])) list.push({ name: m[2], at: +at, far: m[1] }); }
   return { dir: said(repo), on: on.trim() || null, main: head.trim().replace(/^refs\/remotes\/[^/]+\//, "") || null, changed: lines(dirty).length, list };
 }
 /** The files changed here that another branch has otherwise: what git would refuse a switch for. */
 async function clash(to) {
   const b = (await branches()).list.find((x) => x.name === to); if (!b) return [];
-  const [dirty, other] = await Promise.all([git("diff", "--name-only", "HEAD"), git("diff", "--name-only", "HEAD", b.far ? `refs/remotes/origin/${to}` : `refs/heads/${to}`)]), o = new Set(lines(other));
+  const [dirty, other] = await Promise.all([git("diff", "--name-only", "HEAD"), git("diff", "--name-only", "HEAD", b.far ? `refs/remotes/${b.far}/${to}` : `refs/heads/${to}`)]), o = new Set(lines(other));
   return lines(dirty).filter((f) => o.has(f));
 }
 http.createServer(async (q, a) => {

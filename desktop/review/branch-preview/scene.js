@@ -16,9 +16,11 @@
   const views = {}, folder = {}, draw = (tid, v) => { views[tid] = v; T.view(tid, v); };
   T.invoke = async (cmd, args) => { const m = cmd === "op" ? args.msg : null, tid = args?.tid;
     if (cmd === "git_branch") return on[args.path] ?? null;
-    if (cmd === "git_branches") { await wait(60); const here = on[args.path], at = Object.fromEntries(Object.entries(on).map(([f, b]) => [b, f])); return { on: here, main: R.main, changed: args.path === P ? changed : 0, list: list.map((b) => ({ ...b, folder: b.name === here ? null : at[b.name] ?? null })) }; }
-    if (cmd === "git_switch") { const files = scene === "now" && args.path === P ? await (await fetch(`/clash?to=${encodeURIComponent(args.to)}`)).json() : []; await wait(350); if (files.length) return { ok: false, files: files.slice(0, 4), n: files.length };
-      on[args.path] = args.to; const b = list.find((x) => x.name === args.to); if (b) b.far = false; return { ok: true }; }
+    if (m?.op === "git" && m.do === "branches") { const at = views[tid]?.cwd ?? P, here = on[at], where = Object.fromEntries(Object.entries(on).map(([f, b]) => [b, f]));
+      T.msg(tid, { type: "git", do: m.do, req: m.req, ok: true, on: here, main: R.main, changed: at === P ? changed : 0, more: 0, list: list.map((b) => ({ ...b, folder: b.name === here ? null : where[b.name] ?? null })) }); return null; }
+    if (m?.op === "git" && m.do === "switch") { const at = views[tid]?.cwd ?? P, files = scene === "now" && at === P ? await (await fetch(`/clash?to=${encodeURIComponent(m.to)}`)).json() : [], say = (o) => T.msg(tid, { type: "git", do: m.do, req: m.req, ...o }); await wait(350);
+      if (files.length) { say({ ok: false, why: "files", files: files.slice(0, 50), n: files.length }); return null; }
+      const was = on[at]; on[at] = m.to; const b = list.find((x) => x.name === m.to); if (b) delete b.far; say({ ok: true, branch: m.to, was }); return null; }
     if (cmd === "start") { folder[tid] = args.cwd ?? "/Users/x"; if (args.cwd) { setTimeout(() => draw(tid, base(args.cwd)), 5); await wait(20); return args.cwd; } }
     if (cmd === "send" && views[tid]) { const v = views[tid], where = on[v.cwd] ?? "";
       draw(tid, { ...v, session_id: v.session_id ?? `n${tid}`, activity: "Done", turns: v.turns + 1, blocks: [...v.blocks, { kind: "prompt", text: args.text }, text(`This is the preview, so nobody answers here. The conversation works in \`${v.cwd.split("/").pop()}\` on \`${where}\`.`), done(1)] }); return null; }

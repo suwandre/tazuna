@@ -4,7 +4,7 @@ import { Slot } from "../lib/slots";
 import { tokens, widgetUrl, type UserWidget } from "../lib/widgets";
 import { OPEN_PR, checksOf, checksSaid, type Pr } from "../lib/pr";
 import type { View } from "../lib/tazuna";
-import { PANEL, SIDE, TERM, generated, tenths, type ChangedFile, type Message, type Usage } from "../lib/types";
+import { PANEL, SIDE, TERM, generated, notesOf, tenths, type ChangedFile, type Message, type Usage } from "../lib/types";
 import { Counts, Sep } from "./Sep";
 import { quietButton } from "./Controls";
 
@@ -152,7 +152,7 @@ export function PrSection() {
 
 /** Your messages in this conversation, newest last: a click scrolls the transcript to one (the prompt timeline). */
 export function Timeline({ messages }: { messages: Message[] }) {
-  const mine = messages.flatMap((m, i) => m.role === "user" && !m.queued ? [{ i, text: m.text.replace(/^\[tazuna: [^\]]*\]\n\n/, "").split("\n")[0] }] : []);
+  const mine = messages.flatMap((m, i) => m.role === "user" && !m.queued ? [{ i, text: notesOf(m.text).text.split("\n")[0] }] : []);
   if (mine.length < 2) return null;
   return (
     <Section title="Your messages" right={mine.length} fill>
