@@ -6,7 +6,7 @@ import { Row, Section } from "./SettingsView";
 import type { ModelChoice, Models, Team, TeamPick, TeamRole } from "../lib/tazuna";
 import { modelLabel } from "../lib/types";
 
-// Settings, Subagents: whether every conversation has helpers or only one that `/build` is used in, and which model does
+// Settings, Models by job, the part on subagents: whether every conversation has helpers or only one that `/build` is used in, and which model does
 // which part (core team.rs). What is suggested is what our tests came out with; every choice is the user's.
 
 type Lead = "claude" | "other";
@@ -82,7 +82,8 @@ function Told({ role, models }: { role: TeamRole; models: Models | null }) {
   return role.via && role.via !== "Claude" ? <span className="block text-faint">On {role.via}{row && isFree(row) ? ", free" : ""}</span> : null;
 }
 
-export function SubagentSettings({ team, models, onModels, onChange, refused }: { /** absent: not read yet */ team?: Team; models: Models | null; onModels?: () => void; onChange: (c: TeamChange) => void;
+export const SUBAGENTS = "Subagents";
+export function SubagentSettings({ title, team, models, onModels, onChange, refused }: { /** the page it is a part of */ title: string; /** absent: not read yet */ team?: Team; models: Models | null; onModels?: () => void; onChange: (c: TeamChange) => void;
   /** why the last change was not kept */ refused?: string | null }) {
   const [mine, setMine] = useState<Team | null>(null), [lead, setLead] = useState<Lead>("claude"), [adding, setAdding] = useState<{ name: string; does: string } | null>(null);
   useEffect(() => { setMine(null); }, [team, refused]);
@@ -93,37 +94,32 @@ export function SubagentSettings({ team, models, onModels, onChange, refused }: 
   const add = () => { if (!adding?.name.trim() || !adding.does.trim()) return; onChange({ add: { name: adding.name.trim(), does: adding.does.trim() } }); setAdding(null); };
   const input = "rounded-md border border-line-strong bg-card px-2 py-1 text-[12.5px] text-ink outline-none focus:border-accent placeholder:text-faint";
   return (
-    <>
-      <Section title="Subagents" label="How a conversation works">
-        <Row title="Who does the work" note={<>{t.auto ? "The model you pick leads. In a big job it plans, builds the base and hands parts to the subagents below; a small one it does alone. New conversations follow this."
-          : <>The model you pick does everything itself. For one big job, start your message with <span className="font-mono text-[11.5px] text-ink-2">/build</span>: it then plans, builds the base and hands parts to the subagents below.</>}
-          {refused && <span role="status" className="block break-words text-bad">Not saved: {refused}</span>}</>}>
-          <Segmented label="Who does the work" value={t.auto ? "auto" : "one"} options={[["one", "One model"], ["auto", "Auto"]]} onChange={(v) => change({ auto: v === "auto" })} />
+    <Section title={title} part={SUBAGENTS} label={SUBAGENTS} note="Each takes a part of a big job and works on it by itself, in many steps: it reads files, changes them and reports back.">
+      <Row title="Who does the work" note={<>{t.auto ? "The model you pick leads. In a big job it plans, builds the base and hands parts to the subagents below; a small one it does alone. New conversations follow this."
+        : <>The model you pick does everything itself. For one big job, start your message with <span className="font-mono text-[11.5px] text-ink-2">/build</span>: it then plans, builds the base and hands parts to the subagents below.</>}
+        {refused && <span role="status" className="block break-words text-bad">Not saved: {refused}</span>}</>}>
+        <Segmented label="Who does the work" value={t.auto ? "auto" : "one"} options={[["one", "One model"], ["auto", "Auto"]]} onChange={(v) => change({ auto: v === "auto" })} />
+      </Row>
+      <Row title="At most at once" note="More of them finish sooner only where the parts don't depend on each other. In our tests 3 was enough.">
+        <Segmented label="At most at once" value={String(t.most)} options={[...new Set(["1", "2", "3", "4", "6", "8", String(t.most)])].sort().map((n) => [n, n] as const)} onChange={(n) => change({ most: Number(n) })} />
+      </Row>
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-field/40 px-4 py-2 text-[12px] text-muted">Which model does what
+        <Segmented label="The lead" value={lead} options={[["claude", "When Claude leads"], ["other", "Other models"]]} onChange={setLead} /></div>
+      {t[lead].map((r) => (
+        <Row key={lead + r.id} title={r.own ? <span className="inline-flex items-center gap-1">{r.title}<button onClick={() => change({ remove: r.id })} aria-label={`Remove ${r.title}`} title="Remove this role" className="grid size-5 place-items-center rounded text-faint hover:bg-hover hover:text-ink"><X size={12} strokeWidth={1.75} /></button></span> : r.title}
+          note={<>{r.does}<Told role={r} models={models} /></>}>
+          <Pick role={r} lead={lead} models={models} onModels={onModels} onPick={(pick) => change({ lead, role: r.id, pick })} />
         </Row>
-      </Section>
-      <Section title="Subagents" label={<span className="flex items-center justify-between gap-3">Which model does what
-        <Segmented label="The lead" value={lead} options={[["claude", "When Claude leads"], ["other", "Other models"]]} onChange={setLead} /></span>}>
-        {t[lead].map((r) => (
-          <Row key={lead + r.id} title={r.own ? <span className="inline-flex items-center gap-1">{r.title}<button onClick={() => change({ remove: r.id })} aria-label={`Remove ${r.title}`} title="Remove this role" className="grid size-5 place-items-center rounded text-faint hover:bg-hover hover:text-ink"><X size={12} strokeWidth={1.75} /></button></span> : r.title}
-            note={<>{r.does}<Told role={r} models={models} /></>}>
-            <Pick role={r} lead={lead} models={models} onModels={onModels} onPick={(pick) => change({ lead, role: r.id, pick })} />
-          </Row>
-        ))}
-        {adding ? (
-          <form onSubmit={(e) => { e.preventDefault(); add(); }} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setAdding(null); } }} className="flex flex-wrap items-center gap-2 px-4 py-3">
-            <input autoFocus aria-label="The role's name" value={adding.name} maxLength={40} onChange={(e) => setAdding({ ...adding, name: e.target.value })} placeholder="Name, such as Tester" className={`${input} w-[170px]`} />
-            <input aria-label="What it does" value={adding.does} maxLength={300} onChange={(e) => setAdding({ ...adding, does: e.target.value })} placeholder="What it does, in a sentence the lead reads" className={`${input} min-w-[220px] flex-1`} />
-            <button type="submit" disabled={!adding.name.trim() || !adding.does.trim()} className={quietButton}>Add</button>
-            <button type="button" onClick={() => setAdding(null)} className="rounded px-1.5 text-[12.5px] text-muted hover:text-ink">Cancel</button>
-          </form>
-        ) : <button onClick={() => setAdding({ name: "", does: "" })} className="block w-full rounded-b-lg px-4 py-2.5 text-left text-[12.5px] text-accent-ink hover:bg-hover">Add a role…</button>}
-      </Section>
-      <Section title="Subagents" label="Limits">
-        <Row title="At most at once" note="More of them finish sooner only where the parts don't depend on each other. In our tests 3 was enough.">
-          <Segmented label="At most at once" value={String(t.most)} options={[...new Set(["1", "2", "3", "4", "6", "8", String(t.most)])].sort().map((n) => [n, n] as const)} onChange={(n) => change({ most: Number(n) })} />
-        </Row>
-      </Section>
-    </>
+      ))}
+      {adding ? (
+        <form onSubmit={(e) => { e.preventDefault(); add(); }} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setAdding(null); } }} className="flex flex-wrap items-center gap-2 px-4 py-3">
+          <input autoFocus aria-label="The role's name" value={adding.name} maxLength={40} onChange={(e) => setAdding({ ...adding, name: e.target.value })} placeholder="Name, such as Tester" className={`${input} w-[170px]`} />
+          <input aria-label="What it does" value={adding.does} maxLength={300} onChange={(e) => setAdding({ ...adding, does: e.target.value })} placeholder="What it does, in a sentence the lead reads" className={`${input} min-w-[220px] flex-1`} />
+          <button type="submit" disabled={!adding.name.trim() || !adding.does.trim()} className={quietButton}>Add</button>
+          <button type="button" onClick={() => setAdding(null)} className="rounded px-1.5 text-[12.5px] text-muted hover:text-ink">Cancel</button>
+        </form>
+      ) : <button onClick={() => setAdding({ name: "", does: "" })} className="block w-full rounded-b-lg px-4 py-2.5 text-left text-[12.5px] text-accent-ink hover:bg-hover">Add a role…</button>}
+    </Section>
   );
 }
 

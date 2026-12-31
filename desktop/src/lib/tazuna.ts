@@ -316,6 +316,7 @@ export type ModelChoice = {
   model: string; provider: string; price: string; why_not: string | null;
   label?: string; place?: string; url?: string | null; key_env?: string | null; efforts?: string[]; effort?: string | null; bench?: string; current?: boolean;
   no_key?: boolean; model_server?: boolean;
+  /** false: it takes no pictures, by its provider's list or since it refused one */ sees?: boolean;
   /** The model in use's Antseed sellers (core app_models, its row only): each pinned by its `model` id on the same key. */
   sellers?: Seller[]; seller?: string | null; seller_model?: string | null;
 };

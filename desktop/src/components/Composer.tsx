@@ -21,6 +21,7 @@ import { cutWord, KeyHints, MenuRule, menuItem, menuRow, word, wordAt } from "./
 import { directAbout, directOf, jobOf, JobsCtx, modelOf, stuck, WRITE_IT, type JobModel, type MakeId, type Making } from "../lib/making";
 import { DIRECT, MakeSentence, toMake, type Direct } from "./MakeSentence";
 import { Viewer } from "./Pictures";
+import { Sight } from "./Sight";
 
 /** What the controls under the message box get (the `composer.pills` spot's props): the session, the catalog and the
  * calls they make, and `attach` to put file paths into the box. */
@@ -549,6 +550,7 @@ export function Composer({ session, where, chat, noModel, busy, paused, stopping
             {files.map((f) => <Chip key={f} path={f} onImage={onImage} onRemove={() => { setFiles((all) => all.filter((x) => x !== f)); box.current?.focus(); }} />)}
           </div>
         )}
+        {!making && currentOf(bag)?.sees === false && files.some((f) => IMAGE.test(f)) && <Sight name={modelLabel(currentOf(bag)!.model)} n={files.filter((f) => IMAGE.test(f)).length} />}
         <div className="relative">
         {/* behind the words: what makes a chat's title one thing in the sentence */}
         {view.pieces.length + view.missing.length > 0 && <div ref={under} aria-hidden="true" className="tz-under"><Under view={view} held={held} /></div>}
