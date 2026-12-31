@@ -3262,10 +3262,10 @@ impl Live {
         self.alone.is_none() && self.handoff.is_none() && self.mode != "headless" && self.profile != Profile::Chat && crate::hear::chosen().is_some()
     }
 
-    /// Whether it can have pictures made: the user picked the model that does (make.rs). Where `hears` is, for the same reasons;
+    /// Whether it can have pictures, music or voices made: the user picked a model that does (make.rs). Where `hears` is, for the same reasons;
     /// not a helper of a `/build` (team.rs), whose cards nobody would see: its lead has them made.
     fn makes(&self) -> bool {
-        self.helper.is_none() && self.alone.is_none() && self.handoff.is_none() && self.mode != "headless" && self.profile != Profile::Chat && crate::make::chosen().is_some()
+        self.helper.is_none() && self.alone.is_none() && self.handoff.is_none() && self.mode != "headless" && self.profile != Profile::Chat && !crate::make::on().is_empty()
     }
 
     /// Where the user's own pictures go, and how what becomes of them comes back here (`Msg::Page`). A conversation without a

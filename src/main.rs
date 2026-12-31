@@ -70,6 +70,7 @@ mod beside;
 mod browse;
 mod hear;
 mod make;
+mod sound;
 mod changes;
 mod chats;
 mod create;
@@ -473,13 +474,14 @@ fn main() -> Result<()> {
         println!("{}", h.text);
         std::process::exit(i32::from(h.failed));
     }
-    // `tazuna make WORDS [COUNT]`: pictures by the model picked for them (make.rs; /image or the app's Settings)
+    // `tazuna make WORDS [COUNT] [picture|music|voice] [VOICE] [HOW]`: by the model picked for it (make.rs; /image, /music, /speak or the
+    // app's Settings)
     if std::env::args().nth(1).as_deref() == Some("make") {
         let a: Vec<String> = std::env::args().skip(2).collect();
         let place = make::Place { cwd: std::env::current_dir()?, base: labels::dir()?, chat: "terminal".into() };
         // (typed by the user, who is there: no question)
-        let (said, failed) = make::call(&json!({"prompt": a.first(), "count": a.get(1)}), &place, &|_| Ok(true), &|| false, std::sync::Arc::new(|_| {}));
-        println!("{}", said[0]["text"].as_str().unwrap_or_default().replacen(" The user sees them on a card.", "", 1).trim_end_matches("Here it is, small:").trim_end_matches("Here they are, small, in this order:").trim_end());
+        let (said, failed) = make::call(&json!({"prompt": a.first(), "count": a.get(1), "kind": a.get(2).map_or("picture", String::as_str), "voice": a.get(3), "how": a.get(4)}), &place, &|_| Ok(true), &|| false, std::sync::Arc::new(|_| {}));
+        println!("{}", [" The user sees them on a card.", " The user hears it on a card.", " The user hears them on a card."].iter().fold(said[0]["text"].as_str().unwrap_or_default().to_string(), |t, w| t.replacen(w, "", 1)).trim_end_matches("Here it is, small:").trim_end_matches("Here they are, small, in this order:").trim_end());
         std::process::exit(i32::from(failed));
     }
     if std::env::args().nth(1).as_deref() == Some("automations") {
@@ -3318,15 +3320,14 @@ fn app_server(a: &Args) -> Result<()> {
                             unsaved = match cmd["job"].as_str() {
                                 None if cmd["clear"] == true => labels::dir().map_err(|e| format!("{e:#}")).and_then(|d| make::clear(&d)),
                                 None => make::ask_from(cmd["ask_from"].as_f64()),
-                                Some("picture") => make::pick(cmd["pick"].as_str()),
-                                Some(j) => Err(format!("no model does {j} yet")),
+                                Some(j) => match make::Job::of(j) { Some(j) => make::pick(j, cmd["pick"].as_str()), None => Err(format!("no model does {j} yet")) },
                             }.err();
                             let _ = tx.send(json!({"op": "settings"}));
                         }
                         // pictures: asked for at the message box ("do": "new"), or what is done with a card ("id": its step)
                         Some("make") if cmd["do"] == "new" => match busy(&s) || !live.idle() || !live.pending.is_empty() {
                             true => {
-                                info(&mut s, "Your pictures are made as soon as this reply is done.".into());
+                                info(&mut s, match cmd["job"].as_str() { Some("voice" | "music") => "It is made as soon as this reply is done.", _ => "Your pictures are made as soon as this reply is done." }.into());
                                 own_pictures.push(cmd);
                             }
                             false => own_picture(&mut live, &mut s, &cmd, &send_back),
@@ -8686,24 +8687,23 @@ fn run_live(
                     }
                     continue;
                 }
-                // /image: who makes pictures (make.rs), as in the app's Settings; /image and words: made by it, without the agent
-                if text == "/image" || text.starts_with("/image ") {
-                    let arg = text["/image".len()..].trim();
+                // /image, /music, /speak: who makes them (make.rs), as in the app's Settings; with words: made by it, without the agent
+                if let Some((job, arg)) = make::Job::ALL.into_iter().find_map(|j| { let r = text.strip_prefix('/')?.strip_prefix(j.command())?; (r.is_empty() || r.starts_with(' ')).then(|| (j, r.trim())) }) {
                     let find = arg.strip_prefix("find").filter(|r| r.is_empty() || r.starts_with(' ')).map(str::trim);
                     let no = match (arg.parse::<usize>(), arg, find) {
-                        (Ok(n), ..) => match make::numbered(n) { Some(id) => make::pick(Some(&id)).err(), None => Some(format!("There is no {n} in the list shown last.")) },
-                        (_, "off", _) => make::pick(None).err(),
+                        (Ok(n), ..) => match make::numbered(job, n) { Some(id) => make::pick(job, Some(&id)).err(), None => Some(format!("There is no {n} in the list shown last.")) },
+                        (_, "off", _) => make::pick(job, None).err(),
                         (_, "", _) | (.., Some(_)) => None,
-                        _ if !live.idle() => Some("Wait until the reply is done, then ask for the picture.".into()),
+                        _ if !live.idle() => Some(format!("Wait until the reply is done, then ask for {}.", match job { make::Job::Picture => "the picture", _ => "it" })),
                         _ => {
-                            match live.make_own(&json!({"words": arg, "said": text, "want": 1})) {
+                            match live.make_own(&json!({"job": job.id(), "words": arg, "said": text, "want": 1})) {
                                 Ok((t, e)) => s.apply(&e, t),
                                 Err(why) => s.apply(&json!({"type": "harness_info", "text": format!("not made: {why}")}), live.elapsed_ms()),
                             }
                             continue;
                         }
                     };
-                    v.list = Some(info_panel("image", make::panel(find.unwrap_or_default(), no.as_deref()).into_iter().map(|(l, dim)| (l, if dim { ui::Tone::Dim } else { ui::Tone::Plain })).collect()));
+                    v.list = Some(info_panel(job.command(), make::panel(job, find.unwrap_or_default(), no.as_deref()).into_iter().map(|(l, dim)| (l, if dim { ui::Tone::Dim } else { ui::Tone::Plain })).collect()));
                     continue;
                 }
                 // /subagents: which models help, and when (team.rs), as in the app's Settings
@@ -10101,7 +10101,7 @@ fn own_picture(live: &mut live::Live, s: &mut Session, cmd: &serde_json::Value, 
     }
 }
 
-/// What the user does with a card of pictures (make.rs): put in the project or taken back out, changed, more, stopped.
+/// What the user does with a card of what was made (make.rs): put in the project or taken back out, changed, more, stopped.
 fn card_op(live: &mut live::Live, s: &mut Session, cmd: &serde_json::Value, cwd: &Path) {
     let Some(made) = s.made.iter().find(|m| Some(m.0.as_str()) == cmd["id"].as_str()).map(|m| m.1.clone()) else { return };
     let done = match cmd["do"].as_str() {
@@ -10120,7 +10120,7 @@ fn card_op(live: &mut live::Live, s: &mut Session, cmd: &serde_json::Value, cwd:
             s.apply(&e, t);
         }
         Ok(None) => {}
-        Err(why) => s.apply(&note(format!("pictures: {why}"), true), live.elapsed_ms()),
+        Err(why) => s.apply(&note(format!("{}: {why}", if made["kind"] == "picture" { "pictures" } else { "sounds" }), true), live.elapsed_ms()),
     }
 }
 

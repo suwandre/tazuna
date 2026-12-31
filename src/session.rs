@@ -1234,7 +1234,7 @@ const WARM_TIMES: u32 = 2;
 const WARM_LIMIT: f64 = 90.0;
 const WARM_SAID: &str = "Claude's cache kept warm while you were away";
 
-pub const OWN_COMMANDS: [&str; 47] = ["add-dir", "agent", "automations", "good", "bad", "boss", "build", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "exit", "explorer", "firecrawl", "hook", "id", "image", "jira", "keep-warm", "keys", "listen", "login", "loop", "mcp", "mode", "model", "new", "pause-at-limit", "phone", "preset", "profile", "project", "recall", "resume", "review", "route", "verify", "rewind", "subagents", "sync", "usage", "update", "vim"];
+pub const OWN_COMMANDS: [&str; 49] = ["add-dir", "agent", "automations", "good", "bad", "boss", "build", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "exit", "explorer", "firecrawl", "hook", "id", "image", "jira", "keep-warm", "keys", "listen", "login", "loop", "mcp", "mode", "model", "music", "new", "pause-at-limit", "phone", "preset", "profile", "project", "recall", "resume", "review", "route", "verify", "rewind", "speak", "subagents", "sync", "usage", "update", "vim"];
 
 impl Session {
     pub fn new(prompt: &str, effort: &str) -> Self {
@@ -2898,7 +2898,7 @@ impl Session {
                 let m = &e["made"];
                 let id = s(&m["id"]);
                 self.push(Block::Prompt(s(&e["text"])));
-                self.push(Block::Tool(Tool { id: id.clone(), name: crate::make::TOOL.into(), input: json!({"prompt": m["call"], "title": m["title"], "count": m["want"]}), result: Some(String::new()), error: false,
+                self.push(Block::Tool(Tool { id: id.clone(), name: crate::make::TOOL.into(), input: json!({"prompt": m["call"], "title": m["title"], "count": m["want"], "kind": m["kind"]}), result: Some(String::new()), error: false,
                     started_ms: at_ms, done_ms: Some(at_ms), sub: None, at: None, tests: None, word: None, lines: None }));
                 self.made.push((id, m.clone()));
                 self.end_run(true, 0.0, 0, false, false, false, (false, Basis::Told), 0, false);
