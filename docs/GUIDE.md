@@ -385,6 +385,21 @@ In a folder tazuna hasn't worked in before, the project's own checks wait for yo
 your computer: **Allow checks** in the desktop app, `/verify on` in the terminal. Once is enough for a repository and its worktrees.
 A folder you trusted, a command you name with `--verify` and an empty folder count as a yes.
 
+A project can name its own checks in a file `.tazuna.json` at its top. All of it is optional:
+
+```json
+{
+  "verify": "make test",
+  "typecheck": "mypy src",
+  "typecheck_extensions": [".py", "pyproject.toml"],
+  "worktree": { "include": ["local.settings.json"] }
+}
+```
+
+`verify` runs in place of the tests tazuna would pick; `--verify` and `--no-verify` still go first. `typecheck` runs after a change to a
+file with one of those endings, or to any file without a list, and only errors that are new count. `include` names files Git
+ignores that a new worktree gets too. The two commands run only in a folder you trusted.
+
 `tazuna --run task.txt` reads a prompt from a file and prints JSON. It runs without interactive approvals, even if
 `--mode ask` is set. Use it only in a trusted checkout. It starts on the same model and effort as a session, or on the ones
 you name with `--model` and `--effort`. `/loop` works through `TODO.md`. The command-line version,

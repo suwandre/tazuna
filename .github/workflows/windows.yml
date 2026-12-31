@@ -93,8 +93,13 @@ jobs:
         run: npm ci --prefix relay && node bench/relay_check.mjs && node bench/computers_relay.mjs
       - if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: PYTHON="$RUNNER_TEMP/py/bin/python" node bench/trust_check.mjs target/debug/tazuna
+      # (with bubblewrap, which the runner's image lacks and Ubuntu lets nobody use as it comes: the sandbox's test must run)
       - if: ${{ !cancelled() && runner.os == 'Linux' }}
-        run: cargo test --features page
+        env:
+          TAZUNA_TEST_BWRAP: 1
+        run: |
+          sudo apt-get install -y -qq bubblewrap && sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          cargo test --features page
   # Pictures, voices and music made by models picked for it: the real core and the window's page, with stand-ins that draw, read
   # and play (desktop/review/makes.mjs, sounds.mjs).
   pictures:

@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Next (0.37.0): voices and music, by models you pick
+## 0.37.0 (2026-12-31): voices and music, by models you pick
 
 What changes for you:
 
@@ -59,6 +59,13 @@ Also in this version, settings typed in the desktop app:
 - **`/login`, `/mcp`, `/data`, `/hook`, `/model` and `/effort` with words after them open their page**, and the words stay in the box. `/resume` and words searches your chats for them.
 - **A key typed after `/login` no longer goes to the model**, in the terminal too.
 - **`/image`, `/speak` and `/music` know their model from the start on a busy computer too.** A window asked for it before the conversation was up, was refused and did not ask again, so it could say that no model is picked. A conversation closed that early left its program running until you quit.
+
+And for your projects and downloads:
+
+- **A project can say itself how it is checked**, in a file `.tazuna.json`: its test command, its type check in any language, and files a new worktree gets. Its commands run once you trust the folder. [More](docs/GUIDE.md#tests-and-automation)
+- **Auto asks on Windows too before a command that destroys something**, as PowerShell and cmd write it (`Remove-Item`, `del`, `Format-Volume`, `icacls` and more).
+- **On Linux, commands that review mode allows run in a sandbox** if `bwrap` (bubblewrap) is there and may be used: no network, no keys, nothing written outside the project and the cache folder. Without it you are asked, as before. One gap that macOS does not have: a file that runs later and is not there yet, such as `.envrc`, can be made in the project.
+- **Downloads are checked against `SHA256SUMS.txt`** by the installers and `tazuna upgrade`, beside the signature. Each release says which build on GitHub made its files.
 
 With `--diagnostics` (off by default), the errors an edit brings are shown to the model right after it:
 
