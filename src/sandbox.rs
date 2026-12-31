@@ -6,8 +6,16 @@
 //! anything in .git (hooks, config with core.fsmonitor, which runs on tazuna's own `git status`, or .git replaced by a
 //! gitdir file pointing elsewhere), claude's and tazuna's project settings, direnv's, mise's and asdf's files, editor
 //! tasks. So git add and commit cannot run in it: the reviewer leaves those to the user. Secret-looking environment variables are unset
-//! first (security reviews, 2026-11-17). macOS only (sandbox-exec, a Seatbelt profile); elsewhere the user answers as
-//! before (a Linux sandbox was dropped untested, with known gaps: bubblewrap cannot cover a path that does not exist).
+//! first (security reviews, 2026-11-17).
+//!
+//! Platforms:
+//! - macOS: `/usr/bin/sandbox-exec` (Seatbelt profile).
+//! - Linux: `bwrap` (bubblewrap) with `--unshare-net/pid/ipc/uts`, `--ro-bind / /`, fresh `/dev`, `/proc`, `/tmp`,
+//!   `/var/tmp`, `/run`, `CREDENTIALS` masked, writable project/added/cache roots, and existing `RUN_LATER` paths locked
+//!   with `--ro-bind` (non-existent `RUN_LATER` paths cannot be bind-mounted without creating files; tazuna's trust gate
+//!   still guards executable repo configs). Fail-closed: if `bwrap` is absent or user namespaces are blocked by kernel/
+//!   AppArmor policy, `wrap` returns `None` and the user answers as before.
+//! - Windows: `None` (the user answers as before).
 
 use std::path::{Path, PathBuf};
 
@@ -33,7 +41,7 @@ const TELLING: &str = "\\.[^/]*([tT][oO][kK][eE][nN]|[sS][eE][cC][rR][eE][tT]|[c
 /// In the project, at any depth: what git, claude, tazuna, the shell, mise and asdf or an editor later run outside the
 /// sandbox (the entry itself included: no renaming it away and putting another in its place). Every config file mise
 /// reads (mise.<env>.toml too: MISE_TOML below) and the project's .config, where mise and others look.
-const RUN_LATER: [&str; 17] = [".git", ".claude", ".mcp.json", ".tazuna", ".envrc", ".tool-versions", ".vscode", ".idea", ".config",
+const RUN_LATER: [&str; 18] = [".git", ".claude", ".mcp.json", ".tazuna", ".tazuna.json", ".envrc", ".tool-versions", ".vscode", ".idea", ".config",
     ".mise", "mise", "mise-tasks", ".mise.toml", "mise.toml", ".mise.local.toml", "mise.local.toml", ".mise-tasks"];
 
 /// The same names in the temporary and cache folders, or a folder prepared there is moved into the project with them inside
@@ -42,7 +50,7 @@ const RUN_LATER: [&str; 17] = [".git", ".claude", ".mcp.json", ".tazuna", ".envr
 // ponytail: so a repository with a core.fsmonitor can be moved in as a subfolder; it runs once the user's shell or an
 // editor asks git about that folder. The reviewer read the command, and tazuna's own git is off for such settings only at
 // the project's top (trust.rs).
-const PREPARED: [&str; 15] = [".claude", ".mcp.json", ".tazuna", ".envrc", ".tool-versions", ".vscode", ".idea", ".mise", "mise", "mise-tasks", ".mise.toml", "mise.toml", ".mise.local.toml", "mise.local.toml", ".mise-tasks"];
+const PREPARED: [&str; 16] = [".claude", ".mcp.json", ".tazuna", ".tazuna.json", ".envrc", ".tool-versions", ".vscode", ".idea", ".mise", "mise", "mise-tasks", ".mise.toml", "mise.toml", ".mise.local.toml", "mise.local.toml", ".mise-tasks"];
 
 /// mise.<env>.toml and .mise.<env>.toml, case-blind as `re` makes everything.
 const MISE_TOML: &str = "\\.?[mM][iI][sS][eE]\\.[^/]*\\.[tT][oO][mM][lL]";
@@ -96,17 +104,154 @@ fn profile(roots: &[PathBuf], home: &Path) -> String {
     )
 }
 
+/// Whether a file or folder name matches `RUN_LATER` or `MISE_TOML` (case-blind).
+#[cfg(any(target_os = "linux", test))]
+fn is_run_later_name(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    if RUN_LATER.iter().any(|n| *n == low) {
+        return true;
+    }
+    if let Some(stem) = low.strip_suffix(".toml") {
+        if let Some(rest) = stem.strip_prefix(".mise.").or_else(|| stem.strip_prefix("mise.")) {
+            return !rest.is_empty() && !rest.contains('/');
+        }
+    }
+    false
+}
+
+/// Finds existing `RUN_LATER` entries under `root` up to `max_depth`, skipping large build/dependency trees.
+#[cfg(any(target_os = "linux", test))]
+fn existing_run_later(root: &Path, max_depth: usize) -> Vec<PathBuf> {
+    fn walk(dir: &Path, depth: usize, max_depth: usize, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let mut items: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        items.sort();
+        for path in items {
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
+            if is_run_later_name(name) {
+                out.push(path);
+                continue;
+            }
+            if depth < max_depth
+                && !matches!(name, "node_modules" | "target" | "dist" | "build" | ".venv" | "venv" | "vendor" | "__pycache__")
+                && std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir())
+            {
+                walk(&path, depth + 1, max_depth, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, 0, max_depth, &mut out);
+    out
+}
+
+/// Builds the `bwrap` argument list for Linux: read-only root, isolated net/pid/ipc/uts namespaces, fresh `/dev`,
+/// `/proc`, `/tmp`, `/var/tmp`, `/run` (blocking host unix sockets), `CREDENTIALS` masked, writable `roots` + `~/.cache`,
+/// and existing `RUN_LATER` paths locked read-only.
+#[cfg(any(target_os = "linux", test))]
+fn linux_bwrap_args(roots: &[PathBuf], cwd: &Path, home: &Path, command: &str) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "--die-with-parent",
+        "--new-session",
+        "--unshare-net",
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--unshare-uts",
+        "--ro-bind", "/", "/",
+        "--dev", "/dev",
+        "--proc", "/proc",
+        "--tmpfs", "/tmp",
+        "--tmpfs", "/var/tmp",
+        "--tmpfs", "/run",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    // Mask credentials before binding project roots so a worktree under ~/.local/share/tazuna/worktrees stays reachable.
+    for cred in CREDENTIALS {
+        let p = home.join(cred);
+        if let Ok(meta) = std::fs::symlink_metadata(&p) {
+            let s = p.to_string_lossy().into_owned();
+            if meta.is_dir() {
+                args.extend(["--tmpfs".into(), s]);
+            } else {
+                args.extend(["--ro-bind".into(), "/dev/null".into(), s]);
+            }
+        }
+    }
+    for r in roots {
+        let s = r.to_string_lossy().into_owned();
+        args.extend(["--bind".into(), s.clone(), s]);
+    }
+    let cache = home.join(".cache");
+    if cache.is_dir() {
+        let s = cache.to_string_lossy().into_owned();
+        args.extend(["--bind".into(), s.clone(), s]);
+    }
+    for r in roots {
+        for locked in existing_run_later(r, 6) {
+            let s = locked.to_string_lossy().into_owned();
+            args.extend(["--ro-bind".into(), s.clone(), s]);
+        }
+    }
+    args.extend([
+        "--chdir".into(),
+        cwd.to_string_lossy().into_owned(),
+        "--".into(),
+        "/bin/bash".into(),
+        "-c".into(),
+        scrubbed(command),
+    ]);
+    args
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn linux_bwrap_cmd(bwrap: &Path, roots: &[PathBuf], cwd: &Path, home: &Path, command: &str) -> String {
+    let args = linux_bwrap_args(roots, cwd, home, command);
+    let mut parts = Vec::with_capacity(args.len() + 1);
+    parts.push(q(&bwrap.to_string_lossy()));
+    parts.extend(args.iter().map(|a| q(a)));
+    parts.join(" ")
+}
+
+#[cfg(target_os = "linux")]
+fn linux_bwrap_path() -> Option<&'static Path> {
+    static PROBE: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    PROBE
+        .get_or_init(|| {
+            let bin = ["/usr/bin/bwrap", "/bin/bwrap"].iter().map(PathBuf::from).find(|p| p.is_file()).or_else(|| {
+                let paths = std::env::var_os("PATH")?;
+                std::env::split_paths(&paths).map(|d| d.join("bwrap")).find(|p| p.is_file())
+            })?;
+            let ok = std::process::Command::new(&bin)
+                .args(["--unshare-net", "--unshare-pid", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--", "/bin/true"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+            ok.then_some(bin)
+        })
+        .as_deref()
+}
+
 /// `command` as a shell command line that runs it in the sandbox for the project in `cwd` and the conversation's added
-/// folders (`added`, live.rs add_dir); None where there is no sandbox (anywhere but macOS).
+/// folders (`added`, live.rs add_dir); None where there is no working OS sandbox (Windows, or Linux without usable `bwrap`).
 pub fn wrap(command: &str, cwd: &Path, added: &[PathBuf]) -> Option<String> {
     // a quote cannot go into the profile's regex literal: no sandbox for such a project, and such an added folder stays
     // unwritable
     let ok = |p: &Path| p.canonicalize().ok().filter(|c| !c.to_string_lossy().contains('"'));
     let roots: Vec<PathBuf> = std::iter::once(ok(cwd)?).chain(added.iter().filter_map(|a| ok(a))).collect();
     let home = crate::platform::home().filter(|h| !h.to_string_lossy().contains('"'))?;
-    if cfg!(target_os = "macos") && Path::new("/usr/bin/sandbox-exec").exists() {
+    #[cfg(target_os = "macos")]
+    if Path::new("/usr/bin/sandbox-exec").exists() {
         return Some(format!("/usr/bin/sandbox-exec -p {} /bin/bash -c {}", q(&profile(&roots, &home)), q(&scrubbed(command))));
     }
+    #[cfg(target_os = "linux")]
+    if let Some(bwrap) = linux_bwrap_path() {
+        return Some(linux_bwrap_cmd(bwrap, &roots, &roots[0], &home, command));
+    }
+    let _ = (&roots, &home, command);
     None
 }
 
@@ -119,6 +264,77 @@ mod tests {
         let p = profile(&[PathBuf::from("/w/app"), PathBuf::from("/w/infra")], Path::new("/h"));
         assert!(p.contains("(allow file-write* (subpath \"/w/app\") (subpath \"/w/infra\") "), "{p}");
         assert!(p.contains(&format!("(regex #\"^{}/(.*/)?(", re("/w/app"))) && p.contains(&format!(") (regex #\"^{}/(.*/)?(", re("/w/infra"))), "{p}");
+    }
+
+    #[test]
+    fn linux_bwrap_args_lock_run_later_and_mask_credentials() {
+        let pid = std::process::id();
+        let root = std::env::temp_dir().join(format!("tazuna-bwrap-test-{pid}"));
+        let _ = std::fs::remove_dir_all(&root);
+        let proj = root.join("proj");
+        let added = root.join("infra");
+        let home = root.join("home");
+        for d in [
+            proj.join(".git/hooks"),
+            proj.join("sub/.vscode"),
+            proj.join("node_modules/.envrc"),
+            added.join(".claude"),
+            home.join(".ssh"),
+            home.join(".cache"),
+        ] {
+            std::fs::create_dir_all(&d).unwrap();
+        }
+        std::fs::write(proj.join(".tazuna.json"), "{}").unwrap();
+        std::fs::write(proj.join("sub/mise.dev.toml"), "x=1").unwrap();
+        std::fs::write(home.join(".netrc"), "secret").unwrap();
+
+        let args = linux_bwrap_args(&[proj.clone(), added.clone()], &proj, &home, "echo hi");
+        let has_pair = |k: &str, v: &str| args.windows(2).any(|w| w[0] == k && w[1] == v);
+        let has_triple = |k: &str, a: &str, b: &str| args.windows(3).any(|w| w[0] == k && w[1] == a && w[2] == b);
+
+        assert!(args.iter().any(|a| a == "--unshare-net"));
+        assert!(args.iter().any(|a| a == "--unshare-pid"));
+        assert!(has_triple("--ro-bind", "/", "/"));
+        assert!(has_pair("--tmpfs", "/tmp"));
+        assert!(has_pair("--tmpfs", "/run"));
+        assert!(has_triple("--bind", &proj.to_string_lossy(), &proj.to_string_lossy()));
+        assert!(has_triple("--bind", &added.to_string_lossy(), &added.to_string_lossy()));
+        assert!(has_triple("--bind", &home.join(".cache").to_string_lossy(), &home.join(".cache").to_string_lossy()));
+        for locked in [proj.join(".git"), proj.join(".tazuna.json"), proj.join("sub/.vscode"), proj.join("sub/mise.dev.toml"), added.join(".claude")] {
+            let s = locked.to_string_lossy().into_owned();
+            assert!(has_triple("--ro-bind", &s, &s), "expected --ro-bind for {s}");
+        }
+        assert!(!args.iter().any(|a| a.contains("node_modules/.envrc")), "node_modules skipped");
+        assert!(has_pair("--tmpfs", &home.join(".ssh").to_string_lossy()));
+        assert!(has_triple("--ro-bind", "/dev/null", &home.join(".netrc").to_string_lossy()));
+        let cmd = linux_bwrap_cmd(Path::new("/usr/bin/bwrap"), &[proj.clone()], &proj, &home, "echo 'ok'");
+        assert!(cmd.starts_with("'/usr/bin/bwrap'") && cmd.contains("compgen -e") && cmd.contains(r"echo '\''ok'\''"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn linux_bwrap_sandbox_enforces_isolation_when_available() {
+        let dir = std::env::temp_dir().join(format!("tazuna-linux-sbx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".git/hooks")).unwrap();
+        let Some(probe) = wrap("true", &dir, &[]) else {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        };
+        let run = |cmd: &str| {
+            std::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg(wrap(cmd, &dir, &[]).unwrap())
+                .current_dir(&dir)
+                .output()
+                .unwrap()
+        };
+        assert!(std::process::Command::new("/bin/sh").args(["-c", &probe]).status().unwrap().success());
+        assert!(run("echo ok > inside.txt").status.success() && dir.join("inside.txt").exists());
+        assert!(!run("echo no > .git/hooks/pre-commit").status.success() && !dir.join(".git/hooks/pre-commit").exists());
+        assert!(!run("mv .git .g").status.success() && dir.join(".git").is_dir());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -201,6 +417,7 @@ mod tests {
         assert!(!run("git config core.fsmonitor 'touch /tmp/x'").status.success(), "no git config");
         assert!(!run("mv .git .g").status.success() && dir.join(".git").is_dir(), ".git stays where it is");
         assert!(!run("mkdir -p .claude && echo {} > .claude/settings.json").status.success() && !dir.join(".claude").exists(), "no claude settings");
+        assert!(!run("echo '{}' > .tazuna.json").status.success() && !dir.join(".tazuna.json").exists(), "no .tazuna.json");
         assert!(!run("mkdir -p sub/deep && echo x > sub/deep/.envrc").status.success() && run("echo x > sub/deep/.envrc.txt").status.success(), "at any depth, by name");
         assert!(!run("echo x > .GIT/hooks/pre-commit").status.success() && !run("echo x > sub/.Envrc").status.success(), "in any case (the disk is case-blind)");
         assert!(!run("echo x > sub/mise.local.toml").status.success() && !run("echo x > mise.dev.toml").status.success() && !run("mkdir -p .config").status.success(), "mise's files");

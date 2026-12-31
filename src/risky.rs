@@ -11,8 +11,8 @@
 //! through `sh -c`, `eval`, `env`, `xargs`, `find -exec`, `if`, `{ ...; }` and the like, and takes a path it cannot work
 //! out ($VAR, ~user) as outside.
 // ponytail: a lexical reading; a symlink in the project pointing out (but for `kept`), aliases and functions, and a script
-// the agent wrote and then runs pass, and so does a program that writes a file its line does not name (`npx husky`). On Windows PowerShell's Remove-Item is not read, and Git Bash's "/c/proj" is not matched to C:\proj
-// (it errs towards asking). A real fence is the review sandbox (sandbox.rs); widen this list when a miss is seen.
+// the agent wrote and then runs pass, and so does a program that writes a file its line does not name (`npx husky`).
+// A real fence is the review sandbox (sandbox.rs); widen this list when a miss is seen.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
@@ -311,11 +311,16 @@ fn lex(cs: &[char], mut i: usize, nested: bool, deep: usize) -> (Tok, usize) {
                 (t.in_word, t.quoted) = (true, true);
             }
             (None, '\\') => {
-                if next.is_some_and(|n| n != '\n') {
-                    t.push(cs[i]);
-                    t.quoted = true;
+                let win_path = win_drive(&t.word).is_some() || t.word.starts_with('\\') || t.word == "." || t.word == "..";
+                if win_path && next.is_some_and(|n| !n.is_whitespace() && !matches!(n, ';' | '&' | '|' | '(' | ')' | '\'' | '"')) {
+                    t.push('\\');
+                } else {
+                    if next.is_some_and(|n| n != '\n') {
+                        t.push(cs[i]);
+                        t.quoted = true;
+                    }
+                    i += 1;
                 }
-                i += 1;
             }
             // "${x//>/y}" is one word
             (None, '$') if next == Some('{') => {
@@ -430,9 +435,87 @@ fn execs(args: &[String]) -> Vec<&[String]> {
     out
 }
 
-/// A word's file name: "rm" for "/bin/rm".
+/// A word's file name: "rm" for "/bin/rm", "powershell.exe" for "C:\Windows\...\powershell.exe".
 fn base(w: &str) -> &str {
-    w.rsplit('/').next().unwrap_or(w)
+    w.rsplit(['/', '\\']).next().unwrap_or(w)
+}
+
+/// Normalized command name for matching (lowercase, stripped of `.exe`/`.cmd`/`.bat`).
+fn cmd_name(w: &str) -> String {
+    let b = base(w).to_ascii_lowercase();
+    for ext in [".exe", ".cmd", ".bat"] {
+        if let Some(stem) = b.strip_suffix(ext) {
+            return stem.to_string();
+        }
+    }
+    b
+}
+
+/// Whether `s` starts with a Windows drive prefix (`C:` or `\\?\C:`).
+fn strip_win_verbatim(s: &str) -> &str {
+    s.strip_prefix(r"\\?\").unwrap_or(s)
+}
+
+fn win_drive(s: &str) -> Option<(char, &str)> {
+    let s = strip_win_verbatim(s);
+    let b = s.as_bytes();
+    if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+        Some(((b[0] as char).to_ascii_lowercase(), &s[2..]))
+    } else {
+        None
+    }
+}
+
+/// Whether `s` is a Git Bash / MSYS drive path (`/c` or `/c/...`).
+fn msys_drive(s: &str) -> Option<(char, &str)> {
+    let b = s.as_bytes();
+    if b.len() >= 2 && b[0] == b'/' && b[1].is_ascii_alphabetic() && (b.len() == 2 || b[2] == b'/') {
+        Some(((b[1] as char).to_ascii_lowercase(), &s[2..]))
+    } else {
+        None
+    }
+}
+
+/// Normalizes a path into a slash-separated string with `.` and `..` collapsed. Windows drive paths (`C:\a\b`,
+/// `\\?\C:\a\b`, `C:/a/b`) become `c:/a/b`; when `map_msys` is true, `/c/a/b` also becomes `c:/a/b`.
+fn norm_slash(raw: &str, map_msys: bool) -> String {
+    let s = strip_win_verbatim(raw).replace('\\', "/");
+    let (prefix, rest) = if let Some((d, r)) = win_drive(&s) {
+        (format!("{d}:"), r)
+    } else if map_msys {
+        if let Some((d, r)) = msys_drive(&s) {
+            (format!("{d}:"), r)
+        } else if let Some(r) = s.strip_prefix('/') {
+            ("/".to_string(), r)
+        } else {
+            (String::new(), s.as_str())
+        }
+    } else if let Some(r) = s.strip_prefix('/') {
+        ("/".to_string(), r)
+    } else {
+        (String::new(), s.as_str())
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in rest.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    if prefix.ends_with(':') {
+        if parts.is_empty() {
+            format!("{prefix}/")
+        } else {
+            format!("{prefix}/{}", parts.join("/"))
+        }
+    } else if prefix == "/" {
+        format!("/{}", parts.join("/"))
+    } else {
+        parts.join("/")
+    }
 }
 
 /// NAME=value, as (NAME, value).
@@ -445,6 +528,7 @@ fn assignment(w: &str) -> Option<(&str, &str)> {
 }
 
 const RM: [&str; 3] = ["rm", "rmdir", "unlink"];
+const PS_RM: [&str; 7] = ["remove-item", "ri", "del", "erase", "rd", "clear-content", "clc"];
 
 /// The shell as the line leaves it: where it is (None: unknown) and the variables the line set (None: a value it cannot
 /// tell).
@@ -543,10 +627,10 @@ impl Cx<'_> {
                 w = &w[1..];
                 continue;
             }
-            match base(first) {
+            match cmd_name(first).as_str() {
                 // an automation runs with nobody there, `--may all` too: the user's to set up, never the agent's own
-                "tazuna" | "tazuna.exe" if w.get(1).is_some_and(|a| a == "automations") && w.get(2).is_some_and(|a| a != "list") => return Some("tazuna automations: sets up something that runs by itself".into()),
-                n @ ("sudo" | "doas" | "su" | "pkexec") => return Some(format!("{n}: runs as the administrator")),
+                "tazuna" if w.get(1).is_some_and(|a| a == "automations") && w.get(2).is_some_and(|a| a != "list") => return Some("tazuna automations: sets up something that runs by itself".into()),
+                n @ ("sudo" | "doas" | "su" | "pkexec" | "runas") => return Some(format!("{n}: runs as the administrator")),
                 // asks where a command is
                 "command" if w.get(1).is_some_and(|a| matches!(a.as_str(), "-v" | "-V")) => return None,
                 // "function f { rm x": its first command stands on the same line
@@ -607,6 +691,27 @@ impl Cx<'_> {
                         (None, None) => (self.level == Level::Read).then(|| format!("{n}: runs what it is given")),
                     };
                 }
+                "powershell" | "pwsh" => {
+                    for (idx, a) in w.iter().enumerate().skip(1) {
+                        let low = a.to_ascii_lowercase();
+                        if matches!(low.as_str(), "-enc" | "-ec" | "-e" | "-encodedcommand") || low.starts_with("-encodedcommand:") || low.starts_with("-enc:") {
+                            return Some("powershell -EncodedCommand: encoded command".into());
+                        }
+                        if matches!(low.as_str(), "-c" | "-command") {
+                            let rest = w.get(idx + 1..).unwrap_or_default().join(" ");
+                            return if rest.is_empty() { None } else { self.sub().line(&rest) };
+                        }
+                        if let Some((_, val)) = a.split_once(':').filter(|(k, _)| matches!(k.to_ascii_lowercase().as_str(), "-c" | "-command")) {
+                            return self.sub().line(val);
+                        }
+                    }
+                    return None;
+                }
+                "cmd" => {
+                    let c = w.iter().skip(1).position(|x| matches!(x.to_ascii_lowercase().as_str(), "/c" | "/k"))? + 1;
+                    let rest = w.get(c + 1..).unwrap_or_default().join(" ");
+                    return if rest.is_empty() { None } else { self.sub().line(&rest) };
+                }
                 // eval runs in this shell: its cd counts
                 "eval" => {
                     self.deep += 1;
@@ -615,7 +720,7 @@ impl Cx<'_> {
                 _ => break,
             }
         }
-        let name = base(&w[0]).to_string();
+        let name = cmd_name(&w[0]);
         let args = &w[1..];
         // the words that are not options ("--" ends the options)
         let mut past = false;
@@ -651,8 +756,13 @@ impl Cx<'_> {
             return Some("git: changes another repository".into());
         }
         match name.as_str() {
-            "cd" | "pushd" => {
-                self.dir = match operands.first().map(|s| s.as_str()) {
+            "cd" | "pushd" | "set-location" | "sl" | "chdir" => {
+                let target = if matches!(name.as_str(), "set-location" | "sl") {
+                    ps_paths(args, false).into_iter().next()
+                } else {
+                    operands.first().map(|s| (*s).clone())
+                };
+                self.dir = match target.as_deref() {
                     None | Some("~") => crate::platform::home(),
                     Some("-") => None,
                     Some(d) => self.value(d),
@@ -680,8 +790,17 @@ impl Cx<'_> {
                     None => None,
                 }
             }
+            n if PS_RM.contains(&n) => {
+                let cmd_switches = matches!(n, "del" | "erase" | "rd");
+                ps_paths(args, cmd_switches).into_iter().find(|a| !self.inside(self.resolve(a).as_deref(), true))
+                    .map(|a| format!("{n} outside the project: {a}"))
+            }
             // chmod's mode and chown's owner ("755", "me:staff") read as a name in the project: inside, never the reason
             "chmod" | "chown" | "chgrp" => operands.iter().find(|a| !self.inside(self.resolve(a).as_deref(), false)).map(|a| format!("{name} outside the project: {a}")),
+            "set-acl" => ps_paths(args, false).into_iter().find(|a| !self.inside(self.resolve(a).as_deref(), false))
+                .map(|a| format!("{name} outside the project: {a}")),
+            "icacls" | "takeown" => win_acl_paths(args).into_iter().find(|a| !self.inside(self.resolve(a).as_deref(), false))
+                .map(|a| format!("{name} outside the project: {a}")),
             "find" => {
                 let runs = execs(args);
                 if args.iter().any(|a| a == "-delete") || runs.iter().any(|r| r.first().is_some_and(|x| RM.contains(&base(x)))) {
@@ -703,7 +822,8 @@ impl Cx<'_> {
                     _ => None,
                 }
             }
-            "dd" | "diskutil" | "fdisk" | "sfdisk" | "gdisk" | "parted" | "wipefs" | "shutdown" | "reboot" | "halt" | "poweroff" => {
+            "dd" | "diskutil" | "fdisk" | "sfdisk" | "gdisk" | "parted" | "wipefs" | "shutdown" | "reboot" | "halt" | "poweroff"
+            | "diskpart" | "bcdedit" | "format-volume" | "clear-disk" | "initialize-disk" | "remove-partition" | "stop-computer" | "restart-computer" => {
                 Some(format!("{name}: a disk or system tool"))
             }
             n if n.starts_with("mkfs") || n.starts_with("newfs") => Some(format!("{name}: a disk or system tool")),
@@ -743,10 +863,19 @@ impl Cx<'_> {
     }
 
     /// `path` as an absolute path without `.` and `..`, from where the shell is; None where it cannot be told. A variable
-    /// is read at the start only ("$HOME/x", "${PWD}/x", "$(pwd)/x", or one the line set).
+    /// is read at the start only ("$HOME/x", "${PWD}/x", "$(pwd)/x", "$env:USERPROFILE\x", or one the line set).
     fn resolve(&self, path: &str) -> Option<PathBuf> {
+        let win_ctx = self.win_ctx();
         let (from, rest): (Option<PathBuf>, &str) = if let Some(r) = path.strip_prefix("$(pwd)").or(path.strip_prefix("`pwd`")) {
             (self.dir.clone(), r)
+        } else if let Some(r) = path.strip_prefix("$env:").or_else(|| path.strip_prefix("$ENV:")) {
+            let (name, rest) = r.split_at(r.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(r.len()));
+            let v = match name.to_ascii_uppercase().as_str() {
+                "HOME" | "USERPROFILE" => crate::platform::home(),
+                "TEMP" | "TMP" | "TMPDIR" => Some(std::env::temp_dir()),
+                _ => None,
+            };
+            (Some(v?), rest)
         } else if let Some(r) = path.strip_prefix('$') {
             let (name, rest) = match r.strip_prefix('{') {
                 Some(b) => b.split_once('}')?,
@@ -754,25 +883,32 @@ impl Cx<'_> {
             };
             let v = match name {
                 "PWD" => self.dir.clone(),
-                "HOME" => crate::platform::home(),
-                "TMPDIR" => Some(std::env::temp_dir()),
+                "HOME" | "USERPROFILE" => crate::platform::home(),
+                "TMPDIR" | "TEMP" | "TMP" => Some(std::env::temp_dir()),
                 n => self.vars.get(n).cloned().flatten(),
             };
             (Some(v?), rest)
         } else {
             (None, path)
         };
-        if rest.contains(['$', '`']) || (from.is_none() && rest.starts_with('~') && !(rest == "~" || rest.starts_with("~/"))) {
+        if rest.contains(['$', '`']) || (from.is_none() && rest.starts_with('~') && !(rest == "~" || rest.starts_with("~/") || rest.starts_with("~\\"))) {
             return None;
         }
-        let p = match (from, rest.strip_prefix('~')) {
-            (Some(f), _) => f.join(rest.trim_start_matches('/')),
-            (None, Some(r)) => crate::platform::home()?.join(r.trim_start_matches('/')),
-            // "/x" is rooted in Git Bash too, where Path counts only "C:\x" as absolute
-            (None, None) if rest.starts_with('/') || Path::new(rest).is_absolute() => PathBuf::from(rest),
-            (None, None) => self.dir.as_ref()?.join(rest),
+        let combined: String = match (from, rest.strip_prefix('~')) {
+            (Some(f), _) => format!("{}/{}", f.to_string_lossy(), rest.trim_start_matches(['/', '\\'])),
+            (None, Some(r)) => format!("{}/{}", crate::platform::home()?.to_string_lossy(), r.trim_start_matches(['/', '\\'])),
+            (None, None) if win_drive(rest).is_some() => rest.to_string(),
+            (None, None) if rest.starts_with('/') || Path::new(rest).is_absolute() => rest.to_string(),
+            (None, None) => format!("{}/{}", self.dir.as_ref()?.to_string_lossy(), rest),
         };
-        Some(clean(&p))
+        let map_msys = win_ctx || win_drive(&combined).is_some();
+        Some(PathBuf::from(norm_slash(&combined, map_msys)))
+    }
+
+    fn win_ctx(&self) -> bool {
+        win_drive(&self.project.to_string_lossy()).is_some()
+            || self.added.iter().any(|a| win_drive(&a.to_string_lossy()).is_some())
+            || self.dir.as_ref().is_some_and(|d| win_drive(&d.to_string_lossy()).is_some())
     }
 
     /// Under the project, a folder added to the conversation or a temporary folder. The folder itself counts as outside
@@ -780,13 +916,116 @@ impl Cx<'_> {
     /// project is inside.
     fn inside(&self, p: Option<&Path>, removal: bool) -> bool {
         let Some(p) = p else { return false };
-        let project: Vec<PathBuf> = std::iter::once(self.project).chain(self.added.iter().map(PathBuf::as_path))
-            .flat_map(|r| [r.to_path_buf(), r.canonicalize().unwrap_or_default()]).collect();
+        let win_ctx = self.win_ctx() || win_drive(&p.to_string_lossy()).is_some();
+        let norm = |path: &Path| -> String {
+            let s = norm_slash(&path.to_string_lossy(), win_ctx);
+            if win_ctx { s.to_ascii_lowercase() } else { s }
+        };
+        let p_norm = norm(p);
+        let project: Vec<String> = std::iter::once(self.project).chain(self.added.iter().map(PathBuf::as_path))
+            .flat_map(|r| [Some(r.to_path_buf()), r.canonicalize().ok()])
+            .flatten()
+            .map(|r| norm(&r))
+            .collect();
         let tmp = std::env::temp_dir();
-        let temps = [tmp.canonicalize().unwrap_or_default(), tmp, "/tmp".into(), "/private/tmp".into(), "/var/folders".into(), "/private/var/folders".into()];
-        let under = |r: &PathBuf, itself: bool| !r.as_os_str().is_empty() && p.starts_with(r) && (itself || p != r);
+        let temps: Vec<String> = [tmp.canonicalize().ok(), Some(tmp), Some("/tmp".into()), Some("/private/tmp".into()), Some("/var/folders".into()), Some("/private/var/folders".into())]
+            .into_iter()
+            .flatten()
+            .map(|r| norm(&r))
+            .collect();
+        let under = |r: &str, itself: bool| {
+            if r.is_empty() {
+                return false;
+            }
+            let matched = p_norm == r
+                || (r.ends_with('/') && p_norm.starts_with(r))
+                || p_norm.strip_prefix(r).is_some_and(|rest| rest.starts_with('/'));
+            matched && (itself || p_norm != r)
+        };
         project.iter().any(|r| under(r, !removal)) || temps.iter().any(|r| under(r, false))
     }
+}
+
+/// Extracts target paths from a PowerShell cmdlet (`Remove-Item`, `Clear-Content`, `Set-Acl`, `Set-Location`)
+/// or cmd.exe `del`/`erase`/`rd` invocation: supports `-Path`, `-LiteralPath`, inline `:value`, comma-separated
+/// path lists, and skips PowerShell flags and (when `cmd_switches` is true) `/s`, `/q`, `/f`, `/p`.
+fn ps_paths(args: &[String], cmd_switches: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    let mut push_list = |raw: &str| {
+        for part in raw.split(',') {
+            let trimmed = part.trim();
+            if !trimmed.is_empty() {
+                out.push(trimmed.to_string());
+            }
+        }
+    };
+    while i < args.len() {
+        let a = &args[i];
+        if cmd_switches && a.starts_with('/') && a.len() == 2 && matches!(a.as_bytes()[1].to_ascii_lowercase(), b's' | b'q' | b'f' | b'p' | b'a') {
+            i += 1;
+            continue;
+        }
+        if cmd_switches && a.to_ascii_lowercase().starts_with("/a:") {
+            i += 1;
+            continue;
+        }
+        if a.starts_with('-') {
+            let low = a.to_ascii_lowercase();
+            if let Some((flag, val)) = a.split_once(':') {
+                if matches!(flag.to_ascii_lowercase().as_str(), "-path" | "-literalpath" | "-lp") {
+                    push_list(val);
+                }
+                i += 1;
+                continue;
+            }
+            if matches!(low.as_str(), "-path" | "-literalpath" | "-lp") {
+                if let Some(val) = args.get(i + 1) {
+                    push_list(val);
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
+            if matches!(low.as_str(), "-filter" | "-include" | "-exclude" | "-stream" | "-erroraction" | "-ea" | "-warningaction" | "-wa" | "-aclobject" | "-inputobject") {
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        push_list(a);
+        i += 1;
+    }
+    out
+}
+
+/// Extracts target paths from Windows `icacls` / `takeown` (`takeown /f <path>`, `icacls <path> /grant ...`).
+fn win_acl_paths(args: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let low = args[i].to_ascii_lowercase();
+        if low == "/f" {
+            if let Some(val) = args.get(i + 1) {
+                out.push(val.clone());
+                i += 2;
+                continue;
+            }
+        } else if low.starts_with("/f:") {
+            out.push(args[i][3..].to_string());
+            i += 1;
+            continue;
+        } else if low.starts_with('/') && !low[1..].contains('/') {
+            let takes_val = matches!(low.as_str(), "/grant" | "/grant:r" | "/deny" | "/remove" | "/remove:g" | "/remove:d" | "/setowner" | "/d" | "/s" | "/u" | "/p");
+            i += if takes_val { 2 } else { 1 };
+            continue;
+        }
+        out.push(args[i].clone());
+        i += 1;
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1120,5 +1359,63 @@ mod tests {
             assert!(risky(c, d).is_some(), "{c}");
         }
         assert_eq!(risky("GIT_SEQUENCE_EDITOR=\"sed -i s/pick/squash/\" git rebase -i HEAD~3", d), None);
+    }
+
+    /// Windows PowerShell cmdlets/aliases, cmd.exe, and Git Bash MSYS paths (`/c/proj` <-> `C:\proj`).
+    #[test]
+    fn windows_powershell_and_msys_paths_are_handled() {
+        let win_proj = Path::new(r"C:\Work\Proj");
+        let asks = [
+            "Remove-Item -Recurse -Force C:\\Users\\me\\Docs",
+            "remove-item -LiteralPath 'C:\\Windows\\Temp\\x' -Force",
+            "Remove-Item -Path:../sibling -Recurse",
+            "Remove-Item target, ../outside",
+            "ri -rf /c/other/dir",
+            "del /f /q C:\\other\\file.txt",
+            "erase C:\\Work\\Proj",
+            "rd /s /q ..\\sibling",
+            "Clear-Content -Path C:\\Windows\\System32\\drivers\\etc\\hosts",
+            "clc ../secret.txt",
+            "Set-Acl -Path C:\\other\\file -AclObject $acl",
+            "icacls C:\\other\\dir /grant Everyone:F",
+            "takeown /f C:\\Windows\\System32\\cmd.exe",
+            "runas /user:Administrator cmd",
+            "Format-Volume -DriveLetter D",
+            "Clear-Disk -Number 1",
+            "Stop-Computer -Force",
+            "Restart-Computer",
+            "diskpart",
+            "powershell -NoProfile -Command 'Remove-Item -Recurse C:\\outside'",
+            "pwsh.exe -Command \"Remove-Item -Path ../escape\"",
+            "powershell -EncodedCommand SQBFAFgA",
+            "cmd /c rd /s /q C:\\outside",
+            "Set-Location C:\\Work && Remove-Item -Recurse Other",
+            "rm -rf /c/Work/Proj",
+            "rm -rf /d/elsewhere/file",
+            "rm -rf $env:USERPROFILE\\Documents",
+        ];
+        for c in asks {
+            assert!(risky(c, win_proj).is_some(), "should ask on Windows: {c}");
+        }
+        let runs = [
+            "Remove-Item -Recurse -Force target",
+            "Remove-Item -LiteralPath .\\build\\out.js",
+            "Remove-Item -Path C:\\work\\proj\\dist -Recurse",
+            "ri -Recurse /c/work/proj/node_modules",
+            "rm -rf /c/Work/Proj/target",
+            "rm -rf /c/work/proj/sub/../dist",
+            "del /f /q .\\tmp.log",
+            "rd /s /q build",
+            "Clear-Content -Path logs\\app.log",
+            "Set-Acl -Path scripts\\run.ps1 -AclObject $acl",
+            "icacls .\\build /grant Users:RX",
+            "takeown /f .\\dist\\app.exe",
+            "powershell -NoProfile -Command 'Remove-Item -Recurse target'",
+            "cmd /c del /q build\\a.obj",
+            "Set-Location sub && Remove-Item -Recurse out",
+        ];
+        for c in runs {
+            assert!(risky(c, win_proj).is_none(), "should run on Windows: {c} ({:?})", risky(c, win_proj));
+        }
     }
 }

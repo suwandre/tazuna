@@ -342,6 +342,14 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-31: add Windows PowerShell/MSYS guard parity and fail-closed Linux `bwrap` sandbox.
+  `risky.rs` parses PowerShell/cmd destructive commands (`Remove-Item`/`ri`/`del`/`erase`/`rd`/`Clear-Content`/`clc`,
+  `Set-Acl`/`icacls`/`takeown`, `runas`, `Format-Volume`/`Clear-Disk`/`Stop-Computer`/`Restart-Computer`/`diskpart`,
+  `powershell`/`pwsh -Command`/`-EncodedCommand`, `cmd /c`, `Set-Location`/`sl`/`chdir`) and normalizes Git Bash
+  MSYS paths (`/c/proj` <-> `C:\proj`). `sandbox.rs` adds a fail-closed Linux `bwrap` sandbox (`--unshare-net/pid/ipc/uts`,
+  `--ro-bind / /`, fresh `/dev`/`/proc`/`/tmp`/`/var/tmp`/`/run`, `CREDENTIALS` masking, writable project/added/cache
+  roots, existing `RUN_LATER` `--ro-bind` locks, cached runtime probe, and env scrubbing).
+
 - 2026-12-31: add declarative `.tazuna.json` repo contract + universal diagnostics/verification.
   `.tazuna.json` lets any language/monorepo declare `verify`, `typecheck`, `typecheck_extensions`, and
   `worktree.include` behind the existing repo trust gate (`trust.rs`), `verify::new_type_errors` diffs
