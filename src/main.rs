@@ -6448,9 +6448,6 @@ fn run_live(
     // /model: the choices, the selected row (in the filtered list), each choice's effort and what has been typed to filter
     let mut pick: Option<Picker> = None;
     let mut login: Option<LoginPick> = None;
-    // `/effort LEVEL` that would rebuild Claude's cache of a long conversation: asked once with its price, the same
-    // command again switches
-    let mut effort_pending: Option<String> = None;
     if a.pick {
         pick = Some(open_picker(live, &key_models)?);
     }
@@ -6648,10 +6645,11 @@ fn run_live(
             login_drawn = login_now;
             v.login = login.as_ref().map(|lp| login_panel(lp));
         }
-        // switching Claude's model or effort in a long conversation rebuilds its cache: the price, before the switch
-        let switch_note = pick.as_ref().and_then(|pk| pk.effort_at.filter(|&i| pk.cs[i].route.is_none()).and_then(|_| match &pk.there {
-                Some(t) => t.rebuild.clone(),
-                None => live.provider.is_none().then(|| rebuild_text(&s)).flatten(),
+        // switching Claude's model in a long conversation rebuilds its cache: the price, before the switch (another effort
+        // alone keeps it)
+        let switch_note = pick.as_ref().and_then(|pk| pk.effort_at.filter(|&i| pk.cs[i].route.is_none()).and_then(|i| match &pk.there {
+                Some(t) => t.rebuild.clone().filter(|_| t.at != Some(i)),
+                None => (live.provider.is_none() && pk.cs[i].model != live.model).then(|| rebuild_text(&s)).flatten(),
             })
             .map(|t| if pk.confirm { format!("Enter again to switch: {t}.") } else { format!("Switching rebuilds Claude's cache once: {t}.") }))
             .unwrap_or_default();
@@ -7722,8 +7720,8 @@ fn run_live(
                 let n = pk.cs[i].efforts.len();
                 // a Claude switch in a long conversation asks once more, with its price shown (Session::rebuild)
                 let costly = pk.cs[i].route.is_none() && match &pk.there {
-                    Some(t) => t.rebuild.is_some() && (t.at != Some(i) || pk.cs[i].efforts.get(pk.eff[i]).is_some_and(|e| *e != s.effort)),
-                    None => live.provider.is_none() && s.rebuild().is_some() && (pk.cs[i].model != live.model || pk.cs[i].efforts.get(pk.eff[i]).is_some_and(|e| *e != live.effort)),
+                    Some(t) => t.rebuild.is_some() && t.at != Some(i),
+                    None => live.provider.is_none() && s.rebuild().is_some() && pk.cs[i].model != live.model,
                 };
                 if key.code != KeyCode::Enter {
                     pk.confirm = false;
@@ -8609,18 +8607,7 @@ fn run_live(
                         pick = Some(pk);
                         continue;
                     } else if levels.contains(&want) {
-                        match rebuild_text(&s).filter(|_| live.provider.is_none() && want != live.effort) {
-                            Some(t) if effort_pending.as_deref() != Some(want.as_str()) => {
-                                let text = format!("Switching to {want} rebuilds Claude's cache once: {t}. Send /effort {want} again to switch.");
-                                s.apply(&json!({"type": "harness_info", "text": text}), live.elapsed_ms());
-                                effort_pending = Some(want);
-                                continue;
-                            }
-                            _ => {
-                                effort_pending = None;
-                                live.set_effort(want)
-                            }
-                        }
+                        live.set_effort(want)
                     } else {
                         Err(anyhow::anyhow!("{} takes {}", live.model, levels.join(", ")))
                     };
