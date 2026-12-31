@@ -10,7 +10,7 @@ import { pageAsks } from "../src/lib/onpage";
 import { asks, writes } from "./say";
 import { Given } from "./step";
 
-export const headline = (a: Asking) => a.page ? pageAsks(a.page, a.what, false, true).title : asks(a.tool, a.questions?.[0]?.question, a.plan != null);
+export const headline = (a: Asking) => a.notice ? a.notice.title : a.page ? pageAsks(a.page, a.what, false, true).title : asks(a.tool, a.questions?.[0]?.question, a.plan != null);
 
 /** When each question was first seen here: one looked at again on another screen need not wait again. */
 const seen = new Map<string, number>();
@@ -28,7 +28,7 @@ const Command = ({ what, cwd }: { what: string; cwd: string }) => {
   return <><pre className="cmd" tabIndex={0}>{cd.cmd}</pre>{cd.dir && <p className="sub in">in {cd.dir}</p>}</>;
 };
 
-const Why = ({ a }: { a: Asking }) => <>{a.risky_why && <p className="why">{a.risky_why}</p>}{a.by && <p className="sub in">Asked by {a.by}</p>}{a.queued > 0 && <p className="sub in">{a.queued} more after this one</p>}</>;
+const Why = ({ a }: { a: Asking }) => <>{a.notice && <p className="sub in">{a.notice.text}</p>}{a.risky_why && <p className="why">{a.risky_why}</p>}{a.by && <p className="sub in">Asked by {a.by}</p>}{a.queued > 0 && <p className="sub in">{a.queued} more after this one</p>}</>;
 
 function YesNo({ c, a, yes = "Allow", no = "Decline" }: { c: string; a: Asking; yes?: string; no?: string }) {
   const ready = useReady(a.id);
@@ -46,7 +46,7 @@ export function Dock({ c, a, cwd, given }: { c: string; a: Asking; cwd: string; 
   return (
     <div className="dock" ref={foot} role="dialog" aria-label={headline(a)}><h3>{headline(a)}</h3><Why a={a} />
       {a.plan != null ? <div className="plan said"><Markdown text={a.plan} /></div> : page ? <OnPage a={a} /> : writes(a.tool) ? <Edit c={c} given={given} what={a.what} /> : <Command what={a.what} cwd={cwd} />}
-      <YesNo c={c} a={a} yes={a.plan != null ? "Go ahead" : page?.yes} no={a.plan != null ? "Keep planning" : page?.no} />
+      <YesNo c={c} a={a} yes={a.plan != null ? "Go ahead" : a.notice?.yes ?? page?.yes} no={a.plan != null ? "Keep planning" : a.notice?.no ?? page?.no} />
       {!a.once && !a.risky && a.plan == null && (!page || page.always) && <button className="link" onClick={() => void app.answer(c, a, { allow: true, always: true })}>{page?.always ?? "Allow for this session"}</button>}
     </div>
   );
@@ -85,7 +85,7 @@ export function WaitCard({ b, title, folder, open }: { b: Brief; title: string; 
   return (
     <div className="wait">
       <button className="of" onClick={open}><span className="cut">{title}</span><Sep /><span>{folder}</span><span className="gap" /><Icon n="right" size={16} w={2} /></button>
-      {here ? <div className="in-card"><h3>{headline(a)}</h3><Why a={a} />{a.page ? <OnPage a={a} /> : <Command what={a.what} cwd={b.dir} />}<YesNo c={c} a={a} yes={a.page ? pageAsks(a.page, a.what, false, true).yes : undefined} no={a.page ? pageAsks(a.page, a.what, false, true).no : undefined} /></div>
+      {here ? <div className="in-card"><h3>{headline(a)}</h3><Why a={a} />{a.page ? <OnPage a={a} /> : <Command what={a.what} cwd={b.dir} />}<YesNo c={c} a={a} yes={a.notice?.yes ?? (a.page ? pageAsks(a.page, a.what, false, true).yes : undefined)} no={a.notice?.no ?? (a.page ? pageAsks(a.page, a.what, false, true).no : undefined)} /></div>
         : <button className="in-card" onClick={open}><h3>{headline(a)}</h3><span className="sub">{n ? `${n} answers to choose from, or your own` : a.plan != null ? "Read the plan, then say yes or no" : nameOf(a.what)}</span></button>}
     </div>
   );

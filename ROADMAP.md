@@ -343,8 +343,10 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 ## Decision log
 
 - 2026-12-31, Firecrawl as the second way to a page for the own loop (the user's idea and yes; `src/firecrawl.rs`), asked only when `fetch` falls short: turned away, empty without a browser, a PDF, too slow; and for a search when Exa does not
-  answer, which 2026-11-22 left open. On by default, no key needed. Of 14 pages picked to be hard, `fetch` alone read 5 and both together 12. Not for Claude's own loop: 8 of 321 reads there since 2026-11-26 failed in a way it could mend, and
+  answer, which 2026-11-22 left open. No key needed. Of 14 pages picked to be hard, `fetch` alone read 5 and both together 12. Not for Claude's own loop: 8 of 321 reads there since 2026-11-26 failed in a way it could mend, and
   it hands over whole pages where WebFetch gives an answer. Not their code (AGPL). A key counts only when saved in tazuna: one in the environment is a project's.
+- 2026-12-31, Firecrawl says once what it is before it gets anything (the user's yes). It was on without a word: a page's address going to a company the user never heard of is theirs to allow, in a public tool all the more. A question that waits, not a line in
+  passing: a line comes too late for the page it is about. In every mode, `full` too; runs that nobody watches do without until someone has said OK.
 - 2026-12-31, `fetch` reads pages properly (`src/html.rs`), found by reading 599 addresses with it and with Firecrawl on the user's free credits (about 820; the pages stay on the Mac, out/webpages). Of 573 that exist: 496 before, 511 now, 564 with
   Firecrawl behind it. No indented code sample had come intact. Links stay their words only, as before: with their addresses a page is much longer. Exa stays first for searches (official site first in 40 of 46 against 37 of 50), Firecrawl second.
 - 2026-12-31, no rewrite in Blood or Rattle (the user asked, then "maybe later"). The gains shown for such rewrites are over JavaScript; tazuna is native already, and claude's ~200 MB stay. Blood is pre-alpha with a memory checker that lets

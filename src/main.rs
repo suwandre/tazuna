@@ -3284,7 +3284,7 @@ fn app_server(a: &Args) -> Result<()> {
                         }
                         // whether Firecrawl reads the pages tazuna cannot: taken at the next page
                         Some("firecrawl") => {
-                            unsaved = keep_setting(firecrawl::file(), (cmd["on"] != true).then_some("off")).err().map(|e| format!("{e:#}"));
+                            unsaved = keep_setting(firecrawl::file(), Some(if cmd["on"] == true { "on" } else { "off" })).err().map(|e| format!("{e:#}"));
                         }
                         // MCP servers for every model (~/.config/tazuna/mcp.json), as the terminal's /mcp: the settings page lists
                         // them, adds, removes and checks one (logging in where it asks), and switches them on or off (remembered)
@@ -4562,7 +4562,13 @@ fn question(req: &serde_json::Value) -> String {
 fn question_in(req: &serde_json::Value, cwd: &str) -> String {
     let (tool, what, note) = question_parts(req);
     let what = if matches!(tool.as_str(), "Bash" | "bash") { ui::strip_cd(&what, cwd).to_string() } else { what };
+    let tool = notice_title(req).map_or(tool, String::from);
     format!("{tool}: {what}  ({note})")
+}
+
+/// What the question that tells of Firecrawl says first: a page or a search it is about to get.
+fn notice_title(req: &serde_json::Value) -> Option<&'static str> {
+    req["request"]["notice"].as_str().map(|t| if t == "search" { firecrawl::SEARCH_TITLE } else { firecrawl::PAGE_TITLE })
 }
 
 /// The agent a permission question comes from: "the agent “check the tests”"; empty for the conversation's own.
@@ -4600,6 +4606,10 @@ fn asking_view(req: &serde_json::Value) -> serde_json::Value {
         let text = |k: &str| p[k].as_str().map(|t| session::shown(t, 300));
         a["page"] = json!({"kind": kind, "host": text("host"), "why": text("why"), "shot": p["shot"].as_str().filter(|s| s.starts_with("data:image/"))});
     }
+    // no permission but something to know, with its own two answers
+    if let Some(title) = notice_title(req) {
+        a["notice"] = json!({"title": title, "text": firecrawl::TEXT, "yes": firecrawl::YES, "no": firecrawl::NO});
+    }
     // the plan itself, to be read before it is approved
     if tool_is(req, "ExitPlanMode") && let Some(plan) = req["request"]["input"]["plan"].as_str() {
         a["plan"] = json!(plan.lines().map(|l| session::shown(l, 20_000)).collect::<Vec<_>>().join("\n"));
@@ -4619,7 +4629,7 @@ fn question_parts(req: &serde_json::Value) -> (String, String, String) {
     let name = r["tool_name"].as_str().unwrap_or_default();
     let tool = session::shown(session::own_name(name), 60);
     let i = &r["input"];
-    let what = match ["command", "file_path", "path", "pattern", "url"].iter().find_map(|k| i[*k].as_str()) {
+    let what = match ["command", "file_path", "path", "pattern", "url", "query"].iter().filter(|k| **k != "query" || r["notice"].is_string()).find_map(|k| i[*k].as_str()) {
         _ if tool == "ExitPlanMode" => "approve this plan and start editing".to_string(),
         // (its questions, not their JSON: a notification says them)
         _ if tool == "AskUserQuestion" => session::shown(&i["questions"].as_array().into_iter().flatten().filter_map(|q| q["question"].as_str()).collect::<Vec<_>>().join("  "), 2000),
@@ -4628,7 +4638,9 @@ fn question_parts(req: &serde_json::Value) -> (String, String, String) {
         None => session::shown(&i.to_string(), 20_000),
     };
     // a call the model wrote as text, an edits-mode write outside the project, or one in a turn a chat handed over, gets no "always": a or y both allow it once (live.rs)
-    let note = if r["from_text"] == true {
+    let note = if r["notice"].is_string() {
+        format!("once only: {}", firecrawl::TEXT)
+    } else if r["from_text"] == true {
         "once only: the model wrote this call as text".to_string()
     } else if r["outside"] == true {
         "once only: outside the project".to_string()
@@ -8585,7 +8597,7 @@ fn run_live(
                 if text == "/firecrawl" || text.starts_with("/firecrawl ") {
                     let at = live.elapsed_ms();
                     let saved = match text["/firecrawl".len()..].trim() {
-                        "on" => keep_setting(firecrawl::file(), None),
+                        "on" => keep_setting(firecrawl::file(), Some("on")),
                         "off" => keep_setting(firecrawl::file(), Some("off")),
                         _ => Ok(()),
                     };
@@ -13648,6 +13660,13 @@ not json"#;
         let q = super::asking_view(&json!({"request": {"tool_name": crate::browse::TOOL, "input": {"url": "Delete"}, "page": {"kind": "press", "host": "a.example", "what": "Delete", "why": "It deletes something on the site.", "shot": "data:image/png;base64,aGk="}}}));
         assert_eq!((q["tool"].as_str(), q["what"].as_str(), q["page"]["kind"].as_str(), q["page"]["host"].as_str(), q["page"]["shot"].as_str()), (Some("browser"), Some("Delete"), Some("press"), Some("a.example"), Some("data:image/png;base64,aGk=")));
         assert!(super::asking_view(&json!({"request": {"tool_name": "x", "input": {}, "page": {"kind": "press", "shot": "https://a.example/x.png"}}}))["page"]["shot"].is_null());
+        // Firecrawl's notice: its own words and answers, everywhere, and no "always"
+        let tell = |tool: &str, input: serde_json::Value| json!({"request_id": "n", "request": {"subtype": "can_use_tool", "tool_name": "firecrawl", "input": input, "notice": tool, "handoff": true}});
+        let q = super::asking_view(&tell("fetch", json!({"url": "https://a.dev/x"})));
+        assert_eq!((q["tool"].as_str(), q["what"].as_str(), q["once"].as_bool(), q["notice"]["title"].as_str(), q["notice"]["yes"].as_str(), q["notice"]["no"].as_str()),
+            (Some("firecrawl"), Some("https://a.dev/x"), Some(true), Some(super::firecrawl::PAGE_TITLE), Some("OK"), Some("Turn off")));
+        assert!(q["notice"]["text"].as_str().unwrap().contains("never your code") && super::asking_view(&json!({"request": {"tool_name": "firecrawl", "input": {}}}))["notice"].is_null(), "only the engine says it is one");
+        assert_eq!(super::question(&tell("search", json!({"query": "rust 2027"}))), format!("{}: rust 2027  (once only: {})", super::firecrawl::SEARCH_TITLE, super::firecrawl::TEXT));
         assert_eq!(super::asking_view(&json!({"request": {"tool_name": "ExitPlanMode", "input": {"plan": "## Plan\n\n1. a"}}}))["plan"], "## Plan\n\n1. a");
         // auto runs claude as acceptEdits: claude's report of that leaves the mode's name as it is
         let mut s = Session::new("", "high");

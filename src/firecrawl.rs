@@ -4,7 +4,7 @@
 //! Only the page's address or the search's words leave this computer, and no address that looks like it lets its holder in
 //! (`may_send`). On until switched off (Settings, /firecrawl off).
 use serde_json::{Value, json};
-use std::{path::PathBuf, sync::Mutex, time::{Duration, Instant}};
+use std::{cell::Cell, path::PathBuf, sync::Mutex, time::{Duration, Instant}};
 
 const API: &str = "https://api.firecrawl.dev/v2";
 /// A saved key's name in keys.json. Not taken from the environment, as Exa's is: a FIRECRAWL_API_KEY there is a project's
@@ -25,9 +25,16 @@ const PAUSE_KEY: Duration = Duration::from_secs(60);
 static PAUSED: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// Where the switch is kept (Settings: "Read blocked pages through Firecrawl", /firecrawl, the app-server's `firecrawl` op):
-/// "off", missing for on.
+/// "off", "on", or missing: on, but the user was not told of it yet (`told`).
+#[cfg(not(test))]
 pub fn file() -> Option<PathBuf> {
     crate::platform::home().map(|h| h.join(".config/tazuna/firecrawl"))
+}
+
+/// Tests keep out of the user's own.
+#[cfg(test)]
+pub fn file() -> Option<PathBuf> {
+    crate::labels::dir().ok().map(|d| d.join("firecrawl"))
 }
 
 /// Whether it is switched on. TAZUNA_FIRECRAWL (0 or 1) goes before the switch.
@@ -37,6 +44,58 @@ pub fn on() -> bool {
 
 fn on_in(env: Option<&str>, file: Option<&str>) -> bool {
     !matches!(env.or(file).map(str::trim), Some("0" | "off"))
+}
+
+/// The question that tells the user, once ever, before the first address or search goes out (the user, 2026-12-31): on by
+/// default, it would else start to be sent things without a word. engine.rs `tell_firecrawl` asks it, live.rs keeps the
+/// answer in `file`. Its name as a tool, and what it says.
+pub const TOOL: &str = "firecrawl";
+pub const PAGE_TITLE: &str = "tazuna can't read this page, so Firecrawl will";
+pub const SEARCH_TITLE: &str = "Exa doesn't answer, so Firecrawl will search";
+pub const TEXT: &str = "Firecrawl is an outside service. It gets the address of a page tazuna can't read, or the words of a search, never your code or conversation. You are told this once.";
+/// The two answers.
+pub const YES: &str = "OK";
+pub const NO: &str = "Turn off";
+
+thread_local! {
+    /// The user said yes to this agent: it holds even where the file could not be written.
+    static SAID_YES: Cell<bool> = const { Cell::new(false) };
+    /// The last page or search here would have gone to Firecrawl, had the user been told.
+    static WANTED: Cell<bool> = const { Cell::new(false) };
+}
+
+fn told() -> bool {
+    SAID_YES.get() || told_in(std::env::var("TAZUNA_FIRECRAWL").ok().as_deref(), file().and_then(|f| std::fs::read_to_string(f).ok()).as_deref())
+}
+
+fn told_in(env: Option<&str>, file: Option<&str>) -> bool {
+    env.is_some() || matches!(file.map(str::trim), Some("on" | "off"))
+}
+
+/// What the user answered, where they did: in another conversation, say, while this one's question was on its way.
+pub fn answered() -> Option<bool> {
+    told().then(on)
+}
+
+pub fn said_yes() {
+    SAID_YES.set(true);
+}
+
+/// Whether the last page or search waits for the user to be told.
+pub fn wanted() -> bool {
+    WANTED.get()
+}
+
+/// The same, asked for once.
+pub fn take_wanted() -> bool {
+    WANTED.take()
+}
+
+/// Whether what `may` go to it goes: not before the user was told.
+fn goes(may: bool) -> bool {
+    let told = may && told();
+    WANTED.set(may && !told);
+    told
 }
 
 /// Whether it may be asked now. Never where a proxy stands between this computer and the web: what a company's (or a
@@ -96,9 +155,9 @@ pub struct Page {
     pub text: String,
 }
 
-/// The page at `url`. None: it was not asked (off, a private address, its limit). Err: why it has nothing, in a few words.
+/// The page at `url`. None: it was not asked (off, a private address, its limit, the user not told yet: `wanted`). Err: why it has nothing, in a few words.
 pub fn page(url: &str) -> Option<Result<Page, String>> {
-    (ready() && may_send(url)).then(|| page_at(API, crate::models::saved_key(KEY), url))
+    goes(ready() && may_send(url)).then(|| page_at(API, crate::models::saved_key(KEY), url))
 }
 
 fn page_at(api: &str, key: Option<String>, url: &str) -> Result<Page, String> {
@@ -119,7 +178,7 @@ fn page_at(api: &str, key: Option<String>, url: &str) -> Result<Page, String> {
 
 /// A web search, its hits in the words `search_hits` (mcpc.rs) reads. None: not asked. Err: why there is no answer.
 pub fn search(query: &str, hits: usize) -> Option<Result<String, String>> {
-    ready().then(|| search_at(API, crate::models::saved_key(KEY), query, hits))
+    goes(ready()).then(|| search_at(API, crate::models::saved_key(KEY), query, hits))
 }
 
 fn search_at(api: &str, key: Option<String>, query: &str, hits: usize) -> Result<String, String> {
@@ -226,6 +285,18 @@ mod tests {
     fn on_until_switched_off() {
         assert!(on_in(None, None) && on_in(None, Some("on")) && on_in(Some("1"), Some("off")));
         assert!(!on_in(None, Some("off\n")) && !on_in(Some("0"), None) && !on_in(Some("off"), Some("on")));
+    }
+
+    #[test]
+    fn nothing_goes_out_before_the_user_was_told() {
+        assert_eq!([None, Some("on"), Some("off\n"), Some("")].map(|f| told_in(None, f)), [false, true, true, false]);
+        assert!(told_in(Some("1"), None) && on_in(None, None) && on_in(None, Some("on")), "on by default all the same");
+        // (what may not go there is no reason to ask)
+        assert!(!goes(false) && !wanted());
+        WANTED.set(true);
+        assert!(wanted() && take_wanted() && !wanted(), "asked about once");
+        // the terminal cuts its question at these
+        assert!([PAGE_TITLE, SEARCH_TITLE, TEXT].iter().all(|t| !t.contains(": ") && !t.contains('(') && !t.contains(')')));
     }
 
     #[test]

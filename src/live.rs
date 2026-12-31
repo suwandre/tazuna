@@ -2359,8 +2359,11 @@ impl Live {
         let always = always && !page;
         // nor a destructive command (`risky` set in `poll`): always for a force push would have let every later one past
         // the question for the session (design review 13)
-        let always = allow && always && req["request"]["from_text"] != true && req["request"]["outside"] != true && req["request"]["handoff"] != true
+        let notice = req["request"]["notice"].is_string();
+        let always = allow && always && !notice && req["request"]["from_text"] != true && req["request"]["outside"] != true && req["request"]["handoff"] != true
             && req["request"]["risky"].is_null();
+        // Firecrawl: the user was told now, and their answer holds from here on, as the switch in Settings would
+        let unsaved = if notice { crate::keep_setting(crate::firecrawl::file(), Some(if allow { "on" } else { "off" })).err() } else { None };
         if always {
             self.allowed.insert(always_key(&req));
         }
@@ -2373,14 +2376,17 @@ impl Live {
         // the questions that waited behind it and an "always" covers: answered with it, as the same call after it would be
         // (review 43: "a" on `go test`, and the next question was `go test`)
         let mut also = vec![];
-        if always {
+        if always || notice {
             let covered: Vec<usize> = (0..self.pending.len()).filter(|i| {
                 let r = &self.pending[*i];
+                if notice || r["request"]["notice"].is_string() {
+                    return notice && r["request"]["notice"].is_string();
+                }
                 self.allowed.contains(&always_key(r)) && ["from_text", "outside", "handoff"].iter().all(|k| r["request"][*k] != true) && r["request"]["risky"].is_null()
             }).collect();
             for i in covered.into_iter().rev() {
                 if let Some(r) = self.pending.remove(i) {
-                    self.respond(&r, true, None);
+                    self.respond(&r, allow, None);
                     also.insert(0, i + 1);
                 }
             }
@@ -2388,6 +2394,9 @@ impl Live {
         let mut e = json!({"type": "harness_permission_done", "tool": tool, "allow": allow, "always": always, "mode": self.permission_mode});
         if !also.is_empty() {
             e["also"] = json!(also);
+        }
+        if let Some(why) = unsaved {
+            e["unsaved"] = json!(format!("{why:#}"));
         }
         Some(self.record(e))
     }
@@ -2475,7 +2484,7 @@ impl Live {
         while let Some(req) = self.pending.front() {
             let r = &req["request"];
             let tool = r["tool_name"].as_str().unwrap_or_default().to_string();
-            let theirs = !matches!(tool.as_str(), "AskUserQuestion" | "ExitPlanMode") && r["from_text"] != true;
+            let theirs = !matches!(tool.as_str(), "AskUserQuestion" | "ExitPlanMode") && r["from_text"] != true && r["notice"].is_null();
             // (a page's: full lets it work on any site; nobody but the user signs in)
             let page = r["page"]["kind"].as_str();
             let free = theirs && match self.permission_mode.as_str() {
@@ -3175,6 +3184,13 @@ impl Live {
                         self.respond(&e, false, None);
                         continue;
                     }
+                    // Firecrawl is about to be asked for the first time: the user is told in every mode, full too. Where nobody is
+                    // there to read it, it is not asked, and nothing is kept: the next one who is there is told
+                    let notice = e["type"] == "control_request" && e["request"]["notice"].is_string();
+                    if notice && let Some(said) = crate::firecrawl::answered().or((self.alone.is_some() || self.mode == "headless").then_some(false)) {
+                        self.respond(&e, said, None);
+                        continue;
+                    }
                     if e["type"] == "control_request" && e["request"]["subtype"] == "can_use_tool" {
                         // a tool call the own loop recovered from the model's text is asked every time: no "always"
                         // covers it (a page could hold such text, security review 2026-11-12)
@@ -3217,7 +3233,7 @@ impl Live {
                                 e["request"]["why"] = json!(why);
                             }
                             self.respond(&e, ok, None);
-                        } else if !from_text && !outside && (handoff_free || self.handoff.is_none() && (self.allowed.contains(&always_key(&e)) || self.auto_allows(&e, risky.is_none()))) {
+                        } else if !notice && !from_text && !outside && (handoff_free || self.handoff.is_none() && (self.allowed.contains(&always_key(&e)) || self.auto_allows(&e, risky.is_none()))) {
                             self.respond(&e, true, None);
                         } else if self.mode == "headless" {
                             // nobody is there to answer: a question (AskUserQuestion, or any tool in ask mode) would wait forever
@@ -3231,7 +3247,9 @@ impl Live {
                             if let Some(why) = &risky {
                                 e["request"]["risky"] = json!(why);
                             }
-                            let scope = if from_text {
+                            let scope = if notice {
+                                "once only"
+                            } else if from_text {
                                 "once only: the model wrote this call as text"
                             } else if outside {
                                 "once only: outside the project"
@@ -6117,6 +6135,52 @@ mod tests {
         assert_eq!(stub::flag(&stub::started(&dir), "--permission-mode").as_deref(), Some("bypassPermissions"), "the session's own process: the new mode");
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Firecrawl is told of once: in full too, where nothing else asks; never by a run nobody watches, which keeps nothing.
+    #[cfg(unix)]
+    #[test]
+    fn firecrawl_is_told_of_once_and_the_answer_is_kept() {
+        let file = crate::firecrawl::file().unwrap();
+        assert!(file.starts_with(std::env::temp_dir()), "not the user's own");
+        let kept = || std::fs::read_to_string(&file).ok();
+        let ask = |live: &Live, id: &str| stub::feed(live, json!({"type": "control_request", "request_id": id,
+            "request": {"subtype": "can_use_tool", "tool_name": crate::firecrawl::TOOL, "input": {"url": "https://a.dev/x"}, "notice": "fetch"}}));
+        let asked = |live: &mut Live| live.poll().iter().filter(|(_, e)| e["type"] == "harness_permission").count();
+        for (allow, want) in [(true, "on"), (false, "off")] {
+            let _ = std::fs::remove_file(&file);
+            let (mut live, dir) = stub::live(&format!("notice-{want}"));
+            live.set_mode("bypassPermissions");
+            live.send_typed("read it").unwrap();
+            stub::started(&dir);
+            let got = |want: &str| (0..80).any(|_| std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains(want)) || { std::thread::sleep(Duration::from_millis(25)); false });
+            // nobody there: no, and the next one who is there is told
+            live.alone = Some("all".into());
+            ask(&live, "n-0");
+            assert_eq!((asked(&mut live), live.pending.len(), kept()), (0, 0, None));
+            assert!(got(r#""request_id":"n-0""#) && live.left_out.is_empty());
+            live.alone = None;
+            // two at once, from two agents: told once, and one answer is both's; a change of mode answers neither
+            ask(&live, "n-1");
+            ask(&live, "n-2");
+            assert_eq!((asked(&mut live), live.pending.len()), (2, 2));
+            assert!(live.answer_for_mode().is_empty() && live.pending.len() == 2);
+            let done = live.answer(allow, true).unwrap().1;
+            assert_eq!((done["allow"] == true, done["always"] == true, &done["also"], live.pending.len(), kept().as_deref()), (allow, false, &json!([1]), 0, Some(want)));
+            // from then on it is known, also to one that was on its way
+            ask(&live, "n-3");
+            assert_eq!((asked(&mut live), live.pending.len()), (0, 0));
+            assert!(got(r#""request_id":"n-3""#) && std::fs::read_to_string(dir.join("stdin")).unwrap().lines().filter(|l| l.contains("\"n-")).skip(1).all(|l| l.contains(r#""behavior":"allow""#) == allow));
+        }
+        // a stop is no answer
+        let _ = std::fs::remove_file(&file);
+        let (mut live, dir) = stub::live("notice-stop");
+        live.send_typed("read it").unwrap();
+        stub::started(&dir);
+        ask(&live, "n-4");
+        assert_eq!(asked(&mut live), 1);
+        live.stop();
+        assert_eq!((live.pending.len(), kept()), (0, None));
     }
 
     /// Auto runs claude as acceptEdits and answers its questions itself, except a destructive command (with the rule it

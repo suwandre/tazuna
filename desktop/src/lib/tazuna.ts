@@ -140,7 +140,9 @@ export type View = {
   asking?: { id?: string; tool: string; what: string; note: string; once: boolean; queued: number; reviewing?: boolean; risky?: boolean; risky_why?: string; /** the agent that asks: "the agent “check the tests”" */ by?: string;
     /** Claude's own questions, answered with a choice for each (`answerWith`), and a plan to be read before it is approved */ questions?: Question[]; plan?: string;
     /** in the browser: whether the agent may use a site at all, or press something there that sends, buys or deletes (`shot`: a
-     * picture of that place on the page) */ page?: Asked } | null;
+     * picture of that place on the page) */ page?: Asked;
+    /** no permission but something to know, with its own two answers: Firecrawl is about to be asked for the first time */
+    notice?: { title: string; text: string; yes: string; no: string } } | null;
   /** the turns that changed files: where their card goes (`at_block`, a done block) and what they changed */
   changes?: { turn: number; at_block: number; undone: boolean; can_undo: boolean; can_redo?: boolean; files: { path: string; added: number | null; removed: number | null; status: string; /** another conversation in the folder may have written it: Undo leaves it alone (newer cores) */ shared?: boolean; /** over 10 MB and not in git: no copy of it, `shared` too */ big?: boolean }[] }[];
   /** the messages "edit from here" can go back to: checkpoint and the message's block */

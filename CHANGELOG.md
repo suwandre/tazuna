@@ -26,7 +26,8 @@ What changes for you, with any model but Claude, which has its own way to the we
 - **More pages come without any help:** those that have moved, those over 5 MB, old ones in another encoding, and large ones that took too long (they are now sent compressed). OpenAI's price page came with 500 characters of 17,500, because the rest is delivered out of order.
 - **Web search goes on when Exa's free limit is reached**, through Firecrawl too.
 - **Firecrawl gets the page's address or the search's words, nothing else**, and no address that looks private: with a login, a token, a key or an e-mail address in it, a long random ID, on Jira, Slack, SharePoint or Google Docs, or on your own network. Behind a proxy it is never asked.
-- On by default, free up to a daily limit, no account needed. Desktop **Settings → Privacy & spend → Read blocked pages through Firecrawl**, terminal `/firecrawl off`. [More](docs/GUIDE.md#pages-that-block-tazuna)
+- **tazuna tells you before the first page goes there, and waits:** **OK** or **Turn off**, once. Nothing goes to Firecrawl before your OK, not in full mode either; an automation, which nobody watches, does without it until then.
+- Free up to a daily limit, no account needed. To change it later: desktop **Settings → Privacy & spend → Read blocked pages through Firecrawl**, terminal `/firecrawl off` or `on`. [More](docs/GUIDE.md#pages-that-block-tazuna)
 - A page that stays unread now says why, where an empty one looked like a page with nothing on it.
 
 599 addresses on 2026-12-30 and 31: 297 that had come up in our own chats and 302 common ones for developers. 26 of them no longer exist. Of the other 573:

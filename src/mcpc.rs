@@ -1036,6 +1036,7 @@ fn or_firecrawl((text, failed): (String, bool), other: impl FnOnce() -> Option<s
     match other() {
         Some(Ok(hits)) => (search_hits(&hits), false),
         Some(Err(why)) => (format!("{text} Firecrawl was asked instead: {why}."), true),
+        None if crate::firecrawl::wanted() => (format!("{text} Firecrawl could search instead, but the user has not said yes to that (/firecrawl on)."), true),
         None => (text, true),
     }
 }

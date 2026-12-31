@@ -231,7 +231,7 @@ function YesNo({ asking, onAnswer, onShow, keys = true, input, cwd, tid, on }: A
   // from the project's folder, wrapped where it is long: PathLabel's `wrap`)
   const tool = asking.tool.replace(/^mcp__(lean|tazuna_history|tazuna_window)__/, "");
   const what = asking.what;
-  const btn = cardButton, plan = asking.plan, page = asking.page, inSightThere = usePageShown(tid), about = page && pageAsks(page, what, inSightThere);
+  const btn = cardButton, plan = asking.plan, notice = asking.notice, page = asking.page, inSightThere = usePageShown(tid), about = page && pageAsks(page, what, inSightThere);
   // a command without its `cd <project> &&` (review 16: half of it at 80 columns was the folder it already runs in); a cd
   // into a folder inside the project is said under it, one elsewhere stays in the command
   const cd = /^bash$/i.test(tool) ? stripCd(what, cwd) : null, shown = cd ? cd.cmd : what, dirSaid = cd?.dir || null;
@@ -240,14 +240,15 @@ function YesNo({ asking, onAnswer, onShow, keys = true, input, cwd, tid, on }: A
       {/* the one thing waiting on you: the warn colour on its edge, its words in ink (it read as one more card) */}
       <div className={cardShell}>
         <div className="mb-1.5 flex items-center gap-2 text-[12.5px] font-medium text-ink">
-          {plan != null ? <ListChecks size={15} strokeWidth={1.5} className="text-warn" /> : page?.kind === "login" ? <KeyRound size={15} strokeWidth={1.5} className="text-warn" /> : page ? <Globe size={15} strokeWidth={1.5} className="text-warn" /> : <ShieldQuestion size={15} strokeWidth={1.5} className="text-warn" />}
-          {plan != null ? "Go ahead with this plan?" : about ? <span className="min-w-0 [overflow-wrap:anywhere]">{about.title}</span> : `${/^bash$/i.test(tool) ? "Allow a shell command" : writes(asking.tool) ? "Allow this edit" : `Allow ${tool}`}${on ? ` on ${on}` : ""}?`}
+          {plan != null ? <ListChecks size={15} strokeWidth={1.5} className="text-warn" /> : page?.kind === "login" ? <KeyRound size={15} strokeWidth={1.5} className="text-warn" /> : page || notice ? <Globe size={15} strokeWidth={1.5} className="text-warn" /> : <ShieldQuestion size={15} strokeWidth={1.5} className="text-warn" />}
+          {plan != null ? "Go ahead with this plan?" : notice ? `${notice.title}${on ? ` on ${on}` : ""}` : about ? <span className="min-w-0 [overflow-wrap:anywhere]">{about.title}</span> : `${/^bash$/i.test(tool) ? "Allow a shell command" : writes(asking.tool) ? "Allow this edit" : `Allow ${tool}`}${on ? ` on ${on}` : ""}?`}
           {asking.queued > 0 && <span className="flex items-center text-faint"><Sep />{asking.queued} more waiting</span>}
           {asking.reviewing && <span role="status" className="flex items-center text-muted"><Sep />the reviewer is checking it; you can answer first</span>}
         </div>
         {/* one of several agents at work: whose command this is */}
         {asking.by && <div className="-mt-0.5 mb-1.5 pl-[23px] text-[12px] text-muted">Asked by {asking.by}</div>}
         {why && <div className="-mt-0.5 mb-1.5 pl-[23px] text-[12px] text-warn">{why}</div>}
+        {notice && <p className="-mt-0.5 mb-2 pl-[23px] text-[12.5px] leading-relaxed text-muted">{notice.text}</p>}
         {/* an edit or a write: the file, then what would change in it, as the step shows it (it showed the file's name
             alone, design review 12); its own scroll, so the buttons stay in sight */}
         {plan != null ? <div tabIndex={0} role="region" aria-label="The plan" className="prose-answer mb-2.5 max-h-[min(26rem,45vh)] overflow-auto rounded-md border border-line-soft bg-main px-3.5 py-2.5 select-text"><Markdown text={plan} /></div>
@@ -259,17 +260,17 @@ function YesNo({ asking, onAnswer, onShow, keys = true, input, cwd, tid, on }: A
           : <Whole text={shown} />}
         {dirSaid && <div className="-mt-1.5 mb-2.5 text-[11.5px] text-faint">in {dirSaid}</div>}
         <div className="flex flex-wrap items-center gap-1.5">
-          <button disabled={!ready} onClick={() => answer(true, false)} className={`${btn} border ${risky ? "border-line text-ink" : "border-transparent bg-accent text-on-accent"}`}>{plan != null ? "Go ahead" : about?.yes ?? "Allow"}{keyLetters && <> <kbd className={`ml-1 font-mono ${risky ? "text-faint" : "opacity-70"}`}>y</kbd></>}</button>
+          <button disabled={!ready} onClick={() => answer(true, false)} className={`${btn} border ${risky ? "border-line text-ink" : "border-transparent bg-accent text-on-accent"}`}>{plan != null ? "Go ahead" : notice?.yes ?? about?.yes ?? "Allow"}{keyLetters && <> <kbd className={`ml-1 font-mono ${risky ? "text-faint" : "opacity-70"}`}>y</kbd></>}</button>
           {always && (
             <button disabled={!ready} onClick={() => answer(true, true)} className={`${btn} border border-line text-ink`}
               title={about ? about.alwaysNote : `${asking.note ? `${asking.note}, ` : ""}for the rest of the session`}>
               {about?.always ?? "Allow for session"}{keyLetters && <> <kbd className="ml-1 font-mono text-faint">a</kbd></>}
             </button>
           )}
-          <button disabled={!ready} onClick={() => answer(false, false)} className={`${btn} border border-line ${risky ? "text-ink" : "text-muted"}`}>{plan != null ? "Keep planning" : about?.no ?? "Decline"}{keyLetters && <> <kbd className="ml-1 font-mono text-faint">n</kbd></>}</button>
+          <button disabled={!ready} onClick={() => answer(false, false)} className={`${btn} border border-line ${risky ? "text-ink" : "text-muted"}`}>{plan != null ? "Keep planning" : notice?.no ?? about?.no ?? "Decline"}{keyLetters && <> <kbd className="ml-1 font-mono text-faint">n</kbd></>}</button>
           {page && (page.kind === "press" || page.kind === "login") && !inSightThere && <button onClick={() => window.dispatchEvent(new Event(BROWSE))} className={`${btn} border border-line text-ink`}>Show the page</button>}
           {keys && inText && <span className="ml-1 text-[11.5px] text-faint">{keysOf("⇧Tab")} to answer by key</span>}
-          {(asking.once || risky) && !why && <span className="ml-1 text-[11.5px] text-faint">{asking.note}</span>}
+          {(asking.once || risky) && !why && !notice && <span className="ml-1 text-[11.5px] text-faint">{asking.note}</span>}
         </div>
       </div>
     </div>
