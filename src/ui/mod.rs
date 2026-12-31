@@ -10901,21 +10901,20 @@ mod tests {
         }
     }
 
-    /// A folder of another computer has its own words: a Windows path on a Mac, and a file's place in it.
     /// Pictures asked for with `/image`: their row says how it stands, and under it are the files, the price, or why not.
     #[test]
     fn the_users_own_pictures_say_where_they_are_and_what_they_cost() {
         let v = live_view();
         let mut s = Session::new("m", "low");
         let home = crate::platform::home().unwrap();
-        let at = home.join("made/fox-1.png");
+        let at = home.join("made").join("fox-1.png");
         let card = |id: &str, state: &str, files: serde_json::Value| serde_json::json!({"id": id, "own": true, "call": "a fox", "title": "A fox", "by": "M", "via": "X", "state": state, "want": 1, "takes": [{"said": "First", "files": files, "cost": if state == "done" { 0.0059 } else { 0.0 }}]});
         let text = |s: &Session| { let r = transcript_rows(s, &v, &Design::Zen.theme(), &zen::OPTS, 90); r.kept.lines.iter().chain(r.lines.iter()).cloned().collect::<Vec<_>>() }.iter().map(|l| l.spans.iter().map(|x| x.content.as_ref()).collect::<String>().trim_end().to_string()).collect::<Vec<_>>().join("\n");
         s.apply(&serde_json::json!({"type": "harness_make", "text": "/image a fox", "made": card("made-1", "making", serde_json::json!([]))}), 1.0);
         assert!(text(&s).contains("making") && !text(&s).contains("Done"), "{}", text(&s));
         s.apply(&serde_json::json!({"type": "harness_made", "made": card("made-1", "done", serde_json::json!([{"path": at}]))}), 2.0);
         let t = text(&s);
-        assert!(t.contains("made ") && t.contains(&format!("~{}made{0}fox-1.png\n  $0.0059 by M through X", std::path::MAIN_SEPARATOR)) && !t.contains("making"), "{t}");
+        assert!(t.contains("made ") && t.contains(&format!("~/made{}fox-1.png\n  $0.0059 by M through X", std::path::MAIN_SEPARATOR)) && !t.contains("making"), "{t}");
         // (one that is done only after the next message went out)
         let mut no = card("made-2", "failed", serde_json::json!([]));
         s.apply(&serde_json::json!({"type": "harness_make", "text": "/image a storm", "made": card("made-2", "making", serde_json::json!([]))}), 3.0);
@@ -10926,6 +10925,7 @@ mod tests {
         assert!(text(&s).contains("not made") && text(&s).contains("X answered 500: busy"), "{}", text(&s));
     }
 
+    /// A folder of another computer has its own words: a Windows path on a Mac, and a file's place in it.
     #[test]
     fn a_folder_that_is_on_another_computer_is_named_as_it_is_there() {
         assert_eq!(rel_to("C:\\code\\shop", "C:\\code\\shop\\src\\a.rs"), "src\\a.rs");

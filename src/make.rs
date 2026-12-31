@@ -226,9 +226,13 @@ pub fn view() -> Value {
     v
 }
 
+/// Where all of it lies in tazuna's folder `base`, written the system's own way throughout: on Windows `base` has both kinds of
+/// slash in it, and its Explorer opens another folder for such a path.
+fn made(base: &Path) -> PathBuf { base.join("made").components().collect() }
+
 /// What the files made so far take, over every conversation: how many, their bytes, and where they are.
 pub fn room(base: &Path) -> Value {
-    let dir = base.join("made");
+    let dir = made(base);
     let (mut n, mut bytes) = (0u64, 0u64);
     for f in chats(&dir).iter().flat_map(|d| files_in(d)) { n += 1; bytes += f.metadata().map_or(0, |m| m.len()) }
     json!({"files": n, "bytes": bytes, "dir": dir})
@@ -249,7 +253,7 @@ fn files_in(dir: &Path) -> Vec<PathBuf> {
 pub fn clear(base: &Path) -> Result<(), String> {
     if !STOPS.lock().unwrap().is_empty() { return Err("pictures are being made right now: clear them once they are done".into()) }
     let mut not = None;
-    for d in chats(&base.join("made")) {
+    for d in chats(&made(base)) {
         for f in files_in(&d) { if let Err(e) = std::fs::remove_file(&f) { not.get_or_insert(format!("{}: {e}", f.display())); } }
         let _ = std::fs::remove_dir(&d);
     }
@@ -610,7 +614,7 @@ fn upper(t: &str) -> String {
 fn save(b: &[u8], place: &Place, title: &str) -> Result<PathBuf, String> {
     let (ext, _) = kind(b).ok_or("it is no picture")?;
     let chat = if place.chat.is_empty() { "chat".to_string() } else { place.chat.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(60).collect() };
-    let (dir, name) = (place.base.join("made").join(chat), slug(title));
+    let (dir, name) = (made(&place.base).join(chat), slug(title));
     let not = |e: std::io::Error| format!("it could not be saved in {}: {e}", dir.display());
     std::fs::create_dir_all(&dir).map_err(not)?;
     for n in 1.. {
@@ -1068,9 +1072,9 @@ mod tests {
         assert!(text(&run(json!({"prompt": "x"}), Ok(true)).0).starts_with("Not made: no model makes pictures any more"));
         makes(Some((&url, Some(0.02))));
         let (c, failed, all, asked) = run(json!({"prompt": "a paper fox", "title": "Paper fox!", "count": "2", "shape": "wide", "from": "a.png", "put": "assets/fox.png"}), Ok(true));
-        let base = dir.join("own/made/c-1x");
+        let (base, sep) = (dir.join("own").join("made").join("c-1x"), std::path::MAIN_SEPARATOR);
         assert!(!failed && asked.is_empty() && base.join("paper-fox-1.png").is_file() && base.join("paper-fox-2.png").is_file(), "{c:?}");
-        assert_eq!(text(&c), format!("Made by M through X, $0.04. The user sees them on a card.\n1. {0}/paper-fox-1.png, 1536 x 1024\n2. {0}/paper-fox-2.png, 1536 x 1024\nHere they are, small, in this order:", base.display()));
+        assert_eq!(text(&c), format!("Made by M through X, $0.04. The user sees them on a card.\n1. {0}{sep}paper-fox-1.png, 1536 x 1024\n2. {0}{sep}paper-fox-2.png, 1536 x 1024\nHere they are, small, in this order:", base.display()));
         assert!(c.len() == 3 && c[1]["type"] == "image", "{c:?}");
         let cards: Vec<&Value> = all.iter().filter_map(|v| v.get("made")).collect();
         let (first, last) = (cards[0], cards[cards.len() - 1]);
@@ -1220,6 +1224,7 @@ mod tests {
     fn what_was_made_is_counted_and_cleared() {
         let dir = temp("room");
         assert_eq!(room(&dir), json!({"files": 0, "bytes": 0, "dir": dir.join("made")}));
+        assert_eq!(room(&dir.join(".local/share"))["dir"], json!(dir.join(".local").join("share").join("made")), "one kind of slash");
         clear(&dir.join("nowhere")).ok();
         for (f, b) in [("made/c-1/fox-1.png", 10), ("made/c-1/fox-2.jpg", 5), ("made/c-2/a.webp", 1), ("made/c-2/notes.txt", 7), ("made/loose.png", 3), ("other/x.png", 9)] {
             let p = dir.join(f);
