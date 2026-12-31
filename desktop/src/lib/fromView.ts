@@ -357,7 +357,11 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
         waiting: !!(b.running && v.asking), paused: !!(b.running && v.paused), cwd: v.cwd, sub: byCall.get(b.id), tests: b.tests };
       if (isBrowser(b.name)) { const { verb: did, target: to, detail } = browsedSaid(b.input, b.result); t.verb = did; t.target = to; t.detail = detail; }
       // what a model for the job made: a card of its own over the answer, and its step in the fold
-      if (b.made) { const s = madeSaid(b.made); [t.verb, t.target, t.detail] = [s.verb, s.target, s.detail]; (current().made ??= []).push({ id: b.id, m: b.made }); }
+      if (b.made) {
+        const s = madeSaid(b.made); [t.verb, t.target, t.detail] = [s.verb, s.target, s.detail]; (current().made ??= []).push({ id: b.id, m: b.made });
+        // (asked for at the box: no step of a reply, the card is all there is)
+        if (b.made.own) continue;
+      }
       if (isHear(b.name)) { if (pageSound(b.input?.path)) t.target = PAGE_SOUND; if (b.result && !b.error) t.detail = heardLong(b.result); }
       // a look at earlier conversations: the words searched for and how many it found, one read by its title
       if (isEarlier(b.name)) {
@@ -374,6 +378,8 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
       step({ kind: "thinking", verb: b.live ? "Thinking" : "Thought", target: "", detail: b.tokens ? `~${tok} tokens` : undefined,
         secs: 0, ok: true, running: b.live, text: b.text });
     }
+    // the user's own pictures, asked for at the box: no reply, so no receipt (what they cost is on their card)
+    else if (b.kind === "done" && b.made) { current().cut = true; agent = null; open = false; }
     else if (b.kind === "done") {
       // the reply's own cost and tokens (the totals so far were shown under every answer until desktop 0.1.80); a cost the
       // core says it cannot tell (null) stays unknown, only a core before 0.1.183 sends the totals alone

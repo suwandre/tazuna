@@ -17,6 +17,7 @@ import { CopyMark, useCopy } from "./Copied";
 import { accentButton, Segmented, Swatches, dialogShell, quietButton, Switch } from "./Controls";
 import { EarsRow } from "./Ears";
 import { JOBS_TAB, JobSettings } from "./Jobs";
+import { jobOf } from "../lib/making";
 import { ClaudeButtons, ClaudeNote, useClaude } from "./Setup";
 import { ShortcutKeys } from "./ShortcutKeys";
 import { PICK_MODEL } from "./Composer";
@@ -569,7 +570,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
           {!st && tab !== "Appearance" && tab !== "About" && <div role="status" className="mb-6 text-[12.5px] text-faint">{!slow ? "Loading…"
             : "tazuna isn't answering in this conversation, so its settings can't be read. Send a message there to start it again, or open another conversation."}</div>}
           {st && <>
-            {tab === JOBS_TAB && st.jobs && <JobSettings jobs={st.jobs} onPick={(job, id) => void core.pickJob(job, id)} onAskFrom={(d) => void core.askFrom(d)} onProviders={() => setTab("Providers")} />}
+            {tab === JOBS_TAB && st.jobs && <JobSettings jobs={st.jobs} unsaved={st.unsaved} onPick={(job, id) => void core.pickJob(job, id)} onAskFrom={(d) => void core.askFrom(d)} onClear={() => void core.clearMade()} onProviders={() => setTab("Providers")} />}
             {/* General: routing, agent behavior, global quick chat, and project after-turn hook */}
             <Section title="General" label="Behavior and routing">
               <Row title="Answer general questions as a chat" note={<>Inside a project, a question that is not about the code gets a chat answer. Off: everything you send goes to the agent.{notSaved("route")}</>}>
@@ -580,7 +581,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
                 {saving("recall")}
                 <Switch label="Look up earlier conversations" on={(waiting.recall ?? keptNow(st).recall) === "on"} onChange={(on) => keep("recall", on ? "on" : "off", () => core.setRecall(on))} />
               </Row>}
-              {st.ears && !st.jobs && <EarsRow ears={st.ears} onPick={(id) => void core.pickEars(id)} onOn={(on) => void core.setEars(on)} onProviders={() => setTab("Providers")} />}
+              {st.ears && !jobOf(st.jobs, "hear") && <EarsRow ears={st.ears} onPick={(id) => void core.pickEars(id)} onOn={(on) => void core.setEars(on)} onProviders={() => setTab("Providers")} />}
               {st.autocompact !== undefined && <Row title="Auto-compact" note={<>Summarise older turns automatically once context reaches this share of the window.{notSaved("compact")}</>}>
                 {saving("compact")}
                 {/* a percent of the user's own, written in its file, is a key of its own: nothing was chosen */}

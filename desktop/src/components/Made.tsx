@@ -5,8 +5,7 @@
 import { Check, CornerDownLeft, FolderInput, Images, Maximize2, Mic, Music, Pause, Play, Repeat, ScanEye, Video, Volume2, VolumeX, X } from "lucide-react";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { core } from "../lib/tazuna";
-import { about, costOf, textOf, type Made, type MadeFile } from "../lib/making";
-import { usd } from "../lib/types";
+import { about, jobOf, JobsCtx, paidSaid, textOf, type Made, type MadeFile } from "../lib/making";
 import { accentButton, plainButton, quietButton, rovingKeys, Segmented } from "./Controls";
 import { useCopy } from "./Copied";
 import { Mark } from "./Mark";
@@ -34,7 +33,7 @@ export function MadeCard({ id, m }: { id: string; m: Made }) {
         : m.kind === "picture" ? <Choice {...p} /> : m.kind === "video" ? (take ? <Film key={take.files[0].path} file={take.files[0]} /> : <Blank shape={m.shape ?? 16 / 9} />)
         : m.kind === "music" ? (take ? <Tune key={take.files[0].path} file={take.files[0]} title={m.title} /> : <Blank shape={9} />)
         : m.kind === "voice" ? <Voices {...p} /> : m.kind === "written" ? <Written m={m} file={take?.files[0]} /> : <Strip m={m} files={p.files} />}
-      {(m.state === "failed" || m.state === "stopped") && <p role={m.state === "failed" ? "alert" : undefined} className="px-3.5 pb-3 pt-1 text-muted">{m.state === "stopped" ? "Stopped. Nothing was paid for what did not come." : m.why}</p>}
+      {(m.state === "failed" || m.state === "stopped" || (m.state === "done" && m.why)) && <p role={m.state === "failed" ? "alert" : undefined} className="px-3.5 pb-3 pt-1 text-muted">{m.state === "stopped" ? (m.late ? `Stopped. ${m.late === 1 ? "One was" : `${m.late} were`} already on the way: ${m.late === 1 ? "it" : "they"} may still come, and ${m.late === 1 ? "is" : "are"} paid for.` : "Stopped.") : m.why}</p>}
       {m.kind !== "written" && m.state !== "asks" && <Foot {...p} making={making} />}
     </section>
   );
@@ -48,7 +47,9 @@ const NEXT: Partial<Record<Made["kind"], [more: string, change: string, hint: st
 /** Who made it and what it cost on the left, what to do with it on the right; one line for a change in their place. */
 function Foot({ id, m, take, files, sel, making }: Part & { making: boolean }) {
   const [asks, setAsks] = useState(false), [text, setText] = useState(""), next = NEXT[m.kind], there = !!m.at && m.at[0] === take && m.at[1] === sel, field = useRef<HTMLInputElement>(null);
-  const each = m.takes[0] ? m.takes[0].cost : null, by = <>{m.by}{m.via && ` through ${m.via}`}</>;
+  const first = m.takes[0], each = first && !first.unpriced ? first.cost : null, by = <>{m.by}{m.via && ` through ${m.via}`}</>;
+  // (one that makes pictures from words alone cannot change one; who made it may be gone from the lists: then the core says)
+  const maker = jobOf(useContext(JobsCtx), m.kind as "picture")?.models.find((x) => x.id === m.maker), fixed = maker?.edits === false;
   const change = () => { if (!text.trim()) return; void core.make("change", id, { take, one: sel, text: text.trim() }); setText(""); setAsks(false); };
   if (making) return (
     <footer className="flex min-h-[46px] items-center gap-2.5 px-3.5 pb-2 pt-1.5">
@@ -63,7 +64,7 @@ function Foot({ id, m, take, files, sel, making }: Part & { making: boolean }) {
       <label className="tz-fade flex h-[30px] min-w-0 flex-1 items-center gap-2 rounded-md border border-line-strong bg-field pl-2.5 pr-1 focus-within:border-accent">
         <input ref={field} autoFocus value={text} onChange={(e) => setText(e.target.value)} aria-label="What should change" placeholder={next?.[2]} className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-faint"
           onKeyDown={(e) => { if (e.nativeEvent.isComposing) return; if (e.key === "Enter") { e.preventDefault(); change(); } if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setAsks(false); } }} />
-        {each != null && <span className="flex-none text-[11.5px] tabular-nums text-faint">{about(m.kind === "picture" ? each / Math.max(1, m.takes[0].files.length) : each)}</span>}
+        {each != null && <span className="flex-none text-[11.5px] tabular-nums text-faint">{about(m.kind === "picture" ? each / Math.max(1, first.files.length) : each)}</span>}
         <button type="button" disabled={!text.trim()} onClick={change} aria-label="Have it changed" title="Have it changed (Enter)" className={iconKey}><CornerDownLeft size={14} strokeWidth={1.5} /></button>
       </label>
       <button type="button" onClick={() => setAsks(false)} aria-label="Leave it as it is" title="Leave it as it is (Esc)" className={iconKey}><X size={15} strokeWidth={1.5} /></button>
@@ -71,13 +72,14 @@ function Foot({ id, m, take, files, sel, making }: Part & { making: boolean }) {
   );
   return (
     <footer className="flex min-h-[46px] flex-wrap items-center gap-x-1.5 gap-y-1 px-2 pb-2 pt-1.5">
-      <Parts className="min-w-[120px] flex-1 truncate pl-1.5 text-[11.5px] text-faint" items={[m.kind === "watched" ? `${m.by} looked at ${files.length} of ${m.of} pictures, where something changed` : by, m.kind === "watched" ? m.tokens && `~${m.tokens.toLocaleString("en-US")} tokens` : <span className="tabular-nums">{usd(costOf(m))}</span>]} />
+      <Parts className="min-w-[120px] flex-1 truncate pl-1.5 text-[11.5px] text-faint" items={[m.kind === "watched" ? `${m.by} looked at ${files.length} of ${m.of} pictures, where something changed` : by, m.kind === "watched" ? m.tokens && `~${m.tokens.toLocaleString("en-US")} tokens` : <span className="tabular-nums">{paidSaid(m)}</span>]} />
       {next && files.length > 0 && <>
         <button type="button" onClick={() => void core.make("more", id, { take })} className={`${plainButton} text-ink-2`}>{next[0]}</button>
-        <button type="button" onClick={() => setAsks(true)} className={`${plainButton} text-ink-2`}>{next[1]}</button>
+        <button type="button" disabled={fixed} title={fixed ? `${m.by} makes pictures from words alone. Another model can change one: Settings, Models by job` : undefined} onClick={() => setAsks(true)} className={`${plainButton} text-ink-2`}>{next[1]}</button>
         {m.put && (there ? <span className="tz-fade ml-1 flex min-w-0 items-center gap-1.5 text-ok"><Check size={14} strokeWidth={1.75} className="flex-none" /><span className="min-w-0 truncate" title={m.put}>In <span className="font-mono text-[11.5px]">{m.put}</span></span><button type="button" onClick={() => void core.make("back", id)} className={`${plainButton} text-muted`}>Take out</button></span>
           : <button type="button" onClick={() => void core.make("use", id, { take, one: sel })} title={`Writes ${m.put}${m.at ? ", in place of the one there" : ""}`} className={`${accentButton} ml-1 flex items-center gap-1.5`}><FolderInput size={13} strokeWidth={1.75} />Put in the project</button>)}
       </>}
+      {next && !files.length && !m.late && <button type="button" onClick={() => void core.make("more", id, { take: 0 })} className={quietButton}>Try again</button>}
     </footer>
   );
 }
@@ -95,9 +97,10 @@ function Blank({ shape, still, children }: { shape: number; still?: boolean; chi
   return <div className="px-2"><div className={`tz-blank grid place-items-center rounded-lg text-muted ${still ? "still" : ""}`} style={{ aspectRatio: shape }}>{children}</div></div>;
 }
 
+/** The picture itself; null while it loads, false where it is not there (any more). */
 function usePicture(path: string | undefined) {
-  const from = useContext(PicturesCtx), [src, setSrc] = useState<string | null>(null);
-  useEffect(() => { let here = true; if (path && from) from.file(path).then(async (s) => { const i = new Image(); i.src = s; await i.decode().catch(() => {}); if (here) setSrc(s); }, () => {}); return () => { here = false; }; }, [path, from]);
+  const from = useContext(PicturesCtx), [src, setSrc] = useState<string | null | false>(null);
+  useEffect(() => { let here = true; if (path && from) from.file(path).then(async (s) => { const i = new Image(); i.src = s; await i.decode().catch(() => {}); if (here) setSrc(s); }, () => { if (here) setSrc(false); }); return () => { here = false; }; }, [path, from]);
   return src;
 }
 
@@ -134,7 +137,7 @@ function Tile({ f, shape, on, used, alone, order, onPick, onLarge }: { f: MadeFi
     <div className="group/tile relative" style={{ aspectRatio: shape }}>
       <button type="button" role="radio" aria-checked={on} aria-label={f.name} tabIndex={on ? 0 : -1} onClick={onPick} onDoubleClick={onLarge}
         className={`block size-full overflow-hidden rounded-lg bg-field outline-offset-[3px] transition-shadow duration-150 ${on && !alone ? "shadow-[0_0_0_2px_var(--card),0_0_0_4px_var(--accent)]" : ""}`}>
-        {src ? <img src={src} alt="" draggable={false} className="tz-unfold size-full object-cover" style={{ animationDelay: `${order * 70}ms` }} /> : <span className="tz-blank block size-full" />}
+        {src ? <img src={src} alt="" draggable={false} className="tz-unfold size-full object-cover" style={{ animationDelay: `${order * 70}ms` }} /> : src === false ? <span title={f.path} className="tz-blank still grid size-full place-items-center px-2 text-[11.5px] text-muted">Not here any more</span> : <span className="tz-blank block size-full" />}
       </button>
       {used && <span aria-label="In the project" title="In the project" className="tz-fade pointer-events-none absolute bottom-1.5 left-1.5 grid size-5 place-items-center rounded-full bg-accent text-on-accent"><Check size={12} strokeWidth={2.5} /></span>}
       <button type="button" onClick={onLarge} aria-label={`${f.name}: show it larger`} title="Larger" className="absolute right-1.5 top-1.5 grid size-6 place-items-center rounded-md border border-line-strong bg-card text-ink opacity-0 transition-opacity duration-100 focus-visible:opacity-100 group-hover/tile:opacity-100"><Maximize2 size={12} strokeWidth={1.75} /></button>
@@ -226,7 +229,7 @@ function Written({ m, file }: { m: Made; file?: MadeFile }) {
         ))}
       </ol>
       <footer className="flex min-h-[46px] flex-wrap items-center gap-1.5 border-t border-line-soft px-2 py-1.5">
-        <Parts className="min-w-[120px] flex-1 truncate pl-1.5 text-[11.5px] text-faint" items={[<>{m.by}{m.via && ` through ${m.via}`}</>, usd(costOf(m)), "It can mishear a word"]} />
+        <Parts className="min-w-[120px] flex-1 truncate pl-1.5 text-[11.5px] text-faint" items={[<>{m.by}{m.via && ` through ${m.via}`}</>, paidSaid(m), "It can mishear a word"]} />
         <button type="button" onClick={() => copy(textOf(m, who))} className={`${plainButton} text-ink-2`}>{done != null ? "Copied" : "Copy the text"}</button>
       </footer>
     </>

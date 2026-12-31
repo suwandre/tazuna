@@ -1704,6 +1704,7 @@ pub fn refresh_openrouter() {
     for (name, ..) in PUBLIC {
         let _ = refresh_public(name);
     }
+    refresh_images();
     refresh_lists(&[tokenrouter::KEY]);
     // models.dev's catalog after the price lists: a slow models.dev held them up for up to 60 s (review 11)
     refresh_modelsdev();
@@ -1712,6 +1713,18 @@ pub fn refresh_openrouter() {
 /// The providers whose list is public: its name in LOGINS, the list, its file in the data folder.
 pub const PUBLIC: [(&str, &str, &str); 3] = [("OpenRouter", "https://openrouter.ai/api/v1/models", "openrouter-models.json"),
     ("Kenari", "https://kenari.id/v1/models", "kenari-models.json"), ("SubRouter", "https://subrouter.ai/api/pricing", "subrouter-pricing.json")];
+
+/// OpenRouter's models that make pictures: its list above has only those that also write.
+pub const OPENROUTER_IMAGES: &str = "openrouter-images.json";
+
+/// That list again, for who has a key there (make.rs).
+pub fn refresh_images() {
+    const URL: &str = "https://openrouter.ai/api/v1/models?output_modalities=image";
+    if key("OPENROUTER_API_KEY").is_none() {
+        return;
+    }
+    let _ = list_body(URL, None, 10 << 20).and_then(|body| keep_list(OPENROUTER_IMAGES, &body, serde_json::from_str::<Value>(&body).is_ok_and(|v| v["data"].as_array().is_some_and(|d| !d.is_empty())), host_of(URL)));
+}
 
 /// One public list again (`PUBLIC`); Err: why it could not be, the copy from before staying as it is.
 pub fn refresh_public(name: &str) -> Result<(), String> {

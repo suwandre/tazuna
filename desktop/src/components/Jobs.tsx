@@ -2,6 +2,9 @@
 // Every one of them is off until a model is picked, and says what one of it costs there.
 import { ChevronDown } from "lucide-react";
 import { useState } from "react";
+import { core } from "../lib/tazuna";
+import { bytes } from "../lib/review";
+import { filesApp, tilde } from "../lib/types";
 import { jobOf, modelOf, priceOf, type Job, type JobId, type Jobs } from "../lib/making";
 import { quietButton, Segmented, Switch } from "./Controls";
 import { JobDialog } from "./JobPicker";
@@ -10,7 +13,7 @@ import { Row, Section } from "./SettingsView";
 export const JOBS_TAB = "Models by job";
 const GROUPS: [label: string, note: string | undefined, rows: [JobId, string, React.ReactNode][]][] = [
   ["Makes things", undefined, [
-    ["picture", "Pictures", <>Logos, game art, pictures for a page. Ask in the chat, or type <Key k="/image" />.</>],
+    ["picture", "Pictures", <>Logos, game art, pictures for a page. Ask in the chat, or type <Key k="/image" /></>],
     ["video", "Video", <>A few seconds at a time, ready after a minute or more. <Key k="/video" /></>],
     ["music", "Music and sounds", <>A theme, a loop, the click of a button. <Key k="/music" /></>],
     ["voice", "Voices", <>Reads a text aloud, as a file for your project. <Key k="/speak" /></>]]],
@@ -27,6 +30,8 @@ const GROUPS: [label: string, note: string | undefined, rows: [JobId, string, Re
     ["check", "Checks", "Reads what was built with fresh eyes."]]],
 ];
 const LEAD = new Set<JobId>(["plan", "build", "check"]);
+/** Jobs that are on or off, with no model to pick: the one you talk to does them. */
+const SWITCHED = new Set<JobId>(["watch"]);
 function Key({ k }: { k: string }) { return <code className="rounded bg-field px-1 py-px font-mono text-[11px] text-ink-2">{k}</code>; }
 
 function Pick({ job, name, onPick, onProviders }: { job: Job; name: string; onPick: (id: string | null) => void; onProviders: () => void }) {
@@ -41,23 +46,39 @@ function Pick({ job, name, onPick, onProviders }: { job: Job; name: string; onPi
   );
 }
 
-export function JobSettings({ jobs, onPick, onAskFrom, onProviders }: { jobs: Jobs; onPick: (job: JobId, id: string | null) => void; onAskFrom: (dollars: number | null) => void; onProviders: () => void }) {
+export function JobSettings({ jobs, unsaved, onPick, onAskFrom, onClear, onProviders }: { jobs: Jobs; /** why the last change could not be kept */ unsaved?: string | null; /** deletes the files made so far */ onClear: () => void; onPick: (job: JobId, id: string | null) => void; onAskFrom: (dollars: number | null) => void; onProviders: () => void }) {
   const from = jobs.ask_from == null ? "never" : String(jobs.ask_from), all = GROUPS.map(([label, note, rows]) => ({ label, note, rows: rows.flatMap(([id, name, does]) => { const job = jobOf(jobs, id); return job ? [{ job, name, does }] : []; }) })).filter((g) => g.rows.length);
   return (
     <>
-      <Section title={JOBS_TAB} note="You talk to the model picked at the message box. These do single jobs around it. Each is off until you pick a model, and what is off costs nothing and adds nothing to a chat.">{null}</Section>
+      <Section title={JOBS_TAB} note="You talk to the model picked at the message box. These do single jobs around it. Each is off until you pick a model, and what is off costs nothing and adds nothing to a chat.">{unsaved && <p role="alert" className="px-4 py-3 text-[12.5px] text-bad">Not saved: {unsaved}</p>}</Section>
       {all.map((g) => (
         <Section key={g.label} title={JOBS_TAB} label={g.label} note={g.note}>
           {g.rows.map(({ job, name, does }) => <Row key={job.id} title={name} note={does}>
-            {job.models.length ? <Pick job={job} name={name} onPick={(id) => onPick(job.id, id)} onProviders={onProviders} /> : <Switch label={name} on={job.pick != null} onChange={(on) => onPick(job.id, on ? "on" : null)} />}
+            {!job.models.length && !SWITCHED.has(job.id) ? <button type="button" onClick={onProviders} title="None of your providers has a model for it. OpenRouter, SubRouter and Mortera do." className={quietButton}>Add a provider</button>
+              : job.models.length ? <Pick job={job} name={name} onPick={(id) => onPick(job.id, id)} onProviders={onProviders} /> : <Switch label={name} on={job.pick != null} onChange={(on) => onPick(job.id, on ? "on" : null)} />}
           </Row>)}
         </Section>
       ))}
       <Section title={JOBS_TAB} label="Before it pays">
-        <Row title="Ask me first" note={from === "never" ? "It pays without asking. Each cost still stands on its card and on the receipt." : from === "0" ? "Before every picture, voice or video, with its price." : "Cheaper ones are made at once. Each cost stands on its card and on the receipt."}>
+        <Row title="Ask me first" note={from === "never" ? "It pays without asking. Each cost still stands on its card and on the receipt." : from === "0" ? "Before everything it makes, with its price." : "Cheaper ones are made at once. Each cost stands on its card and on the receipt."}>
           <Segmented label="Ask me first" value={from} options={[["0", "Always"], ["0.1", "From $0.10"], ["1", "From $1"], ["never", "Never"]]} onChange={(v) => onAskFrom(v === "never" ? null : Number(v))} />
         </Row>
       </Section>
+      {jobs.kept && <Kept {...jobs.kept} onClear={onClear} />}
     </>
+  );
+}
+
+/** The files made so far: on this computer, in tazuna's own folder, until you delete them. */
+function Kept({ files, bytes: size, dir, onClear }: { files: number; bytes: number; dir: string; onClear: () => void }) {
+  const [sure, setSure] = useState(false), n = `${files} file${files === 1 ? "" : "s"}`;
+  return (
+    <Section title={JOBS_TAB} label="What was made">
+      <Row title={files ? `${n}, ${bytes(size)}` : "Nothing yet"} note={sure ? <span className="text-warn">Delete {files === 1 ? "it" : `all ${files}`}? The cards in your chats then have no pictures. What you put in a project is a copy and stays.</span>
+        : <>Kept on this computer, in <span className="font-mono text-[11.5px]">{tilde(dir)}</span>. “Put in the project” copies one to your project.</>}>
+        {files > 0 && (sure ? <span className="flex gap-1.5"><button type="button" autoFocus onClick={() => setSure(false)} className={quietButton}>Cancel</button><button type="button" onClick={() => { setSure(false); onClear(); }} className={`${quietButton} text-bad`}>Delete</button></span>
+          : <span className="flex gap-1.5"><button type="button" onClick={() => void core.openIn(dir, "files").catch(() => {})} className={quietButton}>Open in {filesApp}</button><button type="button" onClick={() => setSure(true)} className={quietButton}>Delete all…</button></span>)}
+      </Row>
+    </Section>
   );
 }

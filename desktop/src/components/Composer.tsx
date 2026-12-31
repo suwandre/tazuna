@@ -18,7 +18,7 @@ import { Sellers } from "./Sellers";
 import { Sep } from "./Sep";
 import { Part } from "./Stopped";
 import { cutWord, KeyHints, MenuRule, menuItem, menuRow, word, wordAt } from "./Controls";
-import { DIRECT_ABOUT, directOf, jobOf, JobsCtx, modelOf, WRITE_IT, type JobModel, type MakeId, type Making } from "../lib/making";
+import { directAbout, directOf, jobOf, JobsCtx, modelOf, WRITE_IT, type JobModel, type MakeId, type Making } from "../lib/making";
 import { DIRECT, MakeSentence, type Direct } from "./MakeSentence";
 import { Viewer } from "./Pictures";
 
@@ -248,7 +248,7 @@ export function Composer({ session, where, chat, noModel, busy, paused, stopping
   useEffect(() => { window.addEventListener(PICK_MODEL, ask); return () => window.removeEventListener(PICK_MODEL, ask); }, []);
   const mine: Record<string, [string, () => void]> = onPickModel ? { model: ["Pick the model and its effort", ask], effort: ["The model's effort level", ask], ...commands } : commands;
   // (what a model for one job makes straight from the box: lib/making.ts)
-  const jobs = useContext(JobsCtx), typedJob = jobs && !there ? directOf(text) : null, [how, setHow] = useState<Direct>(DIRECT);
+  const jobs = useContext(JobsCtx), typed_ = jobs && !there ? directOf(text) : null, typedJob = typed_ && jobOf(jobs, typed_.job) ? typed_ : null, [how, setHow] = useState<Direct>(DIRECT);
   // or a model for it was picked as the box's own: no command then, all that is written is for it, until the one you talk to is
   // picked again. Kept with the conversation: what was picked never goes back by itself
   const [picked, setPicked] = useState<Making | null>(() => { try { return draftKey ? JSON.parse(localStorage.getItem(MAKING + draftKey) ?? "null") : null; } catch { return null; } }), pickedAt = useRef(draftKey);
@@ -262,7 +262,7 @@ export function Composer({ session, where, chat, noModel, busy, paused, stopping
   const direct = typedJob ?? (making && !text.startsWith("/") ? { job: making.job, words: text.trim() } : null);
   const maker = !direct ? undefined : typedJob ? modelIn(direct.job, how.model) ?? modelOf(jobOf(jobs, direct.job)) : making!.m;
   const onMaking = (m: Making | null) => { if (m && typedJob?.job === m.job) return setHow({ ...how, model: m.model }); if (m && typedJob) setText(typedJob.words); setPicked(m); };
-  const extra = useMemo(() => [...Object.entries(mine).map(([n, [about]]) => [`/${n}`, about] as [string, string]), ...(jobs ? DIRECT_ABOUT : [])], [commands, !!onPickModel, !!jobs]);
+  const extra = useMemo(() => [...Object.entries(mine).map(([n, [about]]) => [`/${n}`, about] as [string, string]), ...(there ? [] : directAbout(jobs))], [commands, !!onPickModel, jobs?.list.map((j) => j.id).join(), !!there]);
   const found = useMemo(() => (shut || away || readOnly ? null : completions(text, caret, complete, extra, earlier)), [text, caret, complete, shut, away, extra, readOnly, earlier]);
   // show explicit "No command/file matches" when a `/` or `@` token has zero matches (matching CLI)
   const tokenWord = useMemo(() => {

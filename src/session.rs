@@ -527,6 +527,8 @@ pub struct Summary {
     /// What recordings listened to on the way cost (hear.rs), by who was paid: in `run_cost`, in none of its model calls,
     /// and paid on a plan too.
     pub heard: Vec<(String, f64)>,
+    /// No reply: pictures the user asked for, whose card says the rest (make.rs).
+    pub made: bool,
 }
 
 /// What a failed turn waits for: the way out under it, before another model.
@@ -1007,6 +1009,8 @@ pub struct Session {
     run_compacted: bool,
     /// What the run in progress has paid listeners (`Summary::heard`).
     run_heard: Vec<(String, f64)>,
+    /// What a model that makes pictures made here, by the call it belongs to (make.rs): each card whole, as it was last said.
+    pub made: Vec<(String, Value)>,
     /// The retry block of the call being tried again now (its place in `blocks`); None once it answered or the run ended.
     retry: Option<usize>,
     /// Each subagent's own messages, by the call that started it: ctrl-b opens one as a conversation of its own.
@@ -1204,7 +1208,7 @@ const WARM_TIMES: u32 = 2;
 const WARM_LIMIT: f64 = 90.0;
 const WARM_SAID: &str = "Claude's cache kept warm while you were away";
 
-pub const OWN_COMMANDS: [&str; 44] = ["add-dir", "agent", "automations", "good", "bad", "boss", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "exit", "explorer", "firecrawl", "hook", "id", "jira", "keep-warm", "keys", "listen", "login", "loop", "mcp", "mode", "model", "new", "pause-at-limit", "phone", "preset", "profile", "project", "recall", "resume", "review", "route", "verify", "rewind", "sync", "usage", "update", "vim"];
+pub const OWN_COMMANDS: [&str; 45] = ["add-dir", "agent", "automations", "good", "bad", "boss", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "exit", "explorer", "firecrawl", "hook", "id", "image", "jira", "keep-warm", "keys", "listen", "login", "loop", "mcp", "mode", "model", "new", "pause-at-limit", "phone", "preset", "profile", "project", "recall", "resume", "review", "route", "verify", "rewind", "sync", "usage", "update", "vim"];
 
 impl Session {
     pub fn new(prompt: &str, effort: &str) -> Self {
@@ -1271,6 +1275,7 @@ impl Session {
             paused: None,
             run_compacted: false,
             run_heard: Vec::new(),
+            made: Vec::new(),
             retry: None,
             call_est: 0.0,
             call_in: None,
@@ -1542,6 +1547,7 @@ impl Session {
     /// the recorded process, so the cache counts from `last_wall` (Unix ms: when its
     /// last call began, main.rs last_call_wall; None: not known).
     pub fn replayed(&mut self, now_ms: f64, last_wall: Option<f64>) {
+        self.cards_ended();
         self.epoch_ms = wall_ms() - now_ms;
         self.last_call_ms = self.last_call_ms.and(last_wall).map(|w| w - self.epoch_ms);
         // cold at the recordings' end (a switch with no call after it): cold now too
@@ -1601,13 +1607,52 @@ impl Session {
     /// user is taken out of the step's time, not all that went before. Whether `tool` is that one.
     fn page_waited(&mut self, tool: &str, at_ms: f64) -> bool {
         let web = tool == crate::firecrawl::TOOL;
-        if tool != crate::browse::TOOL && !web {
+        if tool != crate::browse::TOOL && tool != crate::make::TOOL && !web {
             return false;
         }
         if let (Some(since), Some(Block::Tool(t))) = (self.asking_since, self.blocks.newest_mut(|b| matches!(b, Block::Tool(x) if x.open() && (own_name(&x.name) == own_name(tool) || web && matches!(x.name.as_str(), "fetch" | "search"))))) {
             t.started_ms += (at_ms - since.max(t.started_ms)).max(0.0);
         }
         true
+    }
+
+    /// A card of made pictures, new or changed. A new one belongs to the call that asked for it: the one at work with its
+    /// words, else the oldest without a card; a subagent's to the call it runs in, the only one on this screen.
+    fn card(&mut self, m: &Value) {
+        let known = self.made.iter().position(|(_, x)| x["id"] == m["id"]);
+        let first = m["own"] != true && !m["takes"].as_array().into_iter().flatten().any(|t| t["files"].as_array().is_some_and(|f| !f.is_empty()));
+        let call = match known {
+            Some(i) => { self.made[i].1 = m.clone(); self.made[i].0.clone() }
+            None if first => {
+                let open: Vec<&Tool> = self.blocks.iter().filter_map(|b| if let Block::Tool(t) = b { Some(t) } else { None }).filter(|t| t.open() && !self.made.iter().any(|x| x.0 == t.id)).collect();
+                let mine = || open.iter().filter(|t| own_name(&t.name) == "make");
+                let Some(id) = mine().find(|t| t.input["prompt"] == m["call"]).or_else(|| mine().next()).or(open.last()).map(|t| t.id.clone()) else { return };
+                self.made.push((id.clone(), m.clone()));
+                id
+            }
+            None => return,
+        };
+        if let Some(Block::Tool(t)) = self.blocks.newest_mut(|b| matches!(b, Block::Tool(t) if t.id == call)) && m["own"] == true {
+            t.result = Some(crate::make::words(m));
+        }
+    }
+
+    /// The message on screen as `said` went out with tazuna's note before it.
+    pub fn sent_as(&mut self, said: &str, sent: &str) {
+        if let Some(Block::Prompt(p)) = self.blocks.newest_mut(|b| matches!(b, Block::Prompt(_))) && p == said {
+            *p = sent.into();
+        }
+    }
+
+    /// Cards whose pictures were still on their way when the process that made them went.
+    fn cards_ended(&mut self) {
+        for i in 0..self.made.len() {
+            if matches!(self.made[i].1["state"].as_str(), Some("making" | "asks")) && !crate::make::under_way(self.made[i].1["id"].as_str().unwrap_or_default()) {
+                let mut m = self.made[i].1.clone();
+                (m["state"], m["why"]) = (json!("failed"), json!("tazuna was closed before it came."));
+                self.card(&m);
+            }
+        }
     }
 
     /// The pause as a window and a phone get it.
@@ -1699,6 +1744,9 @@ impl Session {
                 if let Some(at) = &t.at {
                     v["at"] = json!(at);
                 }
+                if let Some((_, m)) = self.made.iter().find(|m| m.0 == t.id) {
+                    v["made"] = m.clone();
+                }
                 v
             }
             Block::Done(d) => {
@@ -1709,6 +1757,9 @@ impl Session {
                 }
                 if d.routed_chat {
                     v["routed_chat"] = json!(true);
+                }
+                if d.made {
+                    v["made"] = json!(true);
                 }
                 // how the run was paid, where it is known: absent otherwise, and the window then says only its total
                 if let Some(b) = &d.bill {
@@ -2116,7 +2167,7 @@ impl Session {
         let need = self.need.take();
         let heard = std::mem::take(&mut self.run_heard);
         let tests = ran::at_the_end(&self.blocks, &self.cwd);
-        self.push(Block::Done(Summary { ok, secs, turns, cost, usage, stopped, routed_chat, run_cost: priced.then_some(run_cost), run_usage, bill, estimate, basis, uncounted, sub_calls, changes, tests, compaction, ended_at, cut: false, need, settling: None, heard }));
+        self.push(Block::Done(Summary { ok, secs, turns, cost, usage, stopped, routed_chat, run_cost: priced.then_some(run_cost), run_usage, bill, estimate, basis, uncounted, sub_calls, changes, tests, compaction, ended_at, cut: false, need, settling: None, heard, made: false }));
     }
 
     /// The files the run ending now changed with its edit tools, in the order first changed (design review 13). A write
@@ -2783,13 +2834,41 @@ impl Session {
                 self.cost_base += c;
                 self.paid_base += c;
                 self.exact_cost = self.exact_cost.map(|x| x + c);
-                let via = s(&e["via"]);
-                match self.run_heard.iter_mut().find(|(v, _)| *v == via) {
-                    Some((_, sum)) => *sum += c,
-                    None if c > 0.0 => self.run_heard.push((via, c)),
-                    None => {}
+                // the user's own pictures: no part of the reply that runs or comes next, so of what was before it
+                if e["own"] == true {
+                    if let Some(k) = self.blocks.iter().rposition(|b| matches!(b, Block::Done(_))) && let Some(Block::Done(d)) = self.blocks.get_mut(k) {
+                        d.cost += c;
+                    }
+                } else {
+                    let via = s(&e["via"]);
+                    match self.run_heard.iter_mut().find(|(v, _)| *v == via) {
+                        Some((_, sum)) => *sum += c,
+                        None if c > 0.0 => self.run_heard.push((via, c)),
+                        None => {}
+                    }
                 }
             }
+            // pictures the user asked for at the message box (make.rs): their words, the card, and no reply to wait for
+            (Some("harness_make"), _) => {
+                self.theirs = false;
+                self.unsent.clear();
+                self.unanswered = None;
+                let m = &e["made"];
+                let id = s(&m["id"]);
+                self.push(Block::Prompt(s(&e["text"])));
+                self.push(Block::Tool(Tool { id: id.clone(), name: crate::make::TOOL.into(), input: json!({"prompt": m["call"], "title": m["title"], "count": m["want"]}), result: Some(String::new()), error: false,
+                    started_ms: at_ms, done_ms: Some(at_ms), sub: None, at: None, tests: None, word: None, lines: None }));
+                self.made.push((id, m.clone()));
+                self.end_run(true, 0.0, 0, false, false, false, (false, Basis::Told), 0, false);
+                if let Some(Block::Done(d)) = self.blocks.last_mut() {
+                    d.made = true;
+                }
+                if self.activity == Activity::Ready {
+                    self.activity = Activity::Done;
+                }
+            }
+            // a card as it is now: a picture came, it was changed, put in the project
+            (Some("harness_made"), _) => self.card(&e["made"]),
             // held between two steps, or before a message, until the plan has room again (live.rs `watch_pause`)
             (Some("harness_paused"), _) => {
                 self.go_on(at_ms);
@@ -6358,6 +6437,67 @@ mod tests {
         assert_eq!((&d[1].1["plan"], &d[1].1["provider"], d[1].1.get("estimate")), (&json!(false), &json!("SubRouter"), None), "it said: not billed");
         let own: Vec<f64> = d.iter().map(|(_, b)| b["run_cost"].as_f64().unwrap()).collect();
         assert!((own[1] - 0.02).abs() < 1e-9 && (own[2] - 0.3).abs() < 1e-9 && (s.cost() - 1.32).abs() < 1e-9, "{own:?} {}", s.cost());
+    }
+
+    /// Pictures made on the way (make.rs): a card on the call that asked for them, one of the user's own without a reply, and what
+    /// they cost in the conversation's sum, but in no reply's that did not ask for them.
+    #[test]
+    fn made_pictures_stand_on_their_call_and_the_users_own_are_no_reply() {
+        let file = |n: u64| json!({"path": format!("/m/{n}.png")});
+        let card = |id: &str, call: &str, state: &str, files: Vec<Value>, own: bool| json!({"id": id, "call": call, "title": "T", "by": "M", "via": "X", "state": state, "want": 2, "takes": [{"said": "First", "files": files, "cost": 0.02}], "own": own});
+        let made = |s: &Session| s.view()["blocks"].as_array().unwrap().iter().filter(|b| b["kind"] == "tool").map(|b| b["made"].clone()).collect::<Vec<_>>();
+        let mut s = Session::new("", "medium");
+        s.apply(&json!({"type": "system", "subtype": "init", "model": "claude-opus-5-5"}), 0.0);
+        s.apply(&json!({"type": "harness_user", "text": "two logos"}), 1.0);
+        let call = |id: &str, p: &str| json!({"type": "tool_use", "id": id, "name": crate::make::TOOL, "input": {"prompt": p}});
+        s.apply(&json!({"type": "assistant", "message": {"content": [call("t1", "a fox"), call("t2", "an owl")]}}), 2.0);
+        // each on the call with its words, whichever came first
+        s.apply(&json!({"type": "harness_made", "made": card("m2", "an owl", "making", vec![], false)}), 3.0);
+        s.apply(&json!({"type": "harness_made", "made": card("m1", "a fox", "making", vec![], false)}), 3.0);
+        s.apply(&json!({"type": "harness_made", "made": card("m2", "an owl", "done", vec![file(1)], false)}), 4.0);
+        let m = made(&s);
+        assert!(m[0]["id"] == "m1" && m[0]["state"] == "making" && m[1]["id"] == "m2" && m[1]["state"] == "done", "{m:?}");
+        // one that is not here (another conversation's, come late) is not put on what happens to be open
+        s.apply(&json!({"type": "harness_made", "made": card("m9", "x", "done", vec![file(9)], false)}), 4.0);
+        s.apply(&json!({"type": "harness_made", "made": card("m8", "x", "making", vec![], true)}), 4.0);
+        assert_eq!(s.made.len(), 2);
+        s.apply(&json!({"type": "harness_heard", "cost": 0.02, "model": "m", "via": "X"}), 5.0);
+        for id in ["t1", "t2"] { s.apply(&json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": id, "content": "ok"}]}}), 6.0); }
+        s.apply(&json!({"type": "result", "subtype": "success", "total_cost_usd": 0.1}), 7.0);
+        // the user's own: its words, its card, an end that is no reply's
+        s.apply(&json!({"type": "harness_make", "text": "/image a cat", "made": card("made-7", "a cat", "making", vec![], true)}), 8.0);
+        let v = s.view();
+        let b = &v["blocks"].as_array().unwrap()[v["blocks"].as_array().unwrap().len() - 3..];
+        assert!(b[0]["kind"] == "prompt" && b[0]["text"] == "/image a cat" && b[1]["id"] == "made-7" && b[1]["running"] == false && b[1]["made"]["state"] == "making" && b[2]["kind"] == "done" && b[2]["made"] == true, "{b:?}");
+        // a reply runs meanwhile; what the pictures cost is not its own
+        s.apply(&json!({"type": "harness_user", "text": "go on"}), 9.0);
+        s.apply(&json!({"type": "harness_made", "made": card("made-7", "a cat", "done", vec![file(2), file(3)], true)}), 10.0);
+        s.apply(&json!({"type": "harness_heard", "cost": 0.5, "model": "m", "via": "X", "own": true}), 10.0);
+        s.apply(&json!({"type": "result", "subtype": "success", "total_cost_usd": 0.3}), 11.0);
+        let d: Vec<Value> = s.view()["blocks"].as_array().unwrap().iter().filter(|b| b["kind"] == "done").cloned().collect();
+        let own: Vec<f64> = d.iter().map(|b| (b["run_cost"].as_f64().unwrap_or(0.0) * 100.0).round() / 100.0).collect();
+        assert!(own == [0.12, 0.0, 0.2] && (s.cost() - 0.82).abs() < 1e-9 && d[2].get("heard").is_none(), "{own:?} {}", s.cost());
+        assert!(matches!(s.blocks.iter().find(|b| matches!(b, Block::Tool(t) if t.id == "made-7")), Some(Block::Tool(t)) if t.result.as_deref() == Some("/m/2.png\n/m/3.png\n$0.02 by M through X")), "for the terminal, which draws none");
+        // only what changed goes to the window, a card far up too
+        s.view_since(&mut vec![]);
+        s.apply(&json!({"type": "harness_made", "made": card("m1", "a fox", "done", vec![file(4)], false)}), 12.0);
+        let (from, v) = s.view_since(&mut vec![]);
+        assert!(from <= 1 && v["blocks"].to_string().contains("/m/4.png"), "{from}");
+        // as another tazuna gets it, and opened again after it was closed in the middle
+        let mut there = Session::new("", "medium");
+        let mut came = back::Came::default();
+        there.take_view(&s.view(), &[], &mut came, 12.0);
+        there.take_view(&s.view(), &[], &mut came, 13.0);
+        assert_eq!((made(&there), there.made.len()), (made(&s), 3));
+        assert_eq!(there.blocks.iter().filter(|b| matches!(b, Block::Done(d) if d.made)).count(), 1);
+        s.apply(&json!({"type": "harness_make", "text": "/image a dog", "made": card("made-8", "a dog", "making", vec![], true)}), 13.0);
+        s.replayed(14.0, None);
+        assert!(made(&s)[3]["state"] == "failed" && made(&s)[3]["why"] == "tazuna was closed before it came." && made(&s)[1]["state"] == "done");
+        // a subagent's call is not on this screen: its card stands on the call it works in
+        s.apply(&json!({"type": "harness_user", "text": "ask someone"}), 15.0);
+        s.apply(&json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "a1", "name": "Agent", "input": {}}]}}), 16.0);
+        s.apply(&json!({"type": "harness_made", "made": card("m5", "y", "making", vec![], false)}), 17.0);
+        assert_eq!(s.made.last().unwrap().0, "a1");
     }
 
     #[test]

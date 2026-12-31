@@ -84,6 +84,7 @@ export type ViewBlock =
       /** what a model for that job made here, while it does and after (lib/making.ts) */
       made?: import("./making").Made | null }
   | { kind: "done"; ok: boolean; secs: number; turns: number; cost: number; usage: Usage; stopped: boolean;
+      /** the end of what the user had made at the box (`/image`): no reply */ made?: boolean;
       routed_chat?: boolean;
       /** a failed turn that waits for something of the user's: another key, signing in again, money on the account */
       need?: import("./types").Need;
@@ -571,8 +572,12 @@ export const core = {
   /** who listens: played a test sound first (the answer is the next settings) */
   pickEars: (id: string) => to("op", { msg: { op: "ears", pick: id } }),
   setEars: (on: boolean) => to("op", { msg: { op: "ears", on } }),
+  /** what is picked for each job: asked as a conversation opens (`onJobs`), and in each settings answer */
+  askJobs: () => to("op", { msg: { op: "jobs", ask: true } }),
   pickJob: (job: string, pick: string | null) => to("op", { msg: { op: "jobs", job, pick } }),
   askFrom: (dollars: number | null) => to("op", { msg: { op: "jobs", ask_from: dollars } }),
+  /** the files made so far, all of them (what was put in a project stays there) */
+  clearMade: () => to("op", { msg: { op: "jobs", clear: true } }),
   /** something a model made (`id`: its step): used, changed, made again, stopped, its question answered; `new` from the box */
   make: (what: "use" | "back" | "change" | "more" | "stop" | "answer" | "new", id: string | null, more: Record<string, unknown> = {}) => to("op", { msg: { op: "make", do: what, id, ...more } }),
   /** a made or a watched film, where the page may play it from */
@@ -643,6 +648,7 @@ export const core = {
   /** the branch checked out in a folder's repository (null outside one, or on a detached HEAD): the header's chip */
   gitBranch: (path: string) => invoke<string | null>("git_branch", { path }),
   onSettings: (cb: (s: Settings) => void) => on<Settings>("settings", cb),
+  onJobs: (cb: (j: import("./making").Jobs) => void) => on<{ jobs: import("./making").Jobs }>("jobs", (m) => cb(m.jobs)),
   rename: (id: string, title: string) => to("op", { msg: { op: "rename", id, title } }),
   hide: (id: string) => to("op", { msg: { op: "hide", id } }),
   /** a removed conversation listed again (Undo after Remove, Put back in the Removed group) */

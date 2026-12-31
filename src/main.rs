@@ -68,6 +68,7 @@ mod behave;
 mod beside;
 mod browse;
 mod hear;
+mod make;
 mod changes;
 mod chats;
 mod create;
@@ -470,6 +471,15 @@ fn main() -> Result<()> {
         if let Some(p) = &h.paid { hear::log(&base, p) }
         println!("{}", h.text);
         std::process::exit(i32::from(h.failed));
+    }
+    // `tazuna make WORDS [COUNT]`: pictures by the model picked for them (make.rs; /image or the app's Settings)
+    if std::env::args().nth(1).as_deref() == Some("make") {
+        let a: Vec<String> = std::env::args().skip(2).collect();
+        let place = make::Place { cwd: std::env::current_dir()?, base: labels::dir()?, chat: "terminal".into() };
+        // (typed by the user, who is there: no question)
+        let (said, failed) = make::call(&json!({"prompt": a.first(), "count": a.get(1)}), &place, &|_| Ok(true), &|| false, std::sync::Arc::new(|_| {}));
+        println!("{}", said[0]["text"].as_str().unwrap_or_default().trim_end_matches("Here it is, small:").trim_end_matches("Here they are, small, in this order:").trim_end());
+        std::process::exit(i32::from(failed));
     }
     if std::env::args().nth(1).as_deref() == Some("automations") {
         // `tazuna automations [add|run|on|off|remove|closed]`: messages that send themselves (automations.rs)
@@ -2089,8 +2099,8 @@ impl std::io::Write for Answer<'_> {
 }
 
 /// What a window may ask of its tazuna, by name; anything else is left out.
-const OPS: [&str; 83] = ["phone", "sync", "computers", "pic", "alone", "allow_checks", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "seller_costs", "seller_facts", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "chats", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
-    "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "git", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall", "keep_warm", "firecrawl", "pause_at_limit", "go_on", "ears",
+const OPS: [&str; 85] = ["phone", "sync", "computers", "pic", "alone", "allow_checks", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "seller_costs", "seller_facts", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "chats", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
+    "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "git", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall", "keep_warm", "firecrawl", "pause_at_limit", "go_on", "ears", "jobs", "make",
     "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_restore", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
 
 /// `tazuna app-server [flags]` (2026-11-15): tazuna's core behind the desktop app (docs/DESKTOP.md). Commands come as JSON
@@ -2290,6 +2300,8 @@ fn app_server(a: &Args) -> Result<()> {
     // (turns::by_agent)
     let mut tool_runs: turns::ToolRuns = Vec::new();
     let mut undo_note: Option<String> = None;
+    // pictures asked for while a reply was at work: made once it is done
+    let mut own_pictures: Vec<serde_json::Value> = vec![];
     // the undos Redo can take back, newest last, each with the note the model gets for it: only while nothing was sent since
     // (the note still waits); a message sent clears them
     let mut redoable: Vec<(usize, String)> = Vec::new();
@@ -3129,8 +3141,11 @@ fn app_server(a: &Args) -> Result<()> {
                             let _ = writeln!(o, "{}", json!({"type": "settings", "providers": providers, "data_any": live.data_any, "route": route_on(),
                                 "unsaved": unsaved.take(), "keys_error": models::keys_unreadable(), "model_blocked": untrusted_in_use(&live).is_some(),
                                 "version": env!("CARGO_PKG_VERSION"), "spend_cap": live::spend_cap(), "spent_24h": live::paid_since(&labels::dir()?.join("runs.jsonl"), now.saturating_sub(86_400)),
-                                "autocompact": live::autocompact(), "recall": recall::enabled(), "keep_warm": live::keeps_warm(), "pause_at_limit": pause::wanted(), "firecrawl": firecrawl::on(), "ears": hear::view(|| app_catalog().unwrap_or_default()), "reasoning_as_text": match live::reasoning_as_text() { Some(true) => "on", Some(false) => "off", None => "auto" }}));
+                                "autocompact": live::autocompact(), "recall": recall::enabled(), "keep_warm": live::keeps_warm(), "pause_at_limit": pause::wanted(), "firecrawl": firecrawl::on(), "ears": hear::view(|| app_catalog().unwrap_or_default()), "jobs": make::view(), "reasoning_as_text": match live::reasoning_as_text() { Some(true) => "on", Some(false) => "off", None => "auto" }}));
                             let _ = o.flush();
+                            drop(o);
+                            let tx = tx.clone();
+                            make::look(move || drop(tx.send(json!({"op": "settings"}))));
                         }
                         // a provider's key from the settings page: saved and its host trusted, as /login does
                         // a sign-in instead (oauth.rs): {"sign_out": true}, else a sign-in, whose warning (where it has one) comes
@@ -3282,6 +3297,40 @@ fn app_server(a: &Args) -> Result<()> {
                                 });
                             }
                         },
+                        // the models for single jobs (make.rs): {"job", "pick": id or null}, {"ask_from": dollars or null}, or
+                        // {"clear": true}: the files made so far deleted; {"ask": true}: what is picked, for the message box
+                        // (read beside this loop: a provider's list can be a megabyte)
+                        Some("jobs") if cmd["ask"] == true => {
+                            let tx = tx.clone();
+                            std::thread::spawn(move || {
+                                let say = move || drop(tx.send(json!({"op": "jobs", "now": make::view()})));
+                                say();
+                                make::look(say);
+                            });
+                        }
+                        Some("jobs") if cmd["now"].is_object() => {
+                            let mut o = out.lock();
+                            let _ = writeln!(o, "{}", json!({"type": "jobs", "jobs": cmd["now"]}));
+                            let _ = o.flush();
+                        }
+                        Some("jobs") => {
+                            unsaved = match cmd["job"].as_str() {
+                                None if cmd["clear"] == true => labels::dir().map_err(|e| format!("{e:#}")).and_then(|d| make::clear(&d)),
+                                None => make::ask_from(cmd["ask_from"].as_f64()),
+                                Some("picture") => make::pick(cmd["pick"].as_str()),
+                                Some(j) => Err(format!("no model does {j} yet")),
+                            }.err();
+                            let _ = tx.send(json!({"op": "settings"}));
+                        }
+                        // pictures: asked for at the message box ("do": "new"), or what is done with a card ("id": its step)
+                        Some("make") if cmd["do"] == "new" => match busy(&s) || !live.idle() || !live.pending.is_empty() {
+                            true => {
+                                info(&mut s, "Your pictures are made as soon as this reply is done.".into());
+                                own_pictures.push(cmd);
+                            }
+                            false => own_picture(&mut live, &mut s, &cmd, &send_back),
+                        },
+                        Some("make") => card_op(&mut live, &mut s, &cmd, &cwd),
                         // whether a paused Claude conversation's cache is kept warm: every open conversation follows it
                         Some("keep_warm") => {
                             unsaved = keep_setting(live::keep_warm_file(), (cmd["on"] != true).then_some("off")).err().map(|e| format!("{e:#}"));
@@ -3520,6 +3569,10 @@ fn app_server(a: &Args) -> Result<()> {
         if let Some(f) = &mut far {
             let up = link.borrow().as_ref().is_some_and(phone::link::Link::is_met);
             far_out(f.pass(up));
+        }
+        if !own_pictures.is_empty() && live.idle() && !busy(&s) && live.pending.is_empty() {
+            own_picture(&mut live, &mut s, &own_pictures.remove(0), &send_back);
+            changed = true;
         }
         for (t, e) in live.poll() {
             if e["type"] == "result" && let Some(r) = e["result"].as_str() {
@@ -4593,6 +4646,9 @@ fn question(req: &serde_json::Value) -> String {
 fn question_in(req: &serde_json::Value, cwd: &str) -> String {
     let (tool, what, note) = question_parts(req);
     let what = if matches!(tool.as_str(), "Bash" | "bash") { ui::strip_cd(&what, cwd).to_string() } else { what };
+    if req["request"]["page"]["kind"] == "price" {
+        return format!("{what}: {}  (once only)", session::shown(req["request"]["page"]["text"].as_str().unwrap_or_default(), 300));
+    }
     let tool = notice_title(req).map_or(tool, String::from);
     format!("{tool}: {what}  ({note})")
 }
@@ -4637,6 +4693,11 @@ fn asking_view(req: &serde_json::Value) -> serde_json::Value {
         let text = |k: &str| p[k].as_str().map(|t| session::shown(t, 300));
         a["page"] = json!({"kind": kind, "host": text("host"), "why": text("why"), "shot": p["shot"].as_str().filter(|s| s.starts_with("data:image/"))});
     }
+    // what a round of pictures would cost (make.rs)
+    if p["kind"] == "price" {
+        a["page"] = serde_json::Value::Null;
+        a["notice"] = json!({"title": p["title"], "text": p["text"], "yes": p["yes"], "no": p["no"]});
+    }
     // no permission but something to know, with its own two answers
     if let Some(title) = notice_title(req) {
         a["notice"] = json!({"title": title, "text": firecrawl::TEXT, "yes": firecrawl::YES, "no": firecrawl::NO});
@@ -4671,6 +4732,8 @@ fn question_parts(req: &serde_json::Value) -> (String, String, String) {
     // a call the model wrote as text, an edits-mode write outside the project, or one in a turn a chat handed over, gets no "always": a or y both allow it once (live.rs)
     let note = if r["notice"].is_string() {
         format!("once only: {}", firecrawl::TEXT)
+    } else if r["page"]["kind"] == "price" {
+        format!("once only: {}", session::shown(r["page"]["text"].as_str().unwrap_or_default(), 300))
     } else if r["from_text"] == true {
         "once only: the model wrote this call as text".to_string()
     } else if r["outside"] == true {
@@ -8614,6 +8677,26 @@ fn run_live(
                     }
                     continue;
                 }
+                // /image: who makes pictures (make.rs), as in the app's Settings; /image and words: made by it, without the agent
+                if text == "/image" || text.starts_with("/image ") {
+                    let arg = text["/image".len()..].trim();
+                    let find = arg.strip_prefix("find").filter(|r| r.is_empty() || r.starts_with(' ')).map(str::trim);
+                    let no = match (arg.parse::<usize>(), arg, find) {
+                        (Ok(n), ..) => match make::numbered(n) { Some(id) => make::pick(Some(&id)).err(), None => Some(format!("There is no {n} in the list shown last.")) },
+                        (_, "off", _) => make::pick(None).err(),
+                        (_, "", _) | (.., Some(_)) => None,
+                        _ if !live.idle() => Some("Wait until the reply is done, then ask for the picture.".into()),
+                        _ => {
+                            match live.make_own(&json!({"words": arg, "said": text, "want": 1})) {
+                                Ok((t, e)) => s.apply(&e, t),
+                                Err(why) => s.apply(&json!({"type": "harness_info", "text": format!("not made: {why}")}), live.elapsed_ms()),
+                            }
+                            continue;
+                        }
+                    };
+                    v.list = Some(info_panel("image", make::panel(find.unwrap_or_default(), no.as_deref()).into_iter().map(|(l, dim)| (l, if dim { ui::Tone::Dim } else { ui::Tone::Plain })).collect()));
+                    continue;
+                }
                 // /keep-warm on|off: whether a paused Claude conversation's cache is kept warm. Kept, as in the app's Settings
                 if text == "/keep-warm" || text.starts_with("/keep-warm ") {
                     let at = live.elapsed_ms();
@@ -9979,9 +10062,10 @@ fn agent_send(live: &mut live::Live, s: &mut Session, text: &str, cwd: &std::pat
     if turn.is_none() {
         *turn = turns::snapshot(cwd).map(|b| (b, false));
     }
-    let text = with_undo_note(undo_note, text);
-    match live.send_typed(&text) {
-        Ok((t, e)) => { if show { s.apply(&e, t); } true }
+    let sent = with_undo_note(undo_note, &with_cards(live, s, text));
+    match live.send_typed(&sent) {
+        // (on screen already: with the note it went with, as it stands there when the conversation is opened again)
+        Ok((t, e)) => { if show { s.apply(&e, t) } else if sent != text { s.sent_as(text, &sent) } true }
         Err(e) => {
             *turn = None;
             // not `show`n here: on screen since the router's check began, and counting as work since
@@ -9989,6 +10073,50 @@ fn agent_send(live: &mut live::Live, s: &mut Session, text: &str, cwd: &std::pat
             false
         }
     }
+}
+
+/// Pictures asked for at the message box: the card is there at once, or the words go back into the box with why not.
+fn own_picture(live: &mut live::Live, s: &mut Session, cmd: &serde_json::Value, send_back: &impl Fn(&serde_json::Value, &serde_json::Value)) {
+    match live.make_own(cmd) {
+        Ok((t, e)) => s.apply(&e, t),
+        Err(why) => {
+            s.apply(&note(format!("not made: {why}"), true), live.elapsed_ms());
+            send_back(&json!({"type": "send_rejected", "text": cmd["said"].as_str().or(cmd["words"].as_str())}), &cmd["draft"]);
+        }
+    }
+}
+
+/// What the user does with a card of pictures (make.rs): put in the project or taken back out, changed, more, stopped.
+fn card_op(live: &mut live::Live, s: &mut Session, cmd: &serde_json::Value, cwd: &Path) {
+    let Some(made) = s.made.iter().find(|m| Some(m.0.as_str()) == cmd["id"].as_str()).map(|m| m.1.clone()) else { return };
+    let done = match cmd["do"].as_str() {
+        Some("use") => make::put(&made, cmd, cwd).map(Some),
+        Some("back") => make::back(&made, cwd).map(Some),
+        Some("change" | "more") => live.make_again(&made, cmd).map(|()| None),
+        Some("stop") => {
+            make::stop(made["id"].as_str().unwrap_or_default());
+            Ok(None)
+        }
+        _ => Ok(None),
+    };
+    match done {
+        Ok(Some(m)) => {
+            let (t, e) = live.note_card(&m);
+            s.apply(&e, t);
+        }
+        Ok(None) => {}
+        Err(why) => s.apply(&note(format!("pictures: {why}"), true), live.elapsed_ms()),
+    }
+}
+
+/// A message with what the user did with pictures since the last one, once (make.rs `told`); a command goes as it is.
+fn with_cards(live: &mut live::Live, s: &mut Session, text: &str) -> String {
+    let Some((said, cards)) = make::told(s.made.iter().map(|m| &m.1)).filter(|_| !text.starts_with('/')) else { return text.to_string() };
+    for m in cards {
+        let (t, e) = live.note_card(&m);
+        s.apply(&e, t);
+    }
+    if said.is_empty() { text.to_string() } else { format!("{said}\n\n{text}") }
 }
 
 /// A message with the undo's note before it, once. A command (`/compact`, a skill) must reach claude as one: the note waits
@@ -13611,6 +13739,49 @@ not json"#;
         assert!(super::model_route("mock-coder-7b", false, on(models::State::Unchecked)).unwrap().is_some(), "an unchecked route as /model takes it");
         assert!(super::model_route("mock-coder-7b", false, on(models::State::NoKey)).is_err(), "no key: the start says why, not claude");
         assert!(super::model_route("mock-coder-7b", true, on(models::State::Untrusted)).unwrap().is_some(), "--data any lets an untrusted one run");
+    }
+
+    /// What pictures would cost is asked in its own words, in the window and in the terminal; what is done with a card and what
+    /// the agent hears of it; a conversation of pictures alone is read back from its recording.
+    #[test]
+    fn pictures_are_asked_about_and_the_agent_is_told_of_them_once() {
+        let ask = json!({"request": {"tool_name": make::TOOL, "input": {"url": "Make 4 pictures for about $0.20?"}, "page": {"kind": "price", "title": "Make 4 pictures for about $0.20?", "text": "M through X.", "yes": "Make it", "no": "Don’t"}}});
+        let a = super::asking_view(&ask);
+        assert!(a["notice"] == json!({"title": "Make 4 pictures for about $0.20?", "text": "M through X.", "yes": "Make it", "no": "Don’t"}) && a["once"] == true && a["page"].is_null() && a["tool"] == "make", "{a}");
+        assert_eq!(super::question(&ask), "Make 4 pictures for about $0.20?: M through X.  (once only)");
+        let id = "chat-index-7".to_string();
+        let card = |state: &str, files: serde_json::Value| json!({"id": "made-1", "call": "a fox", "title": "A fox", "by": "M", "via": "X", "state": state, "want": 1, "takes": [{"said": "First", "files": files, "cost": 0.01}], "own": true, "news": state == "done", "put": "fox.png", "at": null});
+        let events: Vec<(f64, serde_json::Value)> = vec![(0.0, json!({"type": "harness_notice", "text": "── new conversation ──"})), (1.0, json!({"type": "harness_make", "text": "/image a fox", "made": card("making", json!([])), "tazuna_session_id": id})),
+            (9.0, json!({"type": "harness_made", "made": card("done", json!([{"path": "/m/fox-1.png"}])), "tazuna_session_id": id})), (10.0, json!({"type": "harness_notice", "text": "── new conversation ──"})), (11.0, json!({"type": "harness_user", "text": "else"}))];
+        let parts = super::conversation(&events, std::slice::from_ref(&id));
+        assert_eq!(parts.iter().map(Vec::len).collect::<Vec<_>>(), [2]);
+        let (mut live, dir) = live::stub::live("pictures-told");
+        let mut s = Session::new("", "medium");
+        parts[0].iter().for_each(|(t, e)| s.apply(e, *t));
+        assert_eq!(super::with_cards(&mut live, &mut s, "/compact"), "/compact", "a command goes as it is, and the note waits");
+        let said = super::with_cards(&mut live, &mut s, "use it");
+        assert!(said.starts_with("[tazuna: the user had pictures made without you, they are on screen: “A fox” by M, in the folder /m/ : fox-1.png]\n\nuse it"), "{said}");
+        assert_eq!(super::with_cards(&mut live, &mut s, "again"), "again", "once");
+        // put in the project, and taken out again; one that is not there says so in the conversation
+        std::fs::write(dir.join("fox-1.png"), b"\x89PNG\r\n\x1a\n1").unwrap();
+        s.made[0].1["takes"][0]["files"][0]["path"] = json!(dir.join("fox-1.png"));
+        let mut op = |s: &mut Session, c: serde_json::Value| super::card_op(&mut live, s, &c, &dir);
+        op(&mut s, json!({"do": "use", "id": "made-1", "take": 0, "one": 0}));
+        assert!(dir.join("fox.png").is_file() && s.made[0].1["at"] == json!([0, 0]) && s.made[0].1["news"] == true);
+        op(&mut s, json!({"do": "back", "id": "made-1"}));
+        assert!(!dir.join("fox.png").exists() && s.made[0].1["at"].is_null());
+        let n = s.blocks.len();
+        for c in [json!({"do": "use", "id": "gone"}), json!({"do": "stop", "id": "made-1"}), json!({"do": "answer", "id": "made-1"})] { op(&mut s, c) }
+        assert_eq!(s.blocks.len(), n);
+        op(&mut s, json!({"do": "use", "id": "made-1", "take": 3, "one": 0}));
+        op(&mut s, json!({"do": "change", "id": "made-1", "take": 0, "one": 0, "text": "x"}));
+        assert!(matches!(&s.blocks[n], session::Block::Notice { text, error: true, .. } if text == "pictures: there is no such picture") && matches!(&s.blocks[n + 1], session::Block::Notice { text, .. } if text.contains("no model makes pictures any more")));
+        // asked for at the box with nobody to make them: the words go back there
+        let sent = std::cell::RefCell::new(vec![]);
+        super::own_picture(&mut live, &mut s, &json!({"words": "a fox", "said": "/image a fox", "draft": 3}), &|e: &serde_json::Value, d: &serde_json::Value| sent.borrow_mut().push((e.clone(), d.clone())));
+        assert_eq!(*sent.borrow(), [(json!({"type": "send_rejected", "text": "/image a fox"}), json!(3))]);
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

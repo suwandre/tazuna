@@ -320,6 +320,11 @@ fn tool_list(mode: &str, web: bool) -> Vec<Value> {
         let t = crate::hear::tool();
         fns.push(json!({"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["inputSchema"]}}));
     }
+    // one that makes pictures (make.rs), likewise
+    if std::env::var_os("TAZUNA_MAKER").is_some() {
+        let t = crate::make::tool();
+        fns.push(json!({"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["inputSchema"]}}));
+    }
     fns
 }
 
@@ -2837,7 +2842,7 @@ impl Loop {
                             Some(h) => h.call(&input),
                             None => ("MCP is off: the user turns it on with /mcp on".to_string(), true),
                         },
-                        Permit::Allow(input) if matches!(name.as_str(), "browser" | "hear") && self.tools.iter().any(|t| t["function"]["name"] == name.as_str()) => match self.in_tazuna(&name, &input, rx) {
+                        Permit::Allow(input) if matches!(name.as_str(), "browser" | "hear" | "make") && self.tools.iter().any(|t| t["function"]["name"] == name.as_str()) => match self.in_tazuna(&name, &input, rx) {
                             Some(r) => told_with(&r, results.len(), self.drop_images, &mut pictures),
                             None => {
                                 self.not_run(&parsed[k..], results);
@@ -3528,7 +3533,7 @@ impl Loop {
         let (system, tools, mode) = if read_only(input) {
             (EXPLORE_PROMPT.to_string(), read_only_tools(), "explore".to_string())
         } else {
-            let tools = self.tools.iter().filter(|t| !matches!(t["function"]["name"].as_str(), Some("agent" | "mcp" | "browser" | "hear"))).cloned().collect();
+            let tools = self.tools.iter().filter(|t| !matches!(t["function"]["name"].as_str(), Some("agent" | "mcp" | "browser" | "hear" | "make"))).cloned().collect();
             (format!("{}{SUBAGENT_RULE}", self.system), tools, self.mode.clone())
         };
         let (api, model, effort, price, max_out, session) = (self.api, self.model.clone(), self.effort.clone(), self.price, self.max_out, format!("{}-{id}", self.session));
@@ -3774,7 +3779,7 @@ impl Loop {
         Some(yes)
     }
 
-    /// A call to what tazuna's own process has, the page in the window (browse.rs) and the listener (hear.rs), sent as claude
+    /// A call to what tazuna's own process has, the page in the window (browse.rs), the listener (hear.rs) and the maker of pictures (make.rs), sent as claude
     /// sends it: its result, or None when the user stops.
     fn in_tazuna(&mut self, name: &str, input: &Value, rx: &Receiver<Value>) -> Option<Value> {
         self.asked += 1;
@@ -8401,7 +8406,7 @@ session: "s".into(),
         let mut l = asking_loop("default", &std::env::temp_dir(), ev.clone(), Some((tx, answer)));
         let input = json!({"do": [{"do": "look"}]});
         assert!(matches!(l.permit("browser", &input, &rx, false), Permit::Allow(_)) && !asks("plan", "browser") && !asks("handoff", "browser"));
-        assert!(!asks("default", "hear") && !asks("plan", "hear") && !asks("acceptEdits", "hear"));
+        assert!(["hear", "make"].iter().all(|t| !asks("default", t) && !asks("plan", t) && !asks("acceptEdits", t)));
         let r = l.in_tazuna("browser", &input, &rx).unwrap();
         let sent = ev.borrow().iter().find(|e| e["type"] == "control_request").cloned().unwrap();
         assert!(sent["request"]["subtype"] == "mcp_message" && sent["request"]["message"]["params"]["arguments"] == input && sent["request"]["server_name"] == crate::browse::SERVER, "{sent}");

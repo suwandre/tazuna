@@ -7,7 +7,7 @@
   // ── who can do what, at the prices their lists had on 2026-12-31 ──
   const mod = (id, name, via, price, unit, o = {}) => ({ id, name, via, price, unit, ...o }), pic = "a picture", sec = "a second", tr = "a track", let_ = "for 1,000 letters", hr = "an hour";
   const lead = [mod("astra", "GPT-6.3 Astra", "Mortera", null, "", { about: "By its tokens" }), mod("free", "Mortera Cloud", "Mortera", 0, ""), mod("opus", "Opus 5.6", "Claude", null, "", { about: "Your plan" }), mod("haiku", "Haiku 5.5", "Claude", null, "", { about: "Your plan" })];
-  const J = { ask_from: 0.1, list: [
+  const J = { ask_from: 0.1, kept: { files: 23, bytes: 31400000, dir: "/Users/x/.local/share/tazuna/made" }, list: [
     { id: "picture", pick: "muse", models: [mod("muse", "Muse Image 2", "SubRouter", 0.0059, pic, { best: true }), mod("nano", "Gemini Nano Banana 2.1", "SubRouter", 0.0072, pic), mod("grok", "Grok Imagine 2.0", "SubRouter", 0.0176, pic), mod("seed", "Seedream 5.5", "SubRouter", 0.353, pic)] },
     { id: "video", pick: "musev", models: [mod("musev", "Muse Video 2", "OpenRouter", 0.08, sec, { best: true }), mod("grokv", "Grok Imagine Video", "OpenRouter", 0.07, sec), mod("veo", "Veo 3.1 Fast", "OpenRouter", 0.1, sec)] },
     { id: "music", pick: "lyria", models: [mod("lyria", "Lyria 3 Clip", "OpenRouter", 0.04, tr, { best: true }), mod("lyria4", "Lyria 4", "OpenRouter", 0.1, tr)] },
@@ -91,7 +91,7 @@
     if (cmd === "send" && on) { const s = S[on]; s.blocks.push({ kind: "prompt", text: args.text }, text("This is the preview, so nobody answers here. The cards above and the commands `/image`, `/video`, `/music` and `/speak` do work."), done(1)); draw(on); return null; }
     if (m?.op === "resume" && START[m.id]) { setTimeout(() => open(m.id), 10); return null; } if (m?.op === "resume") on = null;
     if (m?.op === "make") { void act(m); return null; }
-    if (m?.op === "jobs") { if (m.job) job(m.job).pick = m.pick; else J.ask_from = m.ask_from; jobsSaid(); return null; }
+    if (m?.op === "jobs") { if (m.job) job(m.job).pick = m.pick; else if (m.clear) J.kept = { ...J.kept, files: 0, bytes: 0 }; else J.ask_from = m.ask_from; jobsSaid(); return null; }
     if (m?.op === "search_sessions") { setTimeout(() => emit("tazuna-view", { tid, msg: { type: "session_search", query: m.query, hits: search(m.query) } }), 180); return null; }
     return inv(cmd, args); };
   const back_ = T.transformCallback.bind(T); T.transformCallback = (cb, once) => back_((e) => { const m = e?.payload?.msg; if (m?.type === "sessions") { m.dirs = m.dirs.filter((d) => d.dir === P); m.pinned = []; } if (m?.type === "models") for (const c of m.choices) if (c.current) Object.assign(c, { model: MODEL, label: "Opus 5.6" }); return cb?.(e); }, once);

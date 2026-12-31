@@ -1362,7 +1362,7 @@ impl<F: Fn(Value)> Window<F> {
         let id = format!("page-{}", NEXT.fetch_add(1, SeqCst));
         let (tx, rx) = channel();
         self.desk.answers.lock().unwrap().insert(id.clone(), tx);
-        (self.say)(json!({"ask": {"type": "control_request", "request_id": id, "request": {"subtype": "can_use_tool", "tool_name": TOOL,
+        (self.say)(json!({"ask": {"type": "control_request", "request_id": id, "request": {"subtype": "can_use_tool", "tool_name": question["tool"].as_str().unwrap_or(TOOL),
             "input": {"url": question["what"].as_str().or(question["host"].as_str())}, "page": question}}}));
         (id, rx)
     }
@@ -1424,10 +1424,10 @@ impl<F: Fn(Value)> Ways for Window<F> {
     }
 }
 
-/// What the agent of a conversation has here: the page, and a model that listens to recordings (hear.rs), whose costs and
-/// copies go into tazuna's folder `base`.
+/// What the agent of a conversation has here: the page, a model that listens to recordings (hear.rs) and one that makes
+/// pictures (make.rs), whose costs and files go into tazuna's folder `base`, the pictures by their conversation `chat`.
 #[derive(Clone, Default)]
-pub struct Offers { pub page: bool, pub ears: bool, pub base: Option<PathBuf> }
+pub struct Offers { pub page: bool, pub ears: bool, pub makes: bool, pub base: Option<PathBuf>, pub chat: String }
 
 /// What listen recorded on the page, by the name it was told with (heard, s1), out of the window into a folder of its own.
 fn recorded(name: &str, w: &dyn Ways) -> Result<(PathBuf, PathBuf), String> {
@@ -1457,7 +1457,7 @@ pub fn message(desk: &Arc<Desk>, request: &Value, mode: &str, project: &Path, st
     match m["method"].as_str().unwrap_or_default() {
         "initialize" => say(answer(json!({"protocolVersion": m["params"]["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": SERVER, "version": env!("CARGO_PKG_VERSION")}}), &n)),
         "tools/list" => {
-            let tools: Vec<Value> = [has.page.then(tool), has.ears.then(crate::hear::tool)].into_iter().flatten().collect();
+            let tools: Vec<Value> = [has.page.then(tool), has.ears.then(crate::hear::tool), has.makes.then(crate::make::tool)].into_iter().flatten().collect();
             say(answer(json!({"tools": tools}), &n));
         }
         "tools/call" if stopped => say(answer(json!({"content": [text(STOPPED.into())], "isError": true}), &n)),
@@ -1482,6 +1482,18 @@ pub fn message(desk: &Arc<Desk>, request: &Value, mode: &str, project: &Path, st
                     (w.say)(json!({"heard": p}));
                 }
                 (w.say)(answer(json!({"content": [text(h.text)], "isError": h.failed}), &n));
+            });
+        }
+        "tools/call" if m["params"]["name"] == "make" => {
+            let place = crate::make::Place { cwd: project.to_path_buf(), base: has.base.unwrap_or_default(), chat: has.chat };
+            let (input, desk) = (m["params"]["arguments"].clone(), desk.clone());
+            // (its pictures come from threads of their own, some after the call was answered)
+            let say = Arc::new(Mutex::new(say));
+            std::thread::spawn(move || {
+                let tell: crate::make::Say = { let s = say.clone(); Arc::new(move |v| (s.lock().unwrap_or_else(std::sync::PoisonError::into_inner))(v)) };
+                let w = Window { run: desk.run.load(SeqCst), desk, say: { let t = tell.clone(); move |v| t(v) } };
+                let (content, failed) = crate::make::call(&input, &place, &|q| w.ask(q).map(|a| a.0), &|| w.over(), tell);
+                (w.say)(answer(json!({"content": content, "isError": failed}), &n));
             });
         }
         "tools/call" => {
@@ -2188,12 +2200,17 @@ mod tests {
         assert_eq!(rx.recv().unwrap()["answer"]["response"]["response"]["mcp_response"]["result"]["content"][0]["text"], STOPPED);
         // who has what: the page, a listener, both, neither
         let names = |page: bool, ears: bool| {
-            message(&desk, &ask(json!({"id": 5, "method": "tools/list"})), "auto", here, false, Offers { page, ears, base: None }, say(&tx));
+            message(&desk, &ask(json!({"id": 5, "method": "tools/list"})), "auto", here, false, Offers { page, ears, ..Default::default() }, say(&tx));
             rx.recv().unwrap()["answer"]["response"]["response"]["mcp_response"]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect::<Vec<_>>().join(" ")
         };
         assert_eq!([names(true, false), names(false, true), names(true, true), names(false, false)], ["browser", "hear", "browser hear", ""]);
+        // who makes pictures (make.rs): beside them; a call without one says so, and one after the stop does nothing
+        let make = |n: u64, method: &str, stopped: bool| { message(&desk, &ask(json!({"id": n, "method": method, "params": {"name": "make", "arguments": {"prompt": "x"}}})), "auto", here, stopped, Offers { makes: true, ears: true, ..Default::default() }, say(&tx));
+            rx.recv().unwrap()["answer"]["response"]["response"]["mcp_response"]["result"].clone() };
+        assert_eq!(make(8, "tools/list", false)["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(), ["hear", "make"]);
+        assert!(make(9, "tools/call", false)["content"][0]["text"].as_str().unwrap().starts_with("Not made: no model makes pictures any more") && make(10, "tools/call", true)["content"][0]["text"] == STOPPED);
         // a recording of the page's is fetched out of the window first; without a page the same name is a file's
-        let hear = |n: u64, page: bool, stopped: bool| message(&desk, &ask(json!({"id": n, "method": "tools/call", "params": {"name": "hear", "arguments": {"path": "heard"}}})), "auto", here, stopped, Offers { page, ears: true, base: None }, say(&tx));
+        let hear = |n: u64, page: bool, stopped: bool| message(&desk, &ask(json!({"id": n, "method": "tools/call", "params": {"name": "hear", "arguments": {"path": "heard"}}})), "auto", here, stopped, Offers { page, ears: true, ..Default::default() }, say(&tx));
         let told = || { let r = rx.recv().unwrap()["answer"]["response"]["response"]["mcp_response"]["result"].clone(); assert_eq!(r["isError"], true); r["content"][0]["text"].as_str().unwrap().to_string() };
         hear(6, false, false);
         assert!(told().starts_with("Not heard: nobody listens any more: "), "it went on to the listener (none in a test's other threads)");

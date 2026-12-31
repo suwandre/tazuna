@@ -3741,6 +3741,7 @@ pub fn tool_summary(t: &Tool, s: &Session) -> String {
         "earlier" => earlier_label(t, s),
         "browser" => crate::browse::label(i),
         "hear" => hear_label(t, s),
+        "make" => i["title"].as_str().filter(|x| !x.is_empty()).or(i["prompt"].as_str()).unwrap_or("pictures").to_string(),
         _ => i.to_string(),
     }
 }
@@ -4199,7 +4200,7 @@ fn asked_elsewhere(s: &Session, v: &View) -> Option<Tool> {
     let (name, input) = s.asked.front().filter(|_| v.asking.is_some())?;
     let here = s.asked_call().is_some_and(|i| matches!(&s.blocks[i], Block::Tool(x) if x.name == *name && x.input == *input));
     // (Firecrawl's notice is about the page or the search that is at work, no call of its own)
-    (!here && !matches!(name.as_str(), "ExitPlanMode" | "AskUserQuestion" | crate::firecrawl::TOOL)).then(|| Tool {
+    (!here && !matches!(name.as_str(), "ExitPlanMode" | "AskUserQuestion" | crate::firecrawl::TOOL | crate::make::TOOL)).then(|| Tool {
         id: String::new(), name: name.clone(), input: input.clone(), result: None, error: false, started_ms: v.clock_ms, done_ms: None, sub: None, at: None, tests: None, word: None, lines: None,
     })
 }
@@ -4900,6 +4901,8 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
             out
         }
         Block::Tool(t) => tool_lines(t, s, v, th, o, open, v.open.contains(&i), width),
+        // (pictures the user asked for: their row has it all)
+        Block::Done(d) if d.made => vec![],
         Block::Done(d) => {
             let (glyph, word, color) = match (d.stopped, d.ok) {
                 (true, _) => ("■", "Stopped", th.dim),
@@ -6716,7 +6719,8 @@ fn asking_rows(q: &str, th: &Theme, width: u16, confirm: bool, typed: bool, (wai
     // the project)", engine.rs), which the row under it says already.
     let name = tool.split_once(" (").filter(|(_, r)| r.ends_with(')')).map_or(tool.as_str(), |(t, _)| t);
     // no permission but something to know (firecrawl.rs `told`): its own words and answers
-    let notice = [crate::firecrawl::PAGE_TITLE, crate::firecrawl::SEARCH_TITLE].contains(&tool.as_str());
+    // (or the price of pictures, make.rs)
+    let notice = [crate::firecrawl::PAGE_TITLE, crate::firecrawl::SEARCH_TITLE].contains(&tool.as_str()) || tool.starts_with("Make ") && tool.contains('?');
     let ask = match name {
         t if notice => t.to_string(),
         "Bash" | "bash" | "PowerShell" => "Allow this command?".to_string(),
@@ -10088,7 +10092,7 @@ mod tests {
         let mut s = Session::new("", "medium");
         assert_eq!(recap(&s, &[]), None);
         let file = |path: &str, added: u64, removed: u64| crate::session::FileChange { path: path.into(), added, removed, ..Default::default() };
-        let run = |secs: f64, cost: Option<f64>, plan: bool, changes: Vec<crate::session::FileChange>| Block::Done(crate::session::Summary { ended_at: None, tests: None, cut: false, need: None, settling: None, heard: vec![], ok: true, secs, turns: 1, compaction: false,
+        let run = |secs: f64, cost: Option<f64>, plan: bool, changes: Vec<crate::session::FileChange>| Block::Done(crate::session::Summary { made: false, ended_at: None, tests: None, cut: false, need: None, settling: None, heard: vec![], ok: true, secs, turns: 1, compaction: false,
             cost: 0.0, usage: Default::default(), stopped: false, routed_chat: false, run_cost: cost, run_usage: Default::default(), estimate: false, basis: Default::default(), uncounted: 0, sub_calls: 0, changes,
             bill: Some(crate::session::Bill { model: "m".into(), plan, provider: None, price_m: None, providers: vec![] }) });
         s.blocks.extend([run(60.0, Some(0.01), false, vec![file("notes.txt", 3, 0)]), run(90.0, Some(0.03), true, vec![file("main.rs", 1, 1)]), run(90.0, Some(0.02), false, vec![])]);
@@ -10109,7 +10113,7 @@ mod tests {
     fn plan_money_names_its_plan() {
         assert_eq!([plan_word("Mistral Vibe"), plan_word("Alibaba Coding Plan China"), plan_word("MiniMax Plan"), plan_word("Xiaomi Token Plan Europe")],
             ["on Mistral Vibe plan", "on Alibaba Coding Plan China", "on MiniMax Plan", "on Xiaomi Token Plan Europe"]);
-        let run = |cost: f64, provider: Option<&str>, price_m: Option<(f64, f64, f64)>| Block::Done(crate::session::Summary { ended_at: None, tests: None, cut: false, need: None, settling: None, heard: vec![], ok: true, secs: 60.0, turns: 1, compaction: false,
+        let run = |cost: f64, provider: Option<&str>, price_m: Option<(f64, f64, f64)>| Block::Done(crate::session::Summary { made: false, ended_at: None, tests: None, cut: false, need: None, settling: None, heard: vec![], ok: true, secs: 60.0, turns: 1, compaction: false,
             cost: 0.0, usage: Default::default(), stopped: false, routed_chat: false, run_cost: Some(cost), run_usage: Default::default(), estimate: false, basis: Default::default(), uncounted: 0, sub_calls: 0,
             changes: vec![], bill: Some(crate::session::Bill { model: "m".into(), plan: true, provider: provider.map(String::from), price_m, providers: vec![] }) });
         let mut s = Session::new("", "medium");
@@ -10373,6 +10377,7 @@ mod tests {
         // C5: Done summary colors +added green (th.ok) and −removed red (th.err) separately
         let mut sd = Session::new("", "medium");
         sd.blocks.push(Block::Done(crate::session::Summary {
+            made: false,
             tests: None,
             ended_at: None, cut: false, need: None, settling: None, heard: vec![], ok: true, secs: 2.0, turns: 1, compaction: false, cost: 0.0, usage: Default::default(), stopped: false,
             routed_chat: false, run_cost: Some(0.0), run_usage: Default::default(), estimate: false, basis: Default::default(), uncounted: 0, sub_calls: 0,

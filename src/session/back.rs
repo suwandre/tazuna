@@ -160,6 +160,11 @@ impl Session {
 
     fn tool_of(&mut self, b: &Value, started: &std::collections::HashMap<String, f64>, now_ms: f64) -> Tool {
         let (id, running) = (text(b, "id"), b["running"] == true);
+        // (its card: here for the terminal's own commands on it, which draws none)
+        if b["made"].is_object() {
+            self.made.retain(|m| m.0 != id);
+            self.made.push((id.clone(), b["made"].clone()));
+        }
         let mut result = b["result"].as_str().map(String::from);
         // (the words for the model are left out of a view, and the screen knows a refused call by them)
         if b["declined"] == true && result.is_none() {
@@ -209,7 +214,7 @@ impl Session {
             stopped: b["stopped"] == true, routed_chat: b["routed_chat"] == true, run_cost: b["run_cost"].as_f64(), run_usage: usage_of(&b["run_usage"]), bill, estimate: b["estimate"] == true,
             basis: Basis::from_name(&b["basis"]), uncounted: b["uncounted"].as_u64().unwrap_or(0) as u32, sub_calls: b["sub_calls"].as_u64().unwrap_or(0) as usize, changes: files_of(&b["changed"]).unwrap_or_else(|| self.run_changes()),
             tests: ran::at_the_end(&self.blocks, &self.cwd), compaction: b["compaction"] == true, ended_at: b["ended_at"].as_f64(), cut: false, need: Need::from_name(&b["need"]), settling: None,
-            heard: b["heard"].as_array().into_iter().flatten().filter_map(|h| Some((h[0].as_str()?.to_string(), h[1].as_f64()?))).collect() })
+            heard: b["heard"].as_array().into_iter().flatten().filter_map(|h| Some((h[0].as_str()?.to_string(), h[1].as_f64()?))).collect(), made: b["made"] == true })
     }
 
     /// A notice; a call that is tried again says so in one sentence, and the screen counts to its next try.

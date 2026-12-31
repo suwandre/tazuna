@@ -970,7 +970,7 @@ enum Back {
 }
 
 /// A random version-4 UUID (claude takes the message ids it is given, and they must be UUIDs).
-fn new_uuid() -> String {
+pub(crate) fn new_uuid() -> String {
     let mut b = crate::platform::random::<16>();
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
@@ -1174,6 +1174,10 @@ pub struct Live {
     pub page: bool,
     /// Whether the process that runs was given a listener for recordings (hear.rs; `hears` when it was started).
     ears: bool,
+    /// Whether it was given a model that makes pictures (make.rs; `makes` when it was started).
+    maker: bool,
+    /// This process's recording has a line in the run log, so its conversation finds it when it is opened again.
+    in_log: bool,
     desk: std::sync::Arc<crate::browse::Desk>,
     pub left_out: Vec<String>,
     requests_sent: u64,
@@ -1428,6 +1432,8 @@ impl Live {
             window: false,
             page: false,
             ears: false,
+            maker: false,
+            in_log: false,
             desk: Default::default(),
             left_out: vec![],
             requests_sent: 0,
@@ -3125,6 +3131,71 @@ impl Live {
         self.alone.is_none() && self.handoff.is_none() && self.mode != "headless" && self.profile != Profile::Chat && crate::hear::chosen().is_some()
     }
 
+    /// Whether it can have pictures made: the user picked the model that does (make.rs). Where `hears` is, for the same reasons.
+    fn makes(&self) -> bool {
+        self.alone.is_none() && self.handoff.is_none() && self.mode != "headless" && self.profile != Profile::Chat && crate::make::chosen().is_some()
+    }
+
+    /// Where the user's own pictures go, and how what becomes of them comes back here (`Msg::Page`). A conversation without a
+    /// session gets a name of its own, as one with only a chat's answer does, so that it is listed and can be opened again.
+    fn for_making(&mut self) -> (crate::make::Place, crate::make::Say) {
+        if self.conversation_id().is_none() {
+            self.continue_from(format!("chat-index-{}", new_uuid()));
+        }
+        let place = crate::make::Place { cwd: self.cwd.clone(), base: self.places().0.to_path_buf(), chat: self.conversation_id().unwrap_or_default().into() };
+        let (tx, g) = (self.tx.clone(), self.generation);
+        (place, std::sync::Arc::new(move |v| drop(tx.send((g, Msg::Page(v))))))
+    }
+
+    /// A line in the run log for what the user did without the agent, so that this process's recording is found again: at no
+    /// cost (that has a line of its own, by who was paid).
+    fn note_own(&mut self, said: &str, t: f64) {
+        let Some(id) = self.conversation_id().map(String::from) else { return };
+        let mut meta = self.meta();
+        (meta["session_id"], meta["mode"], meta["verify"]) = (json!(id), json!("make"), json!("off"));
+        let line = Run::chat(said, t).finish(Some(&json!({"type": "result", "subtype": "success", "is_error": false, "total_cost_usd": 0.0, "duration_ms": 0})), t, &meta, &self.cwd);
+        self.append_log(&line);
+        self.in_log = true;
+    }
+
+    /// Pictures the user asks for at the message box (make.rs `own`): the message, their card, and the work begun.
+    pub fn make_own(&mut self, cmd: &Value) -> Result<(f64, Value), String> {
+        let (place, say) = self.for_making();
+        let (made, work) = crate::make::own(cmd, place, say)?;
+        let said = cmd["said"].as_str().or(cmd["words"].as_str()).unwrap_or_default();
+        // (named, so that this part of the recording is known to be this conversation's)
+        let e = json!({"type": "harness_make", "text": said, "made": made, "tazuna_session_id": self.conversation_id()});
+        let (t, e) = self.record(e);
+        self.note_own(said, t);
+        std::thread::spawn(work);
+        Ok((t, e))
+    }
+
+    /// Another round on a card, or what the user did with it: recorded, and in the run log if this process has no line there.
+    pub fn make_again(&mut self, made: &Value, cmd: &Value) -> Result<(), String> {
+        let (place, say) = self.for_making();
+        std::thread::spawn(crate::make::again(made, cmd, place, say)?);
+        self.keep_card(made);
+        Ok(())
+    }
+
+    pub fn note_card(&mut self, made: &Value) -> (f64, Value) {
+        self.keep_card(made);
+        self.record_card(made)
+    }
+
+    fn record_card(&mut self, made: &Value) -> (f64, Value) {
+        let e = json!({"type": "harness_made", "made": made, "tazuna_session_id": self.conversation_id()});
+        self.record(e)
+    }
+
+    fn keep_card(&mut self, made: &Value) {
+        if !self.in_log {
+            let t = self.elapsed_ms();
+            self.note_own(made["title"].as_str().unwrap_or("Pictures"), t);
+        }
+    }
+
     /// What the page has to say (`Msg::Page`). Its questions wait with the others; full answers them itself, but for a
     /// sign-in, which only the user can do.
     fn page_says(&mut self, v: Value) -> Option<(f64, Value)> {
@@ -3133,19 +3204,28 @@ impl Live {
         }
         // (what a listener cost: into the conversation's sum, as real money)
         if let Some(p) = v.get("heard") {
-            return Some(self.record(json!({"type": "harness_heard", "cost": p["cost"], "model": p["model"], "via": p["via"]})));
+            let mut e = json!({"type": "harness_heard", "cost": p["cost"], "model": p["model"], "via": p["via"]});
+            // (the user's own pictures: in the conversation's sum, not in what a reply cost)
+            if p["own"] == true {
+                e["own"] = json!(true);
+            }
+            return Some(self.record(e));
+        }
+        if let Some(m) = v.get("made") {
+            return Some(self.record_card(m));
         }
         if let Some(id) = v.get("gone") {
             return self.take_back(id);
         }
         let mut e = v.get("ask")?.clone();
-        let full = self.permission_mode == "bypassPermissions" && e["request"]["page"]["kind"] != "login";
+        let full = self.permission_mode == "bypassPermissions" && !matches!(e["request"]["page"]["kind"].as_str(), Some("login" | "price"));
         if full || self.interrupting.is_some() {
             self.respond(&e, full && self.interrupting.is_none(), None);
             return None;
         }
         e["asked"] = json!(format!("{}-{:x}", e["request_id"].as_str().unwrap_or_default(), SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
-        let q = json!({"type": "harness_permission", "tool": crate::browse::TOOL, "input": e["request"]["input"], "scope": "this site"});
+        let price = e["request"]["page"]["kind"] == "price";
+        let q = json!({"type": "harness_permission", "tool": e["request"]["tool_name"], "input": e["request"]["input"], "scope": if price { "once only" } else { "this site" }});
         self.pending.push_back(e);
         Some(self.record(q))
     }
@@ -3159,6 +3239,10 @@ impl Live {
                 if let Msg::Line(l) = &msg && let Ok(e) = serde_json::from_str::<Value>(l) && e["type"] == "system" && e["subtype"] == "cost_settled" {
                     self.settled(&e);
                     out.push(self.record(e));
+                }
+                // pictures under way outlive the process that asked for them (make.rs)
+                if let Msg::Page(v) = msg && (v.get("made").is_some() || v.get("heard").is_some()) {
+                    out.extend(self.page_says(v));
                 }
                 continue;
             }
@@ -3231,7 +3315,7 @@ impl Live {
                     // a call of the browser tool, over the agent's own channel (browse.rs)
                     if e["type"] == "control_request" && e["request"]["subtype"] == "mcp_message" {
                         let (tx, g) = (self.tx.clone(), self.generation);
-                        let has = crate::browse::Offers { page: self.browses(), ears: self.ears, base: Some(self.places().0.to_path_buf()) };
+                        let has = crate::browse::Offers { page: self.browses(), ears: self.ears, makes: self.maker, base: Some(self.places().0.to_path_buf()), chat: self.conversation_id().unwrap_or_default().into() };
                         crate::browse::message(&self.desk, &e, &self.permission_mode, &self.cwd, self.interrupting.is_some(), has, move |v| drop(tx.send((g, Msg::Page(v)))));
                         continue;
                     }
@@ -4175,7 +4259,8 @@ impl Live {
         self.append_log(&line);
     }
 
-    fn append_log(&self, line: &Value) {
+    fn append_log(&mut self, line: &Value) {
+        self.in_log |= line["meta"]["session_id"].is_string();
         // one write per line: parallel tazuna runs append to the same log without interleaving. Room at the end of one whose
         // cost comes later, or grows as its cache is kept warm (runlog.rs `amend`)
         let grows = self.provider.is_none() && self.mode != "headless";
@@ -4446,6 +4531,12 @@ impl Live {
             if self.ears {
                 cmd.env("TAZUNA_EARS", "1");
             }
+            // and who makes pictures (make.rs)
+            cmd.env_remove("TAZUNA_MAKER");
+            self.maker = self.makes();
+            if self.maker {
+                cmd.env("TAZUNA_MAKER", "1");
+            }
             // an automation's run: every call comes here
             cmd.env_remove("TAZUNA_ALONE");
             if self.alone.as_deref().is_some_and(|m| m != "all") {
@@ -4512,7 +4603,10 @@ impl Live {
         let page = if self.browses() { crate::browse::TOOL } else { "" };
         self.ears = self.hears();
         let ears = if self.ears { crate::hear::TOOL } else { "" };
-        let allowed = [self.turn_mode().1, if earlier.is_empty() { "" } else { &its }, page, ears].into_iter().filter(|a| !a.is_empty()).collect::<Vec<_>>().join(",");
+        // (nor making a picture: what it may cost is asked about by itself, make.rs)
+        self.maker = self.makes();
+        let maker = if self.maker { crate::make::TOOL } else { "" };
+        let allowed = [self.turn_mode().1, if earlier.is_empty() { "" } else { &its }, page, ears, maker].into_iter().filter(|a| !a.is_empty()).collect::<Vec<_>>().join(",");
         if !allowed.is_empty() {
             cmd.args(["--allowedTools", &allowed]);
         }
@@ -4682,8 +4776,8 @@ impl Live {
             }
             cmd.arg("--mcp-config").arg(json!({"mcpServers": {HISTORY: {"type": "stdio", "command": exe, "args": ["mcp"], "env": env}}}).to_string());
         }
-        // the page in the window, and who listens to recordings: tazuna is their server itself, over claude's own control channel
-        if self.browses() || self.ears {
+        // the page in the window, who listens to recordings and who makes pictures: tazuna is their server itself, over claude's own control channel
+        if self.browses() || self.ears || self.maker {
             cmd.arg("--mcp-config").arg(json!({"mcpServers": {crate::browse::SERVER: {"type": "sdk", "name": crate::browse::SERVER}}}).to_string());
         }
         let mut settings = json!({});
@@ -7912,6 +8006,63 @@ mod tests {
         live.poll();
         assert_eq!(live.pending.len(), before);
         drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Somebody makes pictures (make.rs): the tool where `hear` is, the price asked in every mode, and the user's own pictures
+    /// without the agent, listed as a conversation and found again.
+    #[cfg(unix)]
+    #[test]
+    fn who_makes_pictures_is_there_for_the_agent_and_the_user() {
+        let makes = |a: &[String]| (a.iter().any(|x| x.contains(r#""tazuna_window""#)), stub::flag(a, "--allowedTools").unwrap_or_default().split(',').any(|t| t == crate::make::TOOL));
+        let (mut live, dir) = stub::live("make-tool");
+        for (on, profile, alone, mode, want) in [(true, Profile::Repo, false, "live", true), (true, Profile::Lean, false, "live", true), (false, Profile::Repo, false, "live", false),
+            (true, Profile::Chat, false, "live", false), (true, Profile::Repo, true, "live", false), (true, Profile::Repo, false, "headless", false)] {
+            crate::make::makes(on.then_some(("http://127.0.0.1:9", Some(0.01))));
+            (live.profile, live.alone, live.mode) = (profile, alone.then(|| "all".into()), mode);
+            live.spawn().unwrap();
+            assert_eq!(makes(&stub::started(&dir)), (want, want), "{on} {profile:?} {alone} {mode}");
+            live.kill("again");
+        }
+        (live.profile, live.alone, live.mode) = (Profile::Repo, None, "live");
+        // what it may cost is asked in full too; the answer goes to the call, not to claude
+        live.permission_mode = "bypassPermissions".into();
+        let q = |id: &str, kind: &str| json!({"ask": {"request_id": id, "request": {"tool_name": crate::make::TOOL, "input": {"url": "Make it?"}, "page": {"kind": kind, "title": "Make it?"}}}});
+        live.tx.send((live.generation, Msg::Page(q("page-1", "price")))).unwrap();
+        assert!(live.poll().iter().any(|(_, e)| e["type"] == "harness_permission" && e["tool"] == crate::make::TOOL && e["scope"] == "once only") && live.pending.len() == 1);
+        assert!(live.answer(false, false).is_some() && live.pending.is_empty());
+        // the user's own: a conversation of its own name, a line in the run log at no cost, and what comes later is kept,
+        // though the process it began beside is another by then
+        crate::make::makes(None);
+        assert!(live.make_own(&json!({"words": "a fox"})).unwrap_err().starts_with("no model makes pictures yet"));
+        live.session_id = None;
+        crate::make::makes(Some(("http://127.0.0.1:9", Some(0.01))));
+        let (_, e) = live.make_own(&json!({"words": "a fox", "said": "/image a fox", "want": 1})).unwrap();
+        let id = live.conversation_id().unwrap().to_string();
+        assert!(Live::is_chat_session(&id) && e["type"] == "harness_make" && e["text"] == "/image a fox" && e["tazuna_session_id"] == id.as_str() && live.idle(), "{e}");
+        let log = std::fs::read_to_string(dir.join("runs.jsonl")).unwrap();
+        let row: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+        assert!(row["meta"]["session_id"] == id.as_str() && row["meta"]["mode"] == "make" && row["prompt"] == "/image a fox" && row["cost_usd"] == 0.0 && row["meta"]["recording"].is_string(), "{row}");
+        live.generation += 1;
+        let start = Instant::now();
+        let mut got = vec![];
+        while !got.iter().any(|e: &Value| e["made"]["state"] == "failed") { assert!(start.elapsed().as_secs() < 15); got.extend(live.poll().into_iter().map(|x| x.1)); std::thread::sleep(Duration::from_millis(10)) }
+        assert!(got.iter().all(|e| e["type"] == "harness_made" && e["tazuna_session_id"] == id.as_str()) && got.last().unwrap()["made"]["why"].is_string(), "{got:?}");
+        // a question of a process that is gone stays unasked
+        live.tx.send((live.generation - 1, Msg::Page(q("page-2", "price")))).unwrap();
+        live.poll();
+        assert!(live.pending.is_empty());
+        // a card used in a process that has logged nothing yet: one line, so that its recording is found
+        let lines = |d: &Path| std::fs::read_to_string(d.join("runs.jsonl")).unwrap().lines().count();
+        let n = lines(&dir);
+        let mut later = stub::in_dir(&dir, "later.jsonl");
+        later.resume(&id);
+        let card = json!({"id": "made-1", "title": "Fox"});
+        later.note_card(&card);
+        later.note_card(&card);
+        assert_eq!(lines(&dir), n + 1);
+        crate::make::makes(None);
+        drop((live, later));
         std::fs::remove_dir_all(&dir).ok();
     }
 

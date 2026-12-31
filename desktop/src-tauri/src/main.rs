@@ -1005,7 +1005,9 @@ async fn image_data(path: String, cwd: Option<String>) -> Result<String, String>
         Some("svg") => "image/svg+xml", Some("bmp") => "image/bmp", Some("avif") => "image/avif",
         _ => return Err("not an image".into()),
     };
-    if std::fs::metadata(&p).map_err(|e| e.to_string())?.len() > IMAGE_MAX as u64 { return Err("larger than 8 MB".into()); }
+    // (what a model made for the user may be a large one: a PNG in 4K)
+    let most = if p.starts_with(share_dir().join("made")) { 5 * IMAGE_MAX } else { IMAGE_MAX };
+    if std::fs::metadata(&p).map_err(|e| e.to_string())?.len() > most as u64 { return Err(format!("larger than {} MB", most >> 20)); }
     Ok(format!("data:{mime};base64,{}", base64(&std::fs::read(&p).map_err(|e| e.to_string())?)))
 }
 
@@ -1630,7 +1632,7 @@ fn op(core: State<Core>, tid: String, msg: serde_json::Value) -> Result<(), Stri
 
 fn is_window_op(msg: &serde_json::Value) -> bool {
     msg.get("type").is_none() && matches!(msg["op"].as_str(), Some("add_dir" | "models" | "seller_costs" | "seller_facts" | "refresh_model_list" | "model" | "model_server" | "effort" | "sessions" | "search_sessions" | "chats" | "resume" | "mode" | "answer" | "diff" | "undo" | "redo" | "allow_checks" | "settings" | "login" | "data" | "route" | "full" | "rename" | "hide" | "rewind" | "mcp" | "mcp_on" | "mcp_add" | "mcp_remove" | "mcp_restore" | "mcp_check" | "hook" | "setup" | "gallery" | "gallery_get" | "accounts" | "review" | "piece" | "git" | "allow_root" | "fork" | "fork_branch" | "context_info" | "usage" | "spend_cap" | "worktree_new" | "worktrees" | "worktree_remove" | "pr" | "create" | "create_enable" | "create_discard" | "retry" | "complete" | "agent" | "sub" | "task_stop" | "usage_sources" | "usage_track" | "usage_allowance" | "autocompact" | "reasoning_as_text" | "recall" | "keep_warm" | "firecrawl" | "pause_at_limit" | "go_on" | "ears" | "move" | "project" | "pin"
-        | "phone" | "sync" | "computers" | "pic"
+        | "phone" | "sync" | "computers" | "pic" | "jobs" | "make"
         | "automations" | "automation_save" | "automation_on" | "automation_run" | "automation_stop" | "automation_remove" | "automation_read" | "automations_closed"))
 }
 

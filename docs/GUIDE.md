@@ -140,6 +140,23 @@ once; name the chat again, and only what was said since goes. A message that nam
 
 An ID works on the computer its chat is on. A chat of another computer has none to copy, and an ID that is no chat's here stays as you wrote it, with a line that says so.
 
+### Have pictures made
+
+Pick an image model once, and your agent can have pictures made while it works: a logo, art for a game, a header for a page. Or ask for one yourself, without the agent, so nothing of your plan is used.
+
+| Where | How |
+| --- | --- |
+| Desktop | **Settings → Models by job → Pictures**, then ask in the chat, type `/image a paper fox`, or pick a picture model at the message box and just describe it |
+| Terminal | `/image` shows the models, `/image 1` picks the first, `/image find muse` searches, `/image a paper fox` makes one, `/image off` ends it |
+
+It is **off until you pick a model**, since what a picture should show then goes to that model's provider. OpenRouter, SubRouter and Mortera have such models; each is listed with its price where its provider names one.
+
+- In the desktop app the pictures come on a card: pick one, **Change it…** ("taller ears"), **More like these**, or **Put in the project**. The agent sees them small, and can choose too.
+- **They are kept on your computer**, in `~/.local/share/tazuna/made`, a folder for each chat. Nothing goes into your project until you or the agent put one there, never over a file of yours. **Settings → Models by job** shows how much room they take and deletes them.
+- **You are asked first** from $0.10 on, and when the price is not known. You can set that to always, $1 or never. What it cost is on the card, and your spending cap counts it.
+- **Stop** returns at once. Pictures already on their way may still come, and are paid for.
+- `tazuna make "a paper fox" [how many]` does the same by hand.
+
 ### Let a model that hears listen
 
 Claude and most other models take text and pictures, no sound. Asked "does this jump sound right?", they can only read the numbers of the file. Choose a model that hears, and it listens for them and writes down what it hears and when:

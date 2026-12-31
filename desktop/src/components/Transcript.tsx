@@ -597,6 +597,7 @@ function Ticking({ since }: { since: number }) {
  * else the note itself, with a capital. */
 export function told(note: string): string {
   const undo = /^the user undid the file changes of your previous turn; these files are back as they were before it: (.*)$/.exec(note);
+  if (/^the user had pictures made without you/.test(note)) return "Told the model which pictures you had made";
   if (!undo) return `Told the model: ${note}`;
   const files = undo[1].split(", ").filter((f) => !generated(f)).length;
   return `Told the model you undid its last turn${files ? ` (${files} file${files === 1 ? "" : "s"} back)` : ""}`;
@@ -607,7 +608,7 @@ export function UserMessage({ message: m }: { message: Message }) {
   const [all, setAll] = useState(false);
   if (m.role !== "user") return null;
   // the note tazuna adds after an undo ("[tazuna: ...]") is shown as what it is, apart from the message
-  const note = m.text.match(/^\[tazuna: ([^\]]*)\]\n\n/);
+  const note = m.text.match(/^\[tazuna: ([\s\S]*?)\]\n\n/);
   const text = note ? m.text.slice(note[0].length) : m.text;
   // the files it carries show as tiles under it, not as their paths in its text (the user, 2026-11-24)
   const onPage = pickedOf(text), { text: said, files } = attachments(onPage.text);

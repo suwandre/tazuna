@@ -1,4 +1,5 @@
-import { Globe, KeyRound, ListChecks, MessageCircleQuestion, ShieldQuestion } from "lucide-react";
+import { Globe, Images, KeyRound, ListChecks, MessageCircleQuestion, ShieldQuestion } from "lucide-react";
+import { isMake } from "../lib/making";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useQuestions } from "../lib/asking";
 import { BROWSE, usePageShown } from "../lib/browser";
@@ -240,7 +241,7 @@ function YesNo({ asking, onAnswer, onShow, keys = true, input, cwd, tid, on }: A
       {/* the one thing waiting on you: the warn colour on its edge, its words in ink (it read as one more card) */}
       <div className={cardShell}>
         <div className="mb-1.5 flex items-center gap-2 text-[12.5px] font-medium text-ink">
-          {plan != null ? <ListChecks size={15} strokeWidth={1.5} className="text-warn" /> : page?.kind === "login" ? <KeyRound size={15} strokeWidth={1.5} className="text-warn" /> : page || notice ? <Globe size={15} strokeWidth={1.5} className="text-warn" /> : <ShieldQuestion size={15} strokeWidth={1.5} className="text-warn" />}
+          {plan != null ? <ListChecks size={15} strokeWidth={1.5} className="text-warn" /> : page?.kind === "login" ? <KeyRound size={15} strokeWidth={1.5} className="text-warn" /> : notice && isMake(asking.tool) ? <Images size={15} strokeWidth={1.5} className="text-warn" /> : page || notice ? <Globe size={15} strokeWidth={1.5} className="text-warn" /> : <ShieldQuestion size={15} strokeWidth={1.5} className="text-warn" />}
           {plan != null ? "Go ahead with this plan?" : notice ? `${notice.title}${on ? ` on ${on}` : ""}` : about ? <span className="min-w-0 [overflow-wrap:anywhere]">{about.title}</span> : `${/^bash$/i.test(tool) ? "Allow a shell command" : writes(asking.tool) ? "Allow this edit" : `Allow ${tool}`}${on ? ` on ${on}` : ""}?`}
           {asking.queued > 0 && <span className="flex items-center text-faint"><Sep />{asking.queued} more waiting</span>}
           {asking.reviewing && <span role="status" className="flex items-center text-muted"><Sep />the reviewer is checking it; you can answer first</span>}

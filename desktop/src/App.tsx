@@ -1914,7 +1914,9 @@ export default function App() {
   const settingsAt = (tab: string) => { localStorage.setItem(TAB, tab); setOverlay("settings"); };
   // the models for single jobs, as the settings last said them (the box and an automation offer what is picked)
   const [jobs, setJobs] = useState<Jobs | null>(null);
-  useEffect(() => { if (!inTauri) return; const off = core.onSettings((s) => setJobs(s.jobs ?? null)), at = () => settingsAt(JOBS_TAB); window.addEventListener("tazuna-jobs", at); return () => { void off.then((f) => f()); window.removeEventListener("tazuna-jobs", at); }; }, []);
+  useEffect(() => { if (!inTauri) return; const off = core.onSettings((s) => setJobs(s.jobs ?? null)), now = core.onJobs(setJobs), at = () => settingsAt(JOBS_TAB); window.addEventListener("tazuna-jobs", at); return () => { void off.then((f) => f()); void now.then((f) => f()); window.removeEventListener("tazuna-jobs", at); }; }, []);
+  // (asked as a conversation opens, not only in Settings; one of another computer makes nothing here)
+  useEffect(() => { if (inTauri && active && !far) core.askJobs().catch(() => {}); }, [active, !!far]);
   const find = (q: string) => { setPaletteQ(q); setOverlay("palette"); };
   // the ID of the chat on screen, once it is saved
   const idHere = view ? [...(sessions[folder ?? home ?? ""] ?? []), ...pinned].find((r) => [view.session_id, ...(view.earlier_sessions ?? [])].includes(r.id))?.handle : undefined;
