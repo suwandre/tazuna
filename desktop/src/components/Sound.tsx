@@ -1,10 +1,9 @@
 // A sound of the project's, to listen to: its wave from its own samples, a button, and where one is in it. Played through the
 // page's audio itself, from bytes the core's window read (the page may load no file, and no media).
-import { Pause, Play } from "lucide-react";
+import { Pause, Play, Repeat } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { quietButton } from "./Controls";
 
-export const SOUND = /\.(?:mp3|wav|ogg|oga|opus|m4a|aac|flac|weba|aiff?)$/i;
 const BARS = 150;
 /** "0:07"; below ten seconds with its tenths: a click of a quarter second is not "0:00". */
 export const clock = (s: number, all = s): string => (all < 10 ? `${s.toFixed(1)} s` : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`);
@@ -70,6 +69,17 @@ export function Sound({ name, load, onOpen, onReady, small, marks, hand, onAt, l
         {s && marks?.map((m, i) => m <= s.b.duration && <span key={i} aria-hidden="true" className={`absolute -bottom-1 h-1 w-[2px] -translate-x-px rounded-full ${m <= at + 0.03 && on ? "bg-accent" : "bg-muted"}`} style={{ left: `${(m / s.b.duration) * 100}%` }} />)}
       </div>
       <span className={`${small ? "w-[74px] text-[11.5px]" : "w-[92px] text-[12px]"} flex-none text-right tabular-nums text-muted`}>{s ? <><span className="text-ink">{clock(at, s.b.duration)}</span> / {clock(s.b.duration)}</> : "Reading…"}</span>
+    </div>
+  );
+}
+
+/** The same with a button that plays it round and round, as a game has its music. `first`: it does so from the start. */
+export function Looped({ first = false, name, load }: { first?: boolean; name: string; load: () => Promise<ArrayBuffer> }) {
+  const [loop, setLoop] = useState(first), [ready, setReady] = useState(false);
+  return (
+    <div className="flex items-center gap-1 pr-2.5">
+      <div className="min-w-0 flex-1"><Sound small why name={name} loop={loop} load={load} onReady={() => setReady(true)} /></div>
+      <button type="button" aria-pressed={loop} onClick={() => setLoop(!loop)} aria-label="Play it round and round" title={loop ? "It begins again at its end" : "It ends at its end"} className={`grid size-7 flex-none place-items-center rounded-md hover:bg-hover ${ready ? "" : "invisible"} ${loop ? "bg-accent-soft text-accent-ink" : "text-faint"}`}><Repeat size={14} strokeWidth={1.6} /></button>
     </div>
   );
 }

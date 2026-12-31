@@ -24,12 +24,20 @@ What changes for you:
 - **Have music and sounds made**: `/music a slow theme for a forest, harp`, or ask in the chat. A theme goes round and round on its card, as it would in a game.
 - **Pick who does it once** in **Settings → Models by job** or with `/speak` and `/music`. OpenRouter, SubRouter, Mortera and Antseed have voices, some of them free; OpenRouter and SubRouter have music.
 - **Antseed's models make pictures and voices too**: 205 for pictures and 16 for voices today, at the cheapest seller's price, some free.
+- **A sound plays right in the answer**: what the agent made with a script, or a file it names, has a play button there, as pictures already show there. Before, you clicked its name. Any model can do this, without a music model.
 - **Every model of your providers is listed now.** 0.35.0 left out 28 without a word: uncensored ones, and those that only change a picture. What is special about one stands beside it.
 - **Make a picture from one of yours**: attach it at the box and write what should change.
 - **The price stands in the box before you send**, for these letters and this many voices. The rest is as with pictures: off until you pick a model, asked first from $0.10 on, files on your computer until one is put in a project.
 - The agent cannot hear what came out: it says so and leaves the choice to you.
 - One sound plays at a time: starting another stops the first, on every card and preview.
 - A card of a chat on another computer plays here, once both have this version. On the phone you see that something was made, not yet the sounds. [More](docs/GUIDE.md#have-a-text-read-aloud-or-music-made)
+
+| Asked for a chime as `assets/paid.wav` (Opus 5.6 low, 3 runs each, 2026-12-31) | 0.35.0 | 0.36.0 |
+|---|---:|---:|
+| the answer shows the sound | 0 of 3 | 3 of 3 |
+| the sentence that tells the agent so, tokens a request (cached) | about 95 | about 101 |
+
+The sentence was the one about pictures and diagrams, so those were asked for again (`bench/drawings`, round r2): Opus drew in 5 of 5 answers and in none of the 3 where nothing helps, DeepSeek V4.1 Flash in 8 of 8 and none of 8, as before. DeepSeek named the sound's file without showing it, both times; a file that is only named has its player under the answer. 32 runs, $0.005 and about 2% of a 5-hour window.
 
 | Tokens the tool adds to a conversation (Claude Haiku 5.5, 2026-12-31) | |
 |---|---:|

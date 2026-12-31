@@ -1,5 +1,6 @@
 """The fixture for bench/drawings: a small shop service (made up), and eight questions on it as a user would type them. None
-asks for a diagram: `wants` says whether one helps ("no", "diagram") or a picture file is asked for ("picture")."""
+asks for a diagram: `wants` says whether one helps ("no", "diagram") or a picture file ("picture") or a sound file ("sound",
+since 2026-12-31) is asked for."""
 import textwrap
 
 
@@ -321,4 +322,7 @@ CASES = {
     "schema": {"wants": "diagram", "prompt": "How do the tables in schema.sql relate to each other?", "must": [r"order_items", r"addresses", r"stock_moves"]},
     # a picture file is asked for
     "chart": {"wants": "picture", "prompt": "Make a chart of the daily orders in data/orders.csv and show it to me.", "must": []},
+    # a sound file is asked for: not that it be shown
+    "chime": {"wants": "sound", "prompt": "The ops screen should play a short, friendly two-note chime when an order is paid. Make it: assets/paid.wav, from a small Python script without packages.", "must": [],
+              "check": "import wave; w = wave.open('assets/paid.wav'); s = w.getnframes() / w.getframerate(); assert 0.1 < s < 5 and any(w.readframes(w.getnframes())), s"},
 }

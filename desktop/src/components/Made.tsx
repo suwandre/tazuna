@@ -2,7 +2,7 @@
 // recording written down. The card is there from the first moment (sheets that unfold one by one as they come), so a film that
 // takes minutes has its place, and what comes next is always the same three things: put it in the project, have it changed, or
 // have another.
-import { Check, CornerDownLeft, FolderInput, Images, Maximize2, Mic, Music, Pause, Play, Repeat, ScanEye, Video, Volume2, VolumeX, X } from "lucide-react";
+import { Check, CornerDownLeft, FolderInput, Images, Maximize2, Mic, Music, Pause, Play, ScanEye, Video, Volume2, VolumeX, X } from "lucide-react";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { core } from "../lib/tazuna";
 import { about, jobOf, JobsCtx, keepVoice, paidSaid, textOf, type Made, type MadeFile } from "../lib/making";
@@ -11,7 +11,7 @@ import { useCopy } from "./Copied";
 import { Mark } from "./Mark";
 import { PicturesCtx, Viewer, type Pic } from "./Pictures";
 import { Parts } from "./Sep";
-import { clock, Sound, type Hand } from "./Sound";
+import { clock, Looped, Sound, type Hand } from "./Sound";
 
 const ICON = { picture: Images, video: Video, music: Music, voice: Mic, written: Mic, watched: ScanEye };
 const iconKey = "grid size-6 flex-none place-items-center rounded text-muted hover:bg-hover hover:text-ink disabled:opacity-40";
@@ -155,13 +155,8 @@ function useSounds() {
 
 /** Music: its wave to play and to go through; round and round, as a game has it (a click of a button plays once). */
 function Tune({ file, title }: { file: MadeFile; title: string }) {
-  const [loop, setLoop] = useState((file.secs ?? 0) >= 10), sound = useSounds();
-  return (
-    <div className="flex items-center gap-1 pr-2.5">
-      <div className="min-w-0 flex-1"><Sound small why name={title} loop={loop} load={() => sound(file.path)} /></div>
-      <button type="button" aria-pressed={loop} onClick={() => setLoop(!loop)} aria-label="Play it round and round" title={loop ? "It begins again at its end" : "It ends at its end"} className={`grid size-7 flex-none place-items-center rounded-md hover:bg-hover ${loop ? "bg-accent-soft text-accent-ink" : "text-faint"}`}><Repeat size={14} strokeWidth={1.6} /></button>
-    </div>
-  );
+  const sound = useSounds();
+  return <Looped first={(file.secs ?? 0) >= 10} name={title} load={() => sound(file.path)} />;
 }
 
 /** One text in several voices: the words once, a voice a row. Playing one chooses it. */

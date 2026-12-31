@@ -1,5 +1,6 @@
 // Pictures made by a model picked for it, and a line read by three voices, in the real window: their files come through the
-// program behind the page (the rest of it is desktop/review/makes.mjs and sounds.mjs, which have a browser in its place). One
+// program behind the page (the rest of it is desktop/review/makes.mjs and sounds.mjs, which have a browser in its place). And
+// a sound the agent made by itself, played where its answer names it. One
 // picture is as large as a real one can be; one voice is an MP3, which each system's page unpacks in its own way.
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -29,7 +30,7 @@ const home = (process.env.AT_HOME = mkdtempSync(join(process.env.OUT, "home-")))
 writeFileSync(`${home}/.config/tazuna/jobs.json`, JSON.stringify({ picture: { id: "subrouter:stand-in", name: "Muse Image 2", via: "SubRouter", model: "muse-image-2", url: `http://127.0.0.1:${draws.address().port}/v1`, var: "SUBROUTER_API_KEY", price: 0.0059, edits: true, sizes: {} },
   voice: { job: "voice", id: "mortera:stand-in", name: "Cloud Reader", via: "Mortera", model: "cloud-reader", url: `http://127.0.0.1:${draws.address().port}/v1`, var: "MORTERA_API_KEY", price: 0.08, each: "letters", edits: true, sizes: {} } }));
 process.env.MORE_ENV = JSON.stringify({ SUBROUTER_API_KEY: "test", OPENROUTER_API_KEY: "", MORTERA_API_KEY: "test" });
-const { js, until, text, ok, end, say, press, shot, later, dir } = await import("./chat.mjs");
+const { js, until, text, ok, end, say, press, shot, later, dir, idle } = await import("./chat.mjs");
 
 const seen = `[...document.querySelectorAll("[data-made=picture] img")].filter((i) => i.complete && i.naturalWidth > 0)`;
 await say("/image a paper fox");
@@ -50,6 +51,12 @@ const rows = `[...document.querySelectorAll("[data-made=voice] [role=radio]")].m
 await say("/speak The forest folds itself at dusk.");
 ok("three voices, each to be heard, the MP3 too", await until(`const r = ${rows}; return r.length === 3 && r.every((x) => x[2] === false) && /2\\.6 s/.test(r.find((x) => x[0] === "Moira")?.[1] ?? "") && r.filter((x) => /1\\.5 s/.test(x[1])).length === 2`, 40_000), await js(`return ${rows}`));
 await shot("made-voices");
+// what the agent made with a script of its own: a player in its answer, one more under it for the file it only names
+mkdirSync(join(dir, "out")); writeFileSync(join(dir, "out/chime.wav"), wav(33075)); writeFileSync(join(dir, "out/slow chime.wav"), wav(66150));
+await say("Thanks."); await until(`return /\\bHello\\./.test(document.querySelector("[data-find-root]")?.innerText ?? "")`, 20_000); await idle(); /* (this one tells it of the voices first) */ await say("chime for a paid order");
+const plays = `[...document.querySelectorAll("[data-sound]")].map((r) => [r.dataset.sound, r.innerText.replace(/\\s+/g, " ").trim(), r.querySelector("button[aria-label=Play], button[aria-label=Pause]")?.getAttribute("aria-label"), Number(r.querySelector("[role=slider]")?.getAttribute("aria-valuenow"))])`;
+ok("a sound of the project in the answer, and one only named under it", await until(`const r = ${plays}; return r.length === 2 && /^Two notes chime\\.wav .*1\\.5 s$/.test(r[0][1]) && /^slow chime\\.wav .*3\\.0 s$/.test(r[1][1])`, 20_000), [await js(`return ${plays}`), (await text())?.slice(-500)]);
+await js(`document.querySelectorAll("[data-sound]")[1].querySelector("button[aria-label=Play]").click(); return 1`); ok("and it plays there", await until(`const r = ${plays}[1]; return r[2] === "Pause" && r[3] > 0.3`), await js(`return ${plays}`)); await shot("made-in-answer");
 await js(`window.dispatchEvent(new Event("tazuna-jobs")); return 1`);
 await later(400); ok("the settings have them", await until(`return /Muse Image 2/.test(document.querySelector("[role=dialog]")?.innerText ?? "") && /7 files, \\d+ MB/.test(document.querySelector("[role=dialog]").innerText)`), await js(`return document.querySelector("[role=dialog]")?.innerText.slice(0, 900)`));
 await later(700); await shot("made-settings"); draws.close();

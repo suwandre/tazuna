@@ -45,7 +45,7 @@ opens it for you alone, and what is only read online still goes the cheaper way,
 - **Sound.** "Give my button the click of this page" works too. tazuna listens while it uses the page: which sound plays when, its file, or how the page's script makes it (tone, length, volume). It can save each file as it is, and a recording of
   what the scripts played. The model reads this as text; for how it sounds, let [a model that hears](#let-a-model-that-hears-listen) listen. Videos and music that are protected against copying, as on Netflix or Spotify, cannot be saved. While tazuna works on a page you do not see, the page is quiet.
   A part of a page that comes from another site is not listened to; tazuna opens that one by itself if you want its sounds. What you type into a field is never part of what it hears.
-- **Too loud?** While a page plays, a speaker stands in its address bar: click it and the page is quiet, click again and it plays. A sound in your project opens in a small player when you click its name in an answer.
+- **Too loud?** While a page plays, a speaker stands in its address bar: click it and the page is quiet, click again and it plays. A sound the agent made or names [plays right in its answer](#a-model-without-a-music-setting-can-make-sounds-too).
 - **Pick an element** (the arrow in the tab's bar) and it goes along with your next message.
 - **Files and small windows.** A file a page offers lands in your downloads folder. A sign-in's small window opens as one, and closes itself when it is done.
 - **Sizes.** More → Phone, Tablet or Desktop shows a page as wide as there.
@@ -197,6 +197,14 @@ The same for sound: a line for your game or video, a theme that loops, the click
 - **What it costs** stands in the box before you send: a voice by its letters, music by the track. A few make sounds by the second, and how long one gets is theirs to decide, 2 minutes at most: there the price of a second is shown, and what it cost afterwards.
 - OpenRouter, SubRouter, Mortera and Antseed have voices, some free. OpenRouter and SubRouter have music. All else is as with pictures: off until you pick a model, asked first from $0.10 on, kept in tazuna's own folder, never over a file of yours.
 - `tazuna make "Good night." 2 voice "a calm older man" "softly"` does the same by hand, `tazuna make "a slow theme, harp" music` for music.
+
+### A model without a music setting can make sounds too
+
+Claude, GPT and most others put out text only, but they can write a script that makes a sound: a chime, a jump, a short loop for a game. Just ask: "make a two-note chime as `assets/paid.wav`". It costs nothing beyond the chat itself, and changes are exact ("slower", "without the flute"). For real instruments and singing, pick a music model above.
+
+- **In the desktop app the sound stands in the answer** with a play button, its wave, and a button that plays it round and round. Several share one card. Nothing plays by itself.
+- MP3, WAV, OGG, FLAC, M4A and AIFF play, up to 64 MB. MIDI files do not: ask for a WAV.
+- In a chat on another computer it plays here too, up to 16 MB, once both have 0.36.0. The phone only names it.
 
 ### Let a model that hears listen
 

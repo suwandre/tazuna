@@ -844,7 +844,7 @@ export default function App() {
   const far = farOf(folder), folderHere = far ? null : folder;
   // where an answer's pictures come from; none in a browser, where they are their words
   const picture = useCallback((p: string) => (farOf(folder) ? core.farImage(p) : core.imageData(p, folder ?? undefined)), [folder, active]);
-  const pictures = useMemo<PictureSource | null>(() => (inTauri ? { file: picture, web: core.webImage, sound: (path) => (farOf(folder) ? core.farSound(path) : core.soundData(path)),
+  const pictures = useMemo<PictureSource | null>(() => (inTauri ? { file: picture, web: core.webImage, sound: (path) => (farOf(folder) ? core.farSound(path) : core.soundData(path, folder ?? undefined, dirs.current.extra)),
     open: (path) => window.dispatchEvent(new CustomEvent("tazuna-open-local", { detail: { path } })) } : null), [picture]);
   useEffect(() => {
     const on = (e: Event) => {

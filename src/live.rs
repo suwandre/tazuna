@@ -284,9 +284,9 @@ const ANSWER_REVIEW: &str = "Before you finish, check your answer against the co
 const COVER_ALL_RULE: &str = "Make your change, and its tests, cover every command, flag or API the task names, and each one's error cases, not only the main path: read the code behind each one before you change it.";
 
 /// The desktop app's conversations (2026-12-24, `Live::window`): its answers draw a picture where it is named and a Mermaid
-/// block as a diagram; without a word of it the agent said where the file was. About 95 tokens a request,
-/// cached. With it Opus 5.6 low and DeepSeek V4.1 Flash drew in 20 of 20 answers a picture helps, and in none of 20 others (bench/drawings).
-const WINDOW_RULE: &str = "Your answers show in a window that draws pictures and diagrams in place: write an image file as ![what it shows](path) on a line of its own, and a diagram as a ```mermaid block (flowchart, sequence, state, class, ER or Gantt). Use them only where seeing says more than reading.";
+/// block as a diagram, and since 2026-12-31 play a sound there; without a word of it the agent said where the file was. About
+/// 101 tokens a request, cached. With it Opus 5.6 low and DeepSeek V4.1 Flash drew in 20 of 20 answers a picture helps, and in none of 20 others (bench/drawings).
+const WINDOW_RULE: &str = "Your answers show in a window that draws pictures and diagrams and plays sounds in place: write an image or sound file as ![what it is](path) on a line of its own, and a diagram as a ```mermaid block (flowchart, sequence, state, class, ER or Gantt). Use them only where seeing or hearing says more than reading.";
 
 /// Live sessions in the repo profile (2026-12-01): claude refused git and edits outside a worktree it had entered, and the
 /// agent told the user to open a session in the other repository and paste a prompt there. ExitWorktree (keep) leaves the

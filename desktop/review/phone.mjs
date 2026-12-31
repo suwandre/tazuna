@@ -217,11 +217,11 @@ async function phone(name, type, device, dark) {
     await end();
     await last.locator(".fig").first().scrollIntoViewIfNeeded();
     await wait("its pictures come", async () => (await last.locator(".fig img").count()) === 3, 10_000);
-    ok("what is far does not", (await last.locator(".fig-row").count()) === 1);
+    ok("what is far does not", (await last.locator(".fig-row").count()) === 2);
     await last.locator(".fig").nth(4).scrollIntoViewIfNeeded();
-    await wait("the others are asked for", async () => (await last.locator(".fig-row").count()) === 3);
+    await wait("the others are asked for", async () => (await last.locator(".fig-row").count()) === 4);
     const rows = await last.locator(".fig-row").evaluateAll((l) => l.map((e) => e.innerText.replace(/\s+/g, " ")));
-    ok("a large one waits, one that is gone says so, one of the web is an address", rows.length === 3 && / 1\.5 MB Load$/.test(rows[0]) && /^Gone .*Try again$/.test(rows[1]) && /example\.com.* Open$/.test(rows[2]), rows);
+    ok("a large one waits, one that is gone says so, one of the web is an address; a sound says where it plays", rows.length === 4 && /^The bell bell\.wav, plays in tazuna on your computer$/.test(rows[3]) && / 1\.5 MB Load$/.test(rows[0]) && /^Gone .*Try again$/.test(rows[1]) && /example\.com.* Open$/.test(rows[2]), rows);
     await looks("an answer with pictures");
     await last.getByRole("button", { name: "Load", exact: true }).click();
     await wait("the large one, asked for", async () => (await last.locator(".fig img").count()) === 4);

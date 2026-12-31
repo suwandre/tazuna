@@ -47,8 +47,8 @@ export async function windowOn(s) {
     },
     op: ({ tid, msg }) => say(tid, msg), send: ({ tid, text, agent, draft }) => say(tid, { op: "send", text, agent, draft }), interrupt: ({ tid }) => say(tid, { op: "interrupt" }), stop: ({ tid }) => stop(tid),
     image_data: ({ path: p, cwd }) => { const f = path.resolve(cwd ?? "/", p); if (!fs.existsSync(f)) throw "No such file"; return `data:image/png;base64,${fs.readFileSync(f).toString("base64")}`; },
-    // (as the shell has it, src-tauri `sound_data`: one a card has lies in tazuna's own folder)
-    sound_data: ({ path: p, cwd }) => { const made = path.join(s.home, ".local/share/tazuna/made"); if (!p.startsWith(made) && !cwd) throw "no project folder"; if (!fs.existsSync(p)) throw "it is not here any more"; return fs.readFileSync(p); },
+    // (as the shell has it, src-tauri `sound_data`: from the conversation's folder, or by its whole path)
+    sound_data: ({ path: p, cwd }) => { if (!cwd && !path.isAbsolute(p)) throw "a relative path needs its folder"; const f = path.resolve(cwd ?? "/", p); if (!fs.existsSync(f)) throw "it is not here any more"; return fs.readFileSync(f); },
     open_in: ({ path: p, app }) => { if (app) opened.push([p, app]); return ["files", "vscode"]; }, widgets_list: () => [], pick_files: () => s.picks ?? [], "plugin:app|version": () => "0.33.0", git_branch: () => "main",
   };
   const web = createServer(async (q, r) => {

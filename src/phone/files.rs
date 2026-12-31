@@ -57,8 +57,10 @@ pub fn take(base: &Path, v: &Value, part: &[u8]) -> Result<Value> {
     Ok(json!({"path": whole}))
 }
 
-/// The largest picture that goes to a phone, as in the window, and how much of it at once.
+/// The largest picture that goes to a phone, as in the window, the largest sound (a minute and a half of an unpacked one, which
+/// is what a script writes), and how much of it at once.
 const PICTURE: u64 = 8 << 20;
+const SOUND: u64 = 16 << 20;
 const PIECE: u64 = 192 << 10;
 
 /// Whether an answer among `blocks` shows the picture `path`: a phone gets no other file, whatever it asks for.
@@ -118,13 +120,6 @@ fn kind(b: &[u8], path: &Path) -> Option<&'static str> {
     })
 }
 
-/// The same for a sound a model made here, which another computer's window plays on its card: in tazuna's own folder `made`
-/// alone, so nothing of a project's goes this way.
-fn sound(b: &[u8], path: &Path, made: Option<&Path>) -> Option<&'static str> {
-    if !made.is_some_and(|m| path.starts_with(m)) { return None }
-    crate::sound::kind(b).map(|k| k.1)
-}
-
 /// On another computer ("//server/share"): Windows asks for that by itself, and signs in there with the user's name.
 pub fn elsewhere(path: &str) -> bool {
     path.starts_with(['/', '\\']) && path[1..].starts_with(['/', '\\'])
@@ -141,7 +136,7 @@ pub fn unescaped(t: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| t.into())
 }
 
-/// A piece of the picture an answer calls `path`, from byte `v["at"]`; what it is alone where it is larger than `v["most"]`
+/// A piece of the picture or sound (another computer's window plays it) an answer calls `path`, from byte `v["at"]`; what it is alone where it is larger than `v["most"]`
 /// (the phone may have it, or asks its user first). `cwd`: where the conversation works.
 pub fn picture(cwd: &Path, path: &str, v: &Value) -> Result<Value> {
     let plain = path.strip_prefix("file://").unwrap_or(path);
@@ -159,9 +154,9 @@ pub fn picture(cwd: &Path, path: &str, v: &Value) -> Result<Value> {
     let of = meta.len();
     let mut first = [0; 16];
     let n = f.read(&mut first)?;
-    let made = crate::labels::dir().ok().map(|d| d.join("made"));
-    let kind = kind(&first[..n], &there).or_else(|| sound(&first[..n], &there, made.as_deref())).context("This is no picture.")?;
-    ensure!(of <= PICTURE, "It is larger than {} MB.", PICTURE >> 20);
+    let heard = crate::sound::kind(&first[..n]).filter(|_| kind(&first[..n], &there).is_none());
+    let (kind, most) = heard.map(|k| (k.1, SOUND)).or_else(|| Some((kind(&first[..n], &there)?, PICTURE))).context("This is no picture.")?;
+    ensure!(of <= most, "It is larger than {} MB.", most >> 20);
     let when = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
     if v["most"].as_u64().is_some_and(|m| of > m) {
         return Ok(json!({"of": of, "type": kind, "when": when}));
@@ -229,12 +224,19 @@ mod tests {
     }
 
     #[test]
-    fn a_sound_goes_to_another_computer_only_from_the_folder_of_made_things() {
-        let made = Path::new("/t/made");
-        for (bytes, path, is) in [(&b"ID3\x04\0\0\0\0\0\0"[..], "/t/made/c/a.mp3", Some("audio/mpeg")), (b"RIFF\0\0\0\0WAVEfmt ", "/t/made/c/a.wav", Some("audio/wav")), (b"ID3\x04\0\0\0\0\0\0", "/work/a.mp3", None), (b"-----BEGIN KEY-", "/t/made/c/a.mp3", None)] {
-            assert_eq!(sound(bytes, Path::new(path), Some(made)), is, "{path}");
-        }
-        assert_eq!(sound(b"ID3\x04\0\0\0\0\0\0", Path::new("/t/made/c/a.mp3"), None), None);
+    fn a_sound_an_answer_shows_goes_to_another_computer() {
+        let cwd = std::env::temp_dir().join(format!("tz-sounds-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cwd);
+        std::fs::create_dir_all(&cwd).unwrap();
+        let wav = |more: usize| [&b"RIFF\0\0\0\0WAVEfmt "[..], &vec![0; more]].concat();
+        for (name, bytes) in [("a.wav", wav(9)), ("long.wav", wav(9 << 20)), ("hour.wav", wav(17 << 20)), ("b.mp3", b"ID3\x04\0\0\0\0\0\0".to_vec()), ("key.mp3", b"-----BEGIN KEY-".to_vec())] { std::fs::write(cwd.join(name), bytes).unwrap(); }
+        let get = |p: &str| picture(&cwd, p, &json!({}));
+        for (path, kind) in [("a.wav", "audio/wav"), ("long.wav", "audio/wav"), ("b.mp3", "audio/mpeg")] { assert_eq!(get(path).unwrap()["type"], kind, "{path}"); }
+        for (path, why) in [("hour.wav", "larger than 16 MB"), ("key.mp3", "no picture")] { assert!(get(path).unwrap_err().to_string().contains(why), "{path}"); }
+        // only what an answer shows or links to, or names in code marks; not what a message or a step names
+        let blocks = [json!({"kind": "text", "text": "![The theme](out/a.wav), [the jump](<b c.mp3>) and `d.wav`, not e.wav"}), json!({"kind": "prompt", "text": "![x](f.wav)"}), json!({"kind": "tool", "text": "`g.wav`"})];
+        for (path, yes) in [("out/a.wav", true), ("b c.mp3", true), ("d.wav", true), ("a.wav", false), ("e.wav", false), ("f.wav", false), ("g.wav", false)] { assert_eq!(shows_all(&blocks, path), yes, "{path}"); }
+        std::fs::remove_dir_all(&cwd).unwrap();
     }
 
     #[test]

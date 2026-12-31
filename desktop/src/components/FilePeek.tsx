@@ -7,7 +7,8 @@ import { CopyWords, useCopy } from "./Copied";
 import { CodeRow, MAX_ROWS, More } from "./DiffView";
 import { FindBar } from "./FindBar";
 import { dialogShell, quietButton } from "./Controls";
-import { clock, Sound, SOUND } from "./Sound";
+import { SOUND } from "../lib/elsewhere";
+import { clock, Sound } from "./Sound";
 
 /** Event dispatched by clickable `PathLabel` and inline code file references (`src/engine.rs:915`; review 24, S1). */
 export const PEEK_FILE = "tazuna-peek";
