@@ -3347,7 +3347,6 @@ impl Live {
                 let team = self.team().clone();
                 let (cwd, dirs, alone, note, mode, cap) = (self.cwd.clone(), self.add_dirs.clone(), self.alone.clone(), self.alone_note.clone(), self.mode, self.bash_cap);
                 let (user_settings, instructions, any, pauses) = (self.user_settings, self.project_instructions, self.data_any, self.plan_full);
-                // (the step it works on is at work, whether the lead says so or not)
                 let step = p["arguments"]["description"].as_str().and_then(crate::team::step_of).filter(|n| (1..=self.plan.0.len()).contains(n));
                 let from = crate::team::From { team, step, mode: self.permission_mode.clone(), allowed: self.allowed.clone(), settings: Box::new(move |l: &mut Live| {
                     (l.cwd, l.add_dirs, l.alone, l.alone_note, l.mode, l.bash_cap) = (cwd, dirs, alone, note, mode, cap);
@@ -3366,13 +3365,18 @@ impl Live {
                     self.page_says(now(why, true));
                     return Some(None);
                 }
-                let begun = step.filter(|n| self.plan.0[n - 1].1 == "todo");
-                if let Some(n) = begun { self.plan.0[n - 1].1 = "doing" }
-                let steps = self.plan.json();
-                Some(begun.map(|_| self.record(json!({"type": "harness_plan", "steps": steps}))))
+                Some(self.begun(p["arguments"]["description"].as_str().unwrap_or_default()))
             }
             _ => None,
         }
+    }
+
+    /// A subagent with this title begins: the step it works on is at work, whether the lead ticks it or not.
+    fn begun(&mut self, title: &str) -> Option<(f64, Value)> {
+        let step = self.plan.0.get_mut(crate::team::step_of(title)?.checked_sub(1)?).filter(|s| s.1 == "todo")?;
+        step.1 = "doing";
+        let steps = self.plan.json();
+        Some(self.record(json!({"type": "harness_plan", "steps": steps})))
     }
 
     // ── what a helper's thread needs of its conversation (team.rs) ──
@@ -3741,6 +3745,10 @@ impl Live {
                         _ => {}
                     }
                     self.task_said(&e);
+                    // (a subagent claude starts itself: its step is at work)
+                    if e["subtype"] == "task_started" && self.leads() && let Some(p) = e["description"].as_str().and_then(|d| self.begun(d)) {
+                        out.push(p);
+                    }
                     // what SubRouter booked for a run that ended seconds ago: no part of what runs now
                     if e["subtype"] == "cost_settled" {
                         self.settled(&e);
@@ -6159,6 +6167,16 @@ mod tests {
         let mut out = vec![];
         assert!(until(&mut live, &mut out, |_, o| o.iter().any(|e| e["type"] == "harness_plan" && e["steps"][0]["status"] == "doing")), "{out:?}");
         assert!(stub::sent(&dir, "1. [doing] the base\n2. [todo] docs"));
+        // a subagent claude starts itself, for a step that nobody ticked
+        out.clear();
+        for (id, title) in [("a1", "2: docs"), ("a2", "9: nothing"), ("a3", "a look around")] {
+            stub::feed(&live, json!({"type": "system", "subtype": "task_started", "task_id": id, "tool_use_id": id, "task_type": "local_agent", "description": title}));
+        }
+        assert!(until(&mut live, &mut out, |_, o| o.iter().any(|e| e["task_id"] == "a3")), "{out:?}");
+        let plans: Vec<&Value> = out.iter().filter(|e| e["type"] == "harness_plan").collect();
+        assert!(plans.len() == 1 && plans[0]["steps"][1]["status"] == "doing", "{plans:?}");
+        for id in ["a1", "a2", "a3"] { stub::feed(&live, json!({"type": "system", "subtype": "task_notification", "task_id": id, "status": "completed"})) }
+        live.poll();
         let mut later = stub::in_dir(&dir, "later.jsonl");
         later.profile = Profile::Repo;
         later.heard_before(&json!({"type": "harness_team", "on": true, "first": false, "auto": false}));

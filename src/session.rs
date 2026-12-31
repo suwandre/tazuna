@@ -1148,6 +1148,8 @@ pub struct Session {
     /// What the agent means to do, step by step (team.rs `Plan`): the pill over the box and the list. It stays until your
     /// next message once all of it is done.
     pub plan: Vec<Step>,
+    /// How many subagents there were before it: those of an earlier plan had other steps under the same numbers.
+    plan_subs: usize,
     /// The last thing the user sent, to tell what a command result belongs to.
     pub last_prompt: String,
     /// The current model message arrived as content blocks (claude streams them; the own loop sends whole messages).
@@ -1340,6 +1342,7 @@ impl Session {
             commands: OWN_COMMANDS.map(String::from).to_vec(),
             todos: Vec::new(),
             plan: Vec::new(),
+            plan_subs: 0,
             changes: Vec::new(),
             rejected: Vec::new(),
             last_prompt: String::new(),
@@ -3747,6 +3750,7 @@ impl Session {
     /// The plan as the agent has it now (`harness_plan`): how long each step took is counted here, from its first "doing" on.
     fn planned(&mut self, e: &Value, at_ms: f64) {
         let mut was = std::mem::take(&mut self.plan);
+        if was.is_empty() { self.plan_subs = self.subs.len() }
         self.plan = e["steps"].as_array().into_iter().flatten().map(|v| {
             let text = v["text"].as_str().unwrap_or_default();
             let mut p = was.iter().position(|w| w.text == text).map_or_else(|| Step { text: text.into(), ..Default::default() }, |i| was.remove(i));
@@ -3763,7 +3767,7 @@ impl Session {
     /// For the window: each step with the helper that works or worked on it, by the number its title begins with.
     pub fn plan_view(&self) -> Vec<Value> {
         self.plan.iter().enumerate().map(|(i, p)| {
-            let by = self.subs.iter().rev().find(|x| crate::team::step_of(&x.title) == Some(i + 1)).map(|x| x.id.as_str());
+            let by = self.subs.iter().skip(self.plan_subs).rev().find(|x| crate::team::step_of(&x.title) == Some(i + 1)).map(|x| x.id.as_str());
             json!({"text": p.text, "status": p.status, "by": by, "secs": p.secs.map(|s| (s * 10.0).round() / 10.0)})
         }).collect()
     }
@@ -6448,6 +6452,46 @@ mod tests {
         assert_eq!((&d[1].1["plan"], &d[1].1["provider"], d[1].1.get("estimate")), (&json!(false), &json!("SubRouter"), None), "it said: not billed");
         let own: Vec<f64> = d.iter().map(|(_, b)| b["run_cost"].as_f64().unwrap()).collect();
         assert!((own[1] - 0.02).abs() < 1e-9 && (own[2] - 0.3).abs() < 1e-9 && (s.cost() - 1.32).abs() < 1e-9, "{own:?} {}", s.cost());
+    }
+
+    /// A `/build`: the plan with who works on each step, and what helpers on other models cost: in the turn's sum and the
+    /// chat's, split by who is paid.
+    #[test]
+    fn a_plan_names_its_helpers_and_their_cost_is_in_the_sums() {
+        let mut s = Session::new("", "high");
+        let mut t = 0.0;
+        let mut on = |s: &mut Session, e: Value| { t += 1000.0; s.apply(&e, t) };
+        let plan = |st: [&str; 2]| json!({"type": "harness_plan", "steps": [{"text": "the base", "status": st[0]}, {"text": "tests", "status": st[1]}]});
+        let sub = |id: &str, title: &str| json!({"type": "system", "subtype": "task_started", "task_type": "local_agent", "task_id": id, "tool_use_id": id, "description": title, "subagent_type": "worker"});
+        on(&mut s, json!({"type": "system", "subtype": "init", "model": "claude-opus-5-6"}));
+        on(&mut s, json!({"type": "harness_user", "text": "/build it"}));
+        on(&mut s, plan(["doing", "todo"]));
+        on(&mut s, sub("helper-1", "2: tests"));
+        on(&mut s, plan(["done", "doing"]));
+        let v = s.view();
+        assert_eq!(v["plan"], json!([{"text": "the base", "status": "done", "by": null, "secs": 2.0}, {"text": "tests", "status": "doing", "by": "helper-1", "secs": null}]));
+        for (via, cost, on_plan) in [("SubRouter", json!(0.02), false), ("SubRouter", json!(0.03), false), ("Claude", json!(0.5), true), ("Mortera", json!(0), false), ("Mortera", json!(null), false)] {
+            on(&mut s, json!({"type": "harness_helped", "cost": cost, "plan": on_plan, "model": "m", "via": via, "id": "helper-1"}));
+        }
+        on(&mut s, json!({"type": "result", "subtype": "success", "total_cost_usd": 2.0}));
+        let (paid, plan_part) = s.split_cost();
+        assert!((s.cost() - 2.55).abs() < 1e-9 && (paid - 0.05).abs() < 1e-9 && (plan_part - 2.5).abs() < 1e-9, "{} {paid} {plan_part}", s.cost());
+        let d = dones(&s.view())[0].1.clone();
+        assert!((d["run_cost"].as_f64().unwrap() - 2.55).abs() < 1e-9);
+        assert_eq!(d["helped"], json!([["SubRouter", 0.05, false], ["Claude", 0.5, true]]), "a free one is not named");
+        // the next message: its receipt starts anew; an unfinished plan stays, a finished one goes
+        on(&mut s, json!({"type": "harness_user", "text": "go on"}));
+        assert_eq!(s.plan.len(), 2);
+        on(&mut s, plan(["done", "done"]));
+        on(&mut s, json!({"type": "result", "subtype": "success", "total_cost_usd": 2.1}));
+        assert!(dones(&s.view())[1].1["helped"].as_array().is_none_or(Vec::is_empty) && (s.cost() - 2.65).abs() < 1e-9);
+        on(&mut s, json!({"type": "harness_user", "text": "/build more"}));
+        assert!(s.view()["plan"].as_array().unwrap().is_empty());
+        // a plan of its own: the first one's helper worked on another step two
+        on(&mut s, plan(["todo", "todo"]));
+        assert_eq!(s.view()["plan"][1]["by"], Value::Null);
+        s.truncate(0);
+        assert!(s.plan.is_empty(), "gone back to before it");
     }
 
     #[test]
