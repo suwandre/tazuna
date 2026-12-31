@@ -7,7 +7,7 @@ import { matchesWords, usd } from "./types";
 export type JobId = "picture" | "video" | "music" | "voice" | "write" | "hear" | "watch" | "near" | "decide" | "plan" | "build" | "check";
 /** A model that can do a job: what one of `unit` costs there in dollars (0: free, null: its list does not say); `last`: what
  * one cost the last time, where no list says it; `edits`: whether it can also change what is there. */
-export type JobModel = { id: string; name: string; via: string; price: number | null; unit: string; best?: boolean; about?: string; last?: number; edits?: boolean };
+export type JobModel = { id: string; name: string; via: string; price: number | null; unit: string; best?: boolean; about?: string; last?: number; edits?: boolean; /** a voice's model that names no voices: it reads in its own */ unnamed?: boolean };
 export type Job = { id: JobId; pick: string | null; models: JobModel[] };
 /** `ask_from`: what it asks you before, in dollars (0: always, null: never). `kept`: the files made so far, and their folder. */
 export type Jobs = { ask_from: number | null; list: Job[]; kept?: { files: number; bytes: number; dir: string } };
