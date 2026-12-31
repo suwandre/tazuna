@@ -83,13 +83,16 @@ fn check(dir: &Path, cwd: &Path) -> Result<Option<String>> {
     if !pkgs.is_empty() {
         let cmd = format!("go vet {}", pkgs.join(" "));
         // a Go tree compiles before the agent starts, so every error in a file it touched is its own
-        let errors = verify::run_raw(cwd, &cmd).1.lines().filter(|l| changed.iter().any(|f| f.ends_with(".go") && l.trim_start_matches("./").starts_with(&format!("{f}:")))).map(String::from).collect();
+        let errors = verify::run_raw(cwd, &cmd).1.lines().filter(|l| changed.iter().any(|f| f.ends_with(".go") && line_matches_file(l, f))).map(String::from).collect();
         found.push((cmd, errors));
     }
     if cwd.join("Cargo.toml").exists() && changed.iter().any(|f| f.ends_with(".rs") && cwd.join(f).exists()) {
         let cmd = "cargo check --quiet --message-format=short".to_string();
         let errors = verify::run_raw(cwd, &cmd).1.lines()
-            .filter(|l| l.contains(": error") && changed.iter().any(|f| f.ends_with(".rs") && l.trim_start_matches("./").starts_with(&format!("{f}:"))))
+            .filter(|l| {
+                l.contains(": error")
+                    && changed.iter().any(|f| f.ends_with(".rs") && line_matches_file(l, f))
+            })
             .map(String::from).collect();
         found.push((cmd, errors));
     }
@@ -110,6 +113,11 @@ fn check(dir: &Path, cwd: &Path) -> Result<Option<String>> {
         cmds.join("`, `"),
         shown.join("\n")
     )))
+}
+
+fn line_matches_file(line: &str, file: &str) -> bool {
+    let norm = line.replace('\\', "/");
+    norm.trim_start_matches("./").starts_with(&format!("{file}:"))
 }
 
 fn go_packages(cwd: &Path, changed: &[String]) -> Vec<String> {
@@ -186,8 +194,16 @@ mod tests {
         let dir = prepare(&repo).unwrap();
         assert_eq!(check(&dir, &repo).unwrap(), None);
         std::fs::write(repo.join("src/lib.rs"), "pub fn ok() -> i32 { \"nope\" }\n").unwrap();
+        assert!(line_matches_file(r"src\lib.rs:1:21: error[E0308]: mismatched types", "src/lib.rs"));
+        assert!(line_matches_file(r".\src\lib.rs:1:21: error[E0308]: mismatched types", "src/lib.rs"));
+        assert!(!line_matches_file(r"src\other.rs:1:21: error[E0308]: mismatched types", "src/lib.rs"));
         let msg = check(&dir, &repo).unwrap().expect("rust compile error should be reported");
-        assert!(msg.contains("cargo check") && msg.contains("src/lib.rs:") && msg.contains("error[E0308]"), "{msg}");
+        assert!(
+            msg.contains("cargo check")
+                && (msg.contains("src/lib.rs:") || msg.contains(r"src\lib.rs:"))
+                && msg.contains("error[E0308]"),
+            "{msg}"
+        );
         std::fs::write(repo.join("README.md"), "hi\n").unwrap();
         assert_eq!(check(&dir, &repo).unwrap(), None);
         std::fs::write(repo.join("src/lib.rs"), "pub fn ok() -> i32 { 2 }\n").unwrap();
