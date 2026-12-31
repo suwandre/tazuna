@@ -1925,6 +1925,7 @@ export default function App() {
     recall: ["Whether the agent may look up earlier conversations", () => settingsAt("General")],
     "keep-warm": ["Whether Claude's cache is kept while you are away", () => settingsAt("General")],
     "pause-at-limit": ["Whether Claude pauses at 99% of the plan and goes on after the reset", () => settingsAt("General")],
+    subagents: ["Which models help with a big job, and when", () => settingsAt("Subagents")],
     phone: ["Your conversations on your phone", () => settingsAt("Phone")],
     usage: ["Cost by day and model, cache, plan", () => setOverlay("usage")],
     keys: ["All keyboard shortcuts", () => setOverlay("shortcuts")],
@@ -2539,7 +2540,7 @@ export default function App() {
       {overlay === "setup" && inTauri && <Part name="The setup" onClose={() => { localStorage.setItem(SETUP, "1"); setOverlay(null); }}><Setup onSettings={(tab = "Providers") => { localStorage.setItem(SETUP, "1"); localStorage.setItem(TAB, tab); setOverlay("settings"); }}
         // closed at the first start: the focus goes to the box, where the first message is typed (it fell to the page)
         onClose={() => { localStorage.setItem(SETUP, "1"); setOverlay(null); setTimeout(() => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus(), 50); }} /></Part>}
-      {overlay === "settings" && inTauri && <Part name="Settings" onClose={() => { setKeyFocus(null); setOverlay(null); }}><SettingsView onClose={() => { setKeyFocus(null); setOverlay(null); }} focus={keyFocus} items={userWidgets} onEdit={editPanel} chat={!folder}
+      {overlay === "settings" && inTauri && <Part name="Settings" onClose={() => { setKeyFocus(null); setOverlay(null); }}><SettingsView onClose={() => { setKeyFocus(null); setOverlay(null); }} focus={keyFocus} items={userWidgets} onEdit={editPanel} chat={!folder} models={models} onModels={() => { core.models().catch(() => {}); }}
         onModelServers={() => { setKeyFocus(null); setOverlay(null); setManageServers(true); }}
         onBack={() => setOverlay("settings")} running={working} onEnable={(w, on) => widgets.enable(w.id, w.print!, on).finally(reloadWidgets)} onRemove={removeWidget} onChanged={reloadWidgets} /></Part>}
     </div>

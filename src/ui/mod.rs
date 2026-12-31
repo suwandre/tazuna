@@ -3734,10 +3734,10 @@ pub fn tool_summary(t: &Tool, s: &Session) -> String {
         "Grep" | "Glob" => format!("{} {}", arg("pattern"), rel(s, arg("path"))).trim().to_string(),
         // a subagent: who and what for; its prompt shows when the call is opened
         "agent" => i["description"].as_str().unwrap_or_default().to_string(),
-        "helper" => format!("{}: {}", i["role"].as_str().or(i["to"].as_str()).unwrap_or("helper"), i["description"].as_str().unwrap_or_default()),
+        "helper" => format!("{}: {}", i["role"].as_str().or(i["to"].as_str()).unwrap_or("helper"), crate::team::plain(i["description"].as_str().unwrap_or_default())),
         // what changed of the plan, in its own words where it is short
         "plan" => plan_said(i),
-        "Agent" | "Task" => format!("{}: {}", i["subagent_type"].as_str().unwrap_or("agent"), i["description"].as_str().unwrap_or_default()),
+        "Agent" | "Task" => format!("{}: {}", i["subagent_type"].as_str().unwrap_or("agent"), crate::team::plain(i["description"].as_str().unwrap_or_default())),
         "WebSearch" | "ToolSearch" | "search" => i["query"].as_str().unwrap_or_default().to_string(),
         "fetch" | "WebFetch" => fetch_label(t),
         "Skill" => i["skill"].as_str().or(i["name"].as_str()).unwrap_or_default().to_string(),
@@ -4369,7 +4369,7 @@ fn plan_lines(s: &Session, v: &View, th: &Theme, width: usize) -> Vec<(Line<'sta
     let mut out = vec![(Line::default(), None), (Line::from(row), Some(PLAN_ROW))];
     if open {
         for (i, p) in s.plan.iter().enumerate() {
-            let by = s.subs.iter().rev().find(|x| crate::team::step_of(&x.title) == Some(i + 1)).map(|x| x.kind.clone()).filter(|_| p.status != "todo");
+            let by = s.helper_at(i).map(|x| x.kind.clone()).filter(|_| p.status != "todo");
             let end = by.or_else(|| p.secs.map(|t| if t < 60.0 { format!("{t:.0}s") } else { format!("{}m {:02}s", t as u64 / 60, t as u64 % 60) })).unwrap_or_default();
             let (mark, mark_ink, ink) = match p.status {
                 "done" => ("☑", th.ok, th.dim),
@@ -5081,7 +5081,7 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
                 }
                 // its helpers on other models too (team.rs), and whether a plan had them
                 for (via, c, plan) in &d.helped {
-                    out.push((Line::from(Span::styled(format!("  {} of it by helpers, {}", usd(*c), if *plan { format!("on your {via} plan, not billed") } else { format!("paid to {via}") }), st(th.dim))), vec![Span::raw("  ")]));
+                    out.push((Line::from(Span::styled(format!("  {} of it by subagents, {}", usd(*c), if *plan { format!("on your {via} plan, not billed") } else { format!("paid to {via}") }), st(th.dim))), vec![Span::raw("  ")]));
                 }
                 // what listened to a recording is in the sum and in no call; paid on a plan too (hear.rs)
                 for (via, c) in &d.heard {

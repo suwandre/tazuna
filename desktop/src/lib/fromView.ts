@@ -4,7 +4,7 @@ import { earlierCount, earlierSaid, isEarlier } from "./earlier";
 import { HEARD, heardLong, isHear, PAGE_SOUND, pageSound } from "./hearing";
 import { once, start } from "./once";
 import { isFree } from "./route";
-import { rewritten, shortCommand, shortPath, stripCd } from "./steps";
+import { asksHelper, rewritten, shortCommand, shortPath, stripCd } from "./steps";
 import type { ModelChoice, Sub, View } from "./tazuna";
 import { planName } from "./usage";
 import { generated, median, paidTo, pct1, usd, writing, type Call, type Checked, type Lost, type Message, type ToolStep, type Usage } from "./types";
@@ -51,11 +51,12 @@ const target = once((input: Record<string, unknown>, cwd?: string): string => {
 });
 
 const VERBS: Record<string, string> = { Read: "Read", read: "Read", Bash: "Ran", bash: "Ran", Grep: "Searched", Glob: "Listed", Edit: "Edited", edit: "Edited", MultiEdit: "Edited", multi_edit: "Edited", Write: "Wrote", write: "Wrote",
-    Task: "Asked a subagent", Agent: "Asked a subagent", fetch: "Fetched", WebFetch: "Fetched", Skill: "Used skill", WebSearch: "Searched the web", search: "Searched the web", plan: "Planned", TodoWrite: "Planned" };
+    fetch: "Fetched", WebFetch: "Fetched", Skill: "Used skill", WebSearch: "Searched the web", search: "Searched the web", plan: "Planned", TodoWrite: "Planned" };
 function verb(name: string, input?: Record<string, unknown> | null): string {
   if (isEarlier(name)) return earlierSaid(input, []).verb;
   if (isBrowser(name)) return browsedSaid(input).verb;
   if (isHear(name)) return HEARD;
+  if (asksHelper(name)) return "Asked a subagent";
   const n = name.replace(/^mcp__\w+__/, "");
   return VERBS[n] ?? n;
 }
@@ -109,9 +110,11 @@ export function stats(v: View, scope: "turn" | "all") {
   // how it was paid, from the finished turns themselves (as the receipt has it); one still running says so when it ends, so
   // its money is "so far" (a paid reply after plan turns read "not billed": the review of 2026-11-25)
   const said = turns.length > 0 && turns.every((b) => b.model !== undefined && b.plan != null), plan = said ? turns.filter((b) => b.plan) : [];
-  // (a recording listened to is paid for on a plan too, by who was paid: `heard`)
-  const heard = (of: Done[]) => of.reduce((a, b) => a + (b.heard ?? []).reduce((s, [, n]) => s + n, 0), 0), ears = heard(plan);
-  const planned = plan.reduce((a, b) => a + (run(b) ?? 0), 0) - ears, paid = turns.reduce((a, b) => a + (b.plan ? 0 : run(b) ?? 0), 0) + ears;
+  // (a recording listened to and a subagent on a provider's model are paid for on a plan too, by who was paid: `heard`,
+  // `helped`; one on the plan is not billed under a paid model either: `free`)
+  const add = (of: Done[], f: (b: Done) => number) => of.reduce((a, b) => a + f(b), 0), helpers = (b: Done, onPlan: boolean) => (b.helped ?? []).reduce((a, h) => a + (h[2] === onPlan ? h[1] : 0), 0);
+  const ears = add(plan, (b) => (b.heard ?? []).reduce((s, [, n]) => s + n, 0) + helpers(b, false)), free = add(said ? turns.filter((b) => !b.plan) : [], (b) => helpers(b, true));
+  const planned = plan.reduce((a, b) => a + (run(b) ?? 0), 0) - ears + free, paid = turns.reduce((a, b) => a + (b.plan ? 0 : run(b) ?? 0), 0) + ears - free;
   const noMoney = said && turns.every(noRef) && runCost == null && !ears;
   // the turn running on a plan, each of its calls (core 0.1.230's `plan`), after finished turns all on a plan: at API prices
   // and not billed as they are, not "so far" (the review of 2026-11-26: "about $0.759 so far" counted up on Claude's plan)
@@ -125,7 +128,7 @@ export function stats(v: View, scope: "turn" | "all") {
   // a payee nobody named (a model on this machine, a gateway it cannot name): no word, as the receipt has none
   const payees = [...new Set(turns.map((b) => paidTo({ plan: b.plan, provider: b.provider ?? undefined, providers: b.providers })))];
   const how = noMoney ? "not billed" : cost == null || !said && !running.length ? undefined : planNow ? "at API prices, not\u00a0billed" : running.length ? "so far"
-    : plan.length === turns.length && !ears ? "at API prices, not\u00a0billed" : !plan.length
+    : plan.length === turns.length && !ears ? "at API prices, not\u00a0billed" : !plan.length && !free
     // nothing to pay (a free model): "free on Mortera", not "paid to Mortera" under $0 (review 18)
     ? (cost === 0 ? (payees.length === 1 && payees[0] ? `free on ${payees[0]}` : "free") : payees.every(Boolean) ? (payees.length === 1 ? `paid to ${payees[0]}` : "paid") : undefined)
     : `${planned > 0 ? `${usd(planned)} ` : ""}not\u00a0billed + ${usd(paid)} paid`;
@@ -354,6 +357,8 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
         running: b.running, stopped: b.stopped, declined: b.declined, refused: b.refused, unclear: b.unclear, input: b.input, result: b.declined && !b.refused ? undefined : b.result ?? undefined,
         waiting: !!(b.running && v.asking), paused: !!(b.running && v.paused), cwd: v.cwd, sub: byCall.get(b.id), tests: b.tests };
       if (isBrowser(b.name)) { const { verb: did, target: to, detail } = browsedSaid(b.input, b.result); t.verb = did; t.target = to; t.detail = detail; }
+      // (the number of its step in the plan is for the plan, which shows who is at it)
+      if (asksHelper(b.name)) t.target = t.target.replace(/^\d{1,2}(?:[:)]\s*|\.\s+)(?=\S)/, "");
       if (isHear(b.name)) { if (pageSound(b.input?.path)) t.target = PAGE_SOUND; if (b.result && !b.error) t.detail = heardLong(b.result); }
       // a look at earlier conversations: the words searched for and how many it found, one read by its title
       if (isEarlier(b.name)) {
@@ -386,7 +391,7 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
         // how the turn was paid comes from the turn itself or not at all (the conversation's model of now said "not billed"
         // under answers a provider had billed, design review 11); a `plan` not sent is not known, not false
         billing: b.model === undefined ? undefined : { plan: b.plan ?? undefined, provider: b.provider ?? undefined, perM: b.price_m ?? undefined, providers: b.providers },
-        subCalls: b.sub_calls, estimate: b.estimate, basis: b.basis, uncounted: b.uncounted, heard: b.heard, unknownCalls: unknown || undefined, compaction: b.compaction ? (worked ? "also" : "only") : undefined };
+        subCalls: b.sub_calls, estimate: b.estimate, basis: b.basis, uncounted: b.uncounted, heard: b.heard, helped: b.helped, unknownCalls: unknown || undefined, compaction: b.compaction ? (worked ? "also" : "only") : undefined };
       // a reply that ended without its answer says why, where a provider's error before it said (until desktop 0.1.74 the
       // error was its raw JSON, as the answer's text, and a failed reply ended with nothing)
       if (!b.ok || b.stopped) {
@@ -965,6 +970,7 @@ export function demoStrip() {
     ["a plan reply running after a paid turn", said(view([done(0.02, { plan: false, provider: "DeepSeek" }), p], [call(0), call(2, { model: "claude-opus-5-5", cost: 0.01, plan: true })], "Writing", 0.02), true), "$0.03 so far"],
     ["a plan reply with a paid call", said(view([...plan3, p], [call(0), call(1), call(2), call(4, { model: "claude-opus-5-5", cost: 0.01, plan: true }), call(5, { model: "deepseek-v4.1-flash", cost: 0.01 })], "Tool", 0.53), true), "$0.55 so far"],
     // a recording listened to is paid for: the sum, and how much of it on hover
+    ["plan turns and a paid subagent", costSaid(stats(view([...plan3, done(0.06, { helped: [["Mortera", 0.03, false], ["Claude", 0.01, true]] })], [call(0), call(1), call(2), call(3)], "Done", 0.59), "all"), undefined, false)!.join(" "), "$0.59 this chat This conversation's cost, $0.56 not\u00a0billed + $0.03 paid"],
     ["plan turns and a listener", costSaid(stats(view([...plan3, done(0.0305, { heard: [["SubRouter", 0.0005]] })], [call(0), call(1), call(2), call(3)], "Done", 0.5605), "all"), undefined, false)!.join(" "), "$0.56 this chat This conversation's cost, $0.56 not\u00a0billed + <$0.001 paid"],
     ["a plan with no reference price", said(view([done(0, { provider: "Z.ai Coding Plan", model: "glm-5.3" })], [call(0)]), false), "not billed (Z.ai Coding Plan)"],
     ["a local model", said(view([done(0, { plan: false, provider: "Ollama" })], [call(0)]), false, { model: "q", provider: "Ollama", price: "free", why_not: null, url: "http://localhost:11434/v1" }), "free on this machine"],

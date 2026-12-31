@@ -826,7 +826,7 @@ pub fn describe(cmd: &str) -> &'static str {
         "open" => "A page there, or what runs there, in your browser (/open FILE or PORT)",
         "terminal" => "A terminal on that computer, in this chat's folder",
         "good" | "bad" => "Rate the last run (kept on this machine)",
-        "build" => "Plan and build something big, with helpers for the parts (/build WHAT, or TODO.md)",
+        "build" => "Plan and build something big, with subagents for the parts (/build WHAT, or TODO.md)",
         "subagents" => "Which models help with a big job, and when (/subagents)",
         "boss" => "A lead model directs Haiku workers (on, off, or a model)",
         "chat" => "A plain chat, or back to the profile before it",

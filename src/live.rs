@@ -3259,14 +3259,19 @@ impl Live {
     fn made(&self) -> (crate::team::Team, Vec<String>) {
         let lead = crate::team::Who { model: self.model.clone(), effort: self.effort.clone(), name: crate::ui::model_short(&self.model).to_string(),
             route: self.provider.clone().map(|(u, k)| (u, k, self.price.clone().unwrap_or_default())) };
-        let all = std::cell::OnceCell::new();
+        let (all, any) = (std::cell::OnceCell::new(), self.data_any);
         crate::team::Team::new(&crate::team::Settings::read(), &lead, crate::team::native(self.profile, self.provider.is_none()), |model, route| {
             let cs = all.get_or_init(|| crate::app_catalog().unwrap_or_default());
             let c = match route {
                 None => crate::models::claude_row(cs, model),
                 Some((url, var)) => crate::app_model_choice(cs, &json!({"model": model, "url": url, "key_env": var})),
-            }?;
-            matches!(c.state, crate::models::State::Ready | crate::models::State::Unchecked | crate::models::State::Untrusted).then(|| (c.route.clone(), c.efforts.clone()))
+            };
+            use crate::models::State;
+            match c {
+                Some(c) if matches!(c.state, State::Ready | State::Unchecked) || c.state == State::Untrusted && any => Ok((c.route.clone(), c.efforts.clone())),
+                Some(c) if c.state == State::Untrusted => Err("may not see your code: its provider is not on your trusted list"),
+                _ => Err("can't run now"),
+            }
         })
     }
 
@@ -3284,7 +3289,7 @@ impl Live {
             bail!("/build works on a project's files: this is a chat without any. Open the project's folder first");
         }
         if self.boss.is_some() {
-            bail!("/build has helpers of its own: turn /boss off first");
+            bail!("/build has subagents of its own: turn /boss off first");
         }
         if self.handoff.is_some() {
             bail!("wait until the run has finished (or stop it with esc), then /build");
@@ -6176,6 +6181,7 @@ mod tests {
         for id in ["a1", "a2", "a3"] { stub::feed(&live, json!({"type": "system", "subtype": "task_notification", "task_id": id, "status": "completed"})) }
         result(&live, "Done.");
         live.poll();
+        live.tasks_done = None; // (as five seconds later)
         let mut later = stub::in_dir(&dir, "later.jsonl");
         later.profile = Profile::Repo;
         later.heard_before(&json!({"type": "harness_team", "on": true, "first": false, "auto": false}));
@@ -6269,6 +6275,15 @@ mod tests {
         // the user stops the lead: its helpers stop too, and nothing is left of their question
         live.stop();
         assert!(until(&mut live, &mut out, |l, _| !l.crew.working() && l.asks_now().is_none()), "{out:?}");
+        result(&live, "[interrupted]");
+        live.poll();
+        // one on a provider that may not see the code: nothing goes there, and the lead is told
+        live.interrupting = None;
+        let who = crate::team::Who { model: "m".into(), effort: "low".into(), name: "M".into(), route: Some(("https://nobody-trusts.example.invalid/v1".into(), "TAZUNA_TEST_NO_KEY".into(), "0,0,0".into())) };
+        live.team = Some(crate::team::Team { hands: vec![crate::team::Hand { id: "worker".into(), does: String::new(), who, native: false }], most: 3 });
+        calls(&live, "h3", "helper", json!({"description": "look", "prompt": "Look around."}));
+        assert!(until(&mut live, &mut out, |l, o| !l.crew.working() && o.iter().any(|e| e["task_id"] == "helper-2" && e["status"] == "failed")), "{out:?}");
+        assert!(stub::sent(&dir, "helper-2 (M) could not finish: not sent: nobody-trusts.example.invalid is not on the trusted list"));
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
     }

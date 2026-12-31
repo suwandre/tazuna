@@ -105,6 +105,7 @@ export function demoBilling() {
 export type Meta = { /** when the reply ended, Unix ms */ endedAt?: number; cost: number | null; tokens: number; in?: number; cached?: number; out?: number; cachedPct?: number; secs: number; calls?: Call[]; billing?: Billing; subCalls?: number;
   estimate?: boolean; uncounted?: number; unknownCalls?: number;
   /** what recordings listened to on the way cost, by who was paid: in `cost`, in none of `calls`, and paid on a plan too */ heard?: [string, number][];
+  /** what subagents on other models cost (`/build`), by who was paid, and whether that is a plan (not billed): as `heard` */ helped?: [string, number, boolean][];
   /** on a provider that names neither who answered nor the cost: what the balance went down by, or its cheapest price (`rest_next`: the rest is in the next turn's) */ basis?: "balance" | "at_least" | "rest_next";
   /** the turn compacted the conversation: all it did ("only": a /compact), or beside its other work ("also": claude's or
    * the own loop's own compaction mid-turn). Its receipt says what the cost went into */

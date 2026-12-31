@@ -153,7 +153,7 @@ impl Settings {
             let n = c["most"].as_u64().filter(|n| (1..=8).contains(n)).ok_or("At most at once: a number from 1 to 8")?;
             self.0["most"] = json!(n);
         } else if let Some(role) = c["role"].as_str() {
-            let lead = c["lead"].as_str().filter(|l| ["claude", "other"].contains(l)).ok_or("Whose helpers: claude or other")?;
+            let lead = c["lead"].as_str().filter(|l| ["claude", "other"].contains(l)).ok_or("Whose subagents: claude or other")?;
             if !self.roles(true).iter().any(|r| r.id == role) { return Err(format!("There is no role “{role}”")) }
             if c["pick"].is_null() {
                 if let Some(m) = self.0[lead].as_object_mut() { m.remove(role); }
@@ -223,21 +223,28 @@ pub struct Team {
     pub most: usize,
 }
 
+/// A picked model as it is now: URL, key variable and price (None: claude), and its levels; or why it cannot work.
+pub type Found = Result<(Option<(String, String, String)>, Vec<String>), &'static str>;
+
 impl Team {
     /// `claude`: the lead runs on the claude CLI; `native`: it can start subagents itself. `find`: a saved pick as it is now
-    /// (its provider's price, its levels), None where it cannot run. With what could not be had, for the user.
-    pub fn new(s: &Settings, lead: &Who, native: bool, find: impl Fn(&str, Option<&(String, String)>) -> Option<(Option<(String, String, String)>, Vec<String>)>) -> (Team, Vec<String>) {
+    /// (its provider's price, its levels), or why it cannot work. With what could not be had, for the user.
+    pub fn new(s: &Settings, lead: &Who, native: bool, find: impl Fn(&str, Option<&(String, String)>) -> Found) -> (Team, Vec<String>) {
         let (mut hands, mut missing) = (vec![], vec![]);
         for r in s.roles(lead.route.is_none()) {
             let who = match &r.pick {
                 Pick::Off => continue,
-                Pick::Same => Who { effort: if r.effort.is_empty() { lead.effort.clone() } else { r.effort.clone() }, ..lead.clone() },
+                // (a level the lead's model does not have: the lead's own)
+                Pick::Same => {
+                    let has = || find(&lead.model, lead.route.as_ref().map(|r| (r.0.clone(), r.1.clone())).as_ref()).map_or(true, |f| f.1.is_empty() || f.1.contains(&r.effort));
+                    Who { effort: if r.effort.is_empty() || !has() { lead.effort.clone() } else { r.effort.clone() }, ..lead.clone() }
+                }
                 Pick::Model { model, route, name, .. } => match find(model, route.as_ref()) {
-                    Some((route, levels)) => {
+                    Ok((route, levels)) => {
                         let effort = if r.effort.is_empty() || !levels.is_empty() && !levels.contains(&r.effort) { levels.first().cloned().unwrap_or_default() } else { r.effort.clone() };
                         Who { model: model.clone(), effort, route, name: name.clone() }
                     }
-                    None => { missing.push(format!("{}: {name} can't run now", r.name)); continue }
+                    Err(why) => { missing.push(format!("{}: {name} {why}", r.name)); continue }
                 },
             };
             hands.push(Hand { native: native && who.route.is_none(), id: r.id, does: r.does, who });
@@ -412,7 +419,7 @@ pub fn panel(said: Result<Option<String>, String>) -> Vec<(String, bool)> {
     let s = Settings::read();
     let mut out = vec![];
     if let Some(t) = said.unwrap_or_else(Some) { out.extend([(t, false), (String::new(), true)]) }
-    out.push((if s.auto() { "Auto: every new conversation has helpers for its big jobs".into() } else { "One model: it does everything itself. /build WHAT has helpers".to_string() }, false));
+    out.push((if s.auto() { "Auto: every new conversation has subagents for its big jobs".into() } else { "One model: it does everything itself. /build WHAT has subagents".to_string() }, false));
     out.push((format!("At most {} at once", s.most()), true));
     for (claude, head) in [(true, "When Claude leads"), (false, "When another model leads")] {
         out.extend([(String::new(), true), (head.to_string(), false)]);
@@ -423,7 +430,7 @@ pub fn panel(said: Result<Option<String>, String>) -> Vec<(String, bool)> {
         }
     }
     out.push((String::new(), true));
-    out.extend(["/subagents auto or one            when helpers are there", "/subagents worker MODEL [EFFORT]  who does it (also same, off, suggested)", "/subagents other worker MODEL     the same for the other kind of lead (claude, other)",
+    out.extend(["/subagents auto or one            whether every conversation has them", "/subagents worker MODEL [EFFORT]  who does it (also same, off, suggested)", "/subagents other worker MODEL     the same for the other kind of lead (claude, other)",
         "/subagents most 3                 how many work at once", "/subagents add NAME: what it does, remove NAME"].map(|l| (l.to_string(), true)));
     out
 }
@@ -476,9 +483,20 @@ impl Plan {
 
 /// The step a helper works on, by the number its title begins with ("4: tests for the limits"), from 1.
 pub fn step_of(title: &str) -> Option<usize> {
-    let n: String = title.trim_start().chars().take_while(char::is_ascii_digit).collect();
-    let rest = &title.trim_start()[n.len()..];
-    rest.starts_with([':', '.', ')']).then(|| n.parse().ok()).flatten()
+    numbered(title).map(|x| x.0)
+}
+
+/// A helper's title without that number, for the user: the plan shows who is at which step.
+pub fn plain(title: &str) -> &str {
+    numbered(title).map_or(title, |x| x.1)
+}
+
+fn numbered(title: &str) -> Option<(usize, &str)> {
+    let t = title.trim_start();
+    let (n, rest) = t.split_at(t.chars().take_while(char::is_ascii_digit).count());
+    // ("3.5 upgrade" is no step three)
+    let what = rest.strip_prefix([':', ')']).or_else(|| rest.strip_prefix('.').filter(|r| r.starts_with(char::is_whitespace)))?.trim();
+    Some((n.parse().ok().filter(|n| (1..100).contains(n))?, what)).filter(|x| !x.1.is_empty())
 }
 
 // ── the helpers tazuna runs ──
@@ -644,6 +662,8 @@ impl Work {
         // the same reading of its events as the window's, for its cost, its calls and its words
         let mut s = crate::session::Session::new("", &who.effort);
         let (mut stopped, mut told) = (false, 0);
+        // (the data policy, as for every message: it may have changed since the helpers were made)
+        if let Some(why) = crate::untrusted_in_use(&live) { return Err(why) }
         let begun = live.send(&first).map_err(|e| format!("{e:#}"))?;
         s.apply(&begun.1, begun.0);
         loop {
@@ -753,7 +773,7 @@ mod tests {
     fn lead(route: bool) -> Who {
         Who { model: if route { "deepseek-v4.1-flash" } else { "claude-opus-5-6" }.into(), effort: "xhigh".into(), route: route.then(|| ("https://x.example/v1".into(), "X_KEY".into(), "1,0.1,2".into())), name: "Lead".into() }
     }
-    fn none(_: &str, _: Option<&(String, String)>) -> Option<(Option<(String, String, String)>, Vec<String>)> { None }
+    fn none(_: &str, _: Option<&(String, String)>) -> Found { Err("can't run now") }
 
     #[test]
     fn a_build_message_is_told_from_other_words() {
@@ -780,6 +800,8 @@ mod tests {
         assert_eq!(p.0.iter().map(|x| x.1).collect::<Vec<_>>(), ["done", "todo", "doing"]);
         assert_eq!(Plan::read(&p.json()), p);
         assert_eq!([step_of("4: tests"), step_of(" 12. docs"), step_of("4 tests"), step_of("tests"), step_of("")], [Some(4), Some(12), None, None, None]);
+        assert_eq!([step_of("3.5 upgrade"), step_of("2026: a year"), step_of("4:"), step_of("ä: x")], [None; 4]);
+        assert_eq!(["4: tests", "2) docs", "3.5 upgrade", "look around", "4:"].map(plain), ["tests", "docs", "3.5 upgrade", "look around", "4:"]);
     }
 
     #[test]
@@ -817,7 +839,7 @@ mod tests {
     #[test]
     fn a_team_is_made_for_its_lead() {
         // Claude leads: its own subagents, no tool of tazuna's but the plan
-        let (t, missing) = Team::new(&Settings(json!({})), &lead(false), true, |m, r| (m == "claude-haiku-5-5" && r.is_none()).then(|| (None, vec!["low".into(), "medium".into()])));
+        let (t, missing) = Team::new(&Settings(json!({})), &lead(false), true, |m, r| if m == "claude-haiku-5-5" && r.is_none() { Ok((None, vec!["low".into(), "medium".into()])) } else { Err("can't run now") });
         assert!(missing.is_empty() && !t.runs_some() && t.tools(true).len() == 1);
         let a = t.agents();
         assert_eq!((&a["explorer"]["model"], &a["explorer"]["effort"], &a["worker"]["model"], &a["worker"]["effort"]), (&json!("claude-haiku-5-5"), &json!("medium"), &json!("claude-opus-5-6"), &json!("low")));
@@ -827,7 +849,7 @@ mod tests {
         assert!(t.brief("", 1).starts_with("Build what is still open in TODO.md (1 item):") && t.brief("", 0).starts_with("Build what we agreed on"));
         // another worker under Claude: that one is tazuna's to run
         let s = Settings(json!({"claude": {"worker": {"model": "ds", "url": "u", "key_env": "K", "name": "DeepSeek", "effort": "max"}}}));
-        let (t, _) = Team::new(&s, &lead(false), true, |_, r| Some((r.map(|r| (r.0.clone(), r.1.clone(), "0,0,0".into())), vec!["high".into(), "low".into()])));
+        let (t, _) = Team::new(&s, &lead(false), true, |_, r| Ok((r.map(|r| (r.0.clone(), r.1.clone(), "0,0,0".into())), vec!["high".into(), "low".into()])));
         assert!(t.runs_some() && t.agents().len() == 1 && t.tools(false)[1]["inputSchema"]["properties"]["role"]["enum"] == json!(["worker"]) && t.tools(false)[0]["_meta"].is_null() && t.tools(true)[1]["_meta"]["anthropic/alwaysLoad"] == true);
         // (a level it no longer has: its first)
         assert_eq!((t.hands[1].who.effort.as_str(), t.hands[1].who.route.as_ref().unwrap().2.as_str()), ("high", "0,0,0"));
@@ -836,6 +858,10 @@ mod tests {
         let s = Settings(json!({"other": {"reader": {"model": "gone", "name": "Gone 1"}}}));
         let (t, missing) = Team::new(&s, &lead(true), false, none);
         assert_eq!((t.hands.len(), missing, t.hands[0].who.effort.as_str(), t.agents().len()), (1, vec!["Reader: Gone 1 can't run now".to_string()], "xhigh", 0));
+        // the lead's own model at a level it does not have: the lead's; a provider that may not see the code is said as such
+        let s = Settings(json!({"other": {"reader": {"model": "ds", "url": "u", "name": "DS"}, "worker": {"model": "same", "effort": "low"}}}));
+        let (t, missing) = Team::new(&s, &lead(true), false, |m, _| if m == "ds" { Err("may not see your code") } else { Ok((None, vec!["high".into(), "xhigh".into()])) });
+        assert_eq!((t.hands.len(), t.hands[0].who.effort.as_str(), missing), (1, "xhigh", vec!["Reader: DS may not see your code".to_string()]));
         // nobody: the plan alone
         let s = Settings(json!({"other": {"reader": {"model": "off"}, "worker": {"model": "off"}}}));
         let (t, _) = Team::new(&s, &lead(true), false, none);

@@ -2654,7 +2654,7 @@ impl Session {
             // claude refused a Stop (live.rs): the subagent goes on, and the user is told why
             (Some("harness_task_stop_failed"), _) => {
                 self.task_event(e, at_ms);
-                let title = self.subs.iter().find(|x| Some(x.id.as_str()) == e["task"].as_str()).map_or("the subagent".to_string(), |x| x.title.clone());
+                let title = self.subs.iter().find(|x| Some(x.id.as_str()) == e["task"].as_str()).map_or("the subagent".to_string(), |x| crate::team::plain(&x.title).to_string());
                 self.push_aside(Block::Notice { text: format!("Couldn't stop {title}: {}", s(&e["error"])), error: true, ended: false });
             }
             // claude's process went (a kill, a crash): its subagents went with it
@@ -3764,10 +3764,15 @@ impl Session {
         }).collect();
     }
 
+    /// The subagent that works or worked last on the plan's step `i` (from 0).
+    pub fn helper_at(&self, i: usize) -> Option<&crate::subagents::Sub> {
+        self.subs.iter().skip(self.plan_subs).rev().find(|x| crate::team::step_of(&x.title) == Some(i + 1))
+    }
+
     /// For the window: each step with the helper that works or worked on it, by the number its title begins with.
     pub fn plan_view(&self) -> Vec<Value> {
         self.plan.iter().enumerate().map(|(i, p)| {
-            let by = self.subs.iter().skip(self.plan_subs).rev().find(|x| crate::team::step_of(&x.title) == Some(i + 1)).map(|x| x.id.as_str());
+            let by = self.helper_at(i).map(|x| x.id.as_str());
             json!({"text": p.text, "status": p.status, "by": by, "secs": p.secs.map(|s| (s * 10.0).round() / 10.0)})
         }).collect()
     }

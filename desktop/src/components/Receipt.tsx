@@ -32,11 +32,21 @@ export const nearOf = (...ts: { estimate?: boolean; basis?: Meta["basis"] }[]): 
  * $0 for that). `exact`: a slip's own cell, the figure as it is (`usdExact`); else said short (`usd`). */
 export const priceSaid = (cost: number | null, near?: Near, exact = false) => (cost == null ? "not known" : `${near === "at least" ? "at least " : near ? "about " : ""}${(exact ? usdExact : usd)(cost)}`);
 
-/** What a turn's listeners were paid (a recording listened to, lib/hearing.ts): in its cost, never the plan's nor its own
- * provider's part, and no call of its own. */
-export const heardOf = (t: Pick<Meta, "heard">) => (t.heard ?? []).reduce((a, [, n]) => a + n, 0);
-/** A turn's cost without its listeners': what the plan or its provider had of it. */
-export const ownOf = (t: Pick<Meta, "heard" | "cost">) => (t.cost == null ? null : Math.max(0, t.cost - heardOf(t)));
+type Aside = Pick<Meta, "heard" | "helped" | "billing">;
+/** What was paid beside a turn's own model, to whom and for what: listeners (a recording listened to, lib/hearing.ts) and
+ * subagents on other models (`/build`). In its cost, never the plan's nor its own provider's part, and no call of its own. */
+const besides = (t: Aside): [who: string, n: number, what: "listening" | "subagents"][] =>
+  [...(t.heard ?? []).map(([w, n]) => [w, n, "listening"] as [string, number, "listening"]), ...(t.helped ?? []).filter((h) => !h[2]).map(([w, n]) => [w, n, "subagents"] as [string, number, "subagents"])];
+/** Subagents on a plan under a model that is paid for: at API prices, not billed. (Under one on the plan they are the plan's
+ * part as its own calls are.) */
+const plansToo = (t: Aside) => (t.billing?.plan === true ? [] : (t.helped ?? []).filter((h) => h[2]));
+export const onPlanToo = (t: Aside) => plansToo(t).reduce((a, h) => a + h[1], 0);
+/** Both: what of its cost is not its own model's. */
+export const asideOf = (t: Aside) => besides(t).reduce((a, [, n]) => a + n, 0) + onPlanToo(t);
+/** A turn's cost without that: what the plan or its provider had of it. */
+export const ownOf = (t: Aside & Pick<Meta, "cost">) => (t.cost == null ? null : Math.max(0, t.cost - asideOf(t)));
+/** What it went to, as a row's name. */
+const asideName = (t: Aside) => [t.heard?.length ? "Listening to a recording" : "", asideOf(t) > (t.heard ?? []).reduce((a, [, n]) => a + n, 0) ? "Subagents" : ""].filter(Boolean).join(", ") || "Subagents";
 
 /** Why a total is "about" or not known, and what is not in it: calls whose cost is not known, tries the provider may have
  * billed. */
@@ -69,7 +79,7 @@ export function sumsOf(turns: Turn[], rest = 0): { total: number; known: boolean
   let plan = 0;
   // a turn that changed provider inside it is paid to both, together ("SubRouter and OpenRouter")
   const to = (who: string, n: number) => paid.set(who, (paid.get(who) ?? 0) + n);
-  if (known) for (const t of turns) { const own = ownOf(t) ?? 0; if (t.billing!.plan) plan += own; else to(paidTo(t.billing)!, own); t.heard?.forEach(([who, n]) => to(who, n)); }
+  if (known) for (const t of turns) { const own = ownOf(t) ?? 0; if (t.billing!.plan) plan += own; else to(paidTo(t.billing)!, own); plan += onPlanToo(t); besides(t).forEach(([who, n]) => to(who, n)); }
   const bares = turns.map(withoutCache), bare = known && bares.every((b) => b != null) ? bares.reduce((a, b) => a! + b!, 0) : null;
   const sum = (f: (t: Turn) => number | undefined) => turns.reduce((a, t) => a + (f(t) ?? 0), 0);
   // each part by its own: one provider's estimate made every line "about"
@@ -118,6 +128,10 @@ export function demoReceipt() {
   // a recording listened to on the way: paid, on a plan too, and by its own name beside the turn's provider
   const ears = sumsOf([t(0.5002, plan, { heard: [["SubRouter", 0.0002]] }), t(0.0203, sub, { heard: [["SubRouter", 0.0002], ["Mortera", 0.0001]] })]);
   if (!near(ears.plan, 0.5) || !near(ears.total, 0.5205) || ears.paid.map(([w, n, , gap]) => `${w} ${n.toFixed(4)} ${gap ?? ""}`).join("|") !== "SubRouter 0.0204 |Mortera 0.0001 ") throw new Error(`receipt, listened to: ${JSON.stringify(ears)}`);
+  // subagents on other models (/build): paid ones by name on a plan too; the plan's under a paid model are not billed; under
+  // a model on the plan they are its own part
+  const crew = sumsOf([t(0.53, plan, { helped: [["Mortera", 0.03, false]] }), t(0.7, plan, { helped: [["Claude", 0.2, true]] }), t(0.42, sub, { helped: [["Claude", 0.4, true], ["Mortera", 0.01, false]] })]);
+  if (!near(crew.plan, 1.6) || !near(crew.total, 1.65) || crew.paid.map(([w, n]) => `${w} ${n.toFixed(2)}`).join("|") !== "Mortera 0.04|SubRouter 0.01") throw new Error(`receipt, subagents: ${JSON.stringify(crew)}`);
   if (!ok) throw new Error(`receipt: ${JSON.stringify([mixed, old, running, paid, moved, stopped])}`);
   // why a call read nothing from the cache: under its row; what came again and again and nobody can help is one line
   const gone: Lost = { why: "gone", idleMs: 1200 }, says = [lostSaid({ why: "pause", idleMs: 15_720_000 }, 0), lostSaid({ why: "pause", idleMs: null }, 0), lostSaid(gone, 9000), lostSaid({ why: "model", idleMs: 1 }, 0), lostSaid({ why: "provider", idleMs: 1 }, 0)].join("|");
@@ -163,6 +177,8 @@ function demoPictures(t: (cost: number | null, billing?: Billing, more?: Partial
   const long = chat(Array.from({ length: 30 }, () => turn(0.1, "x")));
   const ears = says(m({ cost: 0.1748, heard: [["SubRouter", 0.0002]], billing: plan }));
   must("one that listened", [ears.rows.length, ears.rows[2].name, ears.rows[2].cells.join(""), ears.total?.cells[3], ears.said[2]].join("|"), "3|Listening to a recording|$0.00020|$0.175|At Claude’s API prices. On the Claude plan, not billed");
+  const crew = says(m({ cost: 0.1846, helped: [["SubRouter", 0.01, false]], billing: plan })), both = says(m({ cost: 0.1846, heard: [["X", 0.004]], helped: [["Claude", 0.006, true]], billing: { plan: false, provider: "Mortera" } }));
+  must("one with subagents", [crew.rows[2].name, crew.rows[2].cells.join(""), crew.said[2], both.rows[2].name, both.rows[2].cells.join(""), both.said[2]].join("|"), "Subagents|$0.01|At Claude’s API prices. On the Claude plan, not billed|Listening to a recording, Subagents|$0.01|Paid to Mortera");
   must("a long one", [long.rows.length, long.rows[5].name, long.rows[5].cells.join(" ")].join("|"), "10|21 more turns|63 21 min $2.10");
 }
 
@@ -248,11 +264,11 @@ export const refless = (b?: Billing) => b?.plan === true && !!b.provider && !b.p
 function Sums({ meta, note, rows }: { meta: Meta; /** why the rows above do not add up to the total */ note?: string;
   /** the rows' own totals row says the price already: a bare "Total" under it would say it twice (design review 14) */
   rows?: boolean }) {
-  const { billing } = meta, cost = meta.cost, own = ownOf(meta), bare = withoutCache(meta), heard = meta.heard ?? [];
+  const { billing } = meta, cost = meta.cost, own = ownOf(meta), bare = withoutCache(meta), heard = besides(meta), free = plansToo(meta);
   // a provider that reported no usage for any call: not "Paid to X $0"
   const said = own === 0 && meta.unknownCalls ? "not reported" : priceSaid(own, nearOf(meta));
   const notes = [note, ...gaps(meta)].filter(Boolean), cheaper = bare != null && cost != null && bare > cost * 1.005;
-  if (rows && billing?.plan !== true && !paidTo(billing) && !notes.length && !cheaper && !heard.length) return null;
+  if (rows && billing?.plan !== true && !paidTo(billing) && !notes.length && !cheaper && !heard.length && !free.length) return null;
   return <>
     <Rule />
     {/* any plan as Claude's (mockups/v11.html, the user, 2026-11-25): its total at the provider's API prices, and that the
@@ -262,8 +278,9 @@ function Sums({ meta, note, rows }: { meta: Meta; /** why the rows above do not 
       {!refless(billing) && <Sum what={`${heard.length ? planOf(billing) : "Total"} at ${heard.length ? "" : `${planOf(billing)}'s `}API prices`} strong>{said}</Sum>}
       <Sum what={onYour(planOf(billing))} quiet>not billed</Sum>
     </> : paidTo(billing) ? <Sum what={`${own === 0 && !meta.unknownCalls ? "Free on" : "Paid to"} ${paidTo(billing)}`} strong>{said}</Sum> : !rows && <Sum what="Total" strong>{said}</Sum>}
-    {/* on a plan too: a listener is a provider's, never the plan's */}
-    {heard.map(([who, n]) => <Sum key={who} what={`Paid to ${who} for listening`}>{usdExact(n)}</Sum>)}
+    {/* on a plan too: a listener is a provider's, never the plan's, and so is a subagent on another provider's model */}
+    {heard.map(([who, n, what]) => <Sum key={what + who} what={`Paid to ${who} for ${what}`}>{usdExact(n)}</Sum>)}
+    {free.map(([who, n]) => <Sum key={who} what={`Subagents on the ${who} plan, not billed`} quiet>{usdExact(n)}</Sum>)}
     {notes.map((n) => <div key={n} className="pt-px text-[11.5px] text-faint">{n}</div>)}
     {cheaper && (() => {
       const saved = bare! - cost!, paidPct = Math.max(2, Math.min(98, (cost! / bare!) * 100));
@@ -307,12 +324,12 @@ const nearWord = (n: Near) => (n === "at least" ? "at least" : n ? "about" : und
 const modelsSaid = (ids: (string | undefined)[]) => { const l = [...new Set(ids.filter((i): i is string => !!i).map(modelLabel))]; return l.length > 2 ? `${l.length} models` : andList(l); };
 const someCalls = (n: number, what = "model call") => `${n} ${what}${n === 1 ? "" : "s"}`;
 /** Who paid for one turn: "Paid to OpenRouter", "Free on Mortera", "At Claude's API prices. On the Claude plan, not billed". */
-function payer(m: Pick<Meta, "billing" | "cost" | "unknownCalls" | "heard">): string {
+function payer(m: Pick<Meta, "billing" | "cost" | "unknownCalls" | "heard" | "helped">): string {
   const { billing: b } = m, cost = ownOf(m), who = paidTo(b);
   if (b?.plan === true) return `${refless(b) ? "" : `At ${planOf(b)}’s API prices. `}${onYour(planOf(b)).replace("your", "the")}, not billed`;
   return who ? `${cost === 0 && !m.unknownCalls ? "Free on" : "Paid to"} ${who}` : "";
 }
-const amountOf = (m: Pick<Meta, "billing" | "cost" | "unknownCalls" | "heard">) => (refless(m.billing) && !heardOf(m) ? "Not billed" : m.cost === 0 && m.unknownCalls ? "Not reported" : m.cost == null ? "Not known" : usd(m.cost));
+const amountOf = (m: Pick<Meta, "billing" | "cost" | "unknownCalls" | "heard" | "helped">) => (refless(m.billing) && !asideOf(m) ? "Not billed" : m.cost === 0 && m.unknownCalls ? "Not reported" : m.cost == null ? "Not known" : usd(m.cost));
 /** Each part of a list held together where it breaks into lines: never "ran" on one and "14 commands" on the next. */
 const held = (list: string) => list.split(", ").map((p) => p.replace(/ /g, "\u00a0")).join(", ");
 /** "This answer cost" over an amount, "This answer" over words. */
@@ -332,13 +349,13 @@ export function answerSaid(meta: Meta, more: { asked?: string; toolsSaid?: strin
   // (every call on one model: it is named once, under the amount)
   const rows = calls.map((c, i): Row & { of: typeof calls } => ({ n: `${i + 1}`, name: [one ? "" : modelLabel(c.model), c.role || c.tools || "Answer"].filter(Boolean).join(" "), cells: cells([c]), of: [c] }));
   const said = [calls.length ? `${someCalls(calls.length)}${models ? ` with ${models}` : ""} in ${dur(meta.secs)}` : `In ${dur(meta.secs)}`, more.toolsSaid ? held(more.toolsSaid[0].toUpperCase() + more.toolsSaid.slice(1)) : "", payer(meta)].filter(Boolean);
-  // what listened to a recording is a row of its own, and in the total
-  const heard = more.priced ? heardOf(meta) : 0, all = cells(calls);
+  // what listened to a recording, and subagents on other models, are a row of their own, and in the total
+  const heard = more.priced ? asideOf(meta) : 0, all = cells(calls);
   if (heard) all[3] = usdExact(calls.reduce((a, c) => a + (c.cost ?? 0), heard));
-  return { of: ofSaid(meta.compaction === "only" ? "Compacting the conversation" : "This answer", amountOf(meta)), at: meta.endedAt, asked: more.asked ? asWords(more.asked) : undefined, amount: amountOf(meta), near: (refless(meta.billing) && !heardOf(meta)) || meta.cost == null || (meta.cost === 0 && meta.unknownCalls) ? undefined : nearWord(nearOf(meta)), said,
+  return { of: ofSaid(meta.compaction === "only" ? "Compacting the conversation" : "This answer", amountOf(meta)), at: meta.endedAt, asked: more.asked ? asWords(more.asked) : undefined, amount: amountOf(meta), near: (refless(meta.billing) && !asideOf(meta)) || meta.cost == null || (meta.cost === 0 && meta.unknownCalls) ? undefined : nearWord(nearOf(meta)), said,
     heads: calls.length ? ["Call", "In", "Cached", "Out", ...(more.priced ? ["Price"] : [])] : [],
     rows: [...fewer(rows, MOST, (b) => ({ name: `${b.length} more calls`, faint: true, cells: cells(b.flatMap((r) => r.of)), of: [] })).map(({ of: _, ...r }) => r),
-      ...(heard ? [{ name: "Listening to a recording", cells: ["", "", "", usdExact(heard)] }] : [])],
+      ...(heard ? [{ name: asideName(meta), cells: ["", "", "", usdExact(heard)] }] : [])],
     total: calls.length > 1 || heard ? { name: "Total", cells: all } : undefined, sums: [],
     notes: [...(more.note ? [more.note] : []), ...gaps(meta)], saved: spared(meta.cost, withoutCache(meta), nearOf(meta)) };
 }
@@ -348,14 +365,14 @@ export function chatSaid(turns: Turn[], s: ReturnType<typeof sumsOf>, rest: numb
   // a free conversation's bars are its times
   const by = turns.some((t) => t.cost) ? (t: { cost: number | null; secs: number }) => t.cost ?? 0 : (t: { secs: number }) => t.secs, most = Math.max(...turns.map(by), 0) || 1;
   const price = (cost: number | null, near: Near) => (cost == null ? "–" : `${near ? "~" : ""}${usdExact(cost)}`);
-  const rows = turns.map((t, i): Row & { of: Turn[] } => ({ n: `${i + 1}`, name: t.title, own: true, part: by(t) / most, cells: [t.calls ? `${t.calls}` : "–", dur(t.secs), refless(t.billing) && !heardOf(t) ? "not billed" : price(t.cost, nearOf(t))], of: [t] }));
+  const rows = turns.map((t, i): Row & { of: Turn[] } => ({ n: `${i + 1}`, name: t.title, own: true, part: by(t) / most, cells: [t.calls ? `${t.calls}` : "–", dur(t.secs), refless(t.billing) && !asideOf(t) ? "not billed" : price(t.cost, nearOf(t))], of: [t] }));
   const add = (f: (t: Turn) => number | undefined, of = turns) => of.reduce((a, t) => a + (f(t) ?? 0), 0), input = add((t) => t.in), cached = add((t) => t.cached);
   const models = modelsSaid(turns.flatMap((t) => t.models ?? [])), plans = [...new Set(turns.flatMap((t) => (t.billing?.plan === true ? [planOf(t.billing)] : [])))];
   const onPlans = plans.length === 1 ? onYour(plans[0]).replace("your", "the") : "On plans";
   // one payer is said under the amount, several each on a line
   const parts: [string, string][] = !s.known ? [] : [...(plans.length ? [[onPlans, s.plan > 0 ? `${usd(s.plan)}, not billed` : "not billed"] as [string, string]] : []),
     ...s.paid.map(paidSaid)];
-  const none = turns.length > 0 && turns.every((t) => refless(t.billing) && !heardOf(t));
+  const none = turns.length > 0 && turns.every((t) => refless(t.billing) && !asideOf(t));
   const said = [`${someCalls(turns.length, "turn")}${models ? ` with ${models}` : ""} in ${dur(add((t) => t.secs))}`, input ? `${tok(input)} in${cached ? ` (${pctText(pct1(cached, input))}% cached)` : ""}, ${tok(add((t) => t.out))} out` : "",
     parts.length !== 1 ? "" : plans.length ? `${none ? "" : `At ${plans.length === 1 ? `${plans[0]}’s ` : ""}API prices. `}${onPlans}, not billed` : parts[0][0]].filter(Boolean);
   const amount = none ? "Not billed" : dark(s, turns) ? "Not known" : usd(s.total);
@@ -388,7 +405,7 @@ export function AnswerSlip({ meta, tools = [], toolsSaid, asked }: { meta: Meta;
   // price has none: its calls come at $0 (the core's [0,0,0]), never shown (the review of 2026-11-25)
   const priced = !refless(meta.billing) && calls.length > 0 && calls.every((c) => c.model);
   // the rows fall short of the total, or are off it by more than rounding: why, said under them
-  const heard = heardOf(meta), off = priced && meta.cost != null && Math.abs(calls.reduce((a, c) => a + (c.cost ?? 0), heard) - meta.cost) > Math.max(0.0005, meta.cost * 0.005);
+  const heard = asideOf(meta), off = priced && meta.cost != null && Math.abs(calls.reduce((a, c) => a + (c.cost ?? 0), heard) - meta.cost) > Math.max(0.0005, meta.cost * 0.005);
   // a narrow slip drops the speed first, then the time to first token; the cache's share stays (the user, 2026-11-25)
   const cols: [string, string, string?][] = [["In", "input tokens, the cached ones included"], ["Cached", "input tokens read from the cache, and their share of the input"], ["Out", "output tokens"],
     ["TTFT", "time to the first token", ttft], ["Speed", "output tokens a second while writing (after the first token)", speed], ["Time", "the whole call, the wait included"],
@@ -405,7 +422,8 @@ export function AnswerSlip({ meta, tools = [], toolsSaid, asked }: { meta: Meta;
     `tazuna receipt (${calls.length} call${calls.length === 1 ? "" : "s"}, ${dur(meta.secs)})`,
     ...calls.map((c, i) => `  ${i + 1}. ${c.model ? modelLabel(c.model) : "call"} ${c.role || c.tools || "Answer"} — ${tok(c.fresh + c.cached)} in (${tok(c.cached)} cached), ${tok(c.out)} out${priced && c.cost != null ? `, ${usdExact(c.cost)}` : ""}${lost.under[i] ? ` (${lost.under[i]![0].toLowerCase()}${lost.under[i]!.slice(1)})` : ""}`),
     ...(ran.length ? [`Tools: ${toolsSaid || ran.length} (${took(toolMs)})${heard ? `, ${usdExact(heard)}` : ""}`] : []),
-    ...(meta.heard ?? []).map(([who, n]) => `Paid to ${who} for listening: ${usdExact(n)}`),
+    ...besides(meta).map(([who, n, what]) => `Paid to ${who} for ${what}: ${usdExact(n)}`),
+    ...plansToo(meta).map(([who, n]) => `Subagents on the ${who} plan, not billed: ${usdExact(n)}`),
     `${heard && meta.billing ? meta.billing.plan ? planOf(meta.billing) : paidTo(meta.billing) ?? "Total" : "Total"}: ${refless(meta.billing) ? "not billed" : priceSaid(meta.billing ? ownOf(meta) : meta.cost, nearOf(meta))}${meta.billing?.plan && !refless(meta.billing) ? " at API prices, not billed" : ""}${meta.in ? ` (${tok(meta.in)} in, ${tok(meta.out ?? 0)} out)` : ""}`,
     ...gaps(meta), ...(why ? [why] : []),
   ].join("\n");
@@ -433,7 +451,7 @@ export function AnswerSlip({ meta, tools = [], toolsSaid, asked }: { meta: Meta;
             {ran.length > 0 && (
               <tr>
                 <td className={`${first} max-w-0`} colSpan={4} title="The time the tools themselves took"><span className="inline-block" style={gutter(calls.length)} />Tools <span className="text-faint">{toolsSaid}</span></td>
-                <td className={ttft} /><td className={speed} /><td className={num}>{took(toolMs)}</td>{priced && (heard ? <td className={num} title="A recording was listened to: paid to the listener's provider">{usdExact(heard)}</td> : <td />)}
+                <td className={ttft} /><td className={speed} /><td className={num}>{took(toolMs)}</td>{priced && (heard ? <td className={num} title={`${asideName(meta)}: not this model’s, in the total`}>{usdExact(heard)}</td> : <td />)}
               </tr>
             )}
             {/* the sums of the rows: the cache's share overall, the middle time to first token, the speed over all the
@@ -474,7 +492,7 @@ export function ChatSlip({ turns, cost, busy, children }: { turns: Turn[]; /** t
   const total = dark(s, turns) ? "not known" : priceSaid(s.total, s.about);
   const copyText = [
     `tazuna conversation receipt (${turns.length} turn${turns.length === 1 ? "" : "s"})`,
-    ...turns.map((t, i) => `  ${i + 1}. ${t.title} — ${dur(t.secs)}, ${refless(t.billing) && !heardOf(t) ? "not billed" : priceSaid(t.cost, nearOf(t), true)}${t.billing?.plan && !refless(t.billing) ? " at API prices, not billed" : ""}`),
+    ...turns.map((t, i) => `  ${i + 1}. ${t.title} — ${dur(t.secs)}, ${refless(t.billing) && !asideOf(t) ? "not billed" : priceSaid(t.cost, nearOf(t), true)}${t.billing?.plan && !refless(t.billing) ? " at API prices, not billed" : ""}`),
     `Total: ${total}${plans.length ? " (includes plan usage at API prices, not billed)" : ""}`,
     ...s.paid.map((p) => `  ${p[0]}: ${paidSaid(p)[1]}`),
     ...(s.unknown ? [`${s.unknown} turn(s) with unknown costs excluded.`] : []),
@@ -493,7 +511,7 @@ export function ChatSlip({ turns, cost, busy, children }: { turns: Turn[]; /** t
           {turns.slice(-last).map((t, i) => (
             <tr key={i}>
               <td className={`w-full max-w-0 ${first}`} title={t.title}><span className="inline-block text-faint" style={gutter(turns.length)}>{Math.max(0, turns.length - last) + i + 1}</span>{t.title}</td>
-              <td className={num}>{t.calls ?? "–"}</td><td className={num}>{dur(t.secs)}</td><td className={num}>{refless(t.billing) && !heardOf(t) ? "not billed" : priceSaid(t.cost, nearOf(t), true)}</td>
+              <td className={num}>{t.calls ?? "–"}</td><td className={num}>{dur(t.secs)}</td><td className={num}>{refless(t.billing) && !asideOf(t) ? "not billed" : priceSaid(t.cost, nearOf(t), true)}</td>
             </tr>
           ))}
           {rest > 0 && <tr className="text-faint"><td className={first} colSpan={3}><span className="inline-block" style={gutter(turns.length)} />{busy ? "Running now, so far" : "Not in a finished turn"}</td><td className={num}>{usdExact(rest)}</td></tr>}

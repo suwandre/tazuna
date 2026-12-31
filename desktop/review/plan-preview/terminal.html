@@ -20,21 +20,21 @@ const line = (h, more = "") => `<div class="l ${more}">${h}</div>`, s = (c, t) =
 function show(when = m, theme) {
   m = when; if (theme) document.documentElement.classList.toggle("dark", theme === "dark");
   const st = AT[m], done = [...st].filter((x) => x === "x").length, at = STEPS.filter((_, i) => st[i] === "d"), run = RUN[m] ?? [], spin = SPIN[n % SPIN.length];
-  let h = line(s("a b", "❯") + s("", "Give every API key a rate limit, 100 requests a minute by default. Over it, answer 429 with Retry-After. With tests, and describe it in the API docs.")) + line("");
+  let h = line(s("a b", "❯") + s("", "/build Give every API key a rate limit, 100 requests a minute by default. Over it, answer 429 with Retry-After. With tests, and describe it in the API docs.")) + line("");
   h += line(s("", "I'll look at how requests are counted and how errors are answered first, side by side."));
   if (["workers", "checking", "done"].includes(m)) h += line(s("d", "▸ asked 2 readers   wrote src/middleware/limit.ts   edited src/server.ts")) + line("") + line(s("", "The limit is in. Tests and docs touch different files, so two workers do them at the same time."));
   if (m === "checking") h += line(s("d", "▸ asked 2 workers   edited src/middleware/limit.ts")) + line(s("a", spin) + s("d", "npm test"));
   if (m === "done") h += line(s("d", "▸ asked 2 workers   ran 2 commands   edited src/middleware/limit.ts")) + line("") + line(s("", "Every API key now has a limit of 100 requests a minute. Over it the service answers 429 with Retry-After, in the same error format as before. All 148 tests pass, six of them new."));
   if (run.length) { h += line("") + line(s("a", `${spin} 2 subagents`) + s("f", "click one to open it   ctrl-b: all of them")); for (const [who, what, facts, doing] of run) h += line(s("d", `  ${who}   ${what}   ${facts}`), "c") + line(s("f", `    └ ${doing}`)); }
   h += line("");
-  const head = (done === 6 ? s("o", "☑") + s("b", "All 6 done") : s("a", "◐") + s("b", `${done} of 6`) + s("d", at.map((x) => x[0]).join("   "))) + s("f r", open ? "ctrl-t: close" : "ctrl-t: the plan");
-  if (open) { h += `<div class="box">` + line(s("b", "Plan") + s("d", `${done} of 6`) + s("f r", "ctrl-t: close"), "c p");
+  const head = (done === 6 ? s("o", "☑") + s("b", "All 6 done") : s("a", "◐") + s("b", `${done} of 6`) + s("d", at.map((x) => x[0]).join("   "))) + s("f r", open ? "ctrl-p: close" : "ctrl-p: the plan");
+  if (open) { h += `<div class="box">` + line(s("b", "Plan") + s("d", `${done} of 6`) + s("f r", "ctrl-p: close"), "c p");
     STEPS.forEach(([t, secs, by], i) => { const k = st[i]; h += line((k === "x" ? s("o", "☑") + s("d", t) : k === "d" ? s("a", "◐") + s("b", t) : s("f", "☐") + s("i", t)) + s("f r", by && k !== "t" ? by : k === "x" ? secs : "")); }); h += `</div>`; }
   else h += line(head, "c p");
-  h += `<div class="box">` + line(s("f", m === "done" ? "Message tazuna" : "Message (goes to the agent at its next step)")) + `</div>` + line(s("d", "deepseek-v4.1-flash   high   auto") + s("f r", "$0.03   38k of 1M"));
+  h += `<div class="box">` + line(s("f", m === "done" ? "Message tazuna" : "Message (goes to the agent at its next step)")) + `</div>` + line(s("d", "opus 5.6   xhigh   auto") + s("f r", "$0.74 plan   38k of 1M"));
   document.getElementById("t").innerHTML = h;
 }
 document.addEventListener("click", (e) => { if (e.target.closest(".p")) { open = !open; show(); } });
-document.addEventListener("keydown", (e) => { if (e.ctrlKey && e.key === "t") { e.preventDefault(); open = !open; show(); } });
+document.addEventListener("keydown", (e) => { if (e.ctrlKey && e.key === "p") { e.preventDefault(); open = !open; show(); } });
 setInterval(() => { n++; if (m !== "done") show(); }, 110); show();
 </script></body></html>

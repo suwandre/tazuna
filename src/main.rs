@@ -6473,7 +6473,7 @@ fn run_live(
         task_sel = task_sel.min(live.bg.len().saturating_sub(1));
         let row = |t: &live::BgTask| ui::TaskRow {
             kind: t.kind.clone(),
-            description: t.description.clone(),
+            description: team::plain(&t.description).to_string(),
             status: t.status.clone(),
             secs: t.ended.unwrap_or_else(Instant::now).duration_since(t.started).as_secs(),
             output: t.output.clone(),

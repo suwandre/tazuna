@@ -212,7 +212,7 @@ impl Sub {
         let tenth = |s: f64| (s * 10.0).round() / 10.0;
         let l = &self.log;
         let first: String = self.result().lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default().chars().take(300).collect();
-        json!({"id": self.id, "calls": self.calls, "title": self.title, "type": self.kind, "background": self.background, "status": self.status,
+        json!({"id": self.id, "calls": self.calls, "title": crate::team::plain(&self.title), "type": self.kind, "background": self.background, "status": self.status,
             "by_you": self.by_you, "stopping": self.stop_asked && self.status == "running", "started_at": self.started_w.round() as u64,
             "ended_at": self.ended_w.map(|w| w.round() as u64), "secs": self.secs.map(tenth), "block": self.block, "ended_block": self.ended_block,
             "step": self.steps.last().map(|(t, tool, d)| json!([tenth(*t), tool, d])), "steps_n": self.steps.len(),
