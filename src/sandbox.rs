@@ -79,17 +79,38 @@ fn lit(s: &str) -> String {
 /// /private/tmp to the kernel): each writable, RUN_LATER denied in each.
 fn profile(roots: &[PathBuf], home: &Path) -> String {
     let h = |p: &str| lit(&home.join(p).to_string_lossy());
-    let all = |names: &[&str]| names.iter().map(|n| re(n)).chain([MISE_TOML.to_string()]).collect::<Vec<_>>().join("|");
-    let names = all(&RUN_LATER);
-    // a regex of its own for each: one for two roots outgrew what sandbox-exec reads ("Error reading string")
-    let later: Vec<String> = roots.iter().map(|r| format!("(regex #\"^{}/(.*/)?({})(/|$)\")", re(&r.to_string_lossy()), names)).collect();
+    // sandbox-exec rejects string literals over 1023 bytes ("Error reading string"), so group the case-blind name
+    // alternations into bounded regexes per prefix.
+    let regexes = |prefix: &str, names: &[&str]| -> Vec<String> {
+        let mut parts: Vec<String> = names.iter().map(|n| re(n)).collect();
+        parts.push(MISE_TOML.to_string());
+        let budget = 900usize.saturating_sub(prefix.len() + 15);
+        let mut out = Vec::new();
+        let mut cur = String::new();
+        for p in parts {
+            if !cur.is_empty() && cur.len() + 1 + p.len() > budget {
+                out.push(format!("(regex #\"^{prefix}/(.*/)?({cur})(/|$)\")"));
+                cur.clear();
+            }
+            if !cur.is_empty() {
+                cur.push('|');
+            }
+            cur.push_str(&p);
+        }
+        if !cur.is_empty() {
+            out.push(format!("(regex #\"^{prefix}/(.*/)?({cur})(/|$)\")"));
+        }
+        out
+    };
+    let later: Vec<String> = roots.iter().flat_map(|r| regexes(&re(&r.to_string_lossy()), &RUN_LATER)).collect();
     let later = later.join(" ");
-    let prepared = all(&PREPARED);
     let caches = [home.join("Library/Caches"), home.join(".cache")].map(|c| re(&c.to_string_lossy()));
     // (mise's own cache is one of the names)
     let staged: Vec<String> = ["/private/tmp".to_string(), "/private/var/folders".to_string()].into_iter().chain(caches.iter().cloned())
-        .map(|at| format!("(deny file-write* (regex #\"^{at}/(.*/)?({prepared})(/|$)\"))")).collect();
-    let mise: Vec<String> = caches.iter().map(|at| format!("(allow file-write* (regex #\"^{at}/mise(/|$)\"))\n(deny file-write* (regex #\"^{at}/mise/(.*/)?({prepared})(/|$)\"))")).collect();
+        .map(|at| format!("(deny file-write* {})", regexes(&at, &PREPARED).join(" "))).collect();
+    let mise: Vec<String> = caches.iter().map(|at| {
+        format!("(allow file-write* (regex #\"^{at}/mise(/|$)\"))\n(deny file-write* {})", regexes(&format!("{at}/mise"), &PREPARED).join(" "))
+    }).collect();
     let hooks = "(deny file-write* (regex #\"^/private/(tmp|var/folders)/(.*/)?[.][gG][iI][tT]/[hH][oO][oO][kK][sS]/[^/]+$\"))\n(allow file-write* (regex #\"^/private/(tmp|var/folders)/(.*/)?[.]git/hooks/[^/]+[.]sample$\"))";
     let secret: Vec<String> = CREDENTIALS.iter().map(|p| format!("(subpath {})", h(p))).collect();
     let writable: Vec<String> = roots.iter().map(|r| format!("(subpath {})", lit(&r.to_string_lossy()))).collect();
@@ -264,6 +285,15 @@ mod tests {
         let p = profile(&[PathBuf::from("/w/app"), PathBuf::from("/w/infra")], Path::new("/h"));
         assert!(p.contains("(allow file-write* (subpath \"/w/app\") (subpath \"/w/infra\") "), "{p}");
         assert!(p.contains(&format!("(regex #\"^{}/(.*/)?(", re("/w/app"))) && p.contains(&format!(") (regex #\"^{}/(.*/)?(", re("/w/infra"))), "{p}");
+        // long macOS temp/cache paths must stay under sandbox-exec's 1023-byte string literal limit
+        let long = profile(
+            &[PathBuf::from("/private/var/folders/9c/yftw74s95b1gm6rfjtjql9_40000gn/T/tazuna-sbx-keys-99999/proj")],
+            Path::new("/private/var/folders/9c/yftw74s95b1gm6rfjtjql9_40000gn/T/tazuna-sbx-keys-99999/home"),
+        );
+        for part in long.split("#\"").skip(1) {
+            let pat = part.split('"').next().unwrap();
+            assert!(pat.len() < 1024, "regex literal too long ({} bytes): {pat}", pat.len());
+        }
     }
 
     #[test]
