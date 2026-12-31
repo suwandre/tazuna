@@ -6160,8 +6160,6 @@ mod tests {
         live.poll();
         live.send_typed("/build the docs too").unwrap();
         assert!(stub::sent(&dir, "the docs too\n\n---\n") && !dir.join("args").exists(), "the same agent goes on");
-        result(&live, "Done.");
-        live.poll();
         // the plan: on the screen by its own event, and there again in a later tazuna
         calls(&live, "p1", "plan", json!({"steps": ["the base", "docs"], "doing": [1]}));
         let mut out = vec![];
@@ -6176,6 +6174,7 @@ mod tests {
         let plans: Vec<&Value> = out.iter().filter(|e| e["type"] == "harness_plan").collect();
         assert!(plans.len() == 1 && plans[0]["steps"][1]["status"] == "doing", "{plans:?}");
         for id in ["a1", "a2", "a3"] { stub::feed(&live, json!({"type": "system", "subtype": "task_notification", "task_id": id, "status": "completed"})) }
+        result(&live, "Done.");
         live.poll();
         let mut later = stub::in_dir(&dir, "later.jsonl");
         later.profile = Profile::Repo;
