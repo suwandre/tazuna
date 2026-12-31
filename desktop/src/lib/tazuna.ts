@@ -239,8 +239,11 @@ export type ClaudeSetup = { claude: string | null; claude_login?: boolean | null
 /** Who does a role's part (core team.rs): the lead's own model ("same"), nobody ("off") or one of the user's, on its provider
  * (`url` null: Claude through its CLI); `effort` "": the lead's, or the model's start. */
 export type TeamPick = { model: string; url?: string | null; key_env?: string | null; name?: string; via?: string; effort?: string };
-/** `best`: what tazuna suggests, `suggested`: that is what it has; `own`: a role of the user's own. */
-export type TeamRole = TeamPick & { id: string; title: string; does: string; suggested: boolean; own: boolean; best: TeamPick };
+/** When a role that builds no part runs: as the lead sees fit, once at the end of every build, or only where the user names it. */
+export type TeamWhen = "helps" | "end" | "asked";
+/** `best`: what tazuna suggests, `suggested`: that is what it has; `own`: a role of the user's own; `when`: for the reviewer and
+ * those (absent: the reader and the worker, whose time the way of working gives; a core before it), the same for every lead. */
+export type TeamRole = TeamPick & { id: string; title: string; does: string; suggested: boolean; own: boolean; best: TeamPick; when?: TeamWhen };
 /** `most`: how many work at once; the roles where Claude leads and where another model does. */
 export type Team = { auto: boolean; most: number; claude: TeamRole[]; other: TeamRole[] };
 export type Settings = { providers: Provider[]; data_any: boolean; route: boolean; version: string;

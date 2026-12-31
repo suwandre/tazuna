@@ -25,16 +25,19 @@
   // ── the subagents: core team.rs in small ──
   const model = (m, name, effort, via, url) => ({ model: m, name, effort, via, url: url ?? null, key_env: url ? "MORTERA_API_KEY" : null }), same = (effort = "") => ({ model: "same", effort }), off = () => ({ model: "off", effort: "" });
   const role = (id, title, does, best, pick) => ({ id, title, does, own: false, suggested: !pick, best, ...(pick ?? best) });
+  // (one of the user's own is there already, to show when it runs; WHEN: by role, the same for every lead)
+  const WHEN = { reviewer: "helps", tester: "end" }, TESTER = () => ({ id: "tester", title: "Tester", does: "Uses the app as a customer would and says what breaks.", own: true, suggested: true, best: same(), ...same("low") });
   const DOES = { reader: "Finds the lines that matter, so the lead does not read whole files.", worker: "Does a whole piece of work with a fresh memory. The lead checks its changes.", reviewer: "Reads the finished changes with fresh eyes." };
-  const team = { auto: false, most: 3, claude: [role("reader", "Reader", DOES.reader, model("claude-haiku-5-5", "Haiku 5.5", "medium", "Claude")), role("worker", "Worker", DOES.worker, same("low")), role("reviewer", "Reviewer", DOES.reviewer, off())],
-    other: [role("reader", "Reader", DOES.reader, same()), role("worker", "Worker", DOES.worker, same()), role("reviewer", "Reviewer", DOES.reviewer, off())] };
-  const setTeam = (c) => { if ("auto" in c) team.auto = c.auto; else if ("most" in c) team.most = c.most;
-    else if (c.add) { const id = c.add.name.toLowerCase().replace(/[^a-z0-9]+/g, "-"); for (const l of ["claude", "other"]) team[l] = [...team[l], { id, title: c.add.name, does: c.add.does, own: true, suggested: true, best: same(), ...same() }]; }
+  const team = { auto: false, most: 3, claude: [role("reader", "Reader", DOES.reader, model("claude-haiku-5-5", "Haiku 5.5", "medium", "Claude")), role("worker", "Worker", DOES.worker, same("low")), role("reviewer", "Reviewer", DOES.reviewer, off()), TESTER()],
+    other: [role("reader", "Reader", DOES.reader, same()), role("worker", "Worker", DOES.worker, same()), role("reviewer", "Reviewer", DOES.reviewer, off()), TESTER()] };
+  const setTeam = (c) => { if ("auto" in c) team.auto = c.auto; else if ("most" in c) team.most = c.most; else if ("when" in c) WHEN[c.role] = c.when;
+    else if (c.add) { const id = c.add.name.toLowerCase().replace(/[^a-z0-9]+/g, "-"); WHEN[id] = c.add.when; for (const l of ["claude", "other"]) team[l] = [...team[l], { id, title: c.add.name, does: c.add.does, own: true, suggested: true, best: same(), ...same() }]; }
     else if (c.remove) for (const l of ["claude", "other"]) team[l] = team[l].filter((r) => r.id !== c.remove);
     else if (c.role) team[c.lead] = team[c.lead].map((r) => (r.id !== c.role ? r : r.own ? { ...r, url: undefined, key_env: undefined, name: undefined, via: undefined, ...(c.pick ?? r.best) } : role(r.id, r.title, r.does, r.best, c.pick))); };
+  const teamSaid = () => { const t = JSON.parse(JSON.stringify(team)); for (const r of [...t.claude, ...t.other]) if (WHEN[r.id]) r.when = WHEN[r.id]; return t; };
   // ── what the window is told ──
   let tid = null, last = null, on = null; const copy = (x) => JSON.parse(JSON.stringify(x));
-  const said = () => { if (tid) emit("tazuna-view", { tid, msg: { type: "settings", ...(last ?? { providers: [] }), jobs: copy(J), team: copy(team) } }); };
+  const said = () => { if (tid) emit("tazuna-view", { tid, msg: { type: "settings", ...(last ?? { providers: [] }), jobs: copy(J), team: teamSaid() } }); };
   const row = (o) => ({ efforts: ["low", "medium", "high"], effort: "high", bench: "", why_not: null, current: false, url: MORTERA, key_env: "MORTERA_API_KEY", provider: "Mortera", place: "Mortera", ...o });
   const OWN = [row({ model: FLASH, label: "DeepSeek V4.1 Flash", price: "0.03 / 0.06", sees: false }), row({ model: "gpt-6.3-astra", label: "GPT-6.3 Astra", price: "0.30 / 1.51", efforts: ["low", "medium", "high", "xhigh"] }), row({ model: "mortera-cloud", label: "Mortera Cloud", price: "0 / 0", efforts: [] })];
   // ── the conversations ──
@@ -64,7 +67,7 @@
     if (m?.op === "jobs") { if (m.job) job(m.job).pick = m.pick; else if (m.clear) J.kept = { ...J.kept, files: 0, bytes: 0 }; else if ("ask_from" in m) J.ask_from = m.ask_from; said(); return null; }
     if (m?.op === "team") { setTeam(m); said(); return null; }
     return inv(cmd, args); };
-  T.emit = (event, payload) => { const m = payload?.msg; if (m?.type === "settings") { m.jobs = copy(J); m.team = copy(team); m.ears = null; const { type, ...rest } = m; last = rest; }
+  T.emit = (event, payload) => { const m = payload?.msg; if (m?.type === "settings") { m.jobs = copy(J); m.team = teamSaid(); m.ears = null; const { type, ...rest } = m; last = rest; }
     if (m?.type === "models") m.choices = [...m.choices.filter((c) => c.model !== FLASH || c.url !== MORTERA).map((c) => ({ ...c, current: false, ...(c.model === "claude-opus-5-5" && { model: OPUS, label: "Opus 5.6" }), ...(c.model === "claude-sonnet-5-5" && { model: "claude-sonnet-5-6", label: "Sonnet 5.6" }) })), ...OWN.map((c) => ({ ...c, current: c.model === FLASH }))];
     if (m?.type === "sessions") { m.dirs = [{ dir: P, list: Object.entries(TITLE).map(([id, first], i) => ({ id, first, last_at: secs - 60 * (i * 7 + 1), messages: 2, model: FLASH })) }]; m.pinned = []; }
     return emit(event, payload); };
