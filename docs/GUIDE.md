@@ -177,6 +177,24 @@ It is **off until you pick a model**, since what a picture should show then goes
 - **Stop** returns at once. Pictures already on their way may still come, and are paid for.
 - `tazuna make "a paper fox" [how many]` does the same by hand.
 
+### Have a text read aloud, or music made
+
+The same for sound: a line for your game or video, a theme that loops, the click of a button. Pick who does it once, and your agent can ask for it, or you do.
+
+| Where | How |
+| --- | --- |
+| Desktop | **Settings → Models by job → Voices** or **Music and sounds**, then ask in the chat, or type `/speak The forest folds itself at dusk.` or `/music a slow theme for a forest, harp` |
+| Terminal | `/speak` and `/music` alone show the models, `/speak 1` picks the first, `/speak find sonic` searches, `/speak` and a text reads it, `/speak off` ends it |
+
+- **Several voices read your line**, three if you don't say otherwise. Play them one after the other on the card and choose. In the box you can change how many, or take the voice you chose last, so that a whole game speaks with one.
+- **Change it…** tells the same voice how to speak ("slower, like a secret"), where the model takes directions. **Other voices** has it read by others.
+- Some models name no voices. They go by your description, and the box says "three times" instead of "three voices".
+- **Music**: one track at a time. **Change it…** ("slower, with a flute") makes a new one, and the old one stays on the card.
+- The agent cannot hear what came out. It says what it asked for and leaves the choice to you.
+- **What it costs** stands in the box before you send: a voice by its letters, music by the track. A few make sounds by the second, and how long one gets is theirs to decide, 2 minutes at most: there the price of a second is shown, and what it cost afterwards.
+- OpenRouter, SubRouter and Mortera have voices, some free. OpenRouter and SubRouter have music. All else is as with pictures: off until you pick a model, asked first from $0.10 on, kept in tazuna's own folder, never over a file of yours.
+- `tazuna make "Good night." 2 voice "a calm older man" "softly"` does the same by hand, `tazuna make "a slow theme, harp" music` for music.
+
 ### Let a model that hears listen
 
 Claude and most other models take text and pictures, no sound. Asked "does this jump sound right?", they can only read the numbers of the file. Choose a model that hears, and it listens for them and writes down what it hears and when:

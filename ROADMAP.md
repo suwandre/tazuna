@@ -342,6 +342,10 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-31, voices and music, the second and third kind of `make` (the user: "next are music and voices", yes). The same tool, card, folder and price first; with pictures alone its text is the same byte for byte, all three together are 228 tokens
+  more. Several voices read a line, since nobody can say beforehand which one suits; tazuna picks them by the text's language and the words asked for, from the provider's own list, a woman and a man in turn. No list of all voices to scroll through (one
+  model has over 500): the voice chosen last is offered by name instead. The agent hears nothing, so it is told to leave the choice to the user and not to make more to compare (a free model had one line read six times to find out whether two readings were
+  two voices). What is paid by the second has no price beforehand, only that of a second. Not taken: a default model, a voice cloned from a recording (someone else's voice is not ours to offer), songs written with lyrics of their own.
 - 2026-12-31, models for single jobs, pictures first (the user: tazuna "all in one"). A model that draws, speaks or writes down cannot lead a conversation, so it is no choice in the model picker's list of chat models: it is picked once for its job, and
   the one you talk to calls it, or you do without it. Off until picked: 413 tokens a conversation while on, none while off. One tool, `make`, for all that follows (music, voices, video), so more kinds cost words, not tools. What is made lies in
   tazuna's own folder, not in the project: the user chooses first, and a project's git stays clean. A stop does not pretend: what a provider has begun is paid for, so it is kept when it comes. Prices are the providers' own lists; one that names none is

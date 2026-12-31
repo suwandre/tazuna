@@ -475,14 +475,16 @@ fn main() -> Result<()> {
         println!("{}", h.text);
         std::process::exit(i32::from(h.failed));
     }
-    // `tazuna make WORDS [COUNT] [picture|music|voice] [VOICE] [HOW]`: by the model picked for it (make.rs; /image, /music, /speak or the
+    // `tazuna make WORDS [COUNT] [picture|voice|music] [VOICE] [HOW]`: by the model picked for it (make.rs; /image, /music, /speak or the
     // app's Settings)
     if std::env::args().nth(1).as_deref() == Some("make") {
         let a: Vec<String> = std::env::args().skip(2).collect();
         let place = make::Place { cwd: std::env::current_dir()?, base: labels::dir()?, chat: "terminal".into() };
         // (typed by the user, who is there: no question)
-        let (said, failed) = make::call(&json!({"prompt": a.first(), "count": a.get(1), "kind": a.get(2).map_or("picture", String::as_str), "voice": a.get(3), "how": a.get(4)}), &place, &|_| Ok(true), &|| false, std::sync::Arc::new(|_| {}));
-        println!("{}", [" The user sees them on a card.", " The user hears it on a card.", " The user hears them on a card."].iter().fold(said[0]["text"].as_str().unwrap_or_default().to_string(), |t, w| t.replacen(w, "", 1)).trim_end_matches("Here it is, small:").trim_end_matches("Here they are, small, in this order:").trim_end());
+        let (said, failed) = make::call(&make::typed(&a), &place, &|_| Ok(true), &|| false, std::sync::Arc::new(|_| {}));
+        // (what is meant for an agent, which hears nothing and sees a card, is left out)
+        let text = said[0]["text"].as_str().unwrap_or_default().lines().filter(|l| !l.contains("only the user can tell") && !l.starts_with("Here ")).collect::<Vec<_>>().join("\n");
+        println!("{}", [" The user sees them on a card.", " The user hears it on a card.", " The user hears them on a card."].iter().fold(text, |t, w| t.replacen(w, "", 1)));
         std::process::exit(i32::from(failed));
     }
     if std::env::args().nth(1).as_deref() == Some("automations") {

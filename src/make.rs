@@ -1064,6 +1064,15 @@ pub fn call(input: &Value, place: &Place, ask: &dyn Fn(Value) -> Result<bool, St
     (std::iter::once(text(out.trim_end().to_string())).chain(small).collect(), false)
 }
 
+/// The same call from words typed after `tazuna make`: what to make, then how many and which kind where they are said, then for
+/// a voice whose and how.
+pub fn typed(a: &[String]) -> Value {
+    let mut rest = a.iter().skip(1).peekable();
+    let count = rest.next_if(|n| n.parse::<u8>().is_ok());
+    let kind = rest.next_if(|k| Job::of(k).is_some());
+    json!({"prompt": a.first(), "count": count, "kind": kind.map_or("picture", String::as_str), "voice": rest.next(), "how": rest.next()})
+}
+
 /// A picture small enough for a model to look at: by the Mac's own `sips`; elsewhere as it is, unless it is heavy.
 fn small(path: &Path) -> Option<Value> {
     let size = std::fs::metadata(path).ok()?.len();
@@ -1711,6 +1720,18 @@ mod tests {
         assert!(has(&Job::ALL).1 < 2_700 && has(&[Job::Voice]).1 < 1_700 && has(&[Job::Music]).1 < 1_500, "{:?}", [has(&Job::ALL).1, has(&[Job::Voice]).1, has(&[Job::Music]).1]);
         for (v, on, j) in [(json!("voice"), &Job::ALL[..], Job::Voice), (json!("Speech"), &Job::ALL, Job::Voice), (json!("sound effect"), &Job::ALL, Job::Music), (json!("image"), &Job::ALL, Job::Picture), (Value::Null, &Job::ALL, Job::Picture), (Value::Null, &[Job::Voice], Job::Voice), (Value::Null, &[], Job::Picture)] { assert_eq!(Job::said(&v, on), j, "{v}") }
         assert!(Job::ALL.iter().all(|j| Job::of(j.id()) == Some(*j)) && Job::of("video").is_none());
+    }
+
+    #[test]
+    fn a_line_typed_in_a_terminal_says_what_it_wants() {
+        let t = |a: &[&str]| typed(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let is = |n: Value, k: &str, v: Value, h: Value| json!({"prompt": "x", "count": n, "kind": k, "voice": v, "how": h});
+        assert_eq!(t(&["x"]), is(Value::Null, "picture", Value::Null, Value::Null));
+        assert_eq!(t(&["x", "3"]), is(json!("3"), "picture", Value::Null, Value::Null));
+        assert_eq!(t(&["x", "music"]), is(Value::Null, "music", Value::Null, Value::Null));
+        assert_eq!(t(&["x", "2", "voice", "a calm man", "softly"]), is(json!("2"), "voice", json!("a calm man"), json!("softly")));
+        assert_eq!(t(&["x", "voice", "Moira"]), is(Value::Null, "voice", json!("Moira"), Value::Null));
+        assert!(t(&[])["prompt"].is_null());
     }
 
     #[test]

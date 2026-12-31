@@ -16,7 +16,33 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Next: settings typed in the desktop app
+## Next (0.36.0): voices and music, by models you pick
+
+What changes for you:
+
+- **Have a text read aloud**: `/speak` and your line, or ask in the chat. Three voices read it, you play them on a card and choose. **Change it…** tells the same voice how to speak, and the next line can have the voice you chose last.
+- **Have music and sounds made**: `/music a slow theme for a forest, harp`, or ask in the chat. A theme goes round and round on its card, as it would in a game.
+- **Pick who does it once** in **Settings → Models by job** or with `/speak` and `/music`. OpenRouter, SubRouter and Mortera have voices, some of them free; OpenRouter and SubRouter have music.
+- **The price stands in the box before you send**, for these letters and this many voices. The rest is as with pictures: off until you pick a model, asked first from $0.10 on, files on your computer until one is put in a project.
+- The agent cannot hear what came out: it says so and leaves the choice to you.
+- One sound plays at a time: starting another stops the first, on every card and preview.
+- A card of a chat on another computer plays here, once both have this version. On the phone you see that something was made, not yet the sounds. [More](docs/GUIDE.md#have-a-text-read-aloud-or-music-made)
+
+| Tokens the tool adds to a conversation (Claude Haiku 5.5, 2026-12-31) | |
+|---|---:|
+| nothing picked | 0 |
+| pictures alone | as in 0.35.0, the same text |
+| voices alone, or music alone | 22 or 93 fewer than pictures |
+| all three | 228 more than pictures |
+
+| | 0.35.0 | 0.36.0 |
+|---|---|---|
+| binary, both built without the phone's page | 12,602,400 bytes | 12,718,192 bytes |
+| memory in the terminal, at rest after a start in an empty home folder (median of 3) | 16.0 MB | 16.2 MB |
+
+Tried with real models: voices at Mortera and free ones at OpenRouter. Real music has not been tried yet, only its documented way against a stand-in.
+
+Also in this version, settings typed in the desktop app:
 
 - **A setting typed with its value works in the desktop app and on the phone**, as in the terminal: `/subagents auto`, `/firecrawl off`, `/keep-warm`, `/recall`, `/route`, `/pause-at-limit`, `/listen`. Only the name alone was known there; with a value the line went to the model as a message. A typo comes back into the box and says what the setting takes.
 - **`/login`, `/mcp`, `/data`, `/hook`, `/model` and `/effort` with words after them open their page**, and the words stay in the box. `/resume` and words searches your chats for them.
