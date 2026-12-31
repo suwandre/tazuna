@@ -16,6 +16,16 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.37.1 (2026-12-31): Claude's cost goes on after a change of effort
+
+What changes for you:
+
+- **What a Claude chat cost is right again after you change something in it.** After another effort, a folder added, MCP switched on or off, or a `/build` in a running chat, the replies' receipts had no cost and the chat's total stood still or grew too little. Only the dollar amounts were wrong, never your plan's usage.
+- **Chats you have already are put right too** when you open them, where you changed the effort.
+- **Changing Claude's effort costs nothing extra now, and tazuna no longer says it does.** `/effort high` switches at once, and the box no longer calls the cache expired after it. Another model still makes Claude read the whole chat again: tazuna still shows the price and asks first.
+
+Checked with real calls: before, three messages on Opus 5.6 with a change of effort showed $0.51 of $1.01; now the shown and the real cost are the same over an effort change, on Haiku 5.5 to the sixth digit. After a change of effort Claude read 98 to 99% of the chat from its cache on Opus 5.6 and 5.5, Sonnet 5.6, Haiku 5.5 and Fable 5.2 (claude 2.1.358). In 0.1.95 such a change still wrote it all again.
+
 ## 0.37.0 (2026-12-31): voices and music, by models you pick
 
 What changes for you:
