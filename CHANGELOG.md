@@ -32,6 +32,8 @@ What changes for you:
 | no model picked | 3,685, as before |
 | one picked | 4,098 (+413) |
 
+Start, memory at rest and size are as in 0.33.0 (about 56 ms, 15.7 MB, 12.4 MB; three starts each, side by side on one Mac).
+
 ## 0.33.0 (2026-12-31): web pages, read properly
 
 What changes for you, with any model but Claude, which has its own way to the web:
