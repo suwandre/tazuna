@@ -1909,7 +1909,7 @@ impl Live {
     #[inline(never)]
     fn send_message(&mut self, text: &str, attach: bool) -> Result<(f64, Value)> {
         self.within_cap()?;
-        if let Some(what) = crate::team::job(text).filter(|_| !self.has_own_build()) {
+        if let Some(what) = crate::team::job(text).filter(|_| !self.has_own("/build")) {
             self.lead(what)?;
         }
         // held while the tests run, and while a turn a chat handed over runs: it goes to the session's own conversation after
@@ -2078,7 +2078,7 @@ impl Live {
             held.iter().rev().filter(|c| c.epoch == switches).flat_map(|c| &c.chats).find(|c| c.handle == h).map(|c| c.messages)
         })).flatten();
         // `/build`: the user's words and how to work (team.rs)
-        let brief = if sent.is_none() && !self.has_own_build() && self.led.is_some() { crate::team::job(text).map(|what| {
+        let brief = if sent.is_none() && !self.has_own("/build") && self.led.is_some() { crate::team::job(text).map(|what| {
             let open = crate::looprun::open_items(&std::fs::read_to_string(self.cwd.join("TODO.md")).unwrap_or_default()).len();
             let brief = self.team().brief(what, open);
             if carry.is_empty() { brief } else { with_earlier(&brief, &carry) }
@@ -3382,9 +3382,9 @@ impl Live {
         self.led.is_some() && self.handoff.is_none() && self.profile != Profile::Chat && self.helper.is_none()
     }
 
-    /// The project's or the user's own `/build` command: theirs goes first.
-    fn has_own_build(&self) -> bool {
-        crate::behave::expand(&self.cwd, self.behave_scope(), "/build").is_some()
+    /// The project's or the user's own command by that name ("/build"): theirs goes first.
+    pub fn has_own(&self, command: &str) -> bool {
+        crate::behave::expand(&self.cwd, self.behave_scope(), command).is_some()
     }
 
     /// The helpers by the settings, for the model that leads now.

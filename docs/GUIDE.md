@@ -111,7 +111,7 @@ so nothing is added to the conversation and no tool runs. tazuna does this only
 ### Pause Claude at 99% of the plan
 
 Past 100% of the 5 hours or of the week Claude ends a run in the middle, or goes on as paid extra usage where your account has that on. With
-**Settings → General → Pause Claude at 99% of the plan** (`/pause-at-limit on` in the terminal app) tazuna stops before that. It is off until you switch it on.
+**Settings → General → Pause Claude at 99% of the plan** (or type `/pause-at-limit on`) tazuna stops before that. It is off until you switch it on.
 
 - Every open Claude chat on the plan waits between two of its steps, its subagents too, and goes on by itself about 20 seconds after the window has started again. The step it was about to take runs then.
 - A message sent meanwhile waits and goes then. Stop puts it back in the box.
@@ -136,7 +136,7 @@ works through the open items of a `TODO.md` in the folder.
 - **A server or another command** a subagent leaves running in the background ends with the subagent. One on Claude waits up to three minutes for it before it reports.
 - **`/rewind` in the terminal app** puts back files that Claude changed, not those of subagents on other models. The desktop app puts back both.
 
-Which model does what is up to you: **Settings → Subagents**, or `/subagents` in the terminal app. There are a reader, a worker and a reviewer, one list for when Claude leads and one for other
+Which model does what is up to you: **Settings → Subagents**, or typed, as in `/subagents auto`. There are a reader, a worker and a reviewer, one list for when Claude leads and one for other
 models, and roles you add yourself. A frontier model can lead while a cheap or free one works: `/subagents worker mortera-cloud`. A provider that isn't on your trusted list gets no code, as everywhere in tazuna.
 
 Without `/build` nothing changes: the model you picked does everything itself. **Auto** in the same place gives every new conversation its subagents; the lead then decides when a job is big enough.

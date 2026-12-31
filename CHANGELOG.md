@@ -16,6 +16,12 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Next: settings typed in the desktop app
+
+- **A setting typed with its value works in the desktop app and on the phone**, as in the terminal: `/subagents auto`, `/firecrawl off`, `/keep-warm`, `/recall`, `/route`, `/pause-at-limit`, `/listen`. Only the name alone was known there; with a value the line went to the model as a message. A typo comes back into the box and says what the setting takes.
+- **`/login`, `/mcp`, `/data`, `/hook`, `/model` and `/effort` with words after them open their page**, and the words stay in the box. `/resume` and words searches your chats for them.
+- **A key typed after `/login` no longer goes to the model**, in the terminal too.
+
 ## 0.35.0 (2026-12-31): pictures, made by a model you pick
 
 What changes for you:

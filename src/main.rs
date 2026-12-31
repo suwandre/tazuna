@@ -58,6 +58,7 @@ mod select;
 mod session;
 mod subagents;
 mod team;
+mod switches;
 mod trust;
 mod turns;
 mod ui;
@@ -2368,6 +2369,20 @@ fn app_server(a: &Args) -> Result<()> {
                         Some("send") => {
                             // a mode just picked goes first: the message runs in it
                             settle_mode(&mut live, &mut s, &mut pending_mode, true);
+                            // a setting typed with its value is no message (switches.rs)
+                            if model_restore.is_none() && let Some(done) = switches::typed(cmd["text"].as_str().unwrap_or_default(), &mut live, s.paused.is_some()) {
+                                let before = s.blocks.len();
+                                s.apply(&note(done.as_ref().unwrap_or_else(|e| e).as_str(), done.is_err()), at);
+                                match done {
+                                    Ok(_) => drop(tx.send(json!({"op": "settings"}))),
+                                    Err(_) => if let Some(event) = send_rejected(&cmd["draft"]).or_else(|| Some(json!({"type": "send_rejected", "text": cmd["text"]}))) {
+                                        s.mark_rejected(before);
+                                        send_back(&event, &cmd["draft"]);
+                                    },
+                                }
+                                changed = true;
+                                continue;
+                            }
                             // what came in elsewhere first (continuity.rs)
                             let there = elsewhere.before_send(&mut live, &mut s);
                             if matches!(there, Ok(continuity::Came::Turns)) {
@@ -8580,7 +8595,8 @@ fn run_live(
                     }
                     continue;
                 }
-                if text == "/login" {
+                // (with words after it too: they may be the key, which went to the model as a message)
+                if text == "/login" || text.starts_with("/login ") {
                     // while nothing can run, on Claude or the provider whose key is there; else on the first with a key of its own
                     let mut lp = LoginPick::at(have.login_row());
                     // on the first of yours after Claude, or the first there is
@@ -8651,21 +8667,6 @@ fn run_live(
                     }));
                     continue;
                 }
-                // /recall on|off: whether the agent may look up the project's earlier conversations. Kept, as in the app's
-                // Settings: the tools of the conversation under way start its cached prompt and stay as they are
-                if text == "/recall" || text.starts_with("/recall ") {
-                    let at = live.elapsed_ms();
-                    let saved = match text["/recall".len()..].trim() {
-                        "on" => keep_setting(recall::setting_file(), None),
-                        "off" => keep_setting(recall::setting_file(), Some("off")),
-                        _ => Ok(()),
-                    };
-                    s.apply(&json!({"type": "harness_info", "text": match saved {
-                        Ok(()) => format!("recall: {}, when you refer to earlier work the agent can look it up in this project's conversations (/recall on, /recall off; a new conversation follows it)", if recall::enabled() { "on" } else { "off" }),
-                        Err(e) => format!("recall: not saved: {e:#}"),
-                    }}), at);
-                    continue;
-                }
                 // /listen [N|on|off]: who listens to recordings for the agent (hear.rs), as in the app's Settings
                 if text == "/listen" || text.starts_with("/listen ") {
                     let arg = text["/listen".len()..].trim();
@@ -8712,50 +8713,9 @@ fn run_live(
                     v.list = Some(info_panel("subagents", team::panel(said).into_iter().map(|(l, dim)| (l, if dim { ui::Tone::Dim } else { ui::Tone::Plain })).collect()));
                     continue;
                 }
-                // /keep-warm on|off: whether a paused Claude conversation's cache is kept warm. Kept, as in the app's Settings
-                if text == "/keep-warm" || text.starts_with("/keep-warm ") {
-                    let at = live.elapsed_ms();
-                    let saved = match text["/keep-warm".len()..].trim() {
-                        "on" => keep_setting(live::keep_warm_file(), None),
-                        "off" => keep_setting(live::keep_warm_file(), Some("off")),
-                        _ => Ok(()),
-                    };
-                    s.apply(&json!({"type": "harness_info", "text": match saved {
-                        Ok(()) => format!("keep-warm: {}, a large Claude conversation you leave open keeps its cache for about two and a half hours instead of one, so coming back doesn't store it all again (/keep-warm on, /keep-warm off)", if live::keeps_warm() { "on" } else { "off" }),
-                        Err(e) => format!("keep-warm: not saved: {e:#}"),
-                    }}), at);
-                    continue;
-                }
-                // /firecrawl on|off: whether Firecrawl reads the pages tazuna cannot. Kept, as in the app's Settings
-                if text == "/firecrawl" || text.starts_with("/firecrawl ") {
-                    let at = live.elapsed_ms();
-                    let saved = match text["/firecrawl".len()..].trim() {
-                        "on" => keep_setting(firecrawl::file(), Some("on")),
-                        "off" => keep_setting(firecrawl::file(), Some("off")),
-                        _ => Ok(()),
-                    };
-                    s.apply(&json!({"type": "harness_info", "text": match saved {
-                        Ok(()) => format!("firecrawl: {}, a page that blocks tazuna, needs a browser or is a PDF is read by Firecrawl, which gets its address and nothing else. It also searches when Exa's free limit is reached. Free up to a daily limit (/firecrawl on, /firecrawl off)", if firecrawl::on() { "on" } else { "off" }),
-                        Err(e) => format!("firecrawl: not saved: {e:#}"),
-                    }}), at);
-                    continue;
-                }
-                // /pause-at-limit on|off|skip: whether Claude pauses at 99% of the plan (pause.rs); skip: this one goes on now
-                if text == "/pause-at-limit" || text.starts_with("/pause-at-limit ") {
-                    let at = live.elapsed_ms();
-                    let arg = text["/pause-at-limit".len()..].trim();
-                    let done = match arg {
-                        "on" => keep_setting(pause::file(), Some("on")),
-                        "off" => keep_setting(pause::file(), None),
-                        "skip" => live.go_on(),
-                        _ => Ok(()),
-                    };
-                    s.apply(&json!({"type": "harness_info", "text": match done {
-                        Err(e) => format!("pause-at-limit: {}: {e:#}", if arg == "skip" { "it could not go on" } else { "not saved" }),
-                        Ok(()) if arg == "skip" => if s.paused.is_some() { "goes on now, although the plan is nearly used up".into() } else { "nothing is paused here".to_string() },
-                        Ok(()) if pause::wanted() => "pause-at-limit: on, Claude's chats pause at 99% of the plan's 5 hours or week and go on by themselves after the reset, while tazuna is open (/pause-at-limit off; skip: this chat goes on now)".into(),
-                        Ok(()) => "pause-at-limit: off, Claude's chats go on until the plan is used up (/pause-at-limit on: they pause at 99% and go on after the reset)".into(),
-                    }}), at);
+                // /recall, /keep-warm, /firecrawl, /pause-at-limit and their values. Kept, as in the app's Settings (switches.rs)
+                if let Some(said) = text.strip_prefix('/').map(|t| t.split_once(' ').unwrap_or((t, ""))).and_then(|(c, a)| switches::set(c, a.trim(), live, s.paused.is_some())) {
+                    s.apply(&json!({"type": "harness_info", "text": said}), live.elapsed_ms());
                     continue;
                 }
                 // /explorer [on|off|MODEL], /verify [on|off], /review [on|off|MODEL]: as their flags at start, for the rest of
