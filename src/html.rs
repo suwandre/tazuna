@@ -1,6 +1,6 @@
 //! A web page as the text an agent reads (`fetch`, mcp.rs): its main part without scripts, styles and tags, code samples
 //! as they were written, headings, list items and table cells marked the way Markdown marks them. Links are their words
-//! only. Checked against 599 real pages (2026-12-31, CHANGELOG 0.32.0).
+//! only. Checked against 599 real pages (2026-12-31, CHANGELOG 0.33.0).
 //!
 //! Every step goes through the page once: it comes from anyone, and must not be able to keep tazuna busy.
 

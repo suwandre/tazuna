@@ -13,7 +13,7 @@ import { pickedOf } from "../lib/onpage";
 import { attachments, besidePrice, generated, IMAGE_FILE, pctText, tenths, unDot, usd, usdExact, type Change, type Checked, type Message, type Need, type ToolStep } from "../lib/types";
 import { AnswerSlip, dur, heardOf, nearOf, ownOf, priceSaid, refless, tok } from "./Receipt";
 import { Parts, Sep, WrapParts } from "./Sep";
-import { exactly } from "../lib/health";
+import { exactly, goesOnAt } from "../lib/health";
 import { hours24 } from "../lib/clock";
 import { timeName } from "../lib/usage";
 import { listed } from "../lib/steps";
@@ -21,7 +21,7 @@ import { plainButton, quietButton } from "./Controls";
 import { Mark } from "./Mark";
 import { Tokens } from "./Stats";
 import type { Live } from "../lib/live";
-import type { ModelChoice } from "../lib/tazuna";
+import type { ModelChoice, View } from "../lib/tazuna";
 import { ask, ChatsCtx, mayName, Named } from "../lib/chats";
 import { useFollow } from "../lib/follow";
 import { leaves } from "../lib/glide";
@@ -91,6 +91,8 @@ type Props = {
   waiting?: string | null; provider?: string;
   /** since when the running reply has had no word, while no answer has begun (epoch ms, the core's `quiet_since`) */
   quietSince?: number | null;
+  /** it waits for the plan's next window (the view's `paused`), and going on now all the same */
+  paused?: View["paused"]; onGoOn?: () => void;
 };
 
 const STATUS: Record<string, string> = { A: "added", D: "deleted", M: "changed" };
@@ -250,10 +252,10 @@ export function Transcript({ messages, activity, jumps = true, onTop, ...props }
   // minutes of it, said nowhere)
   const began = rest.live ? (rest.live.first == null && !(rest.live.out > 0) ? rest.live.started : null) : props.quietSince ?? null;
   const quiet = busy && began != null && now - began > SILENT_MS ? "no output yet" : null;
-  const stalled = busy && !retry && (props.waiting || quiet) ? props.waiting || quiet : null;
+  const stalled = busy && !retry && !props.paused && (props.waiting || quiet) ? props.waiting || quiet : null;
   const stalledSince = quiet && !props.waiting && began != null ? began : rest.since;
   // when a reply already has a live WorkFold, stalled state renders INSIDE that fold (never a 2nd mark + 2nd clock below it; review 24, D7)
-  const working = busy && !folded && (stalled || (activity && doing[activity]))
+  const working = props.paused && !folded ? <PausedLine paused={props.paused} above={queuedFrom < messages.length} onGoOn={props.onGoOn} onStop={props.onStop} /> : busy && !folded && (stalled || (activity && doing[activity]))
     ? <Working what={retry ? "waiting to retry" : stalled ? `waiting for ${props.provider ?? "the provider"}` : doing[activity ?? ""]} since={stalledSince} out={rest.out} live={rest.live} retryAt={retry?.retryAt} above={queuedFrom < messages.length}
         stalled={!!stalled} onStop={props.onStop} onChangeModel={props.onChangeModel} /> : null;
   // at its end the page follows new output, elsewhere it stays on what is being read (lib/follow.ts)
@@ -338,7 +340,7 @@ export function Transcript({ messages, activity, jumps = true, onTop, ...props }
                   </span>
                 </div>
               )}
-              {m.tools && m.tools.length > 0 && <WorkFold tools={m.tools} secs={m.meta?.secs} live={!!busy && !m.meta && !m.cut} asking={rest.asking} since={stalled ? stalledSince : rest.since} out={rest.out} liveCall={rest.live} retry={m.retrying ? m.retryAt ?? 0 : undefined} compacting={activity === "Compacting"} stalled={!!stalled} provider={props.provider} onStop={props.onStop} onChangeModel={props.onChangeModel} />}
+              {m.tools && m.tools.length > 0 && <WorkFold tools={m.tools} secs={m.meta?.secs} live={!!busy && !m.meta && !m.cut} asking={rest.asking} since={stalled ? stalledSince : rest.since} out={rest.out} liveCall={rest.live} retry={m.retrying ? m.retryAt ?? 0 : undefined} compacting={activity === "Compacting"} stalled={!!stalled} provider={props.provider} paused={props.paused} onGoOn={props.onGoOn} onStop={props.onStop} onChangeModel={props.onChangeModel} />}
               <div className="prose-answer text-ink">{m.prose.map((p, j) => <Slot key={j} name="message.text" props={{ text: p, live: !!busy && !m.meta && !m.cut && hidden + i === rest.lastReply && j === m.prose.length - 1 }} only />)}</div>
               <After live={!!busy && !m.meta && !m.cut && hidden + i === rest.lastReply}><Slot name="message.after" props={{ message: m, index: hidden + i }} /></After>
             </>
@@ -447,10 +449,10 @@ function After({ live, children }: { live: boolean; children: ReactNode }) {
 
 /** A reply's steps as one line, "Worked 41 s · read 2 files, ran 3 commands ›": open while the reply runs, folded once it
  * is done (a click keeps it as chosen). Until desktop 0.1.64 each step was a line of its own above every answer. */
-function WorkFold({ tools, secs, live, asking, since, out, liveCall, retry, compacting, stalled, provider, onStop, onChangeModel }: { tools: ToolStep[]; secs?: number; live: boolean; asking?: boolean; since?: number; out?: number; liveCall?: Live | null; compacting?: boolean;
+function WorkFold({ tools, secs, live, asking, since, out, liveCall, retry, compacting, stalled, provider, paused, onGoOn, onStop, onChangeModel }: { tools: ToolStep[]; secs?: number; live: boolean; asking?: boolean; since?: number; out?: number; liveCall?: Live | null; compacting?: boolean;
   /** a call being tried again: when the next try is (epoch ms; 0 where the core does not say) */
   retry?: number;
-  stalled?: boolean; provider?: string; onStop?: () => void; onChangeModel?: () => void }) {
+  stalled?: boolean; provider?: string; paused?: View["paused"]; onGoOn?: () => void; onStop?: () => void; onChangeModel?: () => void }) {
   const [open, setOpen] = useState<boolean | null>(null);
   // Keep body mounted across the live -> !live frame so the 180 ms completion glide actually animates before unmounting (review 25, P1).
   const [kept, setKept] = useState(live);
@@ -489,16 +491,18 @@ function WorkFold({ tools, secs, live, asking, since, out, liveCall, retry, comp
         <ChevronRight size={13} strokeWidth={1.5} className={`mr-1.5 flex-none transition-transform duration-150 ${shown ? "rotate-90" : ""}`} />
         {/* the mark at work where the spinning ring was, "Working" under a slow shimmer, and its tokens so far (design review
             13, D1 of mockups/v10.html); with reduced motion the mark is drawn whole and the words plain */}
-        {live && !asking && <span className="mr-1.5 flex flex-none"><Mark size={MARK_AT_WORK} motion={stalled ? "still" : "write"} /></span>}
-        <span className={`flex-none ${live && (asking || stalled) ? "font-medium text-warn" : ""}`}>{live ? (asking ? "Waiting for you"
+        {live && !asking && <span className="mr-1.5 flex flex-none"><Mark size={MARK_AT_WORK} motion={stalled || paused ? "still" : "write"} /></span>}
+        <span className={`flex-none ${live && (asking || stalled || paused) ? "font-medium text-warn" : ""}`}>{live ? (asking ? "Waiting for you"
+          : paused ? <PausedWords paused={paused} />
           : stalled ? <>Waiting for {provider ?? "the provider"}<span className="font-normal text-faint">, no output for {since ? <Ticking since={since} /> : "30 s"}</span></>
           : retry != null ? <><span className="tz-shimmer font-medium">Waiting to retry</span>{retry > 0 && <> <span className="tabular-nums"><Countdown at={retry} /></span></>}</>
           : <><span className="tz-shimmer font-medium">{compacting ? "Compacting the conversation" : "Working"}</span>{since && <> <Ticking since={since} /></>}</>) : `${thoughtOnly ? "Thought" : "Worked"}${took}`}</span>
-        {live && !asking && !stalled && <span className="flex flex-none items-center text-faint"><Tokens out={out} live={liveCall} /></span>}
-        {what && <span className="flex min-w-0 items-center truncate text-faint"><Sep />{what}</span>}
+        {live && !asking && !stalled && !paused && <span className="flex flex-none items-center text-faint"><Tokens out={out} live={liveCall} /></span>}
+        {what && !(live && paused) && <span className="flex min-w-0 items-center truncate text-faint"><Sep />{what}</span>}
         {failed > 0 && <span className="flex flex-none items-center text-bad"><Sep />{failed} failed</span>}
         {retried > 0 && <span className="flex flex-none items-center text-faint" title="A step failed and a later run of it passed"><Sep />{retried} retried</span>}
       </button>
+      {live && !asking && paused && <PausedActions onGoOn={onGoOn} onStop={onStop} />}
       {live && stalled && (onStop || onChangeModel) && <span className="flex flex-none items-center gap-1 text-[12.5px]">
         {onStop && <button onClick={onStop} title="Stop the reply (Esc)" className={textAction}>Stop</button>}
         {onChangeModel && <button onClick={onChangeModel} title="Stop the reply and choose another model" className={textAction}>Change model</button>}
@@ -553,6 +557,23 @@ function Working({ what, since, out, live, retryAt, above, stalled, onStop, onCh
   );
 }
 
+/** Claude waits until the plan has room again (Settings: Pause Claude at 99% of the plan): which window, and when it goes on. */
+const PausedWords = ({ paused }: { paused: NonNullable<View["paused"]> }) => <>Paused at 99% of your {paused.window}<span className="font-normal text-faint" title={exactly(paused.until * 1000)}>, goes on by itself {goesOnAt(paused.until * 1000)}</span></>;
+const PausedActions = ({ onGoOn, onStop }: { onGoOn?: () => void; onStop?: () => void }) => <span className="flex flex-none items-center gap-1 text-[12.5px]">
+  {onGoOn && <button onClick={onGoOn} title="Go on now with what is left of the plan: this chat does not pause again before the reset" className={textAction}>Go on now</button>}
+  {onStop && <button onClick={onStop} title="Stop the reply (Esc)" className={textAction}>Stop</button>}</span>;
+
+/** The same under the transcript: before the reply's first step, or with a message that waits and nothing at work. */
+function PausedLine({ paused, above, onGoOn, onStop }: { paused: NonNullable<View["paused"]>; above?: boolean; onGoOn?: () => void; onStop?: () => void }) {
+  return (
+    <div role="status" className={`mx-auto flex max-w-[756px] flex-wrap items-center gap-2 px-7 text-[12.5px] text-muted ${above ? "mb-[22px]" : ""}`}>
+      <Mark size={MARK_AT_WORK} motion="still" />
+      <span className="font-medium text-warn"><PausedWords paused={paused} /></span>
+      <PausedActions onGoOn={onGoOn} onStop={onStop} />
+    </div>
+  );
+}
+
 /** "next try in 12 s" until `at` (epoch ms), counting; "trying again" once it is past. */
 function Countdown({ at }: { at: number }) {
   const [, tick] = useState(0);
@@ -580,7 +601,7 @@ export function told(note: string): string {
 }
 
 export function UserMessage({ message: m }: { message: Message }) {
-  const { busy, stopping, onEdit, onFork, onSendNow, onEditHeld, onRemoveHeld } = useTranscript();
+  const { busy, stopping, paused, onEdit, onFork, onSendNow, onEditHeld, onRemoveHeld } = useTranscript();
   const [all, setAll] = useState(false);
   if (m.role !== "user") return null;
   // the note tazuna adds after an undo ("[tazuna: ...]") is shown as what it is, apart from the message
@@ -624,8 +645,8 @@ export function UserMessage({ message: m }: { message: Message }) {
           </span>
         )}
       </div>
-      {m.queued && <div className="mt-1 flex flex-wrap items-center gap-2 text-[11.5px] text-faint"><span className="font-medium text-live-ink">Queued</span>{m.hold ? `On hold: ${m.hold}` : "After this reply"}{m.held && <Sep />}
-        {m.held && onSendNow && <button onClick={() => onSendNow(m.text)} title={m.hold ? "Send this message now; the ones behind it follow once it is answered" : stopping ? "Stopping the reply: this message goes once it ends (click again to stop it at once)"
+      {m.queued && <div className="mt-1 flex flex-wrap items-center gap-2 text-[11.5px] text-faint"><span className="font-medium text-live-ink">Queued</span>{m.hold ? `On hold: ${m.hold}` : paused ? "Goes once Claude goes on" : "After this reply"}{m.held && <Sep />}
+        {m.held && onSendNow && !paused && <button onClick={() => onSendNow(m.text)} title={m.hold ? "Send this message now; the ones behind it follow once it is answered" : stopping ? "Stopping the reply: this message goes once it ends (click again to stop it at once)"
           : "Stop the reply and send this message now (a command still running stops too)"} className={textAction}>{stopping ? "Stopping…" : "Send now"}</button>}
         {m.held && onEditHeld && <button onClick={() => onEditHeld(m.text)} title="Move back into the message box to edit"
           className={textAction}>Edit</button>}

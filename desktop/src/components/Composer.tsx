@@ -60,6 +60,8 @@ type Props = {
    * never answer it, design review 13) */
   asking?: boolean;
   session: Session; threadCost: number; busy?: boolean;
+  /** Claude waits until the plan has room again: what is typed goes then */
+  paused?: boolean;
   /** your Stop went and the reply has not ended yet: Stop says so (a click again stops it at once) */
   stopping?: boolean; sendBlocked?: boolean; onSend?: (text: string, draft: SendDraft) => void; onStop?: () => void;
   /** the box's message at a time of its own (`later` of the bag); `resetAt`: when the plan's 5 hours start anew */
@@ -202,7 +204,7 @@ async function png(f: File): Promise<File> {
 // The same controls are the words of the start page's sentence (`word`, Controls.tsx)
 const pill = "tz-pill inline-flex flex-none items-center gap-1.5 whitespace-nowrap rounded-full border border-transparent px-2 py-[3px] text-[12px] text-ink-2 enabled:hover:bg-transparent enabled:hover:text-ink disabled:cursor-default disabled:text-faint";
 
-export function Composer({ session, where, chat, noModel, busy, stopping, sendBlocked, onSend, onSendNow, onStop, cache, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, onPasteImage, onPasteClipboardImage, onCopiedFiles, onDrop, draft, above, below, numbers, numbersTop, draftKey, complete, onComplete, onImage, onBestOf, onLater, resetAt, earlier, picks, onUnpick, commands = {}, readOnly = false, asking = false }: Props) {
+export function Composer({ session, where, chat, noModel, busy, paused, stopping, sendBlocked, onSend, onSendNow, onStop, cache, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, onPasteImage, onPasteClipboardImage, onCopiedFiles, onDrop, draft, above, below, numbers, numbersTop, draftKey, complete, onComplete, onImage, onBestOf, onLater, resetAt, earlier, picks, onUnpick, commands = {}, readOnly = false, asking = false }: Props) {
   const [text, setText] = useState(() => (draftKey && localStorage.getItem(DRAFT + draftKey)) || "");
   // attachments are chips over the text, with a thumbnail for an image (until desktop 0.1.87 their paths were typed into
   // the message, and a screenshot was a line of path)
@@ -452,7 +454,7 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
             {stopping ? <LoaderCircle size={14} strokeWidth={2} className="animate-spin" /> : <Square size={12} strokeWidth={2} fill="currentColor" />}</button>}
           {busy && !ready ? null
             // solid only when there is something to send (a faded accent read as broken)
-            : <button tabIndex={0} onClick={() => send()} aria-label="Send" title={readOnly ? "Read-only demo — no agent connected" : busy ? `Send after this reply (Enter; ${keysOf("⌘↵")} sends now)` : "Send (Enter)"} disabled={!ready}
+            : <button tabIndex={0} onClick={() => send()} aria-label="Send" title={readOnly ? "Read-only demo — no agent connected" : paused ? "Send once Claude goes on (Enter)" : busy ? `Send after this reply (Enter; ${keysOf("⌘↵")} sends now)` : "Send (Enter)"} disabled={!ready}
                 className={`grid size-[30px] flex-none place-items-center rounded-full ${ready ? "bg-accent text-on-accent" : "border border-line bg-field text-faint"}`}><ArrowUp size={16} strokeWidth={1.75} /></button>}
     </>
   );
@@ -599,8 +601,8 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
             // Shift+Tab: to a question's buttons when one asks, else normal reverse keyboard navigation (⌘⇧M cycles mode)
             if (e.key === "Tab" && e.shiftKey && asking) { e.preventDefault(); [...document.querySelectorAll<HTMLButtonElement>("[data-asking] button:not(:disabled)")].pop()?.focus(); }
             if (e.key === "Escape" && busy && !document.querySelector("[role=dialog]:not(.tz-out), [role=menu], .tz-pop:not(.tz-out)")) onStop?.();
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(busy && (e.metaKey || e.ctrlKey)); } }}
-          data-hint={hint} placeholder={readOnly ? "Try writing here. Nothing will be sent." : busy ? `Type your next message: it goes after this reply. ${keysOf("⌘↵")} sends it now`
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(busy && !paused && (e.metaKey || e.ctrlKey)); } }}
+          data-hint={hint} placeholder={readOnly ? "Try writing here. Nothing will be sent." : paused ? "Type your next message: it goes once Claude goes on" : busy ? `Type your next message: it goes after this reply. ${keysOf("⌘↵")} sends it now`
             : hint ?? (earlier?.length ? "/ for commands, @ for files and earlier conversations" : "/ for commands, @ for files")} className="relative max-h-[40vh] w-full resize-none overflow-y-auto bg-transparent pb-3 pt-0.5 text-ink outline-none placeholder:text-faint" />
         {held && <ChatCard ref={about} piece={held} at={() => under.current?.querySelectorAll<HTMLElement>("[data-chat]")[view.pieces.indexOf(held)]} onLeave={() => setAway(true)} onRemove={() => takeOut(held)} />}
         </div>

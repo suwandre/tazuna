@@ -44,7 +44,7 @@ impl Door {
             return;
         }
         (self.owed, self.told) = (false, Some(Instant::now()));
-        let mut v = if self.link.watched() { shown_view(s, live, &mut self.sent, None, reviewing) } else { json!({"stopping": s.is_stopping(), "asking": asking_now(live, reviewing)}) };
+        let mut v = if self.link.watched() { shown_view(s, live, &mut self.sent, None, reviewing) } else { json!({"stopping": s.is_stopping(), "paused": s.paused_now(), "asking": asking_now(live, reviewing)}) };
         v["files"] = files.iter().map(|f| json!({"path": f.path, "added": f.added, "removed": f.removed})).collect();
         self.link.brief(brief(s, live, &v));
         if self.link.watched() && v != self.last {

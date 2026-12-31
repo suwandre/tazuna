@@ -1,4 +1,4 @@
-import { ArchiveRestore, ChevronRight, Copy, Ellipsis, FolderInput, FolderOpen, Layers, LoaderCircle, MessageSquare, MessageSquarePlus, PanelLeft, Pencil, Pin, PinOff, Plus, Search, Settings, SquareTerminal, Trash2, X, Hash } from "lucide-react";
+import { ArchiveRestore, ChevronRight, Copy, Ellipsis, FolderInput, FolderOpen, Layers, LoaderCircle, MessageSquare, MessageSquarePlus, PanelLeft, Pause, Pencil, Pin, PinOff, Plus, Search, Settings, SquareTerminal, Trash2, X, Hash } from "lucide-react";
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Slot } from "../lib/slots";
@@ -161,7 +161,7 @@ function Row({ id, t, o, acts, active, sub, lifted, noPlace, indent, dragged, nt
   const row = useRef<HTMLAnchorElement>(null), back = useRef(false);
   useEffect(() => { if (mode === "view" && back.current) { back.current = false; row.current?.focus(); } }, [mode]);
   const leave = () => { back.current = true; setEdit(null); };
-  const working = o?.state === "working", busy = working || o?.state === "asking";
+  const working = o?.state === "working", busy = working || o?.state === "asking" || o?.state === "paused";
   if (mode === "rename") {
     const keep = () => { const name = edit!.text.trim(); if (name && name !== t.title) onRename?.(name); };
     return (
@@ -193,6 +193,7 @@ function Row({ id, t, o, acts, active, sub, lifted, noPlace, indent, dragged, nt
   // one waiting for you: a dot in the warning's colour (an "asks" badge said it a third time, under "Needs you" and over
   // "waiting for your answer", and took the title's room; design review 11)
   const mark = working ? <LoaderCircle size={12} strokeWidth={2} className="flex-none animate-spin text-live" aria-hidden="true" />
+    : o?.state === "paused" ? <Pause size={12} strokeWidth={2} className="flex-none text-warn" aria-hidden="true" />
     : o && (lifted || o.state !== "idle") ? <span className={`size-1.5 flex-none rounded-full ${STATE[o.state][0]}`} />
     : o ? <span title="Open" className="size-1.5 flex-none rounded-full bg-live" /> : null;
   const time = !lifted && !sub && !busy && <span className="tz-when ml-auto flex-none text-[11.5px] transition-opacity tabular-nums text-faint group-hover:opacity-0 group-focus-visible:opacity-0 group-has-[:focus-visible]:opacity-0">{t.unsent ? <span className="text-live-ink" title="A message of yours here was not sent: it waits in the box">Unsent</span>
@@ -210,7 +211,7 @@ function Row({ id, t, o, acts, active, sub, lifted, noPlace, indent, dragged, nt
     <a ref={row} data-nav aria-current={active ? "page" : undefined} data-tip-clip={!lifted && (t.full ?? t.title).toLowerCase() === t.title.toLowerCase() ? "" : undefined} onClick={onClick} {...press(onClick)} tabIndex={-1}
       onPointerDown={onGrab} style={indent ? { paddingLeft: indent } : undefined}
       onContextMenu={openMenu} onKeyDownCapture={openMenu} aria-haspopup={any ? "menu" : undefined} title={t.shut ? `${t.title} (opens once that computer is back)` : lifted ? `${t.title} (${STATE[o!.state][1]})` : onClick ? t.full ?? t.title : "Example conversation, in the desktop app"} className={`group relative flex items-center gap-2 truncate rounded-md px-[9px] ${twoLines ? "py-[5px]" : "py-1.5"} text-ink-2 transition-colors ${!onClick ? "cursor-default" : active ? "" : "group-hover:bg-hover focus-visible:bg-hover has-[:focus-visible]:bg-hover"} ${sub ? "pl-7" : ""} ${active ? "bg-selected text-ink" : ""} ${dragged ? "opacity-45" : ""}`}>
-      {sub && (working ? mark : <span className={`size-1.5 flex-none rounded-full ${t.running ? "bg-live shadow-[0_0_0_3px_var(--live-soft)]" : "bg-faint"}`} />)}
+      {sub && (working || o?.state === "paused" ? mark : <span className={`size-1.5 flex-none rounded-full ${t.running ? "bg-live shadow-[0_0_0_3px_var(--live-soft)]" : "bg-faint"}`} />)}
       {twoLines ? (
         <span className="min-w-0 flex-1">
           <span className={`flex items-center gap-1.5 ${t.shut ? "text-faint" : "text-ink"}`}>{mark}{name}</span>
@@ -247,7 +248,7 @@ function Row({ id, t, o, acts, active, sub, lifted, noPlace, indent, dragged, nt
   );
 }
 
-export type Open = { tid: string; title: string; place: string; state: "working" | "asking" | "idle" | "stopped"; id?: string | null; model?: string;
+export type Open = { tid: string; title: string; place: string; state: "working" | "asking" | "paused" | "idle" | "stopped"; id?: string | null; model?: string;
   /** nothing sent in it yet (the one on screen after New chat) */
   blank?: boolean;
   /** the computer it runs on, where that is not the one whose list this is */
@@ -354,11 +355,11 @@ export function standing({ chats, projects, pinned = [], open = [], activeTid }:
   const saved = new Map([...chats, ...projects.flatMap((p) => p.threads), ...pinned].map((t) => [t.id, t]));
   // a pinned one stays where it is while it works; only one that waits for you is lifted out of there
   const kept = new Set(pinned.map((t) => t.id));
-  const needs = open.filter((o) => o.state === "asking"), working = open.filter((o) => o.state === "working" && !kept.has(o.id ?? ""));
+  const needs = open.filter((o) => o.state === "asking"), working = open.filter((o) => o.state === "working" && !kept.has(o.id ?? "")), paused = open.filter((o) => o.state === "paused" && !kept.has(o.id ?? ""));
   // only what needs you or works lifts a conversation out of its day; one open with nothing to do stays under its day, marked
   // by a dot (design review 10: the row you clicked jumped into an "Open" group). A conversation in a group above shows
   // there only.
-  const lifted = new Set([...needs, ...working].map((o) => o.id).filter(Boolean));
+  const lifted = new Set([...needs, ...working, ...paused].map((o) => o.id).filter(Boolean));
   const top = pinned.filter((t) => !lifted.has(t.id));
   const recent = twins([...saved.values()].filter((t) => !lifted.has(t.id) && !kept.has(t.id)).sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).slice(0, 20).map((t) => ({ t })));
   // the open one a row is, for its mark and its Close (one alone, with nothing to do, is the one on screen: no mark)
@@ -368,12 +369,12 @@ export function standing({ chats, projects, pinned = [], open = [], activeTid }:
   // (not a blank one that has sent nothing: it showed as "New conversation" in its own Open group, review 18; the one on
   // screen also when it is the only one: an old one opened by the search was marked nowhere, review 32)
   const idle = open.filter((o) => (o.state === "stopped" || (o.state === "idle" && (open.length > 1 || o.tid === activeTid))) && !o.blank && !(o.id && shown.has(o.id)));
-  return { saved, needs, working, idle, top, recent, openAs };
+  return { saved, needs, working, paused, idle, top, recent, openAs };
 }
 /** The same as one list, for the keys that go to the next conversation or to the nth (App): an open one by its `tid`, else a
  * saved one. */
 export const stopsOf = (s: ReturnType<typeof standing>): { id: string; tid?: string; t?: Thread }[] => [
-  ...[...s.needs, ...s.working, ...s.idle].map((o) => ({ id: o.id ?? o.tid, tid: o.tid })),
+  ...[...s.needs, ...s.working, ...s.paused, ...s.idle].map((o) => ({ id: o.id ?? o.tid, tid: o.tid })),
   ...[...s.top, ...s.recent.map(({ t }) => t)].map((t) => ({ id: t.id, tid: s.openAs.get(t.id)?.tid, t })),
 ];
 export function demo() {
@@ -383,6 +384,7 @@ export function demo() {
   const cases: [string, string, string][] = [
     ["pinned first, then by time", order([]), "b c a d"],
     ["one that asks, then one that works, above them", order([o("w", "working", "d"), o("q", "asking", "a")]), "q w b c"],
+    ["one paused for the plan, after those", order([o("p", "paused", "d"), o("w", "working", "a"), o("q", "asking", "c")]), "q w p b"],
     ["a pinned one stays while it works", order([o("w", "working", "b"), o("x", "idle", "a")]), "w c x d"],
     ["one in no list, with nothing to do", order([o("n", "idle"), o("x", "idle", "a")], "n"), "n b c x d"],
     ["a new one with nothing sent is no stop", order([{ ...o("n", "idle"), blank: true }], "n"), "b c a d"],
@@ -399,6 +401,7 @@ type Grabbed = { kind: "chat"; t: Thread; from: string } | { kind: "group"; dir:
 const STATE: Record<string, [string, string]> = {
   working: ["bg-live shadow-[0_0_0_3px_var(--live-soft)]", "working"],
   asking: ["bg-warn shadow-[0_0_0_3px_color-mix(in_srgb,var(--warn)_25%,transparent)]", "waiting for your answer"],
+  paused: ["bg-warn", "paused until your plan has room again"],
   idle: ["bg-faint", "idle"],
   stopped: ["bg-bad", "stopped"],
 };
@@ -483,14 +486,14 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
   const [adding, setAdding] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ dir: string; name: string } | null>(null);
   const places = [...(home ? [{ dir: home, name: "Chats", before: "", groups: chatGroups }] : []), ...projects.filter((p) => p.path && p.path !== home).map((p) => ({ dir: p.path!, name: p.name, before: p.before, groups: p.groups ?? [] }))];
-  const stands = standing({ chats, projects, pinned, open, activeTid }), { saved, needs, working, idle, top, recent, openAs } = stands;
+  const stands = standing({ chats, projects, pinned, open, activeTid }), { saved, needs, working, paused, idle, top, recent, openAs } = stands;
   // the first nine, for ⌘1 to ⌘9
   const nths = new Map(stopsOf(stands).slice(0, 9).map((x, i) => [x.tid ?? x.id, i + 1]));
   // a list where every row says the same place ("tazuna" twenty times) does not repeat it under each title
   const samePlace = recent.length > 1 && recent.every(({ t }) => t.place === recent[0].t.place);
   // rows and headings slide to where they go (a conversation that starts working lifts into Working), not a jump cut: keyed
   // to list membership/order so streaming updates don't force synchronous layout reads every frame
-  const flipKey = [...needs, ...working, ...idle].map((o) => `${o.state}:${o.id ?? o.tid}`).join(",") + "|" + top.map((t) => t.id).join(",") + "|" + recent.map(({ t }) => t.id).join(",");
+  const flipKey = [...needs, ...working, ...paused, ...idle].map((o) => `${o.state}:${o.id ?? o.tid}`).join(",") + "|" + top.map((t) => t.id).join(",") + "|" + recent.map(({ t }) => t.id).join(",");
   const listRef = useRef<HTMLDivElement>(null), tops = useRef(new Map<string, number>()), flipped = useRef(flipKey);
   // from where each stands on screen as the list changes, so a slide cut short by the next goes on from there (review 37:
   // it began again from its old end, 34 px in a frame), and neither a scroll nor a folder folded since counts as a move
@@ -630,7 +633,7 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
       {pcNow && !opensIt && <NotShared c={pcNow} onAsk={computers?.onAsk} onLeave={computers?.onLeave} />}
       {/* the conversations open now by what they need: an answer from you, time to work, nothing (when more than one is open);
           then every saved one by when it last ran, its project and age under its name; then the projects (2026-11-18) */}
-      {([["Needs you", needs], ["Working", working], ["Open", idle]] as const).map(([head, list]) => list.length > 0 && (
+      {([["Needs you", needs], ["Working", working], ["Paused", paused], ["Open", idle]] as const).map(([head, list]) => list.length > 0 && (
         <div key={head} className="flex flex-col gap-0.5">
           <div data-slide={head} className={groupHead}><span className="flex-1">{head}</span><span className="tabular-nums">{list.length}</span></div>
           {list.map(openRow)}

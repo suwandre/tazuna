@@ -42,6 +42,8 @@ export type ToolStep = {
   unclear?: boolean;
   /** still open while a question to you is: it has not started (it read "Running … 3.0 s" while the card asked) */
   waiting?: boolean;
+  /** still open while its conversation waits until the plan has room again: it has not started either */
+  paused?: boolean;
   /** the call's id: a subagent's own conversation is asked for by it */
   id?: string;
   kind?: "tool" | "thinking" | "said"; name?: string; input?: Record<string, unknown> | null; result?: string; text?: string;

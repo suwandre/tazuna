@@ -108,6 +108,21 @@ so nothing is added to the conversation and no tool runs. tazuna does this only
 
 `/keep-warm off` ends it, `/keep-warm on` brings it back; in the desktop app it is a switch in **Settings → General**. `TAZUNA_KEEP_WARM=0` turns it off for one start.
 
+### Pause Claude at 99% of the plan
+
+Past 100% of the 5 hours or of the week Claude ends a run in the middle, or goes on as paid extra usage where your account has that on. With
+**Settings → General → Pause Claude at 99% of the plan** (`/pause-at-limit on` in the terminal app) tazuna stops before that. It is off until you switch it on.
+
+- Every open Claude chat on the plan waits between two of its steps, its subagents too, and goes on by itself about 20 seconds after the window has started again. The step it was about to take runs then.
+- A message sent meanwhile waits and goes then. Stop puts it back in the box.
+- **Go on now** (`/pause-at-limit skip`) lets this one chat go on, up to that window's end.
+- An answer already being written is finished: the pause comes at its next step.
+- tazuna has to stay open. A computer that was asleep at the reset goes on once it wakes.
+- After more than an hour the cache of a conversation is gone, so its first call after a pause stores it again.
+- Chats on other models go on. Automations start after the reset.
+
+`TAZUNA_PAUSE_AT_LIMIT=1` switches it on for one start, also for `tazuna --run`.
+
 ### Point to a chat by its ID
 
 Every chat has a short ID. Copy it, paste it into a message in any project, and the agent knows which chat you mean: "set up the retries as in chat k7m2p".

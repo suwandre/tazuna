@@ -1,7 +1,7 @@
 // The first screen: what waits for you, what works, what was; how much is left; and a box to begin something.
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChatsCtx, titled } from "../src/lib/chats";
-import { creditState, items, withLive, type Item } from "../src/lib/health";
+import { creditState, goesOnAt, items, withLive, type Item } from "../src/lib/health";
 import { usd } from "../src/lib/types";
 import type { SearchHit } from "../src/lib/tazuna";
 import { app, sameTalk, useApp, type Brief, type Home as Data } from "./app";
@@ -34,7 +34,9 @@ function Gauge({ h }: { h: Data | null }) {
 }
 
 export const openTalk = (c: string, dir: string | null) => app.go({ page: "talk", c, dir }, "in");
-export const nowSaid = (b: Brief) => (b.stopping ? "Stopping" : b.doing ? doing(b.doing.name, b.doing.input, b.dir) : b.said || "Thinking");
+/** Claude waits until the plan has room again. */
+export const pausedSaid = (p: { until: number }) => `Paused, goes on ${goesOnAt(p.until * 1000)}`;
+export const nowSaid = (b: Brief) => (b.stopping ? "Stopping" : b.paused ? pausedSaid(b.paused) : b.doing ? doing(b.doing.name, b.doing.input, b.dir) : b.said || "Thinking");
 
 const Line = ({ title, at, works, children, open }: { title: string; at: string; works?: boolean; children: ReactNode; open: () => void }) => (
   <button className="row" onClick={open}><span className="t">{works && <Ring />}<span className="cut">{title}</span><time>{at}</time></span><span className="l cut">{children}</span></button>
@@ -57,7 +59,7 @@ export function Home() {
   if (waits.length) list.push(<In key="h:waits" way="grow"><h2>Waits for you <b><Swap>{`${waits.length}`}</Swap></b></h2></In>);
   for (const b of waits) list.push(<In key={`w:${b.asking!.id}`} way="grow"><WaitCard b={b} title={named(b)} folder={folderOf(b.dir)} open={() => openTalk(b.id ?? b.of!, b.dir)} /></In>);
   if (works.length) list.push(<In key="h:works" way="grow"><h2>{off ? "At work when it was last heard" : "Working"}</h2></In>);
-  for (const b of works) list.push(<In key={`b:${b.of ?? b.ids[0]}`} way="grow"><Line title={named(b)} at={off ? "" : "now"} works={!off} open={() => openTalk(b.id ?? b.of!, b.dir)}>{off ? folderOf(b.dir) : <span className="live">{words(nowSaid(b))}</span>}</Line></In>);
+  for (const b of works) list.push(<In key={`b:${b.of ?? b.ids[0]}`} way="grow"><Line title={named(b)} at={off ? "" : "now"} works={!off && !b.paused} open={() => openTalk(b.id ?? b.of!, b.dir)}>{off ? folderOf(b.dir) : <span className={b.paused ? "" : "live"}>{words(nowSaid(b))}</span>}</Line></In>);
   for (const [name, from, to] of days) {
     const mine = rows.filter((r) => { const n = Math.max(0, daysAgo(r.at * 1000, now)); return n >= from && n <= to; }), first = name === "Today" ? fresh : [];
     if (!mine.length && !first.length) continue;

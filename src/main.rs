@@ -25,6 +25,7 @@
 
 mod devin;
 mod diag;
+mod pause;
 mod editor;
 mod engine;
 mod far;
@@ -546,6 +547,9 @@ fn main() -> Result<()> {
     }
     if std::env::args().nth(1).as_deref() == Some("diag") {
         return diag::hook(std::path::Path::new(&std::env::args().nth(2).unwrap_or_default()));
+    }
+    if std::env::args().nth(1).as_deref() == Some("pause-hook") {
+        return pause::hook(std::path::Path::new(&std::env::args().nth(2).unwrap_or_default()));
     }
     // `tazuna --loop [FLAGS]`: TODO.md's open items, one fresh headless run each, with FLAGS (looprun.rs)
     let all: Vec<String> = std::env::args().skip(1).collect();
@@ -2085,8 +2089,8 @@ impl std::io::Write for Answer<'_> {
 }
 
 /// What a window may ask of its tazuna, by name; anything else is left out.
-const OPS: [&str; 81] = ["phone", "sync", "computers", "pic", "alone", "allow_checks", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "seller_costs", "seller_facts", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "chats", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
-    "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "git", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall", "keep_warm", "firecrawl", "ears",
+const OPS: [&str; 83] = ["phone", "sync", "computers", "pic", "alone", "allow_checks", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "seller_costs", "seller_facts", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "chats", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
+    "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "git", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall", "keep_warm", "firecrawl", "pause_at_limit", "go_on", "ears",
     "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_restore", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
 
 /// `tazuna app-server [flags]` (2026-11-15): tazuna's core behind the desktop app (docs/DESKTOP.md). Commands come as JSON
@@ -2369,7 +2373,7 @@ fn app_server(a: &Args) -> Result<()> {
                             // an earlier conversation picked for it (the window's `@` and "Continue from…"): its summary goes in
                             // front of it, to the agent (never a router's chat, which would not get it)
                             let picked = cmd["draft"]["earlier"]["id"].as_str().filter(|id| !id.is_empty());
-                            let open = route_on() && !forced && picked.is_none() && live.idle() && live.profile != route::Profile::Chat && route::code_signals(text, &cwd).is_empty();
+                            let open = route_on() && !forced && picked.is_none() && live.idle() && !live.waits_for_plan() && live.profile != route::Profile::Chat && route::code_signals(text, &cwd).is_empty();
                             let follow = route::short_followup(text, !s.last_prompt.is_empty());
                             let accepted = if model_restore.is_some() {
                                 false
@@ -2410,7 +2414,7 @@ fn app_server(a: &Args) -> Result<()> {
                                 // summary is made and claude starts. Shown after them, the window drew an empty new conversation
                                 // for 14 s, most likely claude's first start after the computer started (2026-12-17). A
                                 // command shows as the agent takes it (a skill's text), a message that waits as queued.
-                                let early = live.idle() && !text.starts_with('/');
+                                let early = live.idle() && !live.waits_for_plan() && !text.starts_with('/');
                                 if early {
                                     s.apply(&json!({"type": "harness_user", "text": text}), at);
                                     emit(&s, &untrusted, &live, model_restore.as_ref());
@@ -3125,7 +3129,7 @@ fn app_server(a: &Args) -> Result<()> {
                             let _ = writeln!(o, "{}", json!({"type": "settings", "providers": providers, "data_any": live.data_any, "route": route_on(),
                                 "unsaved": unsaved.take(), "keys_error": models::keys_unreadable(), "model_blocked": untrusted_in_use(&live).is_some(),
                                 "version": env!("CARGO_PKG_VERSION"), "spend_cap": live::spend_cap(), "spent_24h": live::paid_since(&labels::dir()?.join("runs.jsonl"), now.saturating_sub(86_400)),
-                                "autocompact": live::autocompact(), "recall": recall::enabled(), "keep_warm": live::keeps_warm(), "firecrawl": firecrawl::on(), "ears": hear::view(|| app_catalog().unwrap_or_default()), "reasoning_as_text": match live::reasoning_as_text() { Some(true) => "on", Some(false) => "off", None => "auto" }}));
+                                "autocompact": live::autocompact(), "recall": recall::enabled(), "keep_warm": live::keeps_warm(), "pause_at_limit": pause::wanted(), "firecrawl": firecrawl::on(), "ears": hear::view(|| app_catalog().unwrap_or_default()), "reasoning_as_text": match live::reasoning_as_text() { Some(true) => "on", Some(false) => "off", None => "auto" }}));
                             let _ = o.flush();
                         }
                         // a provider's key from the settings page: saved and its host trusted, as /login does
@@ -3285,6 +3289,16 @@ fn app_server(a: &Args) -> Result<()> {
                         // whether Firecrawl reads the pages tazuna cannot: taken at the next page
                         Some("firecrawl") => {
                             unsaved = keep_setting(firecrawl::file(), Some(if cmd["on"] == true { "on" } else { "off" })).err().map(|e| format!("{e:#}"));
+                        }
+                        // whether Claude's conversations pause at 99% of the plan (pause.rs): the open ones follow it, a run at
+                        // work too; and one of them goes on now
+                        Some("pause_at_limit") => {
+                            unsaved = keep_setting(pause::file(), (cmd["on"] == true).then_some("on")).err().map(|e| format!("{e:#}"));
+                        }
+                        Some("go_on") => {
+                            if let Err(e) = live.go_on() {
+                                s.apply(&json!({"type": "harness_info", "text": format!("it could not go on: {e:#}")}), live.elapsed_ms());
+                            }
                         }
                         // MCP servers for every model (~/.config/tazuna/mcp.json), as the terminal's /mcp: the settings page lists
                         // them, adds, removes and checks one (logging in where it asks), and switches them on or off (remembered)
@@ -3516,6 +3530,10 @@ fn app_server(a: &Args) -> Result<()> {
             if e["type"] == "result" && let Some(t) = turn.as_mut() {
                 t.1 = true;
             }
+            // a message that waited and will not go (the plan's pause, stopped; a run that could not start): back in the box
+            if e["type"] == "harness_unqueued" && let Some(text) = e["draft"].as_str().or(e["text"].as_str()) {
+                send_back(&json!({"type": "send_rejected", "text": text}), &json!(null));
+            }
             turns::note_tool_runs(&mut tool_runs, &e);
             // the run spent some of its provider's credit: that one read again
             if let Some(p) = spent_at(&e, &s) {
@@ -3583,7 +3601,7 @@ fn app_server(a: &Args) -> Result<()> {
         }
         // a command is taken at once, however long the wait. At rest that is all there is to wait for: 50 looks a second at
         // nothing kept each open conversation's process from sleeping (2026-12-28)
-        let rest = !changed && !busy(&s) && live.idle() && turn.is_none() && creating.is_none() && pending_mode.is_none() && model_restore.is_none() && live.pending.is_empty();
+        let rest = !changed && !moves(&s) && (live.idle() || s.paused.is_some()) && turn.is_none() && creating.is_none() && pending_mode.is_none() && model_restore.is_none() && live.pending.is_empty();
         match rx.recv_timeout(Duration::from_millis(if rest { REST_POLL_MS } else { 15 })) {
             Ok(cmd) => woke = Some(cmd),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
@@ -3654,6 +3672,9 @@ fn headless(prompt_file: &PathBuf, a: &Args) -> Result<()> {
             for (_, e) in live.poll() {
                 if e["type"] == "harness_notice" && e["error"] == true {
                     bail!("{}", e["text"].as_str().unwrap_or("claude failed"));
+                }
+                if e["type"] == "harness_paused" {
+                    eprintln!("paused at 99% of the plan's {}, goes on {}", e["window"].as_str().unwrap_or_default(), pause::when(e["until"].as_u64().unwrap_or(0)));
                 }
             }
             if live.idle() {
@@ -4413,12 +4434,22 @@ fn paints(urgent: bool, fx: &Fx, owed_or_due: bool, painted_ms: f64, now_ms: f64
 
 /// Nothing on screen moves by itself or waits to be shown: the loop may wait REST_POLL_MS for input.
 fn at_rest(s: &Session, v: &View, fx: &Fx, owed: bool, now_ms: f64) -> bool {
-    !owed && !busy(s) && !fx.boot && !fx.mgr.is_running() && v.bg_running == 0 && s.retry_in(now_ms).is_none()
+    !owed && !moves(s) && !fx.boot && !fx.mgr.is_running() && v.bg_running == 0 && s.retry_in(now_ms).is_none()
         && !v.list.as_ref().is_some_and(|p| p.pending)
 }
 
 fn busy(s: &Session) -> bool {
     !matches!(s.activity, session::Activity::Ready | session::Activity::Done)
+}
+
+/// Something at work moves the screen: a run held until the plan has room again (pause.rs) stands still, for hours maybe.
+fn moves(s: &Session) -> bool {
+    busy(s) && s.paused.is_none()
+}
+
+/// What a stop is for: a run, or a message held until the plan has room again.
+fn stoppable(s: &Session) -> bool {
+    busy(s) || s.paused.is_some()
 }
 
 /// Pasted text as the draft takes it: its line breaks as \n (many terminals send them as \r, the Enter key: the lines showed
@@ -6036,7 +6067,7 @@ fn edit_in(editor: &str, text: &str) -> Result<String> {
 fn live_frame_due(s: &Session, v: &View, fx: &Fx, last_ms: f64, now_ms: f64) -> bool {
     let second = |ms: f64| (ms / 1000.0) as u64;
     let cache = |ms| s.cache_left(ms).map(|left| (left > 0.0, second(left)));
-    fx.boot || fx.mgr.is_running() || (busy(s) && spinner_step(last_ms) != spinner_step(now_ms)) || s.retry_in(now_ms).is_some()
+    fx.boot || fx.mgr.is_running() || (moves(s) && spinner_step(last_ms) != spinner_step(now_ms)) || s.retry_in(now_ms).is_some()
         || v.bg_running > 0
         || v.list.as_ref().is_some_and(|p| p.pending)
         || second(last_ms - v.since_ms) != second(now_ms - v.since_ms)
@@ -6627,6 +6658,9 @@ fn run_live(
                         choose_mode(live, &mut s, &mut pending_mode, m);
                     },
                     Some("interrupt") => chats.interrupt(live, &mut s),
+                    Some("go_on") => if let Err(why) = live.go_on() {
+                        s.apply(&note(format!("it could not go on: {why:#}"), true), live.elapsed_ms());
+                    },
                     Some("retry") => app_retry(live, &mut s, None, &std::env::current_dir().unwrap_or_default(), chat_last.clone(), &status_tx, &mut chats),
                     Some("model") => {
                         let done = app_catalog().and_then(|cs| app_model_choice(&cs, &e).with_context(|| format!("no model {} in the catalog", e["model"])))
@@ -6928,7 +6962,7 @@ fn run_live(
         owed |= news;
         let paint = paints(redraw, &fx, owed || live_frame_due(drawn, &v, &fx, painted_ms, now_ms), painted_ms, now_ms);
         // (after a paint, only this pass's news is still owed)
-        let rest = at_rest(drawn, &v, &fx, if paint { news } else { owed }, now_ms) && !busy(&s);
+        let rest = at_rest(drawn, &v, &fx, if paint { news } else { owed }, now_ms) && !moves(&s);
         v.clock_ms = now_ms;
         redraw = false;
         if paint {
@@ -8191,7 +8225,7 @@ fn run_live(
                     // esc in normal mode: stop the run when nothing is typed (never clears the text)
                     KeyCode::Esc => {
                         if ed.text.is_empty() {
-                            if let Some((t, e)) = busy(&s).then(|| live.stop()).flatten() {
+                            if let Some((t, e)) = stoppable(&s).then(|| live.stop()).flatten() {
                                 s.apply(&e, t);
                             }
                         }
@@ -8210,8 +8244,9 @@ fn run_live(
             }
             // ctrl-c stops a run in progress; when idle it clears the box (its text kept for ↑: it quit with the text lost,
             // design review 14), and quits once the box is empty
-            KeyCode::Char('c') if ctrl => match busy(&s).then(|| live.stop()).flatten() {
+            KeyCode::Char('c') if ctrl => match stoppable(&s).then(|| live.stop()).flatten() {
                 Some((t, e)) => s.apply(&e, t),
+                None if s.paused.is_some() => {} // what waited comes back to the box
                 None if !ed.text.is_empty() => {
                     ed.shelve();
                     clip = None;
@@ -8604,6 +8639,24 @@ fn run_live(
                     s.apply(&json!({"type": "harness_info", "text": match saved {
                         Ok(()) => format!("firecrawl: {}, a page that blocks tazuna, needs a browser or is a PDF is read by Firecrawl, which gets its address and nothing else. It also searches when Exa's free limit is reached. Free up to a daily limit (/firecrawl on, /firecrawl off)", if firecrawl::on() { "on" } else { "off" }),
                         Err(e) => format!("firecrawl: not saved: {e:#}"),
+                    }}), at);
+                    continue;
+                }
+                // /pause-at-limit on|off|skip: whether Claude pauses at 99% of the plan (pause.rs); skip: this one goes on now
+                if text == "/pause-at-limit" || text.starts_with("/pause-at-limit ") {
+                    let at = live.elapsed_ms();
+                    let arg = text["/pause-at-limit".len()..].trim();
+                    let done = match arg {
+                        "on" => keep_setting(pause::file(), Some("on")),
+                        "off" => keep_setting(pause::file(), None),
+                        "skip" => live.go_on(),
+                        _ => Ok(()),
+                    };
+                    s.apply(&json!({"type": "harness_info", "text": match done {
+                        Err(e) => format!("pause-at-limit: {}: {e:#}", if arg == "skip" { "it could not go on" } else { "not saved" }),
+                        Ok(()) if arg == "skip" => if s.paused.is_some() { "goes on now, although the plan is nearly used up".into() } else { "nothing is paused here".to_string() },
+                        Ok(()) if pause::wanted() => "pause-at-limit: on, Claude's chats pause at 99% of the plan's 5 hours or week and go on by themselves after the reset, while tazuna is open (/pause-at-limit off; skip: this chat goes on now)".into(),
+                        Ok(()) => "pause-at-limit: off, Claude's chats go on until the plan is used up (/pause-at-limit on: they pause at 99% and go on after the reset)".into(),
                     }}), at);
                     continue;
                 }
@@ -9187,7 +9240,7 @@ fn run_live(
                 (clip, v.toast) = (None, None);
             }
             KeyCode::Esc if ed.text.is_empty() => {
-                if let Some((t, e)) = busy(&s).then(|| live.stop()).flatten() {
+                if let Some((t, e)) = stoppable(&s).then(|| live.stop()).flatten() {
                     s.apply(&e, t);
                 }
             }
@@ -9341,7 +9394,7 @@ struct Routing<'a> {
 fn on_its_way(live: &mut live::Live, s: &mut Session, text: &str, (forced, typed): (bool, bool), to: Routing, chats: &mut AppChats, draft: Option<&serde_json::Value>) -> Result<()> {
     // one with no sign of the code, while the agent is idle, may be a general question: the model check decides, and its
     // verdict comes back as tazuna_route (2026-11-15)
-    let open = to.on && !forced && live.idle() && live.profile != route::Profile::Chat && route::code_signals(text, &std::env::current_dir()?).is_empty();
+    let open = to.on && !forced && live.idle() && !live.waits_for_plan() && live.profile != route::Profile::Chat && route::code_signals(text, &std::env::current_dir()?).is_empty();
     let follow = route::short_followup(text, !s.last_prompt.is_empty());
     let shown = json!({"type": "harness_user", "text": text});
     if open && follow && let Some(prior) = to.chat_last.clone() {

@@ -15,7 +15,7 @@ import { anew, looked, tellHow } from "./tell";
 /** A question tazuna waits on (main.rs `asking_view`). */
 export type Asking = NonNullable<View["asking"]> & { id: string };
 /** How a running conversation stands (link.rs `brief`). */
-export type Brief = { id: string | null; ids: string[]; of?: string | null; dir: string; model: string; effort: string; mode: string; busy: boolean; stopping?: boolean; asking?: Asking | null; last: string; said?: string | null;
+export type Brief = { id: string | null; ids: string[]; of?: string | null; dir: string; model: string; effort: string; mode: string; busy: boolean; stopping?: boolean; paused?: { window: string; until: number } | null; asking?: Asking | null; last: string; said?: string | null;
   doing?: { name: string; input: Record<string, unknown> | null } | null; ended_at?: number | null; ok?: boolean | null; secs?: number | null; files: number; title: string };
 /** `handle`: its ID, which a message can name it by (lib/chats.tsx; core 0.26 on). */
 export type Row = { id: string; ids: string[]; dir: string; title: string; at: number; n: number; model: string; handle?: string };

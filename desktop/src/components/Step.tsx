@@ -1,4 +1,4 @@
-import { Brain, Check, ChevronRight, LoaderCircle, Square, X } from "lucide-react";
+import { Brain, Check, ChevronRight, LoaderCircle, Pause, Square, X } from "lucide-react";
 import { BROWSE, browser, useTaken } from "../lib/browser";
 import { BROWSED_NOW, BROWSED_WAIT, isBrowser } from "../lib/onpage";
 import { EARLIER_NOW, EARLIER_WAIT, isEarlier } from "../lib/earlier";
@@ -378,6 +378,8 @@ export function Step({ t, solo }: { t: ToolStep;
         {/* still going: the icon moves and the words shimmer (the CLI's spinner, here); one that waits for your answer has
             not started, so nothing turns: the dot its conversation has in the sidebar */}
         {t.waiting || held ? <span aria-hidden="true" className="mx-1 size-1.5 flex-none rounded-full bg-warn" />
+          // held until the plan has room again: nothing turns
+          : t.paused ? <Pause size={12} strokeWidth={2} className="mx-px flex-none text-warn" aria-label="paused" />
           : thinking ? <Brain size={14} strokeWidth={1.5} className={`flex-none ${t.running ? "animate-pulse text-live" : "text-faint"}`} />
           : t.running ? <LoaderCircle size={14} strokeWidth={1.75} className="flex-none animate-spin text-live" />
           // cut off when its reply was stopped: neither done nor failed
@@ -387,7 +389,7 @@ export function Step({ t, solo }: { t: ToolStep;
           : <X size={14} strokeWidth={1.75} className="flex-none text-bad" aria-label="failed" />}
         {/* one baseline for its words, whatever their font (Transcript.tsx, CheckRow) */}
         <span className="flex min-w-0 items-baseline gap-2 leading-[18px]">
-        <span className={`flex-none whitespace-nowrap ${t.running && !t.waiting && !held ? "tz-live" : ""}`}>{t.waiting ? <>Waits for you: <span className="text-ink-2">{asks}</span></> : t.running ? (NOW[t.verb] ?? t.verb) : t.declined ? (WAIT[t.verb] ?? t.verb) : t.verb}</span>
+        <span className={`flex-none whitespace-nowrap ${t.running && !t.waiting && !t.paused && !held ? "tz-live" : ""}`}>{t.waiting ? <>Waits for you: <span className="text-ink-2">{asks}</span></> : t.paused && !agent ? <>Next: <span className="text-ink-2">{asks}</span></> : t.running ? (NOW[t.verb] ?? t.verb) : t.declined ? (WAIT[t.verb] ?? t.verb) : t.verb}</span>
         {/* a file from the conversation's folder, its name in ink; anything else as the core named it */}
         {file ? <PathLabel path={file} cwd={t.cwd} interactive={false} className="text-[11.5px]" /> : pageSound(t.input?.path) && isHear(t.name ?? "") ? <span className="truncate text-ink-2">{t.target}</span> : !t.target && chat ? <span className="truncate text-ink-2">“{chat.title}”</span> : t.target && <span title={typeof t.input?.command === "string" ? t.input.command.slice(0, 600) : t.target} className={`truncate text-ink-2 ${handle || paged ? "" : "font-mono text-[11.5px]"}`}>{t.target}</span>}
         {/* (-ml-2 takes back the row's gap: the hairline has the same room on both sides) */}
@@ -397,7 +399,7 @@ export function Step({ t, solo }: { t: ToolStep;
         {!thinking && <Said t={t} />}
         {/* the time beside the step, not at the far right (the eye went 600 px for it), from a second up: under it, it was
             "<0.1 s" on every row (review 55) */}
-        {!thinking && !t.waiting && (t.running || t.secs >= 1) && <span className="flex-none whitespace-nowrap text-[12px] tabular-nums text-faint empty:hidden">{t.running ? <Elapsed secs={t.secs} /> : tenths(t.secs)}</span>}
+        {!thinking && !t.waiting && !t.paused && (t.running || t.secs >= 1) && <span className="flex-none whitespace-nowrap text-[12px] tabular-nums text-faint empty:hidden">{t.running ? <Elapsed secs={t.secs} /> : tenths(t.secs)}</span>}
         </span>
         {more && <ChevronRight size={13} strokeWidth={1.5} className={`flex-none text-faint transition-transform duration-150 ${expanded ? "rotate-90" : ""}`} />}
       </button>

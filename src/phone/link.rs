@@ -27,7 +27,7 @@ pub fn may(v: &Value) -> bool {
     match v["op"].as_str() {
         // (what has a type is the host's own word)
         _ if !v["type"].is_null() => false,
-        Some("send" | "interrupt" | "retry" | "model" | "effort") => true,
+        Some("send" | "interrupt" | "go_on" | "retry" | "model" | "effort") => true,
         Some("mode") => v["mode"].as_str().is_some_and(|m| m != "full"),
         Some("answer") => v["id"].is_string(),
         _ => false,
@@ -430,7 +430,7 @@ pub fn brief(s: &Session, live: &Live, view: &Value) -> Value {
     let files: Vec<_> = s.changes.iter().filter(|c| !c.undone).flat_map(|c| &c.files).collect();
     let paths: std::collections::HashSet<_> = files.iter().map(|f| &f.path).collect();
     json!({"type": "brief", "id": live.conversation_id(), "ids": ids, "dir": platform::plain(Path::new(&s.cwd)), "model": s.model, "effort": s.effort, "mode": s.mode,
-        "busy": !live.idle(), "stopping": view["stopping"], "asking": view["asking"], "last": short(&s.last_prompt, 200), "said": said, "doing": doing,
+        "busy": !live.idle(), "stopping": view["stopping"], "paused": view["paused"], "asking": view["asking"], "last": short(&s.last_prompt, 200), "said": said, "doing": doing,
         "ended_at": done.and_then(|d| d.ended_at).map(|t| t.round() as u64), "ok": done.map(|d| d.ok), "secs": done.map(|d| d.secs.round()),
         "files": view["files"].as_array().map_or(paths.len(), |f| paths.len().max(f.len())), "limits": s.limits, "limits_at": s.limits_at, "limits_reset": s.limits_reset, "of": std::env::var("TAZUNA_PHONE").ok()})
 }
@@ -479,9 +479,9 @@ mod tests {
 
     #[test]
     fn a_phone_may_only_do_a_few_things() {
-        let yes = [json!({"op": "send", "text": "x"}), json!({"op": "mode", "mode": "ask"}), json!({"op": "answer", "id": "r1", "allow": true}), json!({"op": "interrupt"})];
+        let yes = [json!({"op": "send", "text": "x"}), json!({"op": "mode", "mode": "ask"}), json!({"op": "answer", "id": "r1", "allow": true}), json!({"op": "interrupt"}), json!({"op": "go_on"})];
         assert!(yes.iter().all(may));
-        let no = [json!({"op": "mode", "mode": "full"}), json!({"op": "answer", "allow": true}), json!({"op": "trust"}), json!({"op": "allow_checks"}), json!({"op": "login"}), json!({"op": "settings"}),
+        let no = [json!({"op": "mode", "mode": "full"}), json!({"op": "answer", "allow": true}), json!({"op": "trust"}), json!({"op": "allow_checks"}), json!({"op": "login"}), json!({"op": "settings"}), json!({"op": "pause_at_limit", "on": false}),
             json!({"op": "allow_root", "path": "/"}), json!({"op": "mcp_add"}), json!({"op": "add_dir"}), json!({"op": "hook"}), json!({"type": "tazuna_phone"}), json!({"op": 1})];
         for v in no {
             assert!(!may(&v), "{v}");

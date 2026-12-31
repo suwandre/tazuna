@@ -45,7 +45,7 @@ import { ConvNumbers, NumbersSoon } from "./components/Stats";
 import { StatusBar } from "./components/StatusBar";
 import { getVersion } from "@tauri-apps/api/app";
 import * as demo from "./lib/demo";
-import { askedBefore, checksFail, asked, askedInput, batchOf, changedCount, clockOf, coreGone, failedLast, heldTurn, landed, messages as viewMessages, promptsIn, queued, readableError, replyOut, resetIn, sessionIds, shown, standingAt, there, unsaved, usage as viewUsage, went, type Clock, short } from "./lib/fromView";
+import { askedBefore, atRest, checksFail, asked, askedInput, batchOf, changedCount, clockOf, coreGone, failedLast, heldTurn, landed, messages as viewMessages, promptsIn, queued, readableError, replyOut, resetIn, sessionIds, shown, standingAt, there, unsaved, usage as viewUsage, went, type Clock, short } from "./lib/fromView";
 import { keyId } from "./lib/keys";
 import { cacheOf } from "./lib/live";
 import { modelLabel, shortTitle, titleFrom, type Usage, type Thread as ListRow } from "./lib/types";
@@ -65,7 +65,7 @@ import { dismiss, dismissKey, toast } from "./lib/toast";
 import { clockIs } from "./lib/clock";
 import { FIND } from "./components/FindBar";
 import { afterGit, deskOf, doneSaid, ENDS, gitAtWork, onLeft, setDesk, STEPS, useAtWork, type Desk } from "./lib/commit";
-import { dueConsoles, items as accountItems, mine as accountOf, trackedOnly, withLive } from "./lib/health";
+import { dueConsoles, goesOnAt, items as accountItems, mine as accountOf, trackedOnly, withLive } from "./lib/health";
 import { Parts } from "./components/Sep";
 
 /** What is open over the window or the box that Esc should shut before the work panel over the conversation: menus and
@@ -168,7 +168,7 @@ export type Thread = { tid: string; folder: string | null; view: View | null; er
 type Held = { text: string; agent: boolean; draft?: SendDraft };
 /** The core of a conversation ended by itself (a crash, killed from outside). */
 const STOPPED = "tazuna stopped in this conversation. Everything up to here is kept.", REOPENING = "Opening it again…";
-const busyView = (v: View | null) => !!v && !["Ready", "Done"].includes(v.activity);
+const busyView = (v: View | null) => !!v && !atRest(v);
 /** How its last reply ended ("checks": it did, and tazuna's checks of it fail); null: you stopped it. */
 function endOf(v: View): "new" | "failed" | "checks" | null {
   let at = v.blocks.length - 1;
@@ -341,7 +341,13 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     const named = [...sessionIds(v, earlier.current[tid]), live.current[tid]?.resume].map((id) => (id ? namesRef.current.get(id) : undefined)).find(Boolean);
     return named || shortTitle(withTitles(asked(v, refusedIn(tid, v))[0], KNOWN.chats)) || "A conversation";
   };
+  // the plan's window its conversations were told to wait for: said once for all of them, when you are elsewhere
+  const pausedTold = useRef(0);
   const tell = (tid: string, v: View) => {
+    if (v.paused && v.paused.until !== pausedTold.current) {
+      pausedTold.current = v.paused.until;
+      if (!document.hasFocus()) core.notify("Claude is paused", `99% of your ${v.paused.window} is used. Your chats go on by themselves ${goesOnAt(v.paused.until * 1000)}.`).catch(() => {});
+    }
     if (live.current[tid]?.side) return;
     const now = v.asking ? "asking" : busyView(v) ? "working" : "idle", before = was.current[tid];
     was.current[tid] = now;
@@ -724,7 +730,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     const v = t.view, behind = held[t.tid]?.length ?? 0;
     if (t.error || !(v?.asking || keepsWorking(v) || inFlight(t.tid) || (behind && !failedLast(v)))) return [];
     const p = t.side ? threads[t.side] : t, name = p?.view ? called(p.tid, p.view) : "A conversation";
-    return [{ key: t.tid, name: t.side ? `Side chat: ${name}` : name, state: v?.asking ? "asking" as const : "working" as const, since: sinceOf(t.tid), behind }];
+    return [{ key: t.tid, name: t.side ? `Side chat: ${name}` : name, state: v?.asking ? "asking" as const : v?.paused ? "paused" as const : "working" as const, since: v?.paused ? v.paused.until * 1000 : sinceOf(t.tid), behind }];
   });
   return { pcs, setPcs, farDirs, pc, pcAt, setPcAt, newHere, view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads: list, active, show: bring, close, restart, reopen, goOn, deliver, firstPicks, picksDone, waiting, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), flying: (flights.current[active] ?? []).filter((f) => !view || !shown(view, f)), busyStart: !!cur?.busyStart, hold, unhold, removeHeld, sendHeldNow, swapIn, noSwap, listedId, refusedIn, nameOf, sinceOf, going, news, up, comingRow };
 }
@@ -1655,7 +1661,7 @@ export default function App() {
     ...(planView?.limits ? { plan5h: Math.round(planView.limits[0]), planWeek: Math.round(planView.limits[1]), plan5hReset: resetIn(planView.limits_reset) } : {}) };
   const accts = accountItems(accountsNow, { plan5h: usage.plan5h, planWeek: usage.planWeek, resetAt: planView?.limits_reset, balance: view?.balance });
   const hereAccts = accountOf(accts, models?.choices.find((c) => c.current), view?.model ?? "");
-  const busy = !!view && !["Ready", "Done"].includes(view.activity);
+  const busy = busyView(view);
   useEffect(() => { if (!busy) setStopAsked(null); }, [busy, active]);
   const stopping = busy && (!!view?.stopping || stopAsked === active);
   // when the reply now running began, less the time questions held it: from every view of its conversation, so the fold's
@@ -1918,6 +1924,7 @@ export default function App() {
     recall: ["Whether the agent may look up earlier conversations", () => settingsAt("General")],
     "keep-warm": ["Whether Claude's cache is kept while you are away", () => settingsAt("General")],
     firecrawl: ["Whether Firecrawl reads pages that block tazuna", () => settingsAt("Privacy & spend")],
+    "pause-at-limit": ["Whether Claude pauses at 99% of the plan and goes on after the reset", () => settingsAt("General")],
     phone: ["Your conversations on your phone", () => settingsAt("Phone")],
     usage: ["Cost by day and model, cache, plan", () => setOverlay("usage")],
     keys: ["All keyboard shortcuts", () => setOverlay("shortcuts")],
@@ -2075,7 +2082,7 @@ export default function App() {
   const page = fresh ? "start" : `view:${active}${resuming && !view ? ":soon" : ""}`, pageIn = useRef({ page: "", how: "" });
   if (pageIn.current.page !== page) pageIn.current = { page, how: fresh ? "" : pageIn.current.page === "start" ? "tz-come" : "tz-swap" };
   const composer = pcShut ? <ReadOnly c={pcHere} fresh={fresh} busy={wasBusy} onHere={() => open(null)} /> : (
-        <Part key={active} name="The message box" note="What you wrote is kept."><Composer key={active} earlier={earlierHere} picks={webPage.picks} onUnpick={(id) => void browser.unpick(active, id)} readOnly={!inTauri} asking={!!view?.asking} sendBlocked={!!modelRestore} commands={windowCommands} where={fresh ? where : undefined} chat={inTauri && (!folder || farHome(folder))} noModel={noneRuns && claudeOut && !pcHere} draftKey={draftKey} session={session} threadCost={usage.threadCost} busy={busy} stopping={stopping}
+        <Part key={active} name="The message box" note="What you wrote is kept."><Composer key={active} earlier={earlierHere} picks={webPage.picks} onUnpick={(id) => void browser.unpick(active, id)} readOnly={!inTauri} asking={!!view?.asking} sendBlocked={!!modelRestore} commands={windowCommands} where={fresh ? where : undefined} chat={inTauri && (!folder || farHome(folder))} noModel={noneRuns && claudeOut && !pcHere} draftKey={draftKey} session={session} threadCost={usage.threadCost} busy={busy} paused={!!view?.paused} stopping={stopping}
             onSendNow={inTauri ? (text, draft) => {
               if (asksPaid()) { setPaidAsk({ text, draft, now: true }); return; }
               const whole = taking(text); hold(active, whole); sendHeldHere(whole);
@@ -2208,7 +2215,7 @@ export default function App() {
   // what is going on at a computer: the conversations open in this window, and the others it told of
   const farLive = (pcs?.live ?? []).filter((c) => !threads.some((t) => listedId(t) === c.id));
   const nowAt = (id: string | null) => {
-    const all = [...threads.filter((t) => farOf(t.folder) === id).map((t) => (t.view?.asking ? "asking" : busyView(t.view) ? "working" : "")), ...farLive.filter((c) => farOf(c.dir) === id).map((c) => c.state)];
+    const all = [...threads.filter((t) => farOf(t.folder) === id).map((t) => (t.view?.asking ? "asking" : busyView(t.view) && !t.view?.paused ? "working" : "")), ...farLive.filter((c) => farOf(c.dir) === id).map((c) => c.state)];
     return { asking: all.filter((s) => s === "asking").length, working: all.filter((s) => s === "working").length };
   };
   // (its name goes on a row only where that is not the computer whose list this is)
@@ -2223,7 +2230,7 @@ export default function App() {
     pinned: pc ? [] : inTauri ? pinned.flatMap((r) => listRows([r], r.dir === home ? undefined : placeName(r.dir), r.dir === home ? undefined : r.dir)) : undefined,
     // a question is shown whatever the list: it holds work up, on any computer
     open: inTauri ? [...threads.filter((t) => (farOf(t.folder) === pcAt || t.view?.asking) && (t.tid === active || asked(t.view, refusedIn(t.tid, t.view)).length)).map((t): SidebarOpen => ({ tid: t.tid, pc: pcName(t.folder), far: !!farOf(t.folder), id: listedId(t), model: t.view?.model, title: nameOf(t) ?? titleOf(withTitles(asked(t.view, refusedIn(t.tid, t.view))[0], chats)), place: t.folder ? placeName(t.folder) : "chat",
-      state: t.error ? "stopped" : t.view?.asking ? "asking" : busyView(t.view) ? "working" : "idle", blank: !t.error && !asked(t.view, refusedIn(t.tid, t.view)).length })),
+      state: t.error ? "stopped" : t.view?.asking ? "asking" : t.view?.paused ? "paused" : busyView(t.view) ? "working" : "idle", blank: !t.error && !asked(t.view, refusedIn(t.tid, t.view)).length })),
       ...farLive.filter((c) => farOf(c.dir) === pcAt || c.state === "asking").map((c): SidebarOpen => ({ tid: `far:${c.id}`, id: c.id, pc: pcName(c.dir), title: c.title, place: placeName(c.dir), state: c.state }))].sort((a, b) => Number(!!a.pc) - Number(!!b.pc)) : [],
     activeTid: active,
   };
@@ -2366,7 +2373,7 @@ export default function App() {
           otherFree={otherFree} onOtherFree={inTauri ? goOnWith : undefined}
           // (a model server of your own has its key in its dialog, not among the providers: review 55)
           onProviders={inTauri ? (p) => { const own = p == null && choice?.model_server && models?.servers?.find((s) => s.url === choice.url); if (own) { setManageServers(own.url); return; } setKeyFocus(p ?? null); settingsAt("Providers"); } : undefined}
-          waiting={busy ? view?.waiting : null} quietSince={busy ? view?.quiet_since : null} provider={choice?.provider} />}</Part></SubOpen.Provider></MarkdownPeekCtx.Provider>}
+          paused={view?.paused} onGoOn={inTauri ? () => { core.goOn().catch(couldNot("go on")); } : undefined} waiting={busy ? view?.waiting : null} quietSince={busy ? view?.quiet_since : null} provider={choice?.provider} />}</Part></SubOpen.Provider></MarkdownPeekCtx.Provider>}
         </div>
         {diff && <Part name="The diff" onClose={() => setDiff(null)}><DiffView diff={diff} onClose={() => setDiff(null)} /></Part>}
         {reviewing && <Part name="Review" onClose={() => setReviewing(null)}><ReviewView draftKey={view?.session_id ?? active} start={reviewing} turns={(view?.changes ?? []).filter((c) => !c.undone).map((c) => c.turn)}
