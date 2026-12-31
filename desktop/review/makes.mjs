@@ -16,8 +16,9 @@ const require = createRequire(import.meta.url), pw = require(process.env.PW || "
 const [dist, shots, exe = "../target/debug/tazuna"] = process.argv.slice(2);
 if (!dist) throw new Error("the built page first: npx vite build --outDir DIST");
 if (shots) fs.mkdirSync(shots, { recursive: true });
-setTimeout(() => { console.log("too long"); process.exit(1); }, 150_000).unref();
-const until = async (what, f, ms = 10_000) => { const v = await waits(what, f, ms); if (!v) throw new Error(`stopped at "${what}"`); return v; };
+const slow = process.env.CI ? 3 : 1; // (a runner is slower than a Mac)
+setTimeout(() => { console.log("too long"); process.exit(1); }, 150_000 * slow).unref();
+const until = async (what, f, ms = 10_000) => { const v = await waits(what, f, ms * slow); if (!v) throw new Error(`stopped at "${what}"`); return v; };
 
 // ── the one who draws: LATER waits, FAIL cannot, all others get a sheet of their own colour ──
 const drawn = [], HUES = [[234, 122, 60], [74, 144, 164], [122, 162, 84], [196, 92, 120], [150, 118, 190], [214, 168, 62]];
@@ -87,7 +88,7 @@ const first = s.openWindow(); await until("the core", () => first.view); first.s
 await until("a chat from before", () => first.blocks.at(-1)?.kind === "done", 20_000); first.p.kill();
 const browser = await pw[engine].launch(engine === "chromium" && process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {}), errors = [];
 const c = await browser.newContext({ viewport: { width: 1280, height: 860 }, colorScheme: look, deviceScaleFactor: 1 }); await c.addInitScript(inPage, [[s.repo], look]);
-const p = await c.newPage(); p.setDefaultTimeout(9000); let over = false; p.on("pageerror", (e) => over || errors.push(String(e))); p.on("console", (m) => over || (m.type() === "error" && !/404/.test(m.text()) && errors.push(m.text())));
+const p = await c.newPage(); p.setDefaultTimeout(9000 * slow); let over = false; p.on("pageerror", (e) => over || errors.push(String(e))); p.on("console", (m) => over || (m.type() === "error" && !/404/.test(m.text()) && errors.push(m.text())));
 const has = (t, o) => p.getByText(t, o).first().isVisible(), box = p.getByRole("textbox", { name: "Message", exact: true }), side = p.locator("aside[aria-label=Conversations]"), card = () => p.locator("[data-made=picture]").last(), btn = (n) => card().getByRole("button", { name: n });
 const shot = async (n, moves) => { await sleep(350); if (shots) await p.screenshot({ path: path.join(shots, `${look}-${n}.png`) }); if (moves) return; /* (words that shimmer have no colour of their own to measure) */ const a = await p.evaluate(audit); ok(`${n}: nothing is cut or too pale`, !a.overflowX && !Object.keys(a.contrast).length && !(a.unreadable ?? []).length, { contrast: a.contrast, unreadable: a.unreadable, x: a.overflowX }); };
 const send = async (t) => { await box.fill(t); await box.press("Enter"); }, there = (n) => card().getByRole("radio", { name: /^Picture/ }).count().then((k) => k === n);
