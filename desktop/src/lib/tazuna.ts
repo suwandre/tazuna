@@ -273,6 +273,12 @@ export type Mcp = { on: boolean; claude: boolean; servers: { name: string; targe
 export type McpStatus = { name: string; ok?: boolean; text: string };
 export type GalleryItem = { file: string; id: string; kind: "panel" | "plugin"; title: string; about: string; author: string };
 export type Hook = { cwd: string; after_turn: string | null; note: string };
+/** A branch of a folder's repository: its last commit, the folder that has it open, `far`: only the remote has it. */
+export type Branch = { name: string; at: number; folder?: string | null; far?: boolean };
+/** `on`: the one the folder is on, `main`: the remote's default one, `changed`: files not committed there. */
+export type BranchList = { on: string | null; main: string | null; changed: number; list: Branch[] };
+/** Not switched: the files in the way (the first of `n`), or git's own words. */
+export type BranchSwitch = { ok: boolean; files?: string[]; n?: number; said?: string };
 export type WorktreeMade = { ask_setup?: boolean; script?: string; id?: string; setup_skipped?: string; error?: string; path?: string; branch?: string; port?: number; copied?: string[]; setup?: { ok: boolean; tail: string } | null };
 /** `path`: the one file asked for (a step's line numbers), `prefix`: the project's folder in the repository ("pkg/"; the
  * diff's paths are the repository's), both for a turn (newer cores) */
@@ -533,8 +539,9 @@ export const core = {
   /** another folder for this conversation (claude's --add-dir; the core refuses the home folder, / and system folders), or
    * one taken off (`remove`) */
   addDir: (path: string, remove = false) => to("op", { msg: { op: "add_dir", path, remove } }),
-  /** a new worktree of this project (src/worktree.rs); runSetup: the user's answer about .tazuna/setup.sh (null: ask) */
-  worktreeNew: (runSetup: boolean | null, id?: string) => to("op", { msg: { op: "worktree_new", run_setup: runSetup, id } }),
+  /** a new worktree of this project (src/worktree.rs); runSetup: the user's answer about .tazuna/setup.sh (null: ask);
+   * from: the branch it starts from (none: the one the folder is on) */
+  worktreeNew: (runSetup: boolean | null, id?: string, from?: string) => to("op", { msg: { op: "worktree_new", run_setup: runSetup, id, from } }),
   /** one of tazuna's worktrees removed (its branch stays); force: with uncommitted changes */
   worktreeRemove: (path: string, force = false) => to("op", { msg: { op: "worktree_remove", path, force } }),
   onWorktree: (cb: (w: WorktreeMade, tid: string) => void) => on<WorktreeMade>("worktree", cb),
@@ -661,6 +668,9 @@ export const core = {
   onChats: (cb: (r: { ids: string[]; found: (SessionRow & { dir: string })[] }) => void) => on<{ ids: string[]; found: (SessionRow & { dir: string })[] }>("chats", cb),
   /** the branch checked out in a folder's repository (null outside one, or on a detached HEAD): the header's chip */
   gitBranch: (path: string) => invoke<string | null>("git_branch", { path }),
+  /** all of them, by their last commit, and one the folder goes to (what is not committed is kept, or nothing happens) */
+  gitBranches: (path: string) => invoke<BranchList>("git_branches", { path }),
+  gitSwitch: (path: string, to: string) => invoke<BranchSwitch>("git_switch", { path, to }),
   onSettings: (cb: (s: Settings) => void) => on<Settings>("settings", cb),
   onJobs: (cb: (j: import("./making").Jobs) => void) => on<{ jobs: import("./making").Jobs }>("jobs", (m) => cb(m.jobs)),
   rename: (id: string, title: string) => to("op", { msg: { op: "rename", id, title } }),
