@@ -788,8 +788,11 @@ impl Host {
             Some("send_rejected") => {
                 let names = names_of(&c.brief);
                 self.line_for_pc(id, None, "back", "text", &v["text"]);
-                let at: Vec<u64> = self.phones.iter().filter(|(_, p)| matches!(&p.stage, Stage::In(i) if i.at.as_ref().is_some_and(|a| names.contains(&a.0)))).map(|(i, _)| *i).collect();
-                at.into_iter().for_each(|i| self.send(i, &json!({"t": "back", "text": v["text"]})));
+                let at: Vec<_> = self.phones.iter().filter_map(|(id, p)| match &p.stage {
+                    Stage::In(i) if i.pc.is_none() => i.at.as_ref().filter(|a| names.contains(&a.0)).map(|a| (*id, a.0.clone())),
+                    _ => None,
+                }).collect();
+                at.into_iter().for_each(|(i, c)| self.send(i, &json!({"t": "back", "c": c, "text": v["text"]})));
             }
             // what another computer asked of a conversation here
             Some("said") => self.line_for_pc(id, v["to"].as_u64(), "said", "line", &v["line"]),
@@ -1213,7 +1216,8 @@ impl Host {
         if phones.is_empty() {
             return;
         }
-        let home = self.home();
+        let mut home = self.home();
+        let permissions = self.conf["phones"].as_array().into_iter().flatten().filter_map(|d| d["id"].as_str().map(|id| (id, d["may"] == READ))).collect::<HashMap<_, _>>();
         for id in phones {
             let core = match self.phones.get(&id).map(|p| &p.stage) {
                 Some(Stage::In(i)) if i.seen => i.at.as_ref().and_then(|a| self.core_of(&a.0)),
@@ -1225,9 +1229,10 @@ impl Host {
                 continue;
             }
             let mut news = vec![];
+            home["may"] = json!(if permissions.get(i.dev.as_str()) == Some(&true) { READ } else { "write" });
             if i.home != home {
-                // what works or asks is told at once, the words of a running reply once a second
-                if i.home.is_null() || stands(&i.home) != stands(&home) || i.home_at.elapsed() >= Duration::from_secs(1) {
+                // Permission changes and what works or asks are told at once; the words of a running reply once a second.
+                if i.home.is_null() || i.home["may"] != home["may"] || stands(&i.home) != stands(&home) || i.home_at.elapsed() >= Duration::from_secs(1) {
                     let old = std::mem::replace(&mut i.home, home.clone());
                     let mut n: Value = home.as_object().into_iter().flatten().filter(|(k, v)| old.get(k) != Some(v)).map(|(k, v)| (k.clone(), v.clone())).collect::<serde_json::Map<_, _>>().into();
                     (n["t"], i.home_at) = (json!("home"), Instant::now());
@@ -1465,6 +1470,9 @@ impl Host {
                 })?;
                 self.unwoken(id, v);
             }
+        }
+        if v["do"] == "may" {
+            self.dirty = true;
         }
         self.tell_settings();
         Ok(self.settings_view())

@@ -57,7 +57,7 @@ export function Stay({ children }: { children: ReactNode }) {
 }
 
 /** Something that comes and goes (`way`), in a Stay. */
-export function In({ way, as: Tag = "div", gone, children, className, ...rest }: { way: Way; as?: "div" | "section"; gone?: () => void; children: ReactNode; className?: string; [k: string]: unknown }) {
+export function In({ way, as: Tag = "div", gone, children, className, inert, ...rest }: { way: Way; as?: "div" | "section"; gone?: () => void; children: ReactNode; className?: string; inert?: boolean; [k: string]: unknown }) {
   const el = useRef<HTMLDivElement>(null), first = useContext(First), leaving = !!gone, run = useRef<Animation | void>(undefined);
   useLayoutEffect(() => {
     const e = el.current!;
@@ -71,7 +71,7 @@ export function In({ way, as: Tag = "div", gone, children, className, ...rest }:
     }
     if (!first.current && !calm.matches) run.current = COME[way](e);
   }, [leaving]);
-  return <Tag ref={el} className={className} data-gone={leaving || undefined} {...{ inert: leaving || undefined }} {...rest}>{children}</Tag>;
+  return <Tag ref={el} className={className} data-gone={leaving || undefined} {...{ inert: leaving || inert || undefined }} {...rest}>{children}</Tag>;
 }
 
 /** Words or a number that pass over into the next: the old ones out, then the new ones in; `way` -1 or 1 where they are before

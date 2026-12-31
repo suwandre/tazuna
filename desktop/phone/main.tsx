@@ -38,9 +38,9 @@ function App() {
   const a = useApp(), p = a.at, chats = useChats();
   if (!a.ready) return null;
   // (a conversation begun here gets the computer's name for it once it has one: the same screen)
-  const key = p.page === "talk" || p.page === "review" ? `${p.page}` : p.page;
+  const key = `${a.pc?.id ?? ""}:${p.page}`;
   return (<ChatsCtx.Provider value={chats}>
-    <Stay><In key={key} way="page" as="section" className="page">{p.page === "home" ? <Home /> : p.page === "search" ? <Search /> : p.page === "pair" ? <Pair /> : p.page === "talk" ? <Talk c={p.c} dir={p.dir} /> : "c" in p && <Review c={p.c} />}</In></Stay>
+    <Stay><In key={key} way="page" as="section" className="page" inert={!!a.sheet}>{p.page === "home" ? <Home /> : p.page === "search" ? <Search /> : p.page === "pair" ? <Pair /> : p.page === "talk" ? <Talk c={p.c} dir={p.dir} /> : "c" in p && a.pc && <Review key={p.c} c={p.c} pc={a.pc.id} dir={p.dir} />}</In></Stay>
     <Edge dim={!!a.sheet} />
     <Sheets />
     <div className="toasts" aria-live="polite"><Stay>{a.toast && <In key={a.toast.n} way="rise" className="toast">{a.toast.text}</In>}</Stay></div>
@@ -51,9 +51,11 @@ function App() {
 let edge = 0;
 addEventListener("touchstart", (e) => { if (e.touches[0].clientX < 30 || e.touches[0].clientX > innerWidth - 30) edge = Date.now(); }, { passive: true });
 addEventListener("popstate", (e) => {
-  if (app.over) { app.over(); history.pushState(app.at, ""); return; }
-  if (app.sheet) { app.set({ sheet: null }); history.pushState(app.at, ""); return; }
-  const at = (e.state as Place | null)?.page ? (e.state as Place) : ({ page: app.pc ? "home" : "pair" } as Place), swiped = Date.now() - edge < 900 && /iPhone|iPad/.test(navigator.userAgent);
+  if (app.over) { app.over(); history.pushState({ ...app.at, pc: app.pc?.id }, ""); return; }
+  if (app.sheet) { app.set({ sheet: null }); history.pushState({ ...app.at, pc: app.pc?.id }, ""); return; }
+  const state = e.state as (Place & { pc?: string }) | null;
+  const at: Place = state?.page && (!("c" in state) || state.pc === app.pc?.id && !!state.pc) ? state : { page: app.pc ? "home" : "pair" };
+  const swiped = Date.now() - edge < 900 && /iPhone|iPad/.test(navigator.userAgent);
   app.go(at, swiped ? "" : "back", false);
 });
 addEventListener("online", () => app.again());
@@ -96,7 +98,7 @@ const look = () => void reg?.update().catch(() => {});
 const renewed = () => {
   if (putsOn() && newer) { location.reload(); return true; }
   if (!newer || app.at.page === "pair" || app.making || Object.values(app.atts).some((a) => a.length)) return false;
-  sessionStorage.setItem("at", JSON.stringify(app.at));
+  sessionStorage.setItem("at", JSON.stringify({ ...app.at, pc: app.pc?.id }));
   location.reload();
   return true;
 };
@@ -111,7 +113,7 @@ if ("serviceWorker" in navigator && import.meta.env.PROD) {
   navigator.serviceWorker.addEventListener("message", (e) => { if (e.data?.go) void app.goes(e.data.go as Goes); });
 }
 const tapped = (): Goes | null => { try { return JSON.parse(new URLSearchParams(location.hash.slice(1)).get("o") ?? "null"); } catch { return null; } };
-const was = (): Place | null => { try { return JSON.parse(sessionStorage.getItem("at") ?? "null"); } catch { return null; } finally { sessionStorage.removeItem("at"); } };
+const was = (): (Place & { pc?: string }) | null => { try { return JSON.parse(sessionStorage.getItem("at") ?? "null"); } catch { return null; } finally { sessionStorage.removeItem("at"); } };
 
 const go = tapped(), at = was();
 history.replaceState(null, "", go ? "/" : undefined);
@@ -119,6 +121,9 @@ createRoot(document.getElementById("app")!).render(<App />);
 void app.start().then(() => {
   if (linked() && app.pcs.length === 0) app.set({ at: { page: "pair" } });
   else if (go) void app.goes(go, "");
-  else if (at && "c" in at && app.pc) app.go(at, "", true);
+  else if (at && "c" in at && app.pc && at.pc === app.pc.id) {
+    if (at.page === "review") app.go({ ...at, page: "talk" }, "", true);
+    app.go(at, "", true);
+  }
 });
 

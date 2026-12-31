@@ -16,6 +16,16 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.32.0 (2026-12-31): offline messages stay with the right computer
+
+What changes for you:
+
+- **An offline message and its attachments stay with the computer you addressed.** Switching computers will not send them elsewhere. You can take a message back before the first send attempt. Older items without an address can be recovered as drafts from the Outbox, but are never sent automatically.
+- **Review shows all uncommitted changes**, not just the files touched in this chat. Unfinished notes stay on the phone when you go back or reload.
+- **A read-only phone keeps your draft but won't send it.** Bottom sheets keep keyboard focus inside and return it to the opener when closed.
+
+The bundled phone page grew from 281,002 to 283,563 bytes (+0.91%, same machine and dependencies). The model loop did not change. The two-computer browser check used local fixtures: the other computer received no prompts or files, including on an interrupted upload.
+
 ## 0.31.1 (2026-12-31): the Browser tab keeps its size, and links open where they belong
 
 What changes for you:
