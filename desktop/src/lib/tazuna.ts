@@ -628,7 +628,7 @@ export const core = {
   /** the files made so far, all of them (what was put in a project stays there) */
   clearMade: () => to("op", { msg: { op: "jobs", clear: true } }),
   /** something a model made (`id`: its step): used, changed, made again, stopped, its question answered; `new` from the box */
-  make: (what: "use" | "back" | "change" | "more" | "stop" | "answer" | "new", id: string | null, more: Record<string, unknown> = {}) => to("op", { msg: { op: "make", do: what, id, ...more } }),
+  make: (what: "use" | "back" | "change" | "more" | "stop" | "answer" | "new" | "save", id: string | null, more: Record<string, unknown> = {}) => to("op", { msg: { op: "make", do: what, id, ...more } }),
   /** a made or a watched film, where the page may play it from */
   filmUrl: (path: string) => invoke<string>("film_url", { path }),
   setReasoningAsText: (value: "auto" | "off" | "on") => to("op", { msg: { op: "reasoning_as_text", value } }),
@@ -679,6 +679,8 @@ export const core = {
   /** read-only UTF-8 text file preview inside `cwd` or `extraDirs` (`Add folder…`) for Quick File Peek (review 24 S1 + review 25 D3) */
   /** the recording a step had listened to, as it was then (the file may have changed since): kept by what was told of it */
   heardData: (told: string) => invoke<ArrayBuffer>("heard_data", { told }),
+  /** how long a recording is, in seconds */
+  soundSecs: (path: string) => invoke<number>("sound_secs", { path }),
   soundData: (path: string, cwd?: string, extraDirs?: string[]) => invoke<ArrayBuffer>("sound_data", { path, cwd, extraDirs }),
   readFile: (path: string, cwd?: string, extraDirs?: string[]) => invoke<{ path: string; abs: string; text: string; lines: number }>("read_file", { path, cwd, extraDirs }),
   /** open a project file directly at `line` in an installed editor (review 25, D3) */

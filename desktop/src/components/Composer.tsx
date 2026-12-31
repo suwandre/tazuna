@@ -18,6 +18,8 @@ import { Sellers } from "./Sellers";
 import { Sep } from "./Sep";
 import { Part } from "./Stopped";
 import { cutWord, KeyHints, MenuRule, menuItem, menuRow, word, wordAt } from "./Controls";
+import { Dictation, Heard } from "./Dictate";
+import { recorder, spoken } from "../lib/mic";
 import { directAbout, directOf, jobOf, JobsCtx, modelOf, stuck, WRITE_IT, type JobModel, type MakeId, type Making } from "../lib/making";
 import { DIRECT, MakeSentence, toMake, type Direct } from "./MakeSentence";
 import { Viewer } from "./Pictures";
@@ -48,6 +50,7 @@ export type ComposerBag = {
   onPickEffort?: (e: string) => void; onMode?: (mode: string) => void; onPickFiles?: () => Promise<string[]>; attach: (paths: string[]) => void;
   /** counts the `/model` (or `/effort`) asks: the model picker opens at each new one, `pickerAt` a job's models */
   picker?: number; pickerAt?: MakeId | null;
+  /** speak the message instead of typing it (none: nobody records here) */ onSpeak?: () => void;
   /** the model for making things that what is written goes to, in place of the one you talk to (null: none) */
   making?: { job: MakeId; m: JobModel } | null; onMaking?: (m: Making | null) => void;
   /** the palette's "Try on several models…", the model picker's last row in a project (design review 14) */
@@ -455,7 +458,8 @@ export function Composer({ session, where, chat, noModel, busy, paused, stopping
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [readOnly, onMode, asking, nextMode]);
-  const bag: ComposerBag = { making, onMaking: jobs && !there ? onMaking : undefined, pickerAt, readOnly, where, chat, noModel, session, busy, sendBlocked, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, attach: (p) => { attachTo(kept, p); box.current?.focus(); }, picker, onBestOf,
+  const [speaks, setSpeaks] = useState(false);
+  const bag: ComposerBag = { onSpeak: recorder() && !readOnly && !there ? () => setSpeaks(true) : undefined, making, onMaking: jobs && !there ? onMaking : undefined, pickerAt, readOnly, where, chat, noModel, session, busy, sendBlocked, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, attach: (p) => { attachTo(kept, p); box.current?.focus(); }, picker, onBestOf,
     later: onLater && { ready: !pasting && !from && (!!text.trim() || files.length > 0), resetAt, send: (when) => { onLater(composed({ text, files }), when); setText(""); setFiles([]); put(0); } } };
   // a message sent during a reply waits behind it (the core queues it, as the terminal does)
   // attachments go in the message as paths after its text (quoted when they hold a space): the core sends images as images
@@ -647,18 +651,20 @@ export function Composer({ session, where, chat, noModel, busy, paused, stopping
             if (e.key === "Tab" && e.shiftKey && asking) { e.preventDefault(); [...document.querySelectorAll<HTMLButtonElement>("[data-asking] button:not(:disabled)")].pop()?.focus(); }
             if (e.key === "Escape" && busy && !document.querySelector("[role=dialog]:not(.tz-out), [role=menu], .tz-pop:not(.tz-out)")) onStop?.();
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(busy && !paused && (e.metaKey || e.ctrlKey)); } }}
-          data-hint={hint} placeholder={readOnly ? "Try writing here. Nothing will be sent." : paused ? "Type your next message: it goes once Claude goes on" : busy ? `Type your next message: it goes after this reply. ${keysOf("⌘↵")} sends it now`
+          data-hint={hint} placeholder={speaks ? "Say it. Enter writes it here, and you send it" : readOnly ? "Try writing here. Nothing will be sent." : paused ? "Type your next message: it goes once Claude goes on" : busy ? `Type your next message: it goes after this reply. ${keysOf("⌘↵")} sends it now`
             : making ? `${WRITE_IT[making.job]}. / for commands` : hint ?? (earlier?.length ? "/ for commands, @ for files and earlier conversations" : "/ for commands, @ for files")} className="relative max-h-[40vh] w-full resize-none overflow-y-auto bg-transparent pb-3 pt-0.5 text-ink outline-none placeholder:text-faint" />
         {held && <ChatCard ref={about} piece={held} at={() => under.current?.querySelectorAll<HTMLElement>("[data-chat]")[view.pieces.indexOf(held)]} onLeave={() => setAway(true)} onRemove={() => takeOut(held)} />}
         </div>
+        {!direct && !there && files.length > 0 && <Heard files={files} talks={modelLabel(models?.choices.find((m) => m.current)?.model ?? session.model)} />}
         {direct && <MakeSentence job={direct.job} model={maker} words={direct.words} given={files.length} how={how} onHow={(h) => { setHow(h); box.current?.focus(); }} onModel={() => { setPickerAt(direct.job); setPicker((n) => n + 1); }}
           back={typedJob ? undefined : [modelLabel(models?.choices.find((m) => m.current)?.model ?? session.model), () => { setPicked(null); box.current?.focus(); }]} />}
         {/* a container: the mode pill says more where the row has room (design review 13, D4). A narrow box has the sentence in
             its whole width, its buttons under it */}
-        <div className={`tz-pills @container flex gap-1.5 ${said.length ? "flex-wrap items-end justify-end" : "items-center"}`}>
+        {speaks ? <Dictation onEnd={(t) => { setSpeaks(false); const el = box.current; if (t && el) { const got = spoken(text, [toText(view, el.selectionStart), toText(view, el.selectionEnd, true)], t); setText(got.text); put(got.at); } el?.focus(); }} />
+          : <div className={`tz-pills @container flex gap-1.5 ${said.length ? "flex-wrap items-end justify-end" : "items-center"}`}>
           {said.length > 0 && <StartSentence composer={bag} ids={said} />}
           {said.length ? <span className="flex min-h-[30px] items-center gap-1.5">{row}</span> : row}
-        </div>
+        </div>}
         {!numbersTop && numbers}
       </div>
       {readOnly && <p id="demo-draft-help" className="mx-auto mt-1.5 max-w-[700px] px-1 text-[11.5px] text-muted">Draft only. Copy it before leaving this page.</p>}

@@ -18,7 +18,7 @@ const GROUPS: [label: string, note: string | undefined, rows: [JobId, string, Re
     ["music", "Music and sounds", <>A theme, a loop, the click of a button. <Key k="/music" /></>],
     ["voice", "Voices", <>Reads a text aloud, as a file for your project. <Key k="/speak" /></>]]],
   ["Takes things in", undefined, [
-    ["write", "Recordings to text", "Drop a call or a voice note into the chat and get who said what, and when."],
+    ["write", "Speech to text", "Speak instead of typing, with the microphone at the message box. Or drop in a call or a voice note and get who said what, and when."],
     ["hear", "How something sounds", "Listens for a model that cannot hear: a game's sounds, what a page plays."],
     ["watch", "Screen recordings", "Drop a video into the chat. The model you talk to sees its key moments as pictures, so no other model is needed."]]],
   ["Finds and decides", undefined, [

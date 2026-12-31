@@ -36,7 +36,7 @@ export function JobList({ job, now, inSettings, onPick, onProviders, onOff, quie
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     const rows = [...box.current!.querySelectorAll<HTMLElement>("[data-row]")], i = rows.indexOf(e.target as HTMLElement), typing = e.target === search.current, tabs = !!(e.target as Element).closest("[role=tablist]");
     const go = (n: number) => { e.preventDefault(); const to = n < 0 ? search.current : rows[Math.min(n, rows.length - 1)]; to?.focus({ preventScroll: true }); to?.scrollIntoView({ block: "nearest" }); };
-    if (typing && e.key === "Enter") { e.preventDefault(); if (q.trim()) rows.find((r) => r.dataset.row !== "footer")?.click(); }
+    if (typing && e.key === "Enter") { e.preventDefault(); if (q.trim()) rows.find((r) => r.dataset.row !== "footer" && !r.ariaDisabled)?.click(); }
     else if (e.key === "ArrowDown" && (typing || tabs || i >= 0)) go(i + 1);
     else if (e.key === "ArrowUp" && (tabs || i >= 0)) go(tabs ? -1 : i - 1);
     else if (e.key === "Home" && i >= 0) go(0); else if (e.key === "End" && i >= 0) go(rows.length - 1);

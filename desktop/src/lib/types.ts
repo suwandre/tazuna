@@ -304,15 +304,17 @@ export function linkName(u: string): string {
  * typed, so a list of pasted links read "https://github.com/acme/a…" eight times (design review 5). */
 /** An image file, by its name. */
 export const IMAGE_FILE = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
+/** A recording, by its name. */
+export const SOUND_FILE = /\.(m4a|mp3|wav|aac|ogg|oga|opus|flac|aiff?|caf|amr|weba)$/i;
 
 /** The files the box attached to a message, as the message carries them: paths after its text (quoted where they hold a
- * space, src/components/Composer.tsx quotePath) or `@path` (the terminal's ctrl-v). Trailing images, and trailing quoted
+ * space, src/components/Composer.tsx quotePath) or `@path` (the terminal's ctrl-v). Trailing images and recordings, and trailing quoted
  * paths, come off the text; a plain path someone typed at the end ("look at /etc/hosts") stays in it. */
 export function attachments(text: string): { text: string; files: string[] } {
   const files: string[] = [];
   let rest = text.trimEnd();
   const tail = /(?:^|\s)(?:"((?:[A-Za-z]:\\|\/|~\/)[^"\n]+)"|@?((?:[A-Za-z]:\\|\/|~\/)\S+))$/;
-  for (let m = rest.match(tail); m && (m[1] || IMAGE_FILE.test(m[2])); m = rest.match(tail)) {
+  for (let m = rest.match(tail); m && (m[1] || IMAGE_FILE.test(m[2]) || SOUND_FILE.test(m[2])); m = rest.match(tail)) {
     files.unshift(m[1] ?? m[2]);
     rest = rest.slice(0, m.index).trimEnd();
   }
@@ -328,6 +330,7 @@ export function attachmentsDemo() {
   eq(attachments("what is wrong in @/tmp/paste-1.png"), { text: "what is wrong in", files: ["/tmp/paste-1.png"] });
   eq(attachments("look at /etc/hosts"), { text: "look at /etc/hosts", files: [] });
   eq(attachments('notes "/Users/me/My Notes/plan.md"'), { text: "notes", files: ["/Users/me/My Notes/plan.md"] });
+  eq(attachments("make this a list /tmp/call.m4a"), { text: "make this a list", files: ["/tmp/call.m4a"] });
   eq(attachments("/tmp/only.png"), { text: "", files: ["/tmp/only.png"] });
   return "ok";
 }

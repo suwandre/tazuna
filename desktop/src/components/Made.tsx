@@ -5,8 +5,8 @@
 import { Check, CornerDownLeft, FolderInput, Images, Maximize2, Mic, Music, Pause, Play, ScanEye, Video, Volume2, VolumeX, X } from "lucide-react";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { core } from "../lib/tazuna";
-import { about, jobOf, JobsCtx, keepVoice, paidSaid, textOf, type Made, type MadeFile } from "../lib/making";
-import { accentButton, plainButton, quietButton, rovingKeys, Segmented } from "./Controls";
+import { about, jobOf, JobsCtx, keepVoice, paidSaid, srtOf, textOf, type Made, type MadeFile } from "../lib/making";
+import { accentButton, menuItem, plainButton, PopMenu, quietButton, rovingKeys, Segmented } from "./Controls";
 import { useCopy } from "./Copied";
 import { Mark } from "./Mark";
 import { PicturesCtx, Viewer, type Pic } from "./Pictures";
@@ -34,7 +34,7 @@ export function MadeCard({ id, m }: { id: string; m: Made }) {
       {m.state === "asks" ? <div className="pb-2"><Blank shape={7} still>Waits for your yes</Blank></div>
         : m.kind === "picture" ? <Choice {...p} /> : m.kind === "video" ? (first ? <Film key={first.path} file={first} /> : making && <Blank shape={m.shape ?? 16 / 9} />)
         : m.kind === "music" ? (first ? <Tune key={first.path} file={first} title={m.title} /> : making && <Blank shape={9} />)
-        : m.kind === "voice" ? <Voices {...p} /> : m.kind === "written" ? <Written m={m} file={take?.files[0]} /> : <Strip m={m} files={p.files} />}
+        : m.kind === "voice" ? <Voices {...p} /> : m.kind === "written" ? <Written id={p.id} m={m} file={take?.files[0]} /> : <Strip m={m} files={p.files} />}
       {(m.state === "failed" || m.state === "stopped" || (m.state === "done" && m.why)) && <p role={m.state === "failed" ? "alert" : undefined} className="px-3.5 pb-3 pt-1 text-muted">{m.state === "stopped" ? (m.late ? `Stopped. ${m.late === 1 ? "One was" : `${m.late} were`} already on the way: ${m.late === 1 ? "it" : "they"} may still come, and ${m.late === 1 ? "is" : "are"} paid for.` : "Stopped.") : m.why}</p>}
       {m.kind !== "written" && m.state !== "asks" && <Foot {...p} making={making} />}
     </section>
@@ -211,7 +211,7 @@ function Film({ file }: { file: MadeFile }) {
 }
 
 /** A recording written down: who said what and when. A line plays from there; a name is given once and stands everywhere. */
-function Written({ m, file }: { m: Made; file?: MadeFile }) {
+function Written({ id, m, file }: { id: string; m: Made; file?: MadeFile }) {
   const [who, setWho] = useState(m.who ?? []), [names, setNames] = useState<number | null>(null), hand = useRef<Hand | null>(null), [now, setNow] = useState<number | null>(null), [done, copy] = useCopy("Could not copy it. Select the text and copy it by hand.");
   const lines = m.lines ?? [], lit = now == null ? -1 : lines.reduce((k, l, i) => (l[0] <= now + 0.05 ? i : k), -1), long = m.secs ?? 0, said = (w: number) => who[w] || `Speaker ${w + 1}`;
   return (
@@ -234,11 +234,22 @@ function Written({ m, file }: { m: Made; file?: MadeFile }) {
         ))}
       </ol>
       <footer className="flex min-h-[46px] flex-wrap items-center gap-1.5 border-t border-line-soft px-2 py-1.5">
-        <Parts className="min-w-[120px] flex-1 truncate pl-1.5 text-[11.5px] text-faint" items={[<>{m.by}{m.via && ` through ${m.via}`}</>, paidSaid(m), "It can mishear a word"]} />
+        <Parts className="min-w-[120px] flex-1 truncate pl-1.5 text-[11.5px] text-faint" items={[<>{m.by}{m.via && ` through ${m.via}`}</>, paidSaid(m), ...(m.saved ? [] : ["It can mishear a word"])]} />
         <button type="button" onClick={() => copy(textOf(m, who))} className={`${plainButton} text-ink-2`}>{done != null ? "Copied" : "Copy the text"}</button>
+        {lines.length > 0 && <SaveText name={m.title.replace(/\.[^.]+$/, "")} saved={m.saved} onSave={(as) => void core.make("save", id, { as, text: as === "srt" ? srtOf(m, who) : `${textOf(m, who)}\n` })} />}
       </footer>
     </>
   );
+}
+
+/** Into the project, as words or as subtitles for a film. */
+function SaveText({ name, saved, onSave }: { name: string; saved?: string; onSave: (as: "txt" | "srt") => void }) {
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null), b = useRef<HTMLButtonElement>(null);
+  return <>
+    <button ref={b} type="button" aria-haspopup="menu" aria-expanded={!!at} onClick={() => { const r = b.current!.getBoundingClientRect(); setAt(at ? null : { x: r.left, y: r.bottom + 6 }); }} className={saved ? `${plainButton} text-ink-2` : accentButton}>{saved ? <><Check size={13} strokeWidth={1.75} className="mr-1 inline text-ok" />In the project: {saved}</> : "Put in the project"}</button>
+    {at && <PopMenu at={at} anchor={b.current} label="Save it as" onClose={() => setAt(null)}>{([["txt", "The text", `${name}.txt`], ["srt", "Subtitles", `${name}.srt`]] as const).map(([as, label, file]) => (
+      <button key={as} role="menuitem" onClick={() => { setAt(null); onSave(as); }} className={menuItem}><span className="min-w-0 flex-1">{label}</span><span className="flex-none text-[11.5px] text-faint">{file}</span></button>))}</PopMenu>}
+  </>;
 }
 
 /** What was looked at of a screen recording: the moments where something changed, not every second of it. */
