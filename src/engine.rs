@@ -315,6 +315,11 @@ fn tool_list(mode: &str, web: bool) -> Vec<Value> {
         let t = crate::browse::tool();
         fns.push(json!({"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["inputSchema"]}}));
     }
+    // the plan and the helpers of a conversation that has them (team.rs): live.rs says which
+    let team: Vec<Value> = std::env::var("TAZUNA_TEAM").ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    for t in team {
+        fns.push(json!({"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["inputSchema"]}}));
+    }
     // a model that listens to recordings (hear.rs), where the user picked one
     if std::env::var_os("TAZUNA_EARS").is_some() {
         let t = crate::hear::tool();
@@ -2779,6 +2784,8 @@ impl Loop {
             let spawn = self.spawn.clone().filter(|_| self.tools.iter().any(|t| t["function"]["name"] == "agent"));
             let is_agent = |c: &(String, String, Option<Value>)| spawn.is_some() && c.1 == "agent";
             let mut by_agents = std::collections::HashMap::new();
+            let known: Vec<String> = self.tools.iter().filter_map(|t| t["function"]["name"].as_str().map(String::from)).collect();
+            let offered = |n: &str| known.iter().any(|k| k == n);
             for (k, (id, name, input)) in parsed.clone().into_iter().enumerate() {
                 // stopped during the step before: none after it starts (a file was written two seconds after Esc, review 43)
                 if stop_pending() {
@@ -2817,6 +2824,19 @@ impl Loop {
                         }
                     }
                 }
+                // helpers called in a row work side by side too (tazuna's process runs them: team.rs)
+                let calls_helper = |c: &(String, String, Option<Value>)| c.1 == crate::team::HELPER && offered(crate::team::HELPER);
+                if calls_helper(&parsed[k]) && (k == 0 || !calls_helper(&parsed[k - 1])) {
+                    let jobs: Vec<(usize, String, Value)> = parsed.iter().enumerate().skip(k).take_while(|(_, c)| calls_helper(c)).filter_map(|(j, c)| Some((j, c.0.clone(), c.2.clone()?))).collect();
+                    match self.helpers(&jobs, rx) {
+                        Some(done) => by_agents.extend(jobs.iter().map(|j| j.0).zip(done)),
+                        None => {
+                            self.not_run(&parsed[k..], results);
+                            worked.set(true);
+                            return end(self, "error_during_execution", "[interrupted]".into(), turns, usage);
+                        }
+                    }
+                }
                 let cmd = (name == "bash").then(|| input.as_ref().and_then(|i| i["command"].as_str()).map(String::from)).flatten();
                 let (text, is_error) = if let Some(done) = by_agents.remove(&k) { done } else { match input {
                     None => ("the arguments were not valid JSON; call the tool again with a JSON object".to_string(), true),
@@ -2835,7 +2855,7 @@ impl Loop {
                             Some(h) => h.call(&input),
                             None => ("MCP is off: the user turns it on with /mcp on".to_string(), true),
                         },
-                        Permit::Allow(input) if matches!(name.as_str(), "browser" | "hear") && self.tools.iter().any(|t| t["function"]["name"] == name.as_str()) => match self.in_tazuna(&name, &input, rx) {
+                        Permit::Allow(input) if matches!(name.as_str(), "browser" | "hear" | crate::team::PLAN) && self.tools.iter().any(|t| t["function"]["name"] == name.as_str()) => match self.in_tazuna(&name, &input, rx) {
                             Some(r) => told_with(&r, results.len(), self.drop_images, &mut pictures),
                             None => {
                                 self.not_run(&parsed[k..], results);
@@ -3508,7 +3528,7 @@ impl Loop {
         let (system, tools, mode) = if read_only(input) {
             (EXPLORE_PROMPT.to_string(), read_only_tools(), "explore".to_string())
         } else {
-            let tools = self.tools.iter().filter(|t| !matches!(t["function"]["name"].as_str(), Some("agent" | "mcp" | "browser" | "hear"))).cloned().collect();
+            let tools = self.tools.iter().filter(|t| !matches!(t["function"]["name"].as_str(), Some("agent" | "mcp" | "browser" | "hear" | "plan" | "helper"))).cloned().collect();
             (format!("{}{SUBAGENT_RULE}", self.system), tools, self.mode.clone())
         };
         let (api, model, effort, price, max_out, session) = (self.api, self.model.clone(), self.effort.clone(), self.price, self.max_out, format!("{}-{id}", self.session));
@@ -3748,6 +3768,38 @@ impl Loop {
         let call = json!({"jsonrpc": "2.0", "id": self.asked, "method": "tools/call", "params": {"name": name, "arguments": input}});
         let r = self.answer_to(&id, json!({"subtype": "mcp_message", "server_name": crate::browse::SERVER, "message": call}), rx)?;
         Some(r["mcp_response"]["result"].clone())
+    }
+
+    /// `helper` calls (their place in the reply, their id, their input) at the same time: what each reports, in their order;
+    /// None when the user stops.
+    fn helpers(&mut self, jobs: &[(usize, String, Value)], rx: &Receiver<Value>) -> Option<Vec<(String, bool)>> {
+        let mut open: Vec<(String, usize)> = vec![];
+        for (at, (_, call, input)) in jobs.iter().enumerate() {
+            self.asked += 1;
+            let id = format!("page-{}", self.asked);
+            let m = json!({"jsonrpc": "2.0", "id": self.asked, "method": "tools/call", "params": {"name": crate::team::HELPER, "arguments": input, "_meta": {"claudecode/toolUseId": call}}});
+            (self.out)(&json!({"type": "control_request", "request_id": id, "request": {"subtype": "mcp_message", "server_name": crate::browse::SERVER, "message": m}}));
+            open.push((id, at));
+        }
+        let mut done = vec![(String::new(), true); jobs.len()];
+        while !open.is_empty() {
+            let m = rx.recv().ok()?;
+            let id = m["response"]["request_id"].as_str().filter(|_| m["type"] == "control_response");
+            if let Some(i) = id.and_then(|id| open.iter().position(|o| o.0 == id)) {
+                let (r, at) = (&m["response"]["response"]["mcp_response"]["result"], open.remove(i).1);
+                done[at] = (r["content"][0]["text"].as_str().unwrap_or("it gave no report").to_string(), r["isError"] == true);
+                continue;
+            }
+            match (m["type"].as_str(), m["request"]["subtype"].as_str()) {
+                (Some("control_request"), Some("interrupt")) => {
+                    self.take_stop(&m);
+                    return None;
+                }
+                (Some("user"), _) => self.queued.push_back(m),
+                _ => self.set_mode(&m),
+            }
+        }
+        Some(done)
     }
 
     /// Asks tazuna's process something and waits for its answer: None when the user stops, or when it is gone.

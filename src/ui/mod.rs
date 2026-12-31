@@ -3227,7 +3227,7 @@ pub fn wait_str(secs: f64) -> String {
 /// (review 43).
 fn behind(t: &Tool, s: &Session, v: &View) -> bool {
     t.open() && !asked(t, s, v) && (s.asked.iter().any(|(n, i)| *n == t.name && *i == t.input)
-        || !s.on_claude() && t.name != "agent" && (v.asking.is_some() || s.open_calls().first().is_some_and(|f| !std::ptr::eq(*f, t))))
+        || !s.on_claude() && !matches!(t.name.as_str(), "agent" | "helper") && (v.asking.is_some() || s.open_calls().first().is_some_and(|f| !std::ptr::eq(*f, t))))
 }
 
 /// The call the permission question is about, while a question is open: the open call with the question's tool and
@@ -3734,6 +3734,9 @@ pub fn tool_summary(t: &Tool, s: &Session) -> String {
         "Grep" | "Glob" => format!("{} {}", arg("pattern"), rel(s, arg("path"))).trim().to_string(),
         // a subagent: who and what for; its prompt shows when the call is opened
         "agent" => i["description"].as_str().unwrap_or_default().to_string(),
+        "helper" => format!("{}: {}", i["role"].as_str().or(i["to"].as_str()).unwrap_or("helper"), i["description"].as_str().unwrap_or_default()),
+        // what changed of the plan, in its own words where it is short
+        "plan" => plan_said(i),
         "Agent" | "Task" => format!("{}: {}", i["subagent_type"].as_str().unwrap_or("agent"), i["description"].as_str().unwrap_or_default()),
         "WebSearch" | "ToolSearch" | "search" => i["query"].as_str().unwrap_or_default().to_string(),
         "fetch" | "WebFetch" => fetch_label(t),
@@ -4173,7 +4176,8 @@ pub fn transcript_rows(s: &Session, v: &View, th: &Theme, o: &Opts, width: usize
         out.gap(rows.into_iter().flat_map(|(l, cont)| wrap(l, width.max(10), &cont)));
     }
     out.last.1 = out.lines.len() - before;
-    let footer = background_lines(s, v, th, width);
+    let mut footer = background_lines(s, v, th, width);
+    footer.extend(plan_lines(s, v, th, width));
     if !footer.is_empty() {
         out.last.0 = 0; // the newest block is no longer the bottom rows: no effect on them
         for (line, owner) in footer {
@@ -4325,6 +4329,61 @@ fn doing(s: &Session) -> Option<&'static str> {
 /// The rows of a running background task under the transcript are owned by `TASK_ROW + its place in View::running`, not
 /// by a block: a click there opens the task.
 pub const TASK_ROW: usize = usize::MAX - 64;
+/// The plan's row there (team.rs): in `View::open`, its whole list stands.
+pub const PLAN_ROW: usize = TASK_ROW - 1;
+
+/// A `plan` call in a few words: "6 steps", "2 done, at 3".
+fn plan_said(i: &serde_json::Value) -> String {
+    let n = |k: &str| i[k].as_array().map_or(usize::from(!i[k].is_null()), Vec::len);
+    let list = |k: &str| i[k].as_array().into_iter().flatten().map(|x| x.to_string().trim_matches('"').to_string()).collect::<Vec<_>>().join(", ");
+    let steps = |n: usize| format!("{n} step{}", if n == 1 { "" } else { "s" });
+    let mut out: Vec<String> = vec![];
+    if n("steps") > 0 { out.push(steps(n("steps"))) }
+    if n("done") > 0 { out.push(format!("{} done", list("done"))) }
+    if n("doing") > 0 { out.push(format!("at {}", list("doing"))) }
+    if n("dropped") > 0 { out.push(format!("{} left out", list("dropped"))) }
+    if n("add") > 0 { out.push(format!("{} more", steps(n("add")))) }
+    if out.is_empty() { "looked at the plan".into() } else { out.join(", ") }
+}
+
+/// The plan under the transcript: how far, and the steps it is at; opened (a click, ctrl-p), each step on a row of its own.
+fn plan_lines(s: &Session, v: &View, th: &Theme, width: usize) -> Vec<(Line<'static>, Option<usize>)> {
+    let (all, over) = (s.plan.len(), s.plan.iter().filter(|p| p.over()).count());
+    if all == 0 {
+        return vec![];
+    }
+    let (open, whole) = (v.open.contains(&PLAN_ROW), over == all);
+    let at: Vec<&str> = s.plan.iter().filter(|p| p.status == "doing").map(|p| p.text.as_str()).collect();
+    let live = !matches!(s.activity, Activity::Ready | Activity::Done);
+    let (mark, ink) = if whole { ("☑", th.ok) } else if live { ("◐", th.accent) } else { ("◐", th.dim) };
+    let head = if whole { format!("All {all} done") } else { format!("{over} of {all}") };
+    let key = if open { "ctrl-p: close" } else { "ctrl-p: the plan" };
+    let room = width.saturating_sub(head.width() + key.len() + 10);
+    let now = if open || whole { String::new() } else if at.is_empty() { if live { String::new() } else { "not finished".into() } } else { ellipsis(&at.join(", "), room) };
+    let gap = width.saturating_sub(4 + head.width() + now.width() + key.len() + if now.is_empty() { 0 } else { 2 }).max(2);
+    let mut row = vec![Span::raw(" "), Span::styled(format!("{mark} "), st(ink)), Span::styled(head, st(th.text).add_modifier(Modifier::BOLD))];
+    if !now.is_empty() {
+        row.push(Span::styled(format!("  {now}"), st(th.dim)));
+    }
+    row.extend([Span::raw(" ".repeat(gap)), Span::styled(key, st(th.faint))]);
+    let mut out = vec![(Line::default(), None), (Line::from(row), Some(PLAN_ROW))];
+    if open {
+        for (i, p) in s.plan.iter().enumerate() {
+            let by = s.subs.iter().rev().find(|x| crate::team::step_of(&x.title) == Some(i + 1)).map(|x| x.kind.clone()).filter(|_| p.status != "todo");
+            let end = by.or_else(|| p.secs.map(|t| if t < 60.0 { format!("{t:.0}s") } else { format!("{}m {:02}s", t as u64 / 60, t as u64 % 60) })).unwrap_or_default();
+            let (mark, mark_ink, ink) = match p.status {
+                "done" => ("☑", th.ok, th.dim),
+                "doing" => ("◐", if live { th.accent } else { th.dim }, th.text),
+                "dropped" => ("–", th.faint, th.faint),
+                _ => ("☐", th.faint, th.ink2),
+            };
+            let text = ellipsis(&p.text, width.saturating_sub(end.width() + 9));
+            let gap = width.saturating_sub(5 + text.width() + end.width()).max(1);
+            out.push((Line::from(vec![Span::raw("   "), Span::styled(format!("{mark} "), st(mark_ink)), Span::styled(text, st(ink)), Span::raw(" ".repeat(gap)), Span::styled(end, st(th.faint))]), Some(PLAN_ROW)));
+        }
+    }
+    out
+}
 
 /// Under the transcript while background tasks run: a slowly pulsing line (the screen otherwise looks still while the
 /// agent waits on them), then one row per task with what Claude Code shows for it: its time, and for a subagent its
@@ -4481,8 +4540,10 @@ pub fn recap(s: &Session, git: &[Changed]) -> Option<String> {
         parts.push(format!("{} changed +{added} −{removed}", files_n(files.len())));
     }
     // (what listened to a recording is paid for, on a plan too)
+    // (its helpers' part is what they were: paid, or a plan's)
     let known: Vec<(f64, bool)> = runs.iter().filter_map(|d| d.run_cost.map(|c| (d, c, d.heard.iter().map(|h| h.1).sum::<f64>())))
-        .flat_map(|(d, c, heard)| [(c - heard, d.bill.as_ref().is_some_and(|b| b.plan)), (heard, false)]).collect();
+        .flat_map(|(d, c, heard)| { let of = |plan: bool| d.helped.iter().filter(|h| h.2 == plan).map(|h| h.1).sum::<f64>();
+            [(c - heard - of(true) - of(false), d.bill.as_ref().is_some_and(|b| b.plan)), (heard + of(false), false), (of(true), true)] }).collect();
     let about = near(runs.iter().any(|d| d.estimate || d.run_cost.is_none()), Basis::of_sum(runs.iter().copied()));
     let (paid, plan): (f64, f64) = (known.iter().filter(|k| !k.1).map(|k| k.0).sum(), known.iter().filter(|k| k.1).map(|k| k.0).sum());
     let plans: Vec<(String, bool)> = runs.iter().filter_map(|d| d.bill.as_ref()).filter_map(|b| Some((b.plan_name()?.to_string(), b.unpriced_plan()))).collect();
@@ -5018,6 +5079,10 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
                     let which = if calls.len() > 1 { format!("call {n}: ") } else { String::new() };
                     out.push((Line::from(Span::styled(format!("  {which}{}", l.said()), st(th.dim))), vec![Span::raw("  ")]));
                 }
+                // its helpers on other models too (team.rs), and whether a plan had them
+                for (via, c, plan) in &d.helped {
+                    out.push((Line::from(Span::styled(format!("  {} of it by helpers, {}", usd(*c), if *plan { format!("on your {via} plan, not billed") } else { format!("paid to {via}") }), st(th.dim))), vec![Span::raw("  ")]));
+                }
                 // what listened to a recording is in the sum and in no call; paid on a plan too (hear.rs)
                 for (via, c) in &d.heard {
                     out.push((Line::from(Span::styled(format!("  {} of it for listening, paid to {via}", usd(*c)), st(th.dim))), vec![Span::raw("  ")]));
@@ -5261,7 +5326,7 @@ fn tool_rows(under: bool, t: &Tool, s: &Session, v: &View, th: &Theme, o: &Opts,
     // question under it as its first rows, so "y" allowed lines nobody had seen (review 39). An agent at work is no such
     // thing: the question is about a call of its own (`asked_elsewhere` draws that one, without an id)
     let itself = || s.asked.front().is_some_and(|(n, i)| *n == t.name && *i == t.input);
-    let waits = (asked(t, s, v) && !matches!(name, "ExitPlanMode" | "AskUserQuestion") && (!matches!(name, "Agent" | "Task") || itself())) || t.id.is_empty();
+    let waits = (asked(t, s, v) && !matches!(name, "ExitPlanMode" | "AskUserQuestion") && (!matches!(name, "Agent" | "Task" | "helper") || itself())) || t.id.is_empty();
     let open = open || waits;
     let (glyph, gcolor) = match &t.result {
         None if waits || asked(t, s, v) => ("?", th.warn),
@@ -5320,7 +5385,7 @@ fn tool_rows(under: bool, t: &Tool, s: &Session, v: &View, th: &Theme, o: &Opts,
         summary.push_str(&format!("{} +{}", if long { "" } else { " …" }, whole(&lines_n(script.len()))));
     }
     let cut = long || !script.is_empty();
-    let prompt = if matches!(name, "Agent" | "Task") { t.input["prompt"].as_str().unwrap_or_default() } else { "" };
+    let prompt = if matches!(name, "Agent" | "Task" | "helper") { t.input["prompt"].as_str().unwrap_or_default() } else { "" };
     let more = cut || !prompt.is_empty() || (!t.unsaid() && t.result.as_deref().is_some_and(|r| !r.trim().is_empty()));
     if more && !matches!(name, "edit" | "TodoWrite") {
         meta.push_str(if open { FOLD_OPEN } else { FOLD_SHUT });
@@ -5387,7 +5452,7 @@ fn tool_rows(under: bool, t: &Tool, s: &Session, v: &View, th: &Theme, o: &Opts,
     }
     let body: Vec<(String, Color)> = match name {
         // an opened subagent: its prompt, then its answer
-        "Agent" | "Task" if open => prompt.lines().map(|l| (l.to_string(), th.text))
+        "Agent" | "Task" | "helper" if open => prompt.lines().map(|l| (l.to_string(), th.text))
             .chain(t.result.as_deref().unwrap_or_default().lines().map(|l| (l.to_string(), th.dim))).collect(),
         // the to-do list as a checklist, always: it is short and it is the plan
         "TodoWrite" => t.input["todos"]
@@ -10069,7 +10134,7 @@ mod tests {
         let mut s = Session::new("", "medium");
         assert_eq!(recap(&s, &[]), None);
         let file = |path: &str, added: u64, removed: u64| crate::session::FileChange { path: path.into(), added, removed, ..Default::default() };
-        let run = |secs: f64, cost: Option<f64>, plan: bool, changes: Vec<crate::session::FileChange>| Block::Done(crate::session::Summary { ended_at: None, tests: None, cut: false, need: None, settling: None, heard: vec![], ok: true, secs, turns: 1, compaction: false,
+        let run = |secs: f64, cost: Option<f64>, plan: bool, changes: Vec<crate::session::FileChange>| Block::Done(crate::session::Summary { ended_at: None, tests: None, cut: false, need: None, settling: None, heard: vec![], helped: vec![], ok: true, secs, turns: 1, compaction: false,
             cost: 0.0, usage: Default::default(), stopped: false, routed_chat: false, run_cost: cost, run_usage: Default::default(), estimate: false, basis: Default::default(), uncounted: 0, sub_calls: 0, changes,
             bill: Some(crate::session::Bill { model: "m".into(), plan, provider: None, price_m: None, providers: vec![] }) });
         s.blocks.extend([run(60.0, Some(0.01), false, vec![file("notes.txt", 3, 0)]), run(90.0, Some(0.03), true, vec![file("main.rs", 1, 1)]), run(90.0, Some(0.02), false, vec![])]);
@@ -10090,7 +10155,7 @@ mod tests {
     fn plan_money_names_its_plan() {
         assert_eq!([plan_word("Mistral Vibe"), plan_word("Alibaba Coding Plan China"), plan_word("MiniMax Plan"), plan_word("Xiaomi Token Plan Europe")],
             ["on Mistral Vibe plan", "on Alibaba Coding Plan China", "on MiniMax Plan", "on Xiaomi Token Plan Europe"]);
-        let run = |cost: f64, provider: Option<&str>, price_m: Option<(f64, f64, f64)>| Block::Done(crate::session::Summary { ended_at: None, tests: None, cut: false, need: None, settling: None, heard: vec![], ok: true, secs: 60.0, turns: 1, compaction: false,
+        let run = |cost: f64, provider: Option<&str>, price_m: Option<(f64, f64, f64)>| Block::Done(crate::session::Summary { ended_at: None, tests: None, cut: false, need: None, settling: None, heard: vec![], helped: vec![], ok: true, secs: 60.0, turns: 1, compaction: false,
             cost: 0.0, usage: Default::default(), stopped: false, routed_chat: false, run_cost: Some(cost), run_usage: Default::default(), estimate: false, basis: Default::default(), uncounted: 0, sub_calls: 0,
             changes: vec![], bill: Some(crate::session::Bill { model: "m".into(), plan: true, provider: provider.map(String::from), price_m, providers: vec![] }) });
         let mut s = Session::new("", "medium");
@@ -10355,7 +10420,7 @@ mod tests {
         let mut sd = Session::new("", "medium");
         sd.blocks.push(Block::Done(crate::session::Summary {
             tests: None,
-            ended_at: None, cut: false, need: None, settling: None, heard: vec![], ok: true, secs: 2.0, turns: 1, compaction: false, cost: 0.0, usage: Default::default(), stopped: false,
+            ended_at: None, cut: false, need: None, settling: None, heard: vec![], helped: vec![], ok: true, secs: 2.0, turns: 1, compaction: false, cost: 0.0, usage: Default::default(), stopped: false,
             routed_chat: false, run_cost: Some(0.0), run_usage: Default::default(), estimate: false, basis: Default::default(), uncounted: 0, sub_calls: 0,
             changes: vec![crate::session::FileChange { path: "src/calc.py".into(), added: 1, removed: 2, ..Default::default() }], bill: None,
         }));

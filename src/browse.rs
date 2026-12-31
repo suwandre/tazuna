@@ -1427,7 +1427,13 @@ impl<F: Fn(Value)> Ways for Window<F> {
 /// What the agent of a conversation has here: the page, and a model that listens to recordings (hear.rs), whose costs and
 /// copies go into tazuna's folder `base`.
 #[derive(Clone, Default)]
-pub struct Offers { pub page: bool, pub ears: bool, pub base: Option<PathBuf> }
+pub struct Offers { pub page: bool, pub ears: bool, pub base: Option<PathBuf>, /** the plan and the helpers (team.rs), which live.rs answers itself */ pub team: Vec<Value> }
+
+/// The answer to a request over the agent's channel (`page_says` writes it).
+pub fn answer_to(request: &Value, result: Value) -> Value {
+    let n = &request["request"]["message"]["id"];
+    json!({"answer": {"type": "control_response", "response": {"subtype": "success", "request_id": request["request_id"], "response": {"mcp_response": {"jsonrpc": "2.0", "id": if n.is_null() { json!(0) } else { n.clone() }, "result": result}}}}})
+}
 
 /// What listen recorded on the page, by the name it was told with (heard, s1), out of the window into a folder of its own.
 fn recorded(name: &str, w: &dyn Ways) -> Result<(PathBuf, PathBuf), String> {
@@ -1457,7 +1463,7 @@ pub fn message(desk: &Arc<Desk>, request: &Value, mode: &str, project: &Path, st
     match m["method"].as_str().unwrap_or_default() {
         "initialize" => say(answer(json!({"protocolVersion": m["params"]["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": SERVER, "version": env!("CARGO_PKG_VERSION")}}), &n)),
         "tools/list" => {
-            let tools: Vec<Value> = [has.page.then(tool), has.ears.then(crate::hear::tool)].into_iter().flatten().collect();
+            let tools: Vec<Value> = [has.page.then(tool), has.ears.then(crate::hear::tool)].into_iter().flatten().chain(has.team).collect();
             say(answer(json!({"tools": tools}), &n));
         }
         "tools/call" if stopped => say(answer(json!({"content": [text(STOPPED.into())], "isError": true}), &n)),
@@ -2188,12 +2194,12 @@ mod tests {
         assert_eq!(rx.recv().unwrap()["answer"]["response"]["response"]["mcp_response"]["result"]["content"][0]["text"], STOPPED);
         // who has what: the page, a listener, both, neither
         let names = |page: bool, ears: bool| {
-            message(&desk, &ask(json!({"id": 5, "method": "tools/list"})), "auto", here, false, Offers { page, ears, base: None }, say(&tx));
+            message(&desk, &ask(json!({"id": 5, "method": "tools/list"})), "auto", here, false, Offers { page, ears, ..Offers::default() }, say(&tx));
             rx.recv().unwrap()["answer"]["response"]["response"]["mcp_response"]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect::<Vec<_>>().join(" ")
         };
         assert_eq!([names(true, false), names(false, true), names(true, true), names(false, false)], ["browser", "hear", "browser hear", ""]);
         // a recording of the page's is fetched out of the window first; without a page the same name is a file's
-        let hear = |n: u64, page: bool, stopped: bool| message(&desk, &ask(json!({"id": n, "method": "tools/call", "params": {"name": "hear", "arguments": {"path": "heard"}}})), "auto", here, stopped, Offers { page, ears: true, base: None }, say(&tx));
+        let hear = |n: u64, page: bool, stopped: bool| message(&desk, &ask(json!({"id": n, "method": "tools/call", "params": {"name": "hear", "arguments": {"path": "heard"}}})), "auto", here, stopped, Offers { page, ears: true, ..Offers::default() }, say(&tx));
         let told = || { let r = rx.recv().unwrap()["answer"]["response"]["response"]["mcp_response"]["result"].clone(); assert_eq!(r["isError"], true); r["content"][0]["text"].as_str().unwrap().to_string() };
         hear(6, false, false);
         assert!(told().starts_with("Not heard: nobody listens any more: "), "it went on to the listener (none in a test's other threads)");

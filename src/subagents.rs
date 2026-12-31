@@ -283,6 +283,12 @@ pub fn apply(subs: &mut Vec<Sub>, e: &Value, block: usize, now_w: f64, cwd: &str
             if !said.is_empty() && tool != "ToolSearch" {
                 s.steps.push((secs, tool.to_string(), said.to_string()));
             }
+            // one tazuna runs (team.rs) has no transcript of claude's: it says its model and its sums itself
+            if let l @ Value::Object(_) = &e["tazuna_log"] {
+                let g = &mut s.log;
+                (g.model, g.calls, g.input, g.cached, g.out) = (l["model"].as_str().unwrap_or_default().into(), n(&l["calls"]).unwrap_or(0), n(&l["in"]).unwrap_or(0), n(&l["cached"]).unwrap_or(0), n(&l["out"]).unwrap_or(0));
+                g.cost = l["cost"].as_f64();
+            }
             if read {
                 s.read();
             }

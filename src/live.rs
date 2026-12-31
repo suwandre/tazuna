@@ -43,6 +43,8 @@ const API_SCOPE_RULE: &str = "\n- Do not change or remove exported APIs that cod
 pub fn is_command(text: &str) -> bool {
     text.trim_start().strip_prefix('/').and_then(|t| t.split_whitespace().next())
         .is_some_and(|w| !w.is_empty() && w.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_' || c == ':'))
+        // (the agent's work, whatever it begins with)
+        && crate::team::job(text).is_none()
 }
 
 /// The own loop (0.0.96): providers drop a model's earlier reasoning (DeepSeek through SubRouter's foxrouter and LingAI,
@@ -1317,10 +1319,44 @@ pub struct Live {
     /// `--add-dir`, the own loop's TAZUNA_ADD_DIRS (its permission checks count them as the project), the review sandbox's
     /// writable roots. Recorded (`harness_dirs`), so a resumed conversation keeps them (`heard_before`).
     pub add_dirs: Vec<PathBuf>,
+    /// `/build` (team.rs): whether this conversation has helpers and the plan, and since its first message (`first`: claude
+    /// has the tools in its first prompt; `auto`: the rule in the instructions too). Recorded (`harness_team`), so that a
+    /// resumed conversation keeps its prompt.
+    led: Option<Led>,
+    /// Who they are now: made when first needed, again after a change of the model.
+    team: Option<crate::team::Team>,
+    plan: crate::team::Plan,
+    crew: std::sync::Arc<crate::team::Crew>,
+    /// What its helpers cost, for `--run`'s last line.
+    pub helped: f64,
+    /// This conversation is itself a helper's, by its id: in no list, its questions the lead's.
+    helper: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Led {
+    first: bool,
+    auto: bool,
 }
 
 impl Live {
     pub fn new(model: &str, effort: &str) -> Result<Self> {
+        Self::at(model, effort, "")
+    }
+
+    /// A helper's conversation (team.rs) on `who`.
+    pub fn helper(who: &crate::team::Who, id: &str) -> Result<Self> {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let mut l = Self::at(&who.model, &who.effort, &format!("-{id}-{}", N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)))?;
+        l.helper = Some(id.to_string());
+        (l.provider, l.price) = who.route.clone().map_or((None, None), |(u, k, p)| (Some((u, k)), Some(p).filter(|p| !p.is_empty())));
+        // (its calls follow each other: a longer life costs more to store and is never used)
+        (l.profile, l.verify, l.recall, l.cache_ttl) = (Profile::Repo, verify::Mode::Off, false, Some("5m".into()));
+        Ok(l)
+    }
+
+    /// `end`: the end of its recording's name, for one of several conversations of this process.
+    fn at(model: &str, effort: &str, end: &str) -> Result<Self> {
         let cwd = std::env::current_dir()?;
         let data = data_dir()?;
         let sessions = data.join("sessions");
@@ -1328,7 +1364,7 @@ impl Live {
         let dir = cwd.file_name().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
         // the pid keeps sessions started in the same second in same-named directories apart
-        let rec_path = sessions.join(format!("{stamp}-{dir}-{}.jsonl", std::process::id()));
+        let rec_path = sessions.join(format!("{stamp}-{dir}-{}{end}.jsonl", std::process::id()));
         let mut rec = File::create(&rec_path).with_context(|| format!("creating {}", rec_path.display()))?;
         // same header as recordings/record.py, so a live session replays like any recording
         writeln!(rec, "{}", json!({"t": 0, "prompt": "", "effort": effort, "model": model, "cwd": cwd}))?;
@@ -1475,7 +1511,18 @@ impl Live {
             escalate: None,
             escalated: false,
             add_dirs: Vec::new(),
+            led: None,
+            team: None,
+            plan: Default::default(),
+            crew: Default::default(),
+            helped: 0.0,
+            helper: None,
         })
+    }
+
+    /// Nobody opens this conversation again: a headless run's, a helper's.
+    fn quiet(&self) -> bool {
+        self.mode == "headless" || self.helper.is_some()
     }
 
     pub fn elapsed_ms(&self) -> f64 {
@@ -1672,6 +1719,12 @@ impl Live {
         if e["type"] == "harness_user" {
             self.last_heard = e["text"].as_str().map(|t| (t.to_string(), self.last_assistant.clone(), e["images"] == true));
         }
+        if e["type"] == "harness_team" {
+            self.led = (e["on"] == true).then(|| Led { first: e["first"] == true, auto: e["auto"] == true });
+        }
+        if e["type"] == "harness_plan" {
+            self.plan = crate::team::Plan::read(&e["steps"]);
+        }
         if e["type"] == "harness_dirs" {
             self.add_dirs = e["dirs"].as_array().into_iter().flatten().filter_map(|d| d.as_str().map(PathBuf::from)).collect();
         }
@@ -1830,6 +1883,9 @@ impl Live {
     #[inline(never)]
     fn send_message(&mut self, text: &str, attach: bool) -> Result<(f64, Value)> {
         self.within_cap()?;
+        if let Some(what) = crate::team::job(text).filter(|_| !self.has_own_build()) {
+            self.lead(what)?;
+        }
         // held while the tests run, and while a turn a chat handed over runs: it goes to the session's own conversation after
         // that turn (`hand_back`), not into the one thrown away; and behind anything held before it
         // behind a hand-off that waits only for background commands, it starts now (send_held lets it pass)
@@ -1995,6 +2051,13 @@ impl Live {
         let told = (typed && sent.is_none()).then(|| self.named(text, |h| {
             held.iter().rev().filter(|c| c.epoch == switches).flat_map(|c| &c.chats).find(|c| c.handle == h).map(|c| c.messages)
         })).flatten();
+        // `/build`: the user's words and how to work (team.rs)
+        let brief = if sent.is_none() && !self.has_own_build() && self.led.is_some() { crate::team::job(text).map(|what| {
+            let open = crate::looprun::open_items(&std::fs::read_to_string(self.cwd.join("TODO.md")).unwrap_or_default()).len();
+            let brief = self.team().brief(what, open);
+            if carry.is_empty() { brief } else { with_earlier(&brief, &carry) }
+        }) } else { None };
+        let first = brief.or(first);
         let sent = first.as_deref().unwrap_or(text);
         let went: Vec<crate::recap::Recap> = went.into_iter().chain(told).collect();
         let sent = match &went[..] {
@@ -2127,6 +2190,7 @@ impl Live {
         // a picked level that goes along stays picked, also where it is the next model's own start
         let picked = self.claude_effort.as_ref() == Some(&effort);
         self.respawn(model.clone(), effort.clone());
+        self.team = None; // (made for its lead)
         self.provider = route.as_ref().map(|(u, k, _)| (u.clone(), k.clone()));
         self.guess_unpicked();
         self.effort_unpicked &= !picked;
@@ -2190,6 +2254,7 @@ impl Live {
             self.respawn(self.model.clone(), effort.clone());
         }
         self.effort_unpicked = false;
+        self.team = None;
         // a model without levels: "none", never "effort:  for the rest of the session" (design review 14)
         let level = if effort.is_empty() { "none" } else { effort.as_str() };
         let text = if self.provider.is_some() {
@@ -2356,6 +2421,7 @@ impl Live {
         self.seen_elsewhere(); // the caller reads all of it now
         // a conversation's own: a resumed one gets its folders back from its recordings (`heard_before`)
         self.add_dirs.clear();
+        (self.led, self.team, self.plan) = (None, None, Default::default());
         (self.carry, self.continues, self.earlier, self.resume_at, self.pending_resume) = (Vec::new(), None, Vec::new(), None, None);
         (self.recap, self.recap_sent, self.earlier_tool) = (None, vec![], None);
         self.recall = crate::recall::enabled();
@@ -2415,7 +2481,9 @@ impl Live {
         let always = allow && always && req["request"]["from_text"] != true && req["request"]["outside"] != true && req["request"]["handoff"] != true
             && req["request"]["risky"].is_null();
         if always {
-            self.allowed.insert(always_key(&req));
+            let key = always_key(&req);
+            self.crew.tell_all(|| crate::team::Word::Allowed(key.clone()));
+            self.allowed.insert(key);
         }
         // an approved plan leaves plan mode: edits go ahead, commands still ask
         let leave_plan = (allow && tool == "ExitPlanMode").then(|| json!([{"type": "setMode", "mode": "acceptEdits", "destination": "session"}]));
@@ -2470,6 +2538,12 @@ impl Live {
         // the page's own question, not the agent's: its answer goes to the page
         if !req["request"]["page"].is_null() {
             return self.desk.answered(req["request_id"].as_str().unwrap_or_default(), allow, false);
+        }
+        // a helper's question (team.rs)
+        if let Some(h) = req["request"]["helper"].as_str() {
+            let id = req["request_id"].as_str().and_then(|i| i.strip_prefix(h)?.strip_prefix('/')).unwrap_or_default().to_string();
+            self.crew.tell(h, crate::team::Word::Answer { id, allow, input: req["request"]["input"].clone() });
+            return;
         }
         // an allowed lean bash command may move its shell (`cd`): the next question is read from where it went
         if allow && self.provider.is_none() && req["request"]["tool_name"] == "mcp__lean__bash" {
@@ -2552,6 +2626,7 @@ impl Live {
         let shown = mode;
         let mode = if self.reviewer { "acceptEdits" } else { mode };
         self.permission_mode = mode.to_string();
+        self.crew.tell_all(|| crate::team::Word::Mode(mode.to_string()));
         // auto is tazuna's: claude runs as acceptEdits under it (`turn_mode`), the own loop knows it by name
         let mode = if mode == "auto" && self.provider.is_none() { "acceptEdits" } else { mode };
         // a handed-over turn keeps its own (`turn_mode`): the session's applies to the process `hand_back` starts anew
@@ -2622,6 +2697,7 @@ impl Live {
         if conversation {
             self.checkpoints.truncate(i);
             self.before_here = cp.place.map_or(self.before_here, |p| p.0);
+            self.plan = Default::default();
             self.back_before(&cp);
             if let Some(j) = self.conv.iter().rposition(|c| c.0 == cp.text) {
                 self.conv.truncate(j);
@@ -2814,6 +2890,10 @@ impl Live {
 
     /// Stops one background task (claude's `stop_task`); the run and other tasks go on.
     pub fn stop_task(&mut self, id: &str) -> Option<(f64, Value)> {
+        // (one tazuna runs: team.rs)
+        if self.crew.tell(id, crate::team::Word::Stop) {
+            return Some(self.record(json!({"type": "harness_task_stop", "task": id})));
+        }
         let stdin = self.stdin.as_mut()?;
         self.requests_sent += 1;
         // the task's id in the request's, for claude's answer (a refusal is said: `poll`)
@@ -2905,7 +2985,7 @@ impl Live {
 
     /// The front run's row in `open/` (runlog.rs `OpenRun`), once the conversation has an id to be found by.
     fn note_open(&mut self) {
-        if self.mode == "headless" {
+        if self.quiet() {
             return;
         }
         let line = self.runs.front().filter(|r| !is_command(&r.prompt) && self.session_id().is_some()).map(|r| r.cut(self.elapsed_ms(), &self.meta()));
@@ -2922,7 +3002,7 @@ impl Live {
     /// What became of this conversation in another tazuna process, looked up while nothing runs here (continuity.rs): the
     /// run log's length and the names in `open/`, and the log's new lines only where there are some.
     pub fn elsewhere(&mut self) -> Elsewhere {
-        if !self.idle() || self.fork_next || self.mode == "headless" {
+        if !self.idle() || self.fork_next || self.quiet() {
             return Elsewhere::Nothing;
         }
         let Some(id) = self.conversation_id().map(String::from) else { return Elsewhere::Nothing };
@@ -3017,6 +3097,7 @@ impl Live {
             return None;
         }
         self.desk.over();
+        self.crew.tell_all(|| crate::team::Word::Stop);
         // a stop also answers open questions: no
         while let Some(req) = self.pending.pop_front() {
             self.respond(&req, false, None);
@@ -3072,6 +3153,7 @@ impl Live {
         if let Some(lag) = lag {
             times["lag_ms"] = json!(lag);
         }
+        self.crew.tell_all(|| crate::team::Word::End);
         let start = Instant::now();
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
@@ -3116,6 +3198,218 @@ impl Live {
         self.alone.is_none() && self.handoff.is_none() && self.mode != "headless" && self.profile != Profile::Chat && crate::hear::chosen().is_some()
     }
 
+    /// A task's event into the list the terminal shows (ctrl-b): claude's, or a helper's that tazuna runs (team.rs).
+    fn task_said(&mut self, e: &Value) {
+        let (Some("system"), Some(what), Some(id)) = (e["type"].as_str(), e["subtype"].as_str(), e["task_id"].as_str()) else { return };
+        let at = self.bg.iter().position(|t| t.id == id);
+        match (what, at.map(|i| &mut self.bg[i])) {
+            ("task_started", t) => {
+                // an agent continued with SendMessage starts again under its id: running again, not the ended
+                // row it left (a resumed implementation agent worked for minutes with no sign of it, 2026-11-10)
+                let call = e["tool_use_id"].as_str().map(|c| (c.to_string(), e["prompt"].as_str().unwrap_or_default().to_string()));
+                if let Some(t) = t {
+                    (t.status, t.started, t.ended, t.doing) = ("running".into(), Instant::now(), None, String::new());
+                    if let Some(d) = e["description"].as_str().filter(|d| !d.is_empty()) {
+                        t.description = d.to_string();
+                    }
+                    if let Some(c) = call.filter(|c| !t.calls.iter().any(|(id, _)| *id == c.0)) {
+                        t.calls.push(c);
+                    }
+                } else {
+                    self.bg.push(BgTask { id: id.to_string(), kind: e["task_type"].as_str().unwrap_or("task").to_string(),
+                        description: e["description"].as_str().unwrap_or_default().to_string(), status: "running".into(),
+                        started: Instant::now(), ended: None, output: String::new(),
+                        agent: e["subagent_type"].as_str().unwrap_or_default().to_string(), tokens: 0, tools: 0, doing: String::new(),
+                        calls: call.into_iter().collect() });
+                }
+            }
+            ("task_progress", Some(t)) => {
+                t.tokens = e["usage"]["total_tokens"].as_u64().unwrap_or(t.tokens);
+                t.tools = e["usage"]["tool_uses"].as_u64().unwrap_or(t.tools);
+                // (a helper's sums alone say no step)
+                if let Some(d) = e["description"].as_str().filter(|d| !d.is_empty()) {
+                    t.doing = d.to_string();
+                }
+            }
+            ("task_updated", Some(t)) => if let Some(st) = e["patch"]["status"].as_str() {
+                t.status = st.to_string();
+                if st != "running" {
+                    t.ended.get_or_insert_with(Instant::now);
+                }
+            },
+            ("task_notification", Some(t)) => {
+                t.status = e["status"].as_str().unwrap_or("ended").to_string();
+                t.ended.get_or_insert_with(Instant::now);
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether this conversation has the plan and helpers now (not in a turn a chat handed over, which is another agent's).
+    fn leads(&self) -> bool {
+        self.led.is_some() && self.handoff.is_none() && self.profile != Profile::Chat && self.helper.is_none()
+    }
+
+    /// The project's or the user's own `/build` command: theirs goes first.
+    fn has_own_build(&self) -> bool {
+        crate::behave::expand(&self.cwd, self.behave_scope(), "/build").is_some()
+    }
+
+    /// The helpers by the settings, for the model that leads now.
+    fn made(&self) -> (crate::team::Team, Vec<String>) {
+        let lead = crate::team::Who { model: self.model.clone(), effort: self.effort.clone(), name: crate::ui::model_short(&self.model).to_string(),
+            route: self.provider.clone().map(|(u, k)| (u, k, self.price.clone().unwrap_or_default())) };
+        let all = std::cell::OnceCell::new();
+        crate::team::Team::new(&crate::team::Settings::read(), &lead, crate::team::native(self.profile, self.provider.is_none()), |model, route| {
+            let cs = all.get_or_init(|| crate::app_catalog().unwrap_or_default());
+            let c = match route {
+                None => crate::models::claude_row(cs, model),
+                Some((url, var)) => crate::app_model_choice(cs, &json!({"model": model, "url": url, "key_env": var})),
+            }?;
+            matches!(c.state, crate::models::State::Ready | crate::models::State::Unchecked | crate::models::State::Untrusted).then(|| (c.route.clone(), c.efforts.clone()))
+        })
+    }
+
+    fn team(&mut self) -> &crate::team::Team {
+        if self.team.is_none() {
+            self.team = Some(self.made().0);
+        }
+        self.team.as_ref().expect("set above")
+    }
+
+    /// `/build`: this conversation gets the plan and its helpers, by the settings as they are now. Its agent starts again
+    /// with them where it runs without (the conversation goes on).
+    fn lead(&mut self, what: &str) -> Result<()> {
+        if self.profile == Profile::Chat {
+            bail!("/build works on a project's files: this is a chat without any. Open the project's folder first");
+        }
+        if self.boss.is_some() {
+            bail!("/build has helpers of its own: turn /boss off first");
+        }
+        if self.handoff.is_some() {
+            bail!("wait until the run has finished (or stop it with esc), then /build");
+        }
+        if what.is_empty() && self.conv.is_empty() && self.session_id().is_none() && crate::looprun::open_items(&std::fs::read_to_string(self.cwd.join("TODO.md")).unwrap_or_default()).is_empty() {
+            bail!("What to build? /build and what you want, or a TODO.md with open items (\"- [ ] item\") in this folder");
+        }
+        let (team, missing) = self.made();
+        if self.led.is_some() && self.team.as_ref().is_none_or(|t| *t == team) {
+            self.team = Some(team);
+            return Ok(());
+        }
+        // (a message into the reply at work goes by the helpers it has)
+        if !self.idle() {
+            if self.led.is_some() { return Ok(()) }
+            bail!("wait until the run has finished (or stop it with esc), then /build");
+        }
+        let led = self.led.unwrap_or(Led { first: self.session_id.is_none(), auto: false });
+        (self.led, self.team) = (Some(led), Some(team));
+        if self.child.is_some() {
+            self.respawn(self.model.clone(), self.effort.clone());
+        }
+        let e = self.record(json!({"type": "harness_team", "on": true, "first": led.first, "auto": led.auto}));
+        self.outbox.push(e);
+        for m in missing {
+            let e = self.record(json!({"type": "harness_info", "text": format!("{m}: the lead does its part itself (/subagents, or Settings > Subagents)")}));
+            self.outbox.push(e);
+        }
+        Ok(())
+    }
+
+    /// A new conversation with helpers from its start ("Auto" in the settings), decided as its first agent starts.
+    fn lead_by_itself(&mut self) {
+        let fresh = self.led.is_none() && self.session_id.is_none() && self.continues.is_none() && self.handoff.is_none() && self.helper.is_none();
+        if !fresh || self.mode == "headless" || self.alone.is_some() || self.boss.is_some() || self.profile == Profile::Chat || cfg!(test) || !crate::team::Settings::read().auto() {
+            return;
+        }
+        self.led = Some(Led { first: true, auto: true });
+        let e = self.record(json!({"type": "harness_team", "on": true, "first": true, "auto": true}));
+        self.outbox.push(e);
+    }
+
+    /// A call of the plan or for a helper: answered here, or by the helper once it is done. None: another tool's.
+    fn team_call(&mut self, e: &Value) -> Option<Option<(f64, Value)>> {
+        let (p, now) = (&e["request"]["message"]["params"], |t: String, bad: bool| crate::browse::answer_to(e, json!({"content": [{"type": "text", "text": t}], "isError": bad})));
+        match p["name"].as_str()? {
+            crate::team::PLAN => {
+                let was = self.plan.clone();
+                let r = self.plan.call(&p["arguments"]);
+                let line = now(r.clone().unwrap_or_else(|e| e), r.is_err());
+                self.page_says(line);
+                let steps = self.plan.json();
+                Some((self.plan != was).then(|| self.record(json!({"type": "harness_plan", "steps": steps}))))
+            }
+            crate::team::HELPER => {
+                if self.interrupting.is_some() {
+                    self.page_says(now("The user stopped this.".into(), true));
+                    return Some(None);
+                }
+                let team = self.team().clone();
+                let (cwd, dirs, alone, note, mode, cap) = (self.cwd.clone(), self.add_dirs.clone(), self.alone.clone(), self.alone_note.clone(), self.mode, self.bash_cap);
+                let (user_settings, instructions, any, pauses) = (self.user_settings, self.project_instructions, self.data_any, self.plan_full);
+                let from = crate::team::From { team, mode: self.permission_mode.clone(), allowed: self.allowed.clone(), settings: Box::new(move |l: &mut Live| {
+                    (l.cwd, l.add_dirs, l.alone, l.alone_note, l.mode, l.bash_cap) = (cwd, dirs, alone, note, mode, cap);
+                    (l.user_settings, l.project_instructions, l.data_any, l.plan_full) = (user_settings, instructions, any, pauses);
+                }) };
+                let (tx, g, e2) = (self.tx.clone(), self.generation, e.clone());
+                let say = move |v: Value| {
+                    let v = match v.get("report") {
+                        Some(r) => crate::browse::answer_to(&e2, json!({"content": [{"type": "text", "text": r[0]}], "isError": r[1]})),
+                        None => v,
+                    };
+                    let _ = tx.send((g, Msg::Page(v)));
+                };
+                let call = p["_meta"]["claudecode/toolUseId"].as_str().unwrap_or_default();
+                if let Err(why) = crate::team::begin(&self.crew, from, call, &p["arguments"], say) {
+                    self.page_says(now(why, true));
+                }
+                Some(None)
+            }
+            _ => None,
+        }
+    }
+
+    // ── what a helper's thread needs of its conversation (team.rs) ──
+
+    pub fn allow_all(&mut self, keys: std::collections::HashSet<String>) {
+        self.allowed.extend(keys);
+    }
+
+    /// The question it waits with.
+    pub fn asks_now(&self) -> Option<&Value> {
+        self.pending.front()
+    }
+
+    /// The user's answer to that question, with their choices in its input.
+    pub fn answer_with(&mut self, allow: bool, input: Value) -> Option<(f64, Value)> {
+        self.pending.front_mut()?["request"]["input"] = input;
+        self.answer(allow, false)
+    }
+
+    /// "Always", said elsewhere in this conversation: the questions it covers are answered.
+    pub fn allowed_now(&mut self, key: &str) -> Vec<(f64, Value)> {
+        self.allowed.insert(key.to_string());
+        let mut out = vec![];
+        while self.pending.front().is_some_and(|r| self.allowed.contains(&always_key(r)) && ["from_text", "outside", "handoff"].iter().all(|k| r["request"][*k] != true) && r["request"]["risky"].is_null()) {
+            out.extend(self.answer(true, false));
+        }
+        out
+    }
+
+    pub fn at_work(&self) -> bool {
+        !self.runs.is_empty()
+    }
+
+    /// Nothing of it is billed: Claude on the plan, or a provider's plan.
+    pub fn is_on_plan(&self) -> bool {
+        if self.provider.is_some() { self.on_plan() } else { self.claude_bill.0 }
+    }
+
+    /// Who is paid for it.
+    pub fn paid_to(&self) -> String {
+        self.provider.as_ref().map(|(u, k)| crate::models::provider_name(u, k)).or_else(|| self.claude_bill.1.map(String::from)).unwrap_or_else(|| "Claude".into())
+    }
+
     /// What the page has to say (`Msg::Page`). Its questions wait with the others; full answers them itself, but for a
     /// sign-in, which only the user can do.
     fn page_says(&mut self, v: Value) -> Option<(f64, Value)> {
@@ -3126,8 +3420,36 @@ impl Live {
         if let Some(p) = v.get("heard") {
             return Some(self.record(json!({"type": "harness_heard", "cost": p["cost"], "model": p["model"], "via": p["via"]})));
         }
+        // (a helper's: its start, steps and end, its own messages, what it cost)
+        if let Some(mut e) = v.get("task").cloned() {
+            e["tazuna_w"] = json!(wall_now());
+            self.task_said(&e);
+            return Some(self.record(e));
+        }
+        if let Some(e) = v.get("sub") {
+            return Some(self.record(e.clone()));
+        }
+        if let Some(h) = v.get("helped") {
+            self.helped += h["cost"].as_f64().unwrap_or(0.0);
+            let mut e = h.clone();
+            e["type"] = json!("harness_helped");
+            return Some(self.record(e));
+        }
         if let Some(id) = v.get("gone") {
             return self.take_back(id);
+        }
+        if v["ask"]["request"]["helper"].is_string() {
+            let mut e = v["ask"].clone();
+            if self.interrupting.is_some() {
+                self.respond(&e, false, None);
+                return None;
+            }
+            e["asked"] = json!(format!("{}-{:x}", e["request_id"].as_str().unwrap_or_default(), SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
+            let tool = e["request"]["tool_name"].as_str().unwrap_or_default().to_string();
+            let scope = if e["request"]["outside"] == true { "once only: outside the project" } else if e["request"]["from_text"] == true { "once only: the model wrote this call as text" } else if e["request"]["risky"].is_null() { always_scope(&tool) } else { RISKY_ONCE };
+            let q = json!({"type": "harness_permission", "tool": tool, "input": e["request"]["input"], "scope": scope});
+            self.pending.push_back(e);
+            return Some(self.record(q));
         }
         let mut e = v.get("ask")?.clone();
         let full = self.permission_mode == "bypassPermissions" && e["request"]["page"]["kind"] != "login";
@@ -3171,14 +3493,14 @@ impl Live {
                         self.note_open();
                         // the worktree claude keeps this session in, as its ~/.claude.json says (read only; nothing where
                         // it cannot be read): the window's "Worktree only" (session.rs)
-                        if self.provider.is_none() && self.mode != "headless"
+                        if self.provider.is_none() && !self.quiet()
                             && let Some(w) = self.session_id.as_deref().zip(claude_config()).and_then(|(id, f)| claude_worktree(&f, id))
                         {
                             e["tazuna_worktree"] = json!(w);
                         }
                         self.claude_version = e["claude_code_version"].as_str().map(String::from);
                         self.cancel_queued = e["capabilities"].as_array().is_some_and(|c| c.iter().any(|x| x == "interrupt_cancel_queued_v1"));
-                        if self.mode != "headless" {
+                        if !self.quiet() {
                             // claude's commands and skills here, for the menu of the next conversation in this folder before
                             // its first turn. Only where claude runs its own commands: the own loop's init lists /compact
                             // alone since it compacts (2026-11-27), and saving it erased the folder's claude list (2026-12-02)
@@ -3222,7 +3544,12 @@ impl Live {
                     // a call of the browser tool, over the agent's own channel (browse.rs)
                     if e["type"] == "control_request" && e["request"]["subtype"] == "mcp_message" {
                         let (tx, g) = (self.tx.clone(), self.generation);
-                        let has = crate::browse::Offers { page: self.browses(), ears: self.ears, base: Some(self.places().0.to_path_buf()) };
+                        if self.leads() && e["request"]["message"]["method"] == "tools/call" && let Some(ev) = self.team_call(&e) {
+                            out.extend(ev);
+                            continue;
+                        }
+                        let team = if self.leads() { let first = self.led.is_some_and(|l| l.first); self.team().tools(first) } else { vec![] };
+                        let has = crate::browse::Offers { page: self.browses(), ears: self.ears, base: Some(self.places().0.to_path_buf()), team };
                         crate::browse::message(&self.desk, &e, &self.permission_mode, &self.cwd, self.interrupting.is_some(), has, move |v| drop(tx.send((g, Msg::Page(v)))));
                         continue;
                     }
@@ -3397,39 +3724,6 @@ impl Live {
                         (Some("system"), Some("task_started"), Some(id)) => {
                             let owner = e["parent_task_id"].as_str().filter(|_| e["owned_by_subagent"] == true).map(String::from);
                             self.tasks.insert(id.to_string(), owner);
-                            // an agent continued with SendMessage starts again under its id: running again, not the ended
-                            // row it left (a resumed implementation agent worked for minutes with no sign of it, 2026-11-10)
-                            let call = e["tool_use_id"].as_str().map(|c| (c.to_string(), e["prompt"].as_str().unwrap_or_default().to_string()));
-                            if let Some(t) = self.bg.iter_mut().find(|t| t.id == id) {
-                                (t.status, t.started, t.ended, t.doing) = ("running".into(), Instant::now(), None, String::new());
-                                if let Some(d) = e["description"].as_str().filter(|d| !d.is_empty()) {
-                                    t.description = d.to_string();
-                                }
-                                if let Some(c) = call.filter(|c| !t.calls.iter().any(|(id, _)| *id == c.0)) {
-                                    t.calls.push(c);
-                                }
-                            } else {
-                                self.bg.push(BgTask { id: id.to_string(), kind: e["task_type"].as_str().unwrap_or("task").to_string(),
-                                    description: e["description"].as_str().unwrap_or_default().to_string(), status: "running".into(),
-                                    started: Instant::now(), ended: None, output: String::new(),
-                                    agent: e["subagent_type"].as_str().unwrap_or_default().to_string(), tokens: 0, tools: 0, doing: String::new(),
-                                    calls: call.into_iter().collect() });
-                            }
-                        }
-                        (Some("system"), Some("task_progress"), Some(id)) => {
-                            if let Some(t) = self.bg.iter_mut().find(|t| t.id == id) {
-                                t.tokens = e["usage"]["total_tokens"].as_u64().unwrap_or(t.tokens);
-                                t.tools = e["usage"]["tool_uses"].as_u64().unwrap_or(t.tools);
-                                t.doing = e["description"].as_str().unwrap_or_default().to_string();
-                            }
-                        }
-                        (Some("system"), Some("task_updated"), Some(id)) => {
-                            if let (Some(t), Some(st)) = (self.bg.iter_mut().find(|t| t.id == id), e["patch"]["status"].as_str()) {
-                                t.status = st.to_string();
-                                if st != "running" {
-                                    t.ended.get_or_insert_with(Instant::now);
-                                }
-                            }
                         }
                         (Some("system"), Some("task_notification"), Some(id)) => {
                             let before = self.tasks.len();
@@ -3437,13 +3731,10 @@ impl Live {
                             if self.tasks.len() < before && self.tasks.is_empty() {
                                 self.tasks_done = Some(Instant::now());
                             }
-                            if let Some(t) = self.bg.iter_mut().find(|t| t.id == id) {
-                                t.status = e["status"].as_str().unwrap_or("ended").to_string();
-                                t.ended.get_or_insert_with(Instant::now);
-                            }
                         }
                         _ => {}
                     }
+                    self.task_said(&e);
                     // what SubRouter booked for a run that ended seconds ago: no part of what runs now
                     if e["subtype"] == "cost_settled" {
                         self.settled(&e);
@@ -3658,7 +3949,7 @@ impl Live {
     pub fn keep_warm(&mut self, store: Option<f64>, wanted: impl FnOnce() -> bool) {
         // (not `idle`: a server left running in the background is no reason to let the cache go)
         let at_rest = self.runs.is_empty() && !self.verifying && self.held.is_empty() && self.pending.is_empty() && self.handoff.is_none();
-        if self.warming.is_some() || self.warm_off || !at_rest || self.provider.is_some() || self.own_engine || self.mode == "headless" || self.alone.is_some()
+        if self.warming.is_some() || self.warm_off || !at_rest || self.provider.is_some() || self.own_engine || self.quiet() || self.alone.is_some()
             || self.warm_looked.is_some_and(|t| t.elapsed().as_secs() < 20)
         {
             return;
@@ -4089,6 +4380,15 @@ impl Live {
     }
 
     fn meta(&self) -> Value {
+        let mut m = self.meta_all();
+        // a helper's runs count where they were paid, and stand in no list: its session is not one to open
+        if let Some(h) = &self.helper {
+            (m["helper"], m["helper_session"], m["session_id"]) = (json!(h), m["session_id"].take(), Value::Null);
+        }
+        m
+    }
+
+    fn meta_all(&self) -> Value {
         json!({
             "model": self.model, "effort": self.effort, "profile": "cc-mid", "version": env!("CARGO_PKG_VERSION"), "mode": self.mode,
             "verify": match &self.verify { verify::Mode::Auto if self.checks_held.is_some() => "held", verify::Mode::Auto => "auto", verify::Mode::Command(_) => "command", verify::Mode::Off => "off" },
@@ -4160,7 +4460,7 @@ impl Live {
     fn append_log(&self, line: &Value) {
         // one write per line: parallel tazuna runs append to the same log without interleaving. Room at the end of one whose
         // cost comes later, or grows as its cache is kept warm (runlog.rs `amend`)
-        let grows = self.provider.is_none() && self.mode != "headless";
+        let grows = self.provider.is_none() && !self.quiet();
         let room = if grows || self.settling.iter().any(|s| s.1.as_deref() == line["id"].as_str()) { runlog::ROOM } else { "" };
         if let Err(e) = runlog::append(&self.runs_log, &format!("{line}{room}")) {
             eprintln!("run log: {e}");
@@ -4312,6 +4612,11 @@ impl Live {
 
     fn spawn(&mut self) -> Result<()> {
         self.desk.forget(self.session_id.is_none());
+        self.lead_by_itself();
+        let led = self.led.filter(|_| self.leads());
+        if led.is_some() {
+            self.team();
+        }
         if let Some((url, key_env)) = self.provider.clone() {
             // the engine asks before commands (ask, edits, plan) and edits (ask); plan refuses edits
             // the own loop: lean prompt and tools, the repo's instructions in the prompt
@@ -4392,10 +4697,17 @@ impl Live {
             if self.handoff.is_none() {
                 prompt.push_str(&crate::behave::skills_prompt(&crate::behave::skills(&self.cwd, self.behave_scope())));
             }
+            if let Some(t) = self.team.as_ref().filter(|_| led.is_some_and(|l| l.auto)) {
+                prompt.push_str(&format!("\n\n{}", t.rule()));
+            }
             if std::env::var_os("TAZUNA_NO_IDENTITY").is_none() {
                 prompt = identity(&self.model, &url) + &prompt;
             }
             let mut cmd = Command::new(std::env::current_exe().context("locating the tazuna binary")?);
+            cmd.env_remove("TAZUNA_TEAM");
+            if let Some(t) = self.team.as_ref().filter(|_| led.is_some()) {
+                cmd.env("TAZUNA_TEAM", json!(t.tools(false)).to_string());
+            }
             cmd.args(["engine", "--url", &url, "--key-env", &key_env, "--model", &self.model, "--effort", &self.effort, "--permission-mode", self.turn_mode().0])
                 .env("TAZUNA_SYSTEM_PROMPT", &prompt)
                 .env("LEAN_BASH_CAP", self.bash_cap.to_string());
@@ -4450,7 +4762,7 @@ impl Live {
                     cmd.env("TAZUNA_ROUTES", fb);
                 }
             }
-            if self.mode == "headless" {
+            if self.mode == "headless" && self.helper.is_none() {
                 cmd.env("TAZUNA_HEADLESS", "1"); // a task, not a conversation: stopping without a change gets a nudge
             } else {
                 cmd.env("TAZUNA_CAP_LOG", &self.runs_log); // each message's cap: what is left of the user's (engine.rs `task_cap`)
@@ -4494,7 +4806,7 @@ impl Live {
         let page = if self.browses() { crate::browse::TOOL } else { "" };
         self.ears = self.hears();
         let ears = if self.ears { crate::hear::TOOL } else { "" };
-        let allowed = [self.turn_mode().1, if earlier.is_empty() { "" } else { &its }, page, ears].into_iter().filter(|a| !a.is_empty()).collect::<Vec<_>>().join(",");
+        let allowed = [self.turn_mode().1, if earlier.is_empty() { "" } else { &its }, page, ears, if led.is_some() { crate::team::TOOLS } else { "" }].into_iter().filter(|a| !a.is_empty()).collect::<Vec<_>>().join(",");
         if !allowed.is_empty() {
             cmd.args(["--allowedTools", &allowed]);
         }
@@ -4507,8 +4819,12 @@ impl Live {
         }
         // benchmarks (TAZUNA_NO_WEB): Claude's web search runs on Anthropic's servers, past any local network jail; OMP
         // found a held-out task's fix PR with it (2026-11-14)
-        if std::env::var_os("TAZUNA_NO_WEB").is_some() {
-            cmd.args(["--disallowedTools", "WebSearch,WebFetch"]);
+        let no_web = std::env::var_os("TAZUNA_NO_WEB").is_some().then_some("WebSearch,WebFetch");
+        // a helper hands nothing on, asks the user nothing itself and stays in its folder, as claude's own subagents
+        let alone_here = self.helper.is_some().then_some("Agent,Task,AskUserQuestion,EnterPlanMode,EnterWorktree,ScheduleWakeup,CronCreate");
+        let without: Vec<&str> = no_web.into_iter().chain(alone_here).collect();
+        if !without.is_empty() {
+            cmd.args(["--disallowedTools", &without.join(",")]);
         }
         // `--connectors` lets them in (2026-11-06): Claude Code now defers MCP tools (names only until one is used), and
         // the user's set (Jira, Slack, Claude Docs, 8 waiting for a login) measured 22.3k tokens a call against 18.3k
@@ -4538,8 +4854,14 @@ impl Live {
                     cmd.arg("--mcp-config").arg(server.to_string());
                 }
                 let strict = std::env::var_os("TAZUNA_EXPLORER_STRICT").is_some();
+                // a conversation with helpers (team.rs): its reader is the explorer, on the model the settings give it
+                let own = led.and(self.team.as_ref()).map(|t| t.agents());
+                let explorer = match &own {
+                    Some(own) => own.get("explorer").and_then(|a| a["model"].as_str()).map(String::from),
+                    None => self.explorer.clone(),
+                };
                 let explore_rule = self.explorer_provider.as_ref().map(|_| EXPLORE_TOOL_RULE)
-                    .or(self.explorer.as_ref().map(|_| if strict { EXPLORER_STRICT_RULE } else { EXPLORER_RULE }));
+                    .or(explorer.as_ref().map(|_| if strict { EXPLORER_STRICT_RULE } else { EXPLORER_RULE }));
                 // only where verify can test the repo: the rule tells claude that tazuna runs the tests at the end
                 let scoped = self.test_scope && verify::covers(&self.own_checks(), &self.cwd);
                 let pick = if boss && self.boss_pick {
@@ -4565,7 +4887,8 @@ impl Live {
                 let quick = (!scoped && std::env::var_os("TAZUNA_QUICK_BUILD").is_some()).then_some(QUICK_BUILD_RULE);
                 // live only (a bench task stays in its repository), where claude has its worktree tools
                 let worktree = (self.mode != "headless" && !boss && !self.repo_tools_core).then_some(WORKTREE_RULE);
-                let append: Vec<&str> = [direct, callers, self.self_review.then_some(FINISH_RULES), boss.then_some(BOSS_RULE), pick.as_deref(), explore_rule.filter(|_| !boss), self.tester.as_ref().filter(|_| !boss).map(|_| TESTER_RULE), self.batch_calls.then_some(BATCH_RULE), (scoped && std::env::var_os("TAZUNA_TEST_SCOPE_RULE").is_some()).then_some(TEST_SCOPE_RULE), narrow, quick, write_tests, cover_all, lessons.as_deref(), (self.history && has_history(&self.cwd)).then_some(HISTORY_RULE), worktree, self.window.then_some(WINDOW_RULE), Some(self.alone_note.as_str()).filter(|n| !n.is_empty())]
+                let rule = led.is_some_and(|l| l.auto).then(|| self.team.as_ref().map(|t| t.rule())).flatten();
+                let append: Vec<&str> = [direct, callers, self.self_review.then_some(FINISH_RULES), boss.then_some(BOSS_RULE), pick.as_deref(), explore_rule.filter(|_| !boss), self.tester.as_ref().filter(|_| !boss).map(|_| TESTER_RULE), self.batch_calls.then_some(BATCH_RULE), (scoped && std::env::var_os("TAZUNA_TEST_SCOPE_RULE").is_some()).then_some(TEST_SCOPE_RULE), narrow, quick, write_tests, cover_all, lessons.as_deref(), (self.history && has_history(&self.cwd)).then_some(HISTORY_RULE), worktree, self.window.then_some(WINDOW_RULE), rule.as_deref(), Some(self.alone_note.as_str()).filter(|n| !n.is_empty())]
                     .into_iter()
                     .flatten()
                     .collect();
@@ -4577,10 +4900,21 @@ impl Live {
                     // at all and scored no better; medium was the cheapest and best (2026-11-02)
                     let strong = (self.boss_pick || self.boss_escalate).then_some(BOSS_STRONG);
                     cmd.args(["--agents", &subagents(Some(m), Some(m), Some(m), Some(self.boss_effort.as_deref().unwrap_or(BOSS_EFFORT)), strong, scoped)]);
-                } else if self.explorer.is_some() || self.tester.is_some() {
+                } else if let Some(own) = own.filter(|o| !o.is_empty()) {
+                    let base = subagents(explorer.as_deref(), self.tester.as_deref(), None, Some(BOSS_EFFORT), None, scoped);
+                    let mut agents: serde_json::Map<String, Value> = serde_json::from_str(&base)?;
+                    for (name, a) in own {
+                        match agents.get_mut(&name) {
+                            // (the explorer's own words stay: the same agent as without helpers)
+                            Some(e) => e["effort"] = a["effort"].clone(),
+                            None => drop(agents.insert(name, a)),
+                        }
+                    }
+                    cmd.args(["--agents", &Value::Object(agents).to_string()]);
+                } else if explorer.is_some() || self.tester.is_some() {
                     // the explorer and tester at medium too: without an effort of their own they ran at the session's (xhigh
                     // in the user's sessions), where the boss's Haiku workers cost 2.3x medium for no better score
-                    cmd.args(["--agents", &subagents(self.explorer.as_deref(), self.tester.as_deref(), None, Some(BOSS_EFFORT), None, scoped)]);
+                    cmd.args(["--agents", &subagents(explorer.as_deref(), self.tester.as_deref(), None, Some(BOSS_EFFORT), None, scoped)]);
                 }
             }
             Profile::RepoLean => {
@@ -4665,7 +4999,7 @@ impl Live {
             cmd.arg("--mcp-config").arg(json!({"mcpServers": {HISTORY: {"type": "stdio", "command": exe, "args": ["mcp"], "env": env}}}).to_string());
         }
         // the page in the window, and who listens to recordings: tazuna is their server itself, over claude's own control channel
-        if self.browses() || self.ears {
+        if self.browses() || self.ears || led.is_some() {
             cmd.arg("--mcp-config").arg(json!({"mcpServers": {crate::browse::SERVER: {"type": "sdk", "name": crate::browse::SERVER}}}).to_string());
         }
         let mut settings = json!({});
@@ -4789,10 +5123,18 @@ impl Drop for Live {
         for d in [self.diag_dir.take(), self.pause_dir.take()].into_iter().flatten() {
             let _ = std::fs::remove_dir_all(d);
         }
-        if self.mode != "headless" {
+        if !self.quiet() {
             self.leave("");
         }
-        crate::sync::leave();
+        // its helpers end with it, each with its own process
+        self.crew.tell_all(|| crate::team::Word::End);
+        let until = Instant::now() + std::time::Duration::from_secs(2);
+        while self.crew.working() && Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if self.helper.is_none() {
+            crate::sync::leave();
+        }
         let running = self.left.unwrap_or(!self.runs.is_empty());
         if let Some(mut c) = self.child.take() {
             // quitting mid-run (ctrl-d): the engine's command runs in a process group of its own, which killing the engine

@@ -64,8 +64,8 @@ fn kind(t: &Tool, s: &Session) -> (Kind, String) {
         "fetch" | "WebFetch" => (Kind::Fetched, String::new()),
         "earlier" => (Kind::Recalled, String::new()),
         "hear" => (Kind::Heard, String::new()),
-        "Agent" | "Task" | "agent" => (Kind::Asked, t.id.clone()),
-        "TodoWrite" => (Kind::Planned, String::new()),
+        "Agent" | "Task" | "agent" | "helper" => (Kind::Asked, t.id.clone()),
+        "TodoWrite" | "plan" => (Kind::Planned, String::new()),
         _ => (Kind::Used, String::new()),
     }
 }
@@ -163,7 +163,7 @@ fn named(t: &Tool, s: &Session) -> String {
         },
         "WebSearch" | "search" if !tool_arg(t, "query").is_empty() => quoted("query"),
         "Skill" => format!("the {} skill", tool_summary(t, s)),
-        "agent" => tool_arg(t, "description").to_string(),
+        "agent" | "helper" => tool_arg(t, "description").to_string(),
         "bash" | "fetch" | "WebFetch" | "earlier" | "browser" | "hear" | "Agent" | "Task" => tool_summary(t, s),
         // an MCP server's tool: the server's name and its own
         n => n.strip_prefix("mcp__").unwrap_or(n).replacen("__", " ", 1),
@@ -487,8 +487,8 @@ fn doing_now(t: &Tool) -> &'static str {
         "fetch" | "WebFetch" => "fetching",
         "earlier" => "recalling",
         "hear" => "hearing",
-        "Agent" | "Task" | "agent" => "asking",
-        "TodoWrite" => "planning",
+        "Agent" | "Task" | "agent" | "helper" => "asking",
+        "TodoWrite" | "plan" => "planning",
         _ => "using",
     }
 }
@@ -549,7 +549,7 @@ pub(super) fn rows(base: usize, blocks: &[Block], s: &Session, v: &View, th: &Th
             x => ellipsis(&x, room),
         };
         // (a call the plan's pause holds has not begun; a subagent has, and waits itself)
-        let verb = if s.paused.is_some() && !matches!(short_name(&t.name), "Agent" | "Task" | "agent") { "next" } else { doing_now(t) };
+        let verb = if s.paused.is_some() && !matches!(short_name(&t.name), "Agent" | "Task" | "agent" | "helper") { "next" } else { doing_now(t) };
         out.push((row(spin_of(s, v, th), verb, vec![Span::styled(what, st(th.text))], said, "", th), *k));
         // an agent's own step at the moment, in its place under its row
         if let Some((_, step)) = t.sub.as_ref().filter(|x| !x.1.is_empty()) {
@@ -572,7 +572,7 @@ pub(super) fn question(t: &Tool, s: &Session, v: &View, th: &Theme, o: &Opts, wi
         n @ ("read" | "write" | "edit") => (match n { "read" => "read", "edit" => "edit", _ => "write" }, tool_summary(t, s)),
         "Grep" | "Glob" => ("search", tool_summary(t, s)),
         // (one at work: the question is about a call of its own, which stands under this conversation)
-        "Agent" | "Task" | "agent" => ("ask", tool_summary(t, s)),
+        "Agent" | "Task" | "agent" | "helper" => ("ask", tool_summary(t, s)),
         n => (if matches!(n, "fetch" | "WebFetch") { "fetch" } else { "use" }, safe(&t.input["url"].as_str().map_or_else(|| format!("{} {}", named(t, s), t.input), String::from))),
     };
     let mut out = vec![row(("?", th.warn), verb, vec![Span::styled(what, st(th.text))], vec![Span::styled("  waits for your answer", st(th.faint))], "", th)];

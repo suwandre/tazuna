@@ -55,6 +55,7 @@ mod sandbox;
 mod select;
 mod session;
 mod subagents;
+mod team;
 mod trust;
 mod turns;
 mod ui;
@@ -2087,8 +2088,8 @@ impl std::io::Write for Answer<'_> {
 }
 
 /// What a window may ask of its tazuna, by name; anything else is left out.
-const OPS: [&str; 82] = ["phone", "sync", "computers", "pic", "alone", "allow_checks", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "seller_costs", "seller_facts", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "chats", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
-    "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "git", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall", "keep_warm", "pause_at_limit", "go_on", "ears",
+const OPS: [&str; 83] = ["phone", "sync", "computers", "pic", "alone", "allow_checks", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "seller_costs", "seller_facts", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "chats", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
+    "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "git", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall", "keep_warm", "pause_at_limit", "go_on", "ears", "team",
     "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_restore", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
 
 /// `tazuna app-server [flags]` (2026-11-15): tazuna's core behind the desktop app (docs/DESKTOP.md). Commands come as JSON
@@ -3127,7 +3128,7 @@ fn app_server(a: &Args) -> Result<()> {
                             let _ = writeln!(o, "{}", json!({"type": "settings", "providers": providers, "data_any": live.data_any, "route": route_on(),
                                 "unsaved": unsaved.take(), "keys_error": models::keys_unreadable(), "model_blocked": untrusted_in_use(&live).is_some(),
                                 "version": env!("CARGO_PKG_VERSION"), "spend_cap": live::spend_cap(), "spent_24h": live::paid_since(&labels::dir()?.join("runs.jsonl"), now.saturating_sub(86_400)),
-                                "autocompact": live::autocompact(), "recall": recall::enabled(), "keep_warm": live::keeps_warm(), "pause_at_limit": pause::wanted(), "ears": hear::view(|| app_catalog().unwrap_or_default()), "reasoning_as_text": match live::reasoning_as_text() { Some(true) => "on", Some(false) => "off", None => "auto" }}));
+                                "autocompact": live::autocompact(), "recall": recall::enabled(), "keep_warm": live::keeps_warm(), "pause_at_limit": pause::wanted(), "team": team::Settings::read().view(), "ears": hear::view(|| app_catalog().unwrap_or_default()), "reasoning_as_text": match live::reasoning_as_text() { Some(true) => "on", Some(false) => "off", None => "auto" }}));
                             let _ = o.flush();
                         }
                         // a provider's key from the settings page: saved and its host trusted, as /login does
@@ -3289,6 +3290,8 @@ fn app_server(a: &Args) -> Result<()> {
                         Some("pause_at_limit") => {
                             unsaved = keep_setting(pause::file(), (cmd["on"] == true).then_some("on")).err().map(|e| format!("{e:#}"));
                         }
+                        // which models help with a big job, and when (team.rs): from the next conversation, or the next /build
+                        Some("team") => unsaved = team::set(&cmd).err(),
                         Some("go_on") => {
                             if let Err(e) = live.go_on() {
                                 s.apply(&json!({"type": "harness_info", "text": format!("it could not go on: {e:#}")}), live.elapsed_ms());
@@ -3702,7 +3705,10 @@ fn headless(prompt_file: &PathBuf, a: &Args) -> Result<()> {
         // answers when it runs on another provider (`--explorer MODEL@URL`)
         let explorer = live.explorer_cost();
         r["explorer_cost_usd"] = json!(explorer);
-        r["total_cost_usd"] = json!(((cost + explorer) * 1e6).round() / 1e6);
+        if live.helped > 0.0 {
+            r["helpers_cost_usd"] = json!((live.helped * 1e6).round() / 1e6); // (on other models, tazuna's own: team.rs)
+        }
+        r["total_cost_usd"] = json!(((cost + explorer + live.helped) * 1e6).round() / 1e6);
     }
     if !thens.is_empty() {
         r["answers"] = json!(answers);
@@ -4931,7 +4937,7 @@ fn keys_rows() -> Vec<(String, ui::Tone)> {
             ("shift-tab", "the next permission mode")]),
         ("With /vim on", &[("esc", "normal mode; i a o I A O, enter: back to typing"), ("h l w b e 0 ^ $", "move (W B E: between spaces; j k gg G: by lines)"),
             ("f t F T", "to a letter of the line, or next to it"), ("d c y", "with one of these, iw, aw, or twice: cut, change, copy"), ("x r p P u", "a letter out, another for it, put back, undo")]),
-        ("While it works", &[("esc", "stop"), ("ctrl-b", "the tasks running in the background")]),
+        ("While it works", &[("esc", "stop"), ("ctrl-b", "the tasks running in the background"), ("ctrl-p", "the plan, where the agent has one (/build)")]),
         ("The screen", &[("ctrl-t", "the other design (zen, cockpit)"), ("ctrl-o", "open or fold every step"), ("ctrl-l", "draw the screen again"), ("ctrl-d, /exit", "leave (tazuna -c comes back)"),
             ("wheel, PgUp", "scroll the conversation (PgDn back down)"), ("drag", "select and copy"), ("click", "a line in full"),
             ("ctrl-s", "mouse off, for the terminal's own selection")]),
@@ -8243,6 +8249,8 @@ fn run_live(
             KeyCode::Char('d') if ctrl => {
                 quit_at = Some(Instant::now());
             }
+            // the plan's list under the transcript (team.rs), as a click on its row
+            KeyCode::Char('p') if ctrl && !s.plan.is_empty() => ui::toggle(&s, &mut v, ui::PLAN_ROW),
             KeyCode::Char('t') if ctrl => {
                 v.design = v.design.next();
                 v.design.save();
@@ -8594,6 +8602,12 @@ fn run_live(
                             v.list = Some(info_panel("listen", hear::panel(&all, no.as_deref()).into_iter().map(|(l, dim)| (l, if dim { ui::Tone::Dim } else { ui::Tone::Plain })).collect()));
                         }
                     }
+                    continue;
+                }
+                // /subagents: which models help, and when (team.rs), as in the app's Settings
+                if text == "/subagents" || text.starts_with("/subagents ") {
+                    let said = team::command(text["/subagents".len()..].trim(), live.provider.is_none(), &app_catalog().unwrap_or_default());
+                    v.list = Some(info_panel("subagents", team::panel(said).into_iter().map(|(l, dim)| (l, if dim { ui::Tone::Dim } else { ui::Tone::Plain })).collect()));
                     continue;
                 }
                 // /keep-warm on|off: whether a paused Claude conversation's cache is kept warm. Kept, as in the app's Settings

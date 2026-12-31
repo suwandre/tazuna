@@ -334,6 +334,10 @@ pub fn short_followup(text: &str, in_conversation: bool) -> bool {
 }
 
 pub fn code_signals(text: &str, cwd: &Path) -> Vec<String> {
+    // (tazuna's own command for the agent, whatever its words)
+    if crate::team::job(text).is_some() {
+        return vec!["/build".into()];
+    }
     const EXT: [&str; 34] = ["rs", "ts", "tsx", "js", "jsx", "mjs", "py", "go", "java", "kt", "rb", "php", "c", "h", "cpp", "cs", "swift",
         "json", "yaml", "yml", "toml", "md", "sql", "sh", "css", "scss", "html", "vue", "svelte", "lock", "env", "ini", "xml", "proto"];
     const WORDS: [&str; 78] = ["repo", "repository", "codebase", "project", "code", "function", "functions", "method", "class", "variable",
