@@ -4398,7 +4398,7 @@ fn background_lines(s: &Session, v: &View, th: &Theme, width: usize) -> Vec<(Lin
     }
     let pulse = lerp(th.dim, th.accent, 0.5 + 0.5 * (v.clock_ms / 1600.0 * std::f64::consts::TAU).sin());
     let waiting = matches!(s.activity, Activity::Ready | Activity::Done);
-    let head = format!("{} {}{n} background task{}", spinner(v.clock_ms), if waiting { "waiting on " } else { "" }, if n == 1 { "" } else { "s" });
+    let head = format!("{} {}{n} {}{}", spinner(v.clock_ms), if waiting { "waiting on " } else { "" }, if v.running.iter().all(|t| t.kind == "local_agent") { "subagent" } else { "background task" }, if n == 1 { "" } else { "s" });
     let mut out = vec![(Line::default(), None), (Line::from(vec![Span::styled(head, st(pulse).add_modifier(Modifier::ITALIC)), Span::styled("  click one to open it   ctrl-b: all of them", st(th.faint))]), None)];
     let cut = |s: String| if s.width() > width { format!("{}…", s.chars().take(width.saturating_sub(1)).collect::<String>()) } else { s };
     for (i, t) in v.running.iter().enumerate().take(4) {
