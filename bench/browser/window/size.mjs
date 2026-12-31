@@ -8,11 +8,13 @@ await raw(`document.body.insertAdjacentHTML("beforeend", "<i style='position:fix
 /** The longest red line on the screen, in points, and what it should be. */
 const red = async (name) => {
   const png = readFileSync(await shot(name)).toString("base64");
-  await js(`window.__red = null; const i = new Image(); i.onload = () => { const c = document.createElement("canvas"); [c.width, c.height] = [i.width, i.height]; const x = c.getContext("2d"); x.drawImage(i, 0, 0); const d = x.getImageData(0, 0, i.width, i.height).data; let most = 0; for (let y = 0; y < i.height; y += 5) for (let k = 0, n = 0; k < i.width; k++) { const p = (y * i.width + k) * 4; n = d[p] > 200 && d[p + 1] < 60 && d[p + 2] < 60 ? n + 1 : 0; if (n > most) most = n; } window.__red = most / devicePixelRatio; }; i.src = "data:image/png;base64,${png}"; return 1`, 20000);
-  return [await until(`return window.__red`, 15000), (await raw("return document.documentElement.clientWidth / 2")).ok];
+  await js(`window.__red = null; const i = new Image(); i.onload = () => { const c = document.createElement("canvas"); [c.width, c.height] = [i.width, i.height]; const x = c.getContext("2d"); x.drawImage(i, 0, 0); const d = x.getImageData(0, 0, i.width, i.height).data; let most = 0; for (let y = 0; y < i.height; y += 5) for (let k = 0, n = 0; k < i.width; k++) { const p = (y * i.width + k) * 4; n = d[p] > 200 && d[p + 1] < 60 && d[p + 2] < 60 ? n + 1 : 0; if (n > most) most = n; } window.__red = { wide: most / devicePixelRatio }; }; i.src = "data:image/png;base64,${png}"; return 1`, 20000);
+  return [(await until(`return window.__red`, 15000))?.wide, (await raw("return document.documentElement.clientWidth / 2")).ok];
 };
 const right = ([seen, wants]) => Math.abs(seen - wants) <= 2;
-let r = await red("size-first"); ok("half of the page is half of it on the screen", right(r), r);
+// (a window's first drawing may take its time)
+let r; for (let i = 0; i < 8 && !(r && right(r)); i++) { if (i) await later(700); r = await red("size-first"); }
+ok("half of the page is half of it on the screen", right(r), r);
 for (const [what, looks] of [["resized under something", false], ["resized while the agent looks", true]]) {
   const all = looks ? [act("look"), act("look"), act("look")] : [];
   for (let i = 0; i < 24; i++) { all.push(win("place", box({ w: 900 - i * 18, h: 700 - i * 9, covered: !looks }))); await later((i % 4) * 6); }

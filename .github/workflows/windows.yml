@@ -136,9 +136,11 @@ jobs:
           for s in $SUITES; do node bench/browser/window.mjs "$s" || wrong=1; export BUILT=1; done
           exit $wrong
       - if: runner.os == 'Linux'
+        env:
+          SUITES: ${{ inputs.suites }}
         run: |
           export OUT="$RUNNER_TEMP/window" LIBGL_ALWAYS_SOFTWARE=1
-          xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- sh -c 'openbox & pulseaudio --start --exit-idle-time=-1; sleep 1; export PULSE_SERVER="$(pactl info | sed -n "s/^Server String: //p")"; pactl info | grep Sink; exec node bench/browser/window.mjs'
+          xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- sh -c 'openbox & pulseaudio --start --exit-idle-time=-1; sleep 1; export PULSE_SERVER="$(pactl info | sed -n "s/^Server String: //p")"; pactl info | grep Sink; exec node bench/browser/window.mjs $SUITES'
       - if: ${{ !cancelled() }}
         run: node bench/core_start.mjs target/debug/tazuna${{ runner.os == 'Windows' && '.exe' || '' }}
       - if: ${{ !cancelled() }}

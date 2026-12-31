@@ -229,6 +229,9 @@ pub fn put(w: &wry::WebView, window: usize, at: Option<(f64, f64)>, size: (f64, 
     };
     let (x, y) = at.map_or((0, 0), |(x, y)| (x.round() as i32, y.round() as i32));
     v.set_size_request(size.0.round() as i32, size.1.round() as i32);
+    // (GTK keeps the size it worked out before when a view out of sight gets another one, and lays it out with that again
+    // once it is shown: a page resized under a menu stayed as large as it was)
+    v.queue_resize();
     let was = v.parent().and_then(|p| p.downcast::<gtk::Fixed>().ok());
     if was.as_ref() == Some(&home) { home.move_(&v, x, y); return }
     let room = |f: &gtk::Fixed| ROOM.with(|r| r == f);
