@@ -1427,7 +1427,13 @@ impl<F: Fn(Value)> Ways for Window<F> {
 /// What the agent of a conversation has here: the page, a model that listens to recordings (hear.rs) and one that makes
 /// pictures (make.rs), whose costs and files go into tazuna's folder `base`, the pictures by their conversation `chat`.
 #[derive(Clone, Default)]
-pub struct Offers { pub page: bool, pub ears: bool, pub makes: bool, pub base: Option<PathBuf>, pub chat: String }
+pub struct Offers { pub page: bool, pub ears: bool, pub makes: bool, pub base: Option<PathBuf>, pub chat: String, /** the plan and the helpers (team.rs), which live.rs answers itself */ pub team: Vec<Value> }
+
+/// The answer to a request over the agent's channel (`page_says` writes it).
+pub fn answer_to(request: &Value, result: Value) -> Value {
+    let n = &request["request"]["message"]["id"];
+    json!({"answer": {"type": "control_response", "response": {"subtype": "success", "request_id": request["request_id"], "response": {"mcp_response": {"jsonrpc": "2.0", "id": if n.is_null() { json!(0) } else { n.clone() }, "result": result}}}}})
+}
 
 /// What listen recorded on the page, by the name it was told with (heard, s1), out of the window into a folder of its own.
 fn recorded(name: &str, w: &dyn Ways) -> Result<(PathBuf, PathBuf), String> {
@@ -1457,7 +1463,7 @@ pub fn message(desk: &Arc<Desk>, request: &Value, mode: &str, project: &Path, st
     match m["method"].as_str().unwrap_or_default() {
         "initialize" => say(answer(json!({"protocolVersion": m["params"]["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": SERVER, "version": env!("CARGO_PKG_VERSION")}}), &n)),
         "tools/list" => {
-            let tools: Vec<Value> = [has.page.then(tool), has.ears.then(crate::hear::tool), has.makes.then(crate::make::tool)].into_iter().flatten().collect();
+            let tools: Vec<Value> = [has.page.then(tool), has.ears.then(crate::hear::tool), has.makes.then(crate::make::tool)].into_iter().flatten().chain(has.team).collect();
             say(answer(json!({"tools": tools}), &n));
         }
         "tools/call" if stopped => say(answer(json!({"content": [text(STOPPED.into())], "isError": true}), &n)),

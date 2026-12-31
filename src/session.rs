@@ -362,6 +362,23 @@ pub fn own_name(name: &str) -> &str {
     ["lean", HISTORY, crate::browse::SERVER].iter().find_map(|s| name.strip_prefix("mcp__")?.strip_prefix(s)?.strip_prefix("__")).unwrap_or(name)
 }
 
+/// A step of the agent's plan (`Session::plan`): "todo", "doing", "done" or "dropped", since when it is at it (session
+/// time), and how long it took.
+#[derive(Clone, Debug, Default)]
+pub struct Step {
+    pub text: String,
+    pub status: &'static str,
+    since: Option<f64>,
+    pub secs: Option<f64>,
+}
+
+impl Step {
+    /// Behind it: done, or left out.
+    pub fn over(&self) -> bool {
+        matches!(self.status, "done" | "dropped")
+    }
+}
+
 /// What claude gives a call that the user's stop cut off: tazuna answers its questions itself, so nothing else says it.
 const CUT: &str = "The user doesn't want to proceed with this tool use";
 
@@ -529,6 +546,8 @@ pub struct Summary {
     pub heard: Vec<(String, f64)>,
     /// No reply: pictures the user asked for, whose card says the rest (make.rs).
     pub made: bool,
+    /// What its helpers on other models cost (team.rs), by who was paid, and whether that was a plan: in `run_cost`.
+    pub helped: Vec<(String, f64, bool)>,
 }
 
 /// What a failed turn waits for: the way out under it, before another model.
@@ -1011,6 +1030,8 @@ pub struct Session {
     run_heard: Vec<(String, f64)>,
     /// What a model that makes pictures made here, by the call it belongs to (make.rs): each card whole, as it was last said.
     pub made: Vec<(String, Value)>,
+    /// The same of its helpers (team.rs), and whether a plan had it.
+    run_helped: Vec<(String, f64, bool)>,
     /// The retry block of the call being tried again now (its place in `blocks`); None once it answered or the run ended.
     retry: Option<usize>,
     /// Each subagent's own messages, by the call that started it: ctrl-b opens one as a conversation of its own.
@@ -1128,6 +1149,11 @@ pub struct Session {
     rejected: Vec<usize>,
     /// Claude's to-do list (TodoWrite): (status, text).
     pub todos: Vec<(String, String)>,
+    /// What the agent means to do, step by step (team.rs `Plan`): the pill over the box and the list. It stays until your
+    /// next message once all of it is done.
+    pub plan: Vec<Step>,
+    /// How many subagents there were before it: those of an earlier plan had other steps under the same numbers.
+    plan_subs: usize,
     /// The last thing the user sent, to tell what a command result belongs to.
     pub last_prompt: String,
     /// The current model message arrived as content blocks (claude streams them; the own loop sends whole messages).
@@ -1208,7 +1234,7 @@ const WARM_TIMES: u32 = 2;
 const WARM_LIMIT: f64 = 90.0;
 const WARM_SAID: &str = "Claude's cache kept warm while you were away";
 
-pub const OWN_COMMANDS: [&str; 45] = ["add-dir", "agent", "automations", "good", "bad", "boss", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "exit", "explorer", "firecrawl", "hook", "id", "image", "jira", "keep-warm", "keys", "listen", "login", "loop", "mcp", "mode", "model", "new", "pause-at-limit", "phone", "preset", "profile", "project", "recall", "resume", "review", "route", "verify", "rewind", "sync", "usage", "update", "vim"];
+pub const OWN_COMMANDS: [&str; 47] = ["add-dir", "agent", "automations", "good", "bad", "boss", "build", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "exit", "explorer", "firecrawl", "hook", "id", "image", "jira", "keep-warm", "keys", "listen", "login", "loop", "mcp", "mode", "model", "new", "pause-at-limit", "phone", "preset", "profile", "project", "recall", "resume", "review", "route", "verify", "rewind", "subagents", "sync", "usage", "update", "vim"];
 
 impl Session {
     pub fn new(prompt: &str, effort: &str) -> Self {
@@ -1276,6 +1302,7 @@ impl Session {
             run_compacted: false,
             run_heard: Vec::new(),
             made: Vec::new(),
+            run_helped: Vec::new(),
             retry: None,
             call_est: 0.0,
             call_in: None,
@@ -1319,6 +1346,8 @@ impl Session {
             mode: "auto".into(),
             commands: OWN_COMMANDS.map(String::from).to_vec(),
             todos: Vec::new(),
+            plan: Vec::new(),
+            plan_subs: 0,
             changes: Vec::new(),
             rejected: Vec::new(),
             last_prompt: String::new(),
@@ -1785,6 +1814,9 @@ impl Session {
                 if !d.heard.is_empty() {
                     v["heard"] = json!(d.heard);
                 }
+                if !d.helped.is_empty() {
+                    v["helped"] = json!(d.helped);
+                }
                 if let Some(f) = files_view(&d.changes) {
                     v["changed"] = f;
                 }
@@ -1871,6 +1903,7 @@ impl Session {
             "compact": self.commands.iter().any(|c| c == "compact"), "compacting": self.compacting.is_some(),
             "compacting_since": self.compacting.map(|t| (self.epoch_ms + t).round() as u64),
             "subagents": self.subs.iter().map(crate::subagents::Sub::view).collect::<Vec<_>>(),
+            "plan": self.plan_view(),
             "worktree_isolated": self.worktree.as_ref().map(|p| json!({"path": p})), "add_dirs": self.add_dirs})
     }
 
@@ -2089,8 +2122,13 @@ impl Session {
     /// Usage at this session's model's prices when the own loop reported them (per million: uncached input, cached
     /// input, output), else at Claude's list prices. A live own-loop turn was priced like Claude: ~$3 shown while a
     /// Luna turn ran, $0.007 when it ended (2026-11-06).
+    /// Claude's by its model: until 2026-12-29 every one ran at Opus's rates, $0.64 shown while a Haiku turn ran, $0.02 when
+    /// it ended.
     pub fn estimate(&self, u: &Usage) -> f64 {
-        priced(u, self.price_m)
+        let Some((i, c, o)) = crate::subagents::list(&self.model, self.context).filter(|_| self.price_m.is_none()) else { return priced(u, self.price_m) };
+        // (a write costs 1.25x the input for five minutes and 2x for an hour; 1.5x fits recordings that don't say)
+        let write = self.cache_ttl_ms.map_or(1.5, |t| if t < 3_600_000.0 { 1.25 } else { 2.0 });
+        (u.input as f64 * i + u.cache_write as f64 * i * write + u.cache_read as f64 * c + u.output as f64 * o) / 1e6
     }
 
     /// The run in progress is the own loop's: its results say so (`marked`), its init brought prices (a chat answer on its
@@ -2165,9 +2203,9 @@ impl Session {
         // when it ended, for the window's receipt (the user, 2026-12-09): now, or the recording's base plus its time
         let ended_at = self.wall_now();
         let need = self.need.take();
-        let heard = std::mem::take(&mut self.run_heard);
+        let (heard, helped) = (std::mem::take(&mut self.run_heard), std::mem::take(&mut self.run_helped));
         let tests = ran::at_the_end(&self.blocks, &self.cwd);
-        self.push(Block::Done(Summary { ok, secs, turns, cost, usage, stopped, routed_chat, run_cost: priced.then_some(run_cost), run_usage, bill, estimate, basis, uncounted, sub_calls, changes, tests, compaction, ended_at, cut: false, need, settling: None, heard, made: false }));
+        self.push(Block::Done(Summary { ok, secs, turns, cost, usage, stopped, routed_chat, run_cost: priced.then_some(run_cost), run_usage, bill, estimate, basis, uncounted, sub_calls, changes, tests, compaction, ended_at, cut: false, need, settling: None, heard, made: false, helped }));
     }
 
     /// The files the run ending now changed with its edit tools, in the order first changed (design review 13). A write
@@ -2448,6 +2486,7 @@ impl Session {
     /// from there on with it: the window's receipts and token counts kept the calls of the cut part (design review 13).
     pub fn truncate(&mut self, n: usize) {
         self.blocks.truncate(n);
+        self.plan.clear();
         self.sitting = self.sitting.min(self.runs_ended());
         self.unmark(|i| i >= n);
         let k = self.call_blocks.partition_point(|&b| b < n);
@@ -2667,7 +2706,7 @@ impl Session {
             // claude refused a Stop (live.rs): the subagent goes on, and the user is told why
             (Some("harness_task_stop_failed"), _) => {
                 self.task_event(e, at_ms);
-                let title = self.subs.iter().find(|x| Some(x.id.as_str()) == e["task"].as_str()).map_or("the subagent".to_string(), |x| x.title.clone());
+                let title = self.subs.iter().find(|x| Some(x.id.as_str()) == e["task"].as_str()).map_or("the subagent".to_string(), |x| crate::team::plain(&x.title).to_string());
                 self.push_aside(Block::Notice { text: format!("Couldn't stop {title}: {}", s(&e["error"])), error: true, ended: false });
             }
             // claude's process went (a kill, a crash): its subagents went with it
@@ -2818,6 +2857,9 @@ impl Session {
                 self.push(Block::Prompt(s(&e["text"])));
                 self.activity = Activity::Waiting;
                 self.verify_cancelled = false;
+                if self.plan.iter().all(|p| p.over()) {
+                    self.plan.clear();
+                }
             }
             (Some("harness_left"), _) => {
                 self.unsent = e["unsent"].as_array().into_iter().flatten().map(s).collect();
@@ -2869,6 +2911,31 @@ impl Session {
             }
             // a card as it is now: a picture came, it was changed, put in the project
             (Some("harness_made"), _) => self.card(&e["made"]),
+            // a helper on another model has worked (team.rs): on top of what the process reports, as a listener is
+            (Some("harness_helped"), _) => {
+                let (c, plan, via) = (e["cost"].as_f64().filter(|c| c.is_finite() && *c > 0.0).unwrap_or(0.0), e["plan"] == true, s(&e["via"]));
+                self.cost_base += c;
+                *(if plan { &mut self.plan_base } else { &mut self.paid_base }) += c;
+                self.exact_cost = Some(self.exact_cost.unwrap_or(0.0) + c);
+                // one that was stopped says it after the turn it worked in has ended: that turn's all the same
+                let late = self.blocks.iter().rposition(|b| matches!(b, Block::Done(_) | Block::Prompt(_))).filter(|i| matches!(self.blocks[*i], Block::Done(_)) && matches!(self.activity, Activity::Ready | Activity::Done));
+                let to = match late.and_then(|i| self.blocks.get_mut(i)) {
+                    Some(Block::Done(d)) => &mut d.helped,
+                    _ => &mut self.run_helped,
+                };
+                match to.iter_mut().find(|h| h.0 == via && h.2 == plan) {
+                    Some(h) => h.1 += c,
+                    None if c > 0.0 => to.push((via, c, plan)),
+                    None => {}
+                }
+                if let Some(at) = late {
+                    if let Some(x) = &mut self.cut_at {
+                        x.0 += c;
+                    }
+                    self.cost_late(at, c);
+                }
+            }
+            (Some("harness_plan"), _) => self.planned(e, at_ms),
             // held between two steps, or before a message, until the plan has room again (live.rs `watch_pause`)
             (Some("harness_paused"), _) => {
                 self.go_on(at_ms);
@@ -3429,6 +3496,7 @@ impl Session {
                 if e["num_turns"] == 0 && self.last_prompt.starts_with('/') {
                     if self.last_prompt.trim() == "/clear" {
                         self.todos.clear();
+                        self.plan.clear();
                         self.context = 0;
                         self.context_cut();
                         self.push(Block::Notice { text: "── conversation cleared: claude starts fresh from here ──".into(), error: false, ended: false });
@@ -3544,7 +3612,15 @@ impl Session {
         }
         let Some(at) = self.blocks.iter().rposition(|b| matches!(b, Block::Done(d) if d.settling.as_ref() == Some(&id))) else { return };
         if let Some(Block::Done(d)) = self.blocks.get_mut(at) {
-            (d.settling, d.basis, d.run_cost) = (None, basis, d.run_cost.map(|c| c + add));
+            (d.settling, d.basis) = (None, basis);
+        }
+        self.cost_late(at, add);
+    }
+
+    /// `add` more for the turn that ended at block `at`, and in every sum that has it.
+    fn cost_late(&mut self, at: usize, add: f64) {
+        if let Some(Block::Done(d)) = self.blocks.get_mut(at) {
+            d.run_cost = d.run_cost.map(|c| c + add);
         }
         // the conversation's total at its end and at each end since
         for i in at..self.blocks.len() {
@@ -3776,6 +3852,36 @@ impl Session {
 
     /// A task event or the user's stop of one into the subagents (`subs`), on the wall clock where the event has no stamp.
     #[inline(never)]
+    /// The plan as the agent has it now (`harness_plan`): how long each step took is counted here, from its first "doing" on.
+    fn planned(&mut self, e: &Value, at_ms: f64) {
+        let mut was = std::mem::take(&mut self.plan);
+        if was.is_empty() { self.plan_subs = self.subs.len() }
+        self.plan = e["steps"].as_array().into_iter().flatten().map(|v| {
+            let text = v["text"].as_str().unwrap_or_default();
+            let mut p = was.iter().position(|w| w.text == text).map_or_else(|| Step { text: text.into(), ..Default::default() }, |i| was.remove(i));
+            p.status = match v["status"].as_str() { Some("doing") => "doing", Some("done") => "done", Some("dropped") => "dropped", _ => "todo" };
+            match p.status {
+                "doing" => { p.since.get_or_insert(at_ms); p.secs = None; }
+                "done" if p.secs.is_none() => p.secs = p.since.map(|t| (at_ms - t).max(0.0) / 1000.0),
+                _ => {}
+            }
+            p
+        }).collect();
+    }
+
+    /// The subagent that works or worked last on the plan's step `i` (from 0).
+    pub fn helper_at(&self, i: usize) -> Option<&crate::subagents::Sub> {
+        self.subs.iter().skip(self.plan_subs).rev().find(|x| crate::team::step_of(&x.title) == Some(i + 1))
+    }
+
+    /// For the window: each step with the helper that works or worked on it, by the number its title begins with.
+    pub fn plan_view(&self) -> Vec<Value> {
+        self.plan.iter().enumerate().map(|(i, p)| {
+            let by = self.helper_at(i).map(|x| x.id.as_str());
+            json!({"text": p.text, "status": p.status, "by": by, "secs": p.secs.map(|s| (s * 10.0).round() / 10.0)})
+        }).collect()
+    }
+
     fn task_event(&mut self, e: &Value, at_ms: f64) {
         let w = self.wall_at(at_ms);
         crate::subagents::apply(&mut self.subs, e, self.blocks.len(), w, &self.cwd, !self.replaying);
@@ -6162,6 +6268,25 @@ mod tests {
         assert_eq!((&done["plan"], &done["price_m"], v["calls"][0].get("model")), (&json!(true), &Value::Null, None));
     }
 
+    /// While a turn runs its cost is an estimate, at the prices of the model that runs: a Haiku turn read $0.64 at Opus's
+    /// rates and $0.02 when it ended (2026-12-29).
+    #[test]
+    fn a_running_turn_costs_what_its_own_model_does() {
+        use serde_json::json;
+        let running = |model: &str| {
+            let mut s = Session::new("", "");
+            s.apply(&json!({"type": "system", "subtype": "init", "model": model}), 0.0);
+            s.apply(&json!({"type": "stream_event", "event": {"type": "message_delta", "usage": {"input_tokens": 10, "cache_creation_input_tokens": 8000, "cache_read_input_tokens": 20_000, "output_tokens": 1000}}}), 1.0);
+            s.cost()
+        };
+        let at = |i: f64, read: f64, out: f64| (10.0 * i + 8000.0 * i * 1.5 + 20_000.0 * read + 1000.0 * out) / 1e6;
+        for (model, want) in [("claude-opus-5-6", at(4.0, 0.2, 20.0)), ("claude-sonnet-5-6", at(2.0, 0.1, 10.0)), ("claude-haiku-5-5", at(0.1, 0.01, 0.5)), ("claude-fable-5-2", at(8.0, 0.2, 40.0))] {
+            assert!((running(model) - want).abs() < 1e-9, "{model}: {} instead of {want}", running(model));
+        }
+        let unknown = Usage { input: 10, cache_write: 8000, cache_read: 20_000, output: 1000 }.estimate();
+        assert!((running("claude-unknown-9") - unknown).abs() < 1e-9, "a model without a price here: the rough figure as before");
+    }
+
     #[test]
     fn cost_adds_up_across_restarted_processes() {
         use serde_json::json;
@@ -6498,6 +6623,51 @@ mod tests {
         s.apply(&json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "a1", "name": "Agent", "input": {}}]}}), 16.0);
         s.apply(&json!({"type": "harness_made", "made": card("m5", "y", "making", vec![], false)}), 17.0);
         assert_eq!(s.made.last().unwrap().0, "a1");
+    }
+
+    /// A `/build`: the plan with who works on each step, and what helpers on other models cost: in the turn's sum and the
+    /// chat's, split by who is paid.
+    #[test]
+    fn a_plan_names_its_helpers_and_their_cost_is_in_the_sums() {
+        let mut s = Session::new("", "high");
+        let mut t = 0.0;
+        let mut on = |s: &mut Session, e: Value| { t += 1000.0; s.apply(&e, t) };
+        let plan = |st: [&str; 2]| json!({"type": "harness_plan", "steps": [{"text": "the base", "status": st[0]}, {"text": "tests", "status": st[1]}]});
+        let sub = |id: &str, title: &str| json!({"type": "system", "subtype": "task_started", "task_type": "local_agent", "task_id": id, "tool_use_id": id, "description": title, "subagent_type": "worker"});
+        on(&mut s, json!({"type": "system", "subtype": "init", "model": "claude-opus-5-6"}));
+        on(&mut s, json!({"type": "harness_user", "text": "/build it"}));
+        on(&mut s, plan(["doing", "todo"]));
+        on(&mut s, sub("helper-1", "2: tests"));
+        on(&mut s, plan(["done", "doing"]));
+        let v = s.view();
+        assert_eq!(v["plan"], json!([{"text": "the base", "status": "done", "by": null, "secs": 2.0}, {"text": "tests", "status": "doing", "by": "helper-1", "secs": null}]));
+        for (via, cost, on_plan) in [("SubRouter", json!(0.02), false), ("SubRouter", json!(0.03), false), ("Claude", json!(0.5), true), ("Mortera", json!(0), false), ("Mortera", json!(null), false)] {
+            on(&mut s, json!({"type": "harness_helped", "cost": cost, "plan": on_plan, "model": "m", "via": via, "id": "helper-1"}));
+        }
+        on(&mut s, json!({"type": "result", "subtype": "success", "total_cost_usd": 2.0}));
+        let (paid, plan_part) = s.split_cost();
+        assert!((s.cost() - 2.55).abs() < 1e-9 && (paid - 0.05).abs() < 1e-9 && (plan_part - 2.5).abs() < 1e-9, "{} {paid} {plan_part}", s.cost());
+        let d = dones(&s.view())[0].1.clone();
+        assert!((d["run_cost"].as_f64().unwrap() - 2.55).abs() < 1e-9);
+        assert_eq!(d["helped"], json!([["SubRouter", 0.05, false], ["Claude", 0.5, true]]), "a free one is not named");
+        // one that says it after the turn's end (it was stopped): still that turn's, and not the next one's
+        on(&mut s, json!({"type": "harness_helped", "cost": 0.1, "plan": false, "model": "m", "via": "SubRouter", "id": "helper-1"}));
+        let d = dones(&s.view())[0].1.clone();
+        assert!((d["run_cost"].as_f64().unwrap() - 2.65).abs() < 1e-9 && (d["helped"][0][1].as_f64().unwrap() - 0.15).abs() < 1e-9 && (s.cost() - 2.65).abs() < 1e-9, "{d}");
+        // the next message: its receipt starts anew; an unfinished plan stays, a finished one goes
+        on(&mut s, json!({"type": "harness_user", "text": "go on"}));
+        assert_eq!(s.plan.len(), 2);
+        on(&mut s, plan(["done", "done"]));
+        on(&mut s, json!({"type": "result", "subtype": "success", "total_cost_usd": 2.1}));
+        let next = dones(&s.view())[1].1.clone();
+        assert!(next["helped"].as_array().is_none_or(Vec::is_empty) && (next["run_cost"].as_f64().unwrap() - 0.1).abs() < 1e-9 && (s.cost() - 2.75).abs() < 1e-9, "{next}");
+        on(&mut s, json!({"type": "harness_user", "text": "/build more"}));
+        assert!(s.view()["plan"].as_array().unwrap().is_empty());
+        // a plan of its own: the first one's helper worked on another step two
+        on(&mut s, plan(["todo", "todo"]));
+        assert_eq!(s.view()["plan"][1]["by"], Value::Null);
+        s.truncate(0);
+        assert!(s.plan.is_empty(), "gone back to before it");
     }
 
     #[test]

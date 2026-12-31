@@ -34,6 +34,26 @@ What changes for you:
 
 Start, memory at rest and size are as in 0.33.0 (about 56 ms, 15.7 MB, 12.4 MB; three starts each, side by side on one Mac).
 
+## 0.34.0 (2026-12-31): /build, one big job with subagents
+
+- **`/build` and what you want** gives a big job to one lead with subagents: it plans, builds the base, hands out the parts that don't depend on each other, up to three at a time, and checks them. `/build` alone works through a `TODO.md`.
+- **You see the plan** as a list with who is at which step: over the message box and in the work panel, in the terminal with `ctrl-p`.
+- **You pick the model for each part** in **Settings → Subagents** or with `/subagents`: a reader, a worker, a reviewer, and roles of your own. Opus can lead while a free model does the work.
+- A subagent asks you what it may not decide, keeps to your mode and your "always" answers, and stops alone or with everything. The receipt says what each provider was paid for it.
+- The lead and its subagents share your cap on API spend per 24 hours. Calls already on their way when it is reached still finish.
+- Without `/build` everything works and costs as before: one model does it all. **Auto** gives every new conversation subagents.
+- A chat closed right after you pressed stop no longer loses what that turn had cost.
+- The cost of a running turn is counted at its own model's prices, also for subagents on Opus 5.6 and Sonnet 5.6. [More](docs/GUIDE.md#big-jobs-with-build)
+
+`/build` in a Claude conversation that is already going keeps its cache: 22,675 of 22,675 tokens were read from it (Haiku 5.5, 2026-12-31). Small checks with real models: three files with tests by three subagents in 39 s for $0.01 at API prices (Haiku 5.5), the same with Claude leading and a free model working, and with the free model alone. On a big job so far one round: copying a small website, Opus 5.6 at xhigh with three subagents at low was the quickest and 12% cheaper than alone, and the copies were level. One round proves little; the next follows.
+
+| | 0.33.0 | 0.34.0 |
+|---|---|---|
+| binary, both built without the phone's page | 12,106,336 bytes | 12,337,792 bytes |
+| memory in the terminal, 12 s after a start in an empty home folder (median of 8) | 19.0 MB | 19.0 MB |
+
+What is sent to the models without `/build` is unchanged.
+
 ## 0.33.0 (2026-12-31): web pages, read properly
 
 What changes for you, with any model but Claude, which has its own way to the web:

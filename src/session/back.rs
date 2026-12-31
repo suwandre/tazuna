@@ -214,7 +214,8 @@ impl Session {
             stopped: b["stopped"] == true, routed_chat: b["routed_chat"] == true, run_cost: b["run_cost"].as_f64(), run_usage: usage_of(&b["run_usage"]), bill, estimate: b["estimate"] == true,
             basis: Basis::from_name(&b["basis"]), uncounted: b["uncounted"].as_u64().unwrap_or(0) as u32, sub_calls: b["sub_calls"].as_u64().unwrap_or(0) as usize, changes: files_of(&b["changed"]).unwrap_or_else(|| self.run_changes()),
             tests: ran::at_the_end(&self.blocks, &self.cwd), compaction: b["compaction"] == true, ended_at: b["ended_at"].as_f64(), cut: false, need: Need::from_name(&b["need"]), settling: None,
-            heard: b["heard"].as_array().into_iter().flatten().filter_map(|h| Some((h[0].as_str()?.to_string(), h[1].as_f64()?))).collect(), made: b["made"] == true })
+            heard: b["heard"].as_array().into_iter().flatten().filter_map(|h| Some((h[0].as_str()?.to_string(), h[1].as_f64()?))).collect(), made: b["made"] == true,
+            helped: b["helped"].as_array().into_iter().flatten().filter_map(|h| Some((h[0].as_str()?.to_string(), h[1].as_f64()?, h[2] == true))).collect() })
     }
 
     /// A notice; a call that is tried again says so in one sentence, and the screen counts to its next try.
@@ -242,6 +243,8 @@ impl Session {
         (self.limits, self.limits_at, self.limits_reset, self.balance) = (pair(&v["limits"]), v["limits_at"].as_u64(), v["limits_reset"].as_u64(), v["balance"].as_f64());
         self.waiting_note = v["waiting"].as_str().map(String::from);
         self.stopping = v["stopping"] == true;
+        self.plan = v["plan"].as_array().into_iter().flatten().map(|p| Step { text: text(p, "text"), secs: p["secs"].as_f64(), since: None,
+            status: ["doing", "done", "dropped"].into_iter().find(|s| p["status"] == *s).unwrap_or("todo") }).collect();
         self.worktree = v["worktree_isolated"]["path"].as_str().map(String::from);
         self.add_dirs = v["add_dirs"].as_array().into_iter().flatten().filter_map(|d| d.as_str().map(String::from)).collect();
         self.compacting = (v["compacting"] == true).then(|| v["compacting_since"].as_f64().map_or(now_ms, |t| t - self.epoch_ms));

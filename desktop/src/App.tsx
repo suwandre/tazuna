@@ -40,6 +40,7 @@ import type { Turn } from "./components/Receipt";
 import { PanelEdge, Rail, UserPanel, WorkCtx, openUsage, type Work } from "./components/Rail";
 import { Guard, Slot, slots } from "./lib/slots";
 import { SubOpen, SubPart } from "./lib/subs";
+import { PlanPill } from "./components/Plan";
 import { FOCUSABLE } from "./lib/dialog";
 import { copyId, Sidebar, age, copyPath, macOverlay, standing, stopsOf, type Open as SidebarOpen, type Spot } from "./components/Sidebar";
 import { Coming, SWAP_OFF, Transcript } from "./components/Transcript";
@@ -1317,7 +1318,7 @@ export default function App() {
     openPr: inTauri && folderHere ? () => setShowPr(true) : undefined,
     commit: inTauri && folderHere ? () => toCommit() : undefined, newPr: inTauri && folderHere ? () => toCommit("branch") : undefined,
     ask: inTauri ? (text) => say(text) : undefined,
-    view, active, statsAsk,
+    view, active, statsAsk, openSub: side ? undefined : (id) => openSubs(id),
   };
   // the tab's count, live: the files the finished turns changed and those the running reply has edited so far (it said
   // "Changes 0" while the fold said "Edited main.rs": a turn's changes come from git when it ends)
@@ -1933,6 +1934,7 @@ export default function App() {
     "keep-warm": ["Whether Claude's cache is kept while you are away", () => settingsAt("General")],
     firecrawl: ["Whether Firecrawl reads pages that block tazuna", () => settingsAt("Privacy & spend")],
     "pause-at-limit": ["Whether Claude pauses at 99% of the plan and goes on after the reset", () => settingsAt("General")],
+    subagents: ["Which models help with a big job, and when", () => settingsAt("Subagents")],
     phone: ["Your conversations on your phone", () => settingsAt("Phone")],
     usage: ["Cost by day and model, cache, plan", () => setOverlay("usage")],
     keys: ["All keyboard shortcuts", () => setOverlay("shortcuts")],
@@ -2479,8 +2481,11 @@ export default function App() {
           )}
           {/* the subagents since your last message (S1 a of mockups/v15.html): centred over the box, in the flow; it stays
               until the next message goes */}
-          {batch.length > 0 && !fresh && !failed && <Guard id="window: subagents" source="tazuna"><Suspense fallback={null}><SubPart part="SubPill" subs={batch} all={subs.length} onOpen={side ? undefined : openSubs} onAll={side ? undefined : () => openSubs(null)}
+          {(batch.length > 0 || !!view?.plan?.length) && !fresh && !failed && <div className="mx-auto mb-2 flex w-[calc(100%-56px)] max-w-[700px] justify-center gap-2">
+            {!!view?.plan?.length && <PlanPill plan={view.plan} subs={subs} live={busy} onSub={side ? undefined : openSubs} />}
+            {batch.length > 0 && <Guard id="window: subagents" source="tazuna"><Suspense fallback={null}><SubPart part="SubPill" subs={batch} all={subs.length} onOpen={side ? undefined : openSubs} onAll={side ? undefined : () => openSubs(null)}
             onStop={(id) => { core.taskStopIn(active, id).catch(() => {}); }} /></Suspense></Guard>}
+          </div>}
           {view?.asking?.make && !reviewing && !pcShut && <Part name="The question" note="tazuna waits for your answer."><MakeAsk key={view.asking.make.id} ask={view.asking.make} from={jobs?.ask_from ?? 0} onLimit={() => settingsAt(JOBS_TAB)} onAnswer={(yes, how) => { void core.make("answer", view.asking!.make!.id, { yes, ...how }); }} /></Part>}
           {view?.asking && !view.asking.make && !reviewing && !pcShut && <Part name="The question" note="tazuna waits for your answer."><Approval tid={active} on={pcHere ? shortName(pcHere.name) : undefined} asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always, view.asking?.id)} onChoices={(answers) => core.answerWith(answers, view.asking?.id)}
             onShow={() => { setOverlay(null); setKeyFocus(null); setShowPr(false); setManageServers(false); setBestOf(null); setShowLanes(false); setPeek(null); setNavOpen(false); }} /></Part>}
@@ -2545,7 +2550,7 @@ export default function App() {
       {overlay === "setup" && inTauri && <Part name="The setup" onClose={() => { localStorage.setItem(SETUP, "1"); setOverlay(null); }}><Setup onSettings={(tab = "Providers") => { localStorage.setItem(SETUP, "1"); localStorage.setItem(TAB, tab); setOverlay("settings"); }}
         // closed at the first start: the focus goes to the box, where the first message is typed (it fell to the page)
         onClose={() => { localStorage.setItem(SETUP, "1"); setOverlay(null); setTimeout(() => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus(), 50); }} /></Part>}
-      {overlay === "settings" && inTauri && <Part name="Settings" onClose={() => { setKeyFocus(null); setOverlay(null); }}><SettingsView onClose={() => { setKeyFocus(null); setOverlay(null); }} focus={keyFocus} items={userWidgets} onEdit={editPanel} chat={!folder}
+      {overlay === "settings" && inTauri && <Part name="Settings" onClose={() => { setKeyFocus(null); setOverlay(null); }}><SettingsView onClose={() => { setKeyFocus(null); setOverlay(null); }} focus={keyFocus} items={userWidgets} onEdit={editPanel} chat={!folder} models={models} onModels={() => { core.models().catch(() => {}); }}
         onModelServers={() => { setKeyFocus(null); setOverlay(null); setManageServers(true); }}
         onBack={() => setOverlay("settings")} running={working} onEnable={(w, on) => widgets.enable(w.id, w.print!, on).finally(reloadWidgets)} onRemove={removeWidget} onChanged={reloadWidgets} /></Part>}
     </div>

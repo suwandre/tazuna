@@ -134,8 +134,8 @@ const pushHistory = (prompt: string) => {
 export type Completions = { commands: [string, string][]; files: string[] };
 const MAKING = "tazuna.making.";
 // the window's own commands, there before (and without) the core's list
-const FIRST = ["/model", "/compact", "/review", "/image", "/mcp", "/agent", "/create"];
-const OWN: [string, string][] = [["/create", "Make a command, skill, tool, panel or plugin"], ["/agent", "Send to the coding agent, past the chat router"]];
+const FIRST = ["/model", "/compact", "/build", "/review", "/image", "/mcp", "/agent", "/create"];
+const OWN: [string, string][] = [["/create", "Make a command, skill, tool, panel or plugin"], ["/build", "Carry out a big job: a plan, the base, then subagents for the parts"], ["/agent", "Send to the coding agent, past the chat router"]];
 const IMAGE = IMAGE_FILE;
 /** `earlier`: an earlier conversation, taken as the message's chip (its `@` word goes) */
 type Pick = { text: string; label: string; about: string; earlier?: Earlier };
@@ -690,13 +690,13 @@ function ChatCard({ ref, piece: { chat: c }, at, onLeave, onRemove }: { ref: Ref
 export function demo() {
   const c: Completions = { commands: [["/compact", "c"], ["/review", "r"], ["/security-review", "s"], ["/create", "core's own"]], files: ["src/retry.ts", "tests/retry.test.ts", "docs/policy.md", "src/entry.ts"] };
   const labels = (text: string, caret = text.length) => completions(text, caret, c)?.items.map((i) => i.label).join(",") ?? null;
-  const want: [string, string | null][] = [["/", "/compact,/review,/agent,/create,/security-review"], ["/re", "/review,/create,/security-review"], ["/create", "/create"], ["/review now", null], ["see /re", null],
+  const want: [string, string | null][] = [["/", "/compact,/build,/review,/agent,/create,/security-review"], ["/re", "/review,/create,/security-review"], ["/create", "/create"], ["/review now", null], ["see /re", null],
     ["why @ret", "retry.ts,retry.test.ts"], ["why @try", "retry.ts,entry.ts,retry.test.ts"], ["mail a@b.c", null], ["@zzz", ""], ["plain", null]];
   for (const [text, exp] of want) if (labels(text) !== exp) throw new Error(`completions(${text}): ${labels(text)}, wanted ${exp}`);
   if (completions("why @ret", 8, null) !== null || labels("/", 1) === null) throw new Error("completions: no list yet");
   // the window's own commands among them, one of the core's list with the same name only once
   const mine = completions("/", 1, { ...c, commands: [...c.commands, ["/mcp", "claude's"]] }, [["/mcp", "window"], ["/model", "window"]])!.items;
-  if (mine.map((i) => i.label).join(",") !== "/model,/compact,/review,/mcp,/agent,/create,/security-review" || mine[3].about !== "window") throw new Error("completions: window commands");
+  if (mine.map((i) => i.label).join(",") !== "/model,/compact,/build,/review,/mcp,/agent,/create,/security-review" || mine[4].about !== "window") throw new Error("completions: window commands");
   if (completions("/mode", 5, { ...c, commands: [["/model", "a"], ["/mode", "b"]] })!.items[0].label !== "/mode") throw new Error("completions: a name typed whole comes first");
   // earlier conversations after the files, by a word of their title; with no files listed yet, them alone
   const convs = [{ id: "s1", title: "fix the login", ago: "2d ago" }, { id: "s2", title: "Retry banner", ago: "1h ago" }];

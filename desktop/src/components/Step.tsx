@@ -11,7 +11,7 @@ import { OpenPage } from "../lib/farpages";
 import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { tenths, type Change, type ToolStep } from "../lib/types";
 import { editPiece, numbered, parse, placeEdit, wordMarks, type FileDiff, type Piece } from "../lib/unidiff";
-import { editStart, lineCounts, linesOf, projectPath, readRange, resultCode, saysDone, shortPath, stripCd, withNotes, type Row } from "../lib/steps";
+import { asksHelper, editStart, lineCounts, linesOf, projectPath, readRange, resultCode, saysDone, shortPath, stripCd, withNotes, type Row } from "../lib/steps";
 import { plain } from "../lib/ansi";
 import { Printed } from "./Printed";
 import { core } from "../lib/tazuna";
@@ -371,7 +371,7 @@ export function Step({ t, solo }: { t: ToolStep;
   const heard = !thinking && isHear(t.name ?? "") && !t.declined && t.ok && !!t.result && !t.running;
   const file = !thinking && ((isHear(t.name ?? "") && !pageSound(t.input?.path)) || /^(Read|read|Edit|edit|Write|write|MultiEdit|multi_edit)$/.test(bare(t.name ?? ""))) ? path("file_path") ?? path("path") : null;
   // a subagent: its own conversation opens beside this one (App listens for "tazuna-agent")
-  const agent = !thinking && (t.name === "Agent" || t.name === "Task") && !!t.id && !t.stopped;
+  const agent = !thinking && asksHelper(t.name ?? "") && !!t.id && !t.stopped;
   return (
     <div className="text-[12.5px] text-muted">
       <div className="group/step flex items-center gap-2">

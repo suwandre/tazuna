@@ -44,6 +44,8 @@ export function workSummary(tools: ToolStep[]): string {
   let back = 0;
   for (const v of Object.keys(EARLIER_NOW)) { back += n.get(v) ?? 0; n.delete(v); }
   if (back) parts.push("looked up earlier conversations");
+  if (n.has("Planned")) parts.push("made a plan");
+  n.delete("Planned");
   if (n.has(HEARD)) parts.push(`listened to ${plural(n.get(HEARD)!, "recording")}`);
   n.delete(HEARD);
   // (what was made by its kind, the step's own words: "made 4 pictures", "wrote down call.m4a")

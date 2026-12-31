@@ -4,6 +4,7 @@
 import { AutomationsButton } from "./components/Automations";
 import { AttachButton, LaterButton, ModelPill, ModePill, SellerPill, WherePill } from "./components/Composer";
 import { ChangesSection, ChecksSection, PrSection, Timeline } from "./components/Rail";
+import { PlanSection } from "./components/Plan";
 import { StatsSection } from "./components/Stats";
 import { NewChatButton, OpenFolderButton, SettingsRow } from "./components/Sidebar";
 import { Step } from "./components/Step";
@@ -19,6 +20,7 @@ const own = "tazuna";
 
 // what changed and its checks first, the numbers under them: the panel is opened to see the work (design review 16, the
 // user's go-ahead; the numbers led from 2026-11-25, mockups/v11.html)
+slots.register({ id: "rail.plan", slot: "rail", order: 3, source: own, render: PlanSection });
 slots.register({ id: "rail.changes", slot: "rail", order: 5, source: own, render: ChangesSection });
 slots.register({ id: "rail.checks", slot: "rail", order: 8, source: own, render: ChecksSection });
 slots.register({ id: "rail.stats", slot: "rail", order: 10, source: own, render: StatsSection });

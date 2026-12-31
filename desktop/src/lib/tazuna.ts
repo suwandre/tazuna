@@ -97,6 +97,7 @@ export type ViewBlock =
        * `uncounted`: tries the provider may have billed that are not in it (empty replies sent again, timed-out ones) */
       estimate?: boolean; uncounted?: number;
       /** what recordings listened to on the way cost, by who was paid (hear.rs): in `run_cost`, in none of the calls, paid on a plan too */ heard?: [string, number][];
+      /** what subagents on other models cost (team.rs), by who was paid, and whether on a plan: in `run_cost`, in none of the calls */ helped?: [string, number, boolean][];
       /** on a provider that names neither who answered nor the cost (SubRouter): the account's balance before and after, or
        * the cheapest price there */ basis?: "balance" | "at_least" | "rest_next";
       /** how this turn was paid, as it ran (a receipt takes nothing from the conversation's model of now): the model's id,
@@ -127,7 +128,7 @@ export type View = {
   cost: number; usage: Usage; turns: number; context: number; context_window?: number | null;
   /** the model's whole window where `context_window` is what of it a request may fill (the own loop: less the output the
    * provider counts against it), else absent */
-  context_window_full?: number | null; tasks?: Task[]; subagents?: Sub[]; limits?: [number, number]; limits_at?: number | null; limits_reset?: number | null; balance?: number | null;
+  context_window_full?: number | null; tasks?: Task[]; subagents?: Sub[]; /** what the agent means to do, in its own words */ plan?: PlanItem[]; limits?: [number, number]; limits_at?: number | null; limits_reset?: number | null; balance?: number | null;
   /** what an untrusted folder's config would run (it runs lean until trusted) */
   untrusted?: string | null;
   /** the project's own checks that wait for the user's yes in a folder tazuna is new in (core 0.22.0 on) */
@@ -235,6 +236,13 @@ export type SignIn = { provider: string; ok?: boolean | null; text: string; firs
 /** Claude Code as the core finds it: its version (null: not installed) and whether it is signed in (`claude_login`; null
  * or absent: not known, a core before 0.1.198). */
 export type ClaudeSetup = { claude: string | null; claude_login?: boolean | null };
+/** Who does a role's part (core team.rs): the lead's own model ("same"), nobody ("off") or one of the user's, on its provider
+ * (`url` null: Claude through its CLI); `effort` "": the lead's, or the model's start. */
+export type TeamPick = { model: string; url?: string | null; key_env?: string | null; name?: string; via?: string; effort?: string };
+/** `best`: what tazuna suggests, `suggested`: that is what it has; `own`: a role of the user's own. */
+export type TeamRole = TeamPick & { id: string; title: string; does: string; suggested: boolean; own: boolean; best: TeamPick };
+/** `most`: how many work at once; the roles where Claude leads and where another model does. */
+export type Team = { auto: boolean; most: number; claude: TeamRole[]; other: TeamRole[] };
 export type Settings = { providers: Provider[]; data_any: boolean; route: boolean; version: string;
   /** dollars of paid API spend allowed per 24 hours (null: no cap), and what was spent */
   spend_cap?: number | null; spent_24h?: number;
@@ -254,6 +262,8 @@ export type Settings = { providers: Provider[]; data_any: boolean; route: boolea
   firecrawl?: boolean;
   /** whether Claude's conversations pause at 99% of the plan and go on after the reset (absent: a core before it) */
   pause_at_limit?: boolean;
+  /** the helpers of a big job: whether every conversation has them, and which model does which part (absent: a core before it) */
+  team?: Team;
   /** core 0.11 on: why the last setting sent was not kept (said once); why keys.json cannot be read; the model in use is not
    * one the data policy lets see the code, so nothing is sent */
   unsaved?: string | null; keys_error?: string | null; model_blocked?: boolean };
@@ -361,6 +371,8 @@ export type Models = { choices: ModelChoice[]; rebuild: string | null;
 /** A provider's model list: "ready" with a copy to show, read `at` (seconds); `refreshing` while a newer one is on its way,
  * `failed` why the last try to renew it did not work (all three core 0.11.0 on). */
 export type Catalog = { provider: string; state: "loading" | "ready" | "unavailable"; at?: number | null; refreshing?: boolean; failed?: string | null };
+/** A step of the agent's plan; `by`: the helper (a Sub's id) at it; `secs`: how long a done one took. */
+export type PlanItem = { text: string; status: "todo" | "doing" | "done" | "dropped"; by?: string | null; secs?: number | null };
 /** A background task of claude's (a subagent, a command), as the core's view lists them: `calls` are the calls that
  * started and continued it (a step's id), `secs` how long it took once ended. */
 export type Task = { id: string; kind: string; agent: string; description: string; status: string; running: boolean; doing: string; tokens: number; tools: number; calls: string[]; secs: number | null };
@@ -565,6 +577,8 @@ export const core = {
   /** Firecrawl for the pages tazuna cannot read: taken at the next page */
   setFirecrawl: (on: boolean) => to("op", { msg: { op: "firecrawl", on } }),
   /** Pause Claude at 99% of the plan, and the paused conversation on screen going on now all the same (until that window ends) */
+  /** One change of the helpers' settings (SubagentSettings.tsx `TeamChange`). */
+  setTeam: (change: object) => to("op", { msg: { op: "team", ...change } }),
   setPauseAtLimit: (on: boolean) => to("op", { msg: { op: "pause_at_limit", on } }),
   goOn: () => to("op", { msg: { op: "go_on" } }),
   /** reasoning as text where a provider drops it: auto (the default), off or on; taken as each own-loop engine starts */

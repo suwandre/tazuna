@@ -123,6 +123,25 @@ Past 100% of the 5 hours or of the week Claude ends a run in the middle, or goes
 
 `TAZUNA_PAUSE_AT_LIMIT=1` switches it on for one start, also for `tazuna --run`.
 
+### Big jobs with /build
+
+`/build a parser for our config files, with tests and docs` gives the job to one lead with subagents. The lead is your conversation, on the model you picked. It writes a
+plan, builds what everything else needs, hands parts that don't depend on each other to subagents, up to three at the same time, and checks what comes back. `/build` alone
+works through the open items of a `TODO.md` in the folder.
+
+- **The plan** is a list you can follow: above the message box and in the work panel in the desktop app, one row that `ctrl-p` opens in the terminal app. It says who is at which step.
+- **A subagent** is a row under the conversation. Click it to see what it does, and to stop only that one. Stop ends them all; your next message goes on with the plan.
+- **What it would ask you**, you are asked, with the subagent's name. It has your conversation's mode and your "always" answers.
+- **What it costs** is in the receipt, on a line of its own where a subagent was paid to another provider. Lead and subagents share your cap on API spend.
+- **A server or another command** a subagent leaves running in the background ends with the subagent. One on Claude waits up to three minutes for it before it reports.
+- **`/rewind` in the terminal app** puts back files that Claude changed, not those of subagents on other models. The desktop app puts back both.
+
+Which model does what is up to you: **Settings → Subagents**, or `/subagents` in the terminal app. There are a reader, a worker and a reviewer, one list for when Claude leads and one for other
+models, and roles you add yourself. A frontier model can lead while a cheap or free one works: `/subagents worker mortera-cloud`. A provider that isn't on your trusted list gets no code, as everywhere in tazuna.
+
+Without `/build` nothing changes: the model you picked does everything itself. **Auto** in the same place gives every new conversation its subagents; the lead then decides when a job is big enough.
+In our tests subagents made big jobs faster on Claude, and seldom better. On other models one good model alone did best.
+
 ### Point to a chat by its ID
 
 Every chat has a short ID. Copy it, paste it into a message in any project, and the agent knows which chat you mean: "set up the retries as in chat k7m2p".
@@ -154,6 +173,7 @@ It is **off until you pick a model**, since what a picture should show then goes
 - In the desktop app the pictures come on a card: pick one, **Change it…** ("taller ears"), **More like these**, or **Put in the project**. The agent sees them small, and can choose too.
 - **They are kept on your computer**, in `~/.local/share/tazuna/made`, a folder for each chat. Nothing goes into your project until you or the agent put one there, never over a file of yours. **Settings → Models by job** shows how much room they take and deletes them.
 - **You are asked first** from $0.10 on, and when the price is not known. You can set that to always, $1 or never. What it cost is on the card, and your spending cap counts it.
+- In a `/build` the lead has them made, not its subagents.
 - **Stop** returns at once. Pictures already on their way may still come, and are paid for.
 - `tazuna make "a paper fox" [how many]` does the same by hand.
 
@@ -341,7 +361,7 @@ A folder you trusted, a command you name with `--verify` and an empty folder cou
 you name with `--model` and `--effort`. `/loop` works through `TODO.md`. The command-line version,
 `tazuna --loop`, commits each item.
 
-`/boss` lets Opus delegate work to Haiku. For tools, add a server with `/mcp add NAME URL` and enable it with
+`/build` is for one big job with a plan and subagents ([more](#big-jobs-with-build)); `/boss` lets Opus delegate all work to Haiku. For tools, add a server with `/mcp add NAME URL` and enable it with
 `/mcp on`. The server list is in `~/.config/tazuna/mcp.json`. `/jira ABC-123` adds a ticket to your message without MCP.
 
 ## Providers

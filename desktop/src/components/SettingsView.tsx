@@ -1,10 +1,10 @@
-import { Blocks, ChevronRight, ExternalLink, Info, KeyRound, LoaderCircle, Palette, RefreshCw, Search, Shield, SlidersHorizontal, Smartphone, X, Workflow } from "lucide-react";
+import { Blocks, ChevronRight, ExternalLink, Info, KeyRound, LoaderCircle, Palette, RefreshCw, Search, Shield, SlidersHorizontal, Smartphone, Users, X, Workflow } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { useDialog } from "../lib/dialog";
 import { checkUpdate, installUpdate, progressText, useUpdate } from "../lib/update";
 import { safeMode } from "../lib/plugins";
-import { HOTKEY, core, defaultHotkey, usageReq, type Allowance, type GalleryItem, type Hook, type Learned, type Mcp, type Provider, type Settings, type SignIn, type UsageMethod, type UsageSource } from "../lib/tazuna";
+import { HOTKEY, core, defaultHotkey, usageReq, type Allowance, type GalleryItem, type Hook, type Learned, type Mcp, type Models, type Provider, type Settings, type SignIn, type UsageMethod, type UsageSource } from "../lib/tazuna";
 import { asked0, askUsage, cap as capital, usageAnswer, usageExpire, usageState, type Asked } from "../lib/health";
 import { andList, matchesWords, onMac, usd } from "../lib/types";
 import { chordSaid } from "../lib/keys";
@@ -18,6 +18,7 @@ import { accentButton, Segmented, Swatches, dialogShell, quietButton, Switch } f
 import { EarsRow } from "./Ears";
 import { JOBS_TAB, JobSettings } from "./Jobs";
 import { jobOf } from "../lib/making";
+import { SubagentSettings, type TeamChange } from "./SubagentSettings";
 import { ClaudeButtons, ClaudeNote, useClaude } from "./Setup";
 import { ShortcutKeys } from "./ShortcutKeys";
 import { PICK_MODEL } from "./Composer";
@@ -45,6 +46,7 @@ const SETTINGS_TABS = [
   ["Appearance", Palette],
   ["Providers", KeyRound],
   ["Models by job", Workflow],
+  ["Subagents", Users],
   ["Phone", Smartphone],
   ["Sync", RefreshCw],
   ["Privacy & spend", Shield],
@@ -57,6 +59,7 @@ function normalizeTab(raw: string | null): string {
   switch (raw) {
     case "General": case "Quick chat": case "After each turn": return "General";
     case "Appearance": return "Appearance";
+    case "Subagents": return "Subagents";
     case "Providers": return "Providers";
     case "Models by job": return "Models by job";
     case "Privacy & spend": case "Privacy and routing": case "Paid API spend": return "Privacy & spend";
@@ -103,7 +106,9 @@ const keptNow = (x: Settings): Record<Kept, string> => ({ route: x.route ? "on" 
 /** What was typed and not saved when Settings closed: there again when it opens (a key never is). */
 const left: { cap?: string; hook?: { cwd: string; text: string }; server?: { name: string; target: string } } = {};
 
-export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdit, onRemove, onChanged, chat, onModelServers, onBack, running = 0 }: { onClose: () => void;
+export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdit, onRemove, onChanged, chat, onModelServers, onBack, running = 0, models, onModels }: { onClose: () => void;
+  /** the user's models, for the subagents' page, and to ask for them */
+  models?: Models | null; onModels?: () => void;
   /** Settings again, after it closed with something typed and not saved */
   onBack?: () => void;
   /** the conversations working now: a reload of the window stops them */
@@ -179,9 +184,16 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
     setTimeout(() => { if (mine()) ended(name, ""); }, 6000);
   };
   const cameBack = (x: Settings) => {
+    if (teamAsked.current) { teamAsked.current = false; setTeamBad(x.unsaved ? why(x.unsaved) : null); }
     const now = keptNow(x);
     for (const name of Object.keys(waits.current) as Kept[]) if (waits.current[name] === now[name]) ended(name); else if (x.unsaved) ended(name, why(x.unsaved));
     setRefused((r) => Object.fromEntries(Object.entries(r).filter(([name]) => last.current[name as Kept] !== now[name as Kept])));
+  };
+  // the helpers' settings: several values in one, so the page shows its own change until the core's comes back
+  const [teamBad, setTeamBad] = useState<string | null>(null), teamAsked = useRef(false);
+  const changeTeam = (c: TeamChange) => {
+    teamAsked.current = true; setTeamBad(null);
+    core.setTeam(c).then(refresh, () => { teamAsked.current = false; setTeamBad("tazuna isn't running in this conversation"); });
   };
   const saving = (name: Kept) => waiting[name] != null && <LoaderCircle size={12} strokeWidth={2} className="animate-spin text-faint" aria-label="Saving" />;
   const notSaved = (name: Kept) => refused[name] != null && <span role="status" className="block break-words text-bad">Not saved{refused[name] && `: ${refused[name]}`}</span>;
@@ -365,6 +377,8 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
     const esc = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (document.querySelector("[aria-labelledby=plan-welcome], [data-job-models], [aria-label$=' key']:focus, [data-listens]")) return;
+      // a menu or the model picker over the page closes alone
+      if (document.querySelector("[role=menu], [role=dialog][aria-label='Model and effort']")) return;
       // only out of one that is on screen: one left open on another page, or under the folded More providers, took the first
       // Escape and nothing one could see happened (review 55); a key typed there is said as Settings closes ("Not saved")
       const st_ = subStateRef.current, seen = (k: string) => !!document.querySelector(`[data-inner=${k}]`);
@@ -528,6 +542,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
         </div>
         <div key={tab} className="tz-tiles flex-1 overflow-auto bg-main px-6 pb-7 pt-5">
           <TabCtx.Provider value={tab}>
+          {tab === "Subagents" && <SubagentSettings team={st?.team} models={models ?? null} onModels={onModels} onChange={changeTeam} refused={teamBad} />}
           {tab === "Phone" && <PhoneSettings />}
           {tab === "Sync" && <SyncSettings />}
           {tab === "Appearance" && <div className="mb-4 flex items-center gap-3 rounded-lg border border-line bg-card px-3.5 py-3">
