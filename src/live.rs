@@ -3288,6 +3288,8 @@ impl Live {
         let line = Run::chat(said, t).finish(Some(&json!({"type": "result", "subtype": "success", "is_error": false, "total_cost_usd": 0.0, "duration_ms": 0})), t, &meta, &self.cwd);
         self.append_log(&line);
         self.in_log = true;
+        // (no agent has run on the model that was picked: without this, opened again it went on on another one)
+        crate::continuity::keep_pick(self);
     }
 
     /// Pictures the user asks for at the message box (make.rs `own`): the message, their card, and the work begun.
@@ -8717,6 +8719,8 @@ mod tests {
         let log = std::fs::read_to_string(dir.join("runs.jsonl")).unwrap();
         let row: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
         assert!(row["meta"]["session_id"] == id.as_str() && row["meta"]["mode"] == "make" && row["prompt"] == "/image a fox" && row["cost_usd"] == 0.0 && row["meta"]["recording"].is_string(), "{row}");
+        let kept: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("conversations.json")).unwrap()).unwrap();
+        assert!(kept[&id]["pick"]["model"] == live.model.as_str() && kept[&id]["pick"]["effort"] == live.effort.as_str(), "no agent ran on it, so the model picked is kept by itself: {kept}");
         live.generation += 1;
         let start = Instant::now();
         let mut got = vec![];

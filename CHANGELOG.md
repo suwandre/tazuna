@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Not released yet: pictures, made by a model you pick
+## 0.35.0 (2026-12-31): pictures, made by a model you pick
 
 What changes for you:
 
@@ -25,6 +25,7 @@ What changes for you:
 - **On a card in the answer** (desktop): choose one, have it changed ("taller ears"), have more like these, or put it in the project, never over a file of yours.
 - **The files stay on your computer**, in tazuna's own folder, until one is put in a project. Settings shows how much room they take and deletes them.
 - **You are asked first** from $0.10 on (or always, from $1, never) and when no price is known. Each cost is on its card, and your spending cap counts it.
+- In a `/build` the lead has pictures made, not its subagents. On the phone you see that pictures were made, not yet the pictures.
 - **Off until you pick a model.** [More](docs/GUIDE.md#have-pictures-made)
 
 | Tokens in a conversation's first call (Claude Haiku 5.5, small repo, 2026-12-31) | |
@@ -32,7 +33,10 @@ What changes for you:
 | no model picked | 3,685, as before |
 | one picked | 4,098 (+413) |
 
-Start, memory at rest and size are as in 0.33.0 (about 56 ms, 15.7 MB, 12.4 MB; three starts each, side by side on one Mac).
+| | 0.34.0 | 0.35.0 |
+|---|---|---|
+| binary, both built without the phone's page | 12,337,792 bytes | 12,602,400 bytes |
+| memory in the terminal, at rest after a start in an empty home folder (median of 4) | 16.0 MB | 15.8 MB |
 
 ## 0.34.0 (2026-12-31): /build, one big job with subagents
 

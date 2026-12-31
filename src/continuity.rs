@@ -142,13 +142,14 @@ pub fn mode_left(e: &Earlier, shown: Option<&str>, in_git: bool, profile: route:
 
 /// The pick kept with conversation `e`, where it is newer than its last run. What the conversation can go on with as it is
 /// (another Claude model or level, another level of the same model) stands for what it ran on; another provider's comes
-/// after the resume, as /model there would (`Earlier::pick`, `go_on_with_pick`).
+/// after the resume, as /model there would (`Earlier::pick`, `go_on_with_pick`), and so does a chat's, which goes on on
+/// whatever is in use (`resume_choice`): one of pictures alone has the model picked for it and no run on it.
 pub fn take_pick(e: &mut Earlier, names: &serde_json::Value) {
     let Some(p) = e.ids.iter().rev().find_map(|id| names[id.as_str()].get("pick")).filter(|p| p["at"].as_u64().is_some_and(|t| t >= e.last_at)) else { return };
     let get = |k: &str| p[k].as_str().unwrap_or_default().to_string();
     let (model, effort, var) = (get("model"), get("effort"), get("key_env"));
     let claude = var.is_empty() && e.key_env.is_empty() && e.provider.is_empty() && !e.id.starts_with("own-");
-    if claude || (model == e.model && var == e.key_env) {
+    if !live::Live::is_chat_session(&e.id) && (claude || (model == e.model && var == e.key_env)) {
         (e.model, e.effort) = (model, effort);
     } else {
         e.pick = Some(p.clone());
@@ -382,6 +383,9 @@ mod tests {
         // another provider's model: after the resume, on the history the resume has
         assert_eq!(with(e("own-1", "K", "deepseek-v4.1-flash"), "own-1", 200, "claude-opus-5-5", "high", ""), said("deepseek-v4.1-flash", "medium", true));
         assert_eq!(with(e("c-1", "", "claude-opus-5-5"), "c-1", 200, "deepseek-v4.1-flash", "high", "K"), said("claude-opus-5-5", "medium", true));
+        // a chat goes on on whatever is in use: the model picked for it is taken by itself, though the log has the same one
+        assert_eq!(with(e("chat-index-1", "K", "deepseek-v4.1-flash"), "chat-index-1", 200, "deepseek-v4.1-flash", "medium", "K"), said("deepseek-v4.1-flash", "medium", true));
+        assert_eq!(with(e("chat-index-1", "", "claude-sonnet-5-5"), "chat-index-1", 200, "claude-sonnet-5-5", "medium", ""), said("claude-sonnet-5-5", "medium", true));
     }
 
     /// The mode a conversation was left in is the one it opens in: its last run's, or one picked since. Full and auto outside
