@@ -445,6 +445,10 @@ fn diff_of(base: Option<&str>) -> String {
 /// file's own size was held against it: one of 4 to 5 MB was refused, and ended the run.)
 const MAX_IMAGE: u64 = 5 * 1024 * 1024 / 4 * 3;
 
+/// The most pixels an image may have, whatever its file's size: GPT-6.3 Astra at Mortera answered one of 25 million and sent
+/// nothing but keep-alive pings for 31 and 35 million, with every try, so a run hung on one 3.6 MB picture (2026-12-31).
+const MAX_PIXELS: u64 = 25_000_000;
+
 /// Images a message names (a pasted or dragged-in path, `@shot.png`) go along as image blocks; plain text otherwise. With it
 /// what the user should know: an image that did not go was left out without a word (review 42).
 fn user_content(text: &str, cwd: &Path) -> (Value, Vec<String>) {
@@ -475,7 +479,8 @@ fn user_content(text: &str, cwd: &Path) -> (Value, Vec<String>) {
     (Value::Array(images), notes)
 }
 
-/// An image file as it goes along: its media type and bytes. One too large, or in a format no provider takes, is made to fit
+/// An image file as it goes along: its media type and bytes. One too large (its file or its pixels), or in a format no
+/// provider takes, is made to fit
 /// by the Mac's own `sips` (2,000 pixels are more than a model looks at); elsewhere, or where that fails: why it can't go.
 pub(crate) fn image_to_send(path: &Path, ext: &str, size: u64) -> Result<(&'static str, Vec<u8>), String> {
     let media = match ext {
@@ -486,9 +491,10 @@ pub(crate) fn image_to_send(path: &Path, ext: &str, size: u64) -> Result<(&'stat
         _ => None,
     };
     let read = |p: &Path| std::fs::read(p).map_err(|e| format!("it can't be read ({e})"));
-    match media {
-        Some(media) if size <= MAX_IMAGE => return Ok((media, read(path)?)),
-        _ => {}
+    let huge = image_size(path).filter(|&(w, h)| w as u64 * h as u64 > MAX_PIXELS);
+    let fits = size <= MAX_IMAGE && huge.is_none();
+    if let Some(media) = media && fits {
+        return Ok((media, read(path)?));
     }
     #[cfg(target_os = "macos")]
     {
@@ -501,11 +507,45 @@ pub(crate) fn image_to_send(path: &Path, ext: &str, size: u64) -> Result<(&'stat
             data
         };
         // (its size kept where that is enough: a HEIC photo that is only the wrong format)
-        if let Some(data) = (size <= MAX_IMAGE).then(|| fit(&[])).flatten().or_else(|| fit(&["-Z", "2000"])) {
+        if let Some(data) = fits.then(|| fit(&[])).flatten().or_else(|| fit(&["-Z", "2000"])) {
             return Ok(("image/jpeg", data));
         }
     }
-    Err(if media.is_some() { format!("it is {:.1} MB, and {:.1} MB is the most a provider takes", size as f64 / 1e6, MAX_IMAGE as f64 / 1e6) } else { "only PNG, JPEG, GIF and WebP can".into() })
+    Err(if let Some((w, h)) = huge {
+        format!("it is {w}x{h} pixels, and {} million pixels are the most a provider takes", MAX_PIXELS / 1_000_000)
+    } else if media.is_some() {
+        format!("it is {:.1} MB, and {:.1} MB is the most a provider takes", size as f64 / 1e6, MAX_IMAGE as f64 / 1e6)
+    } else {
+        "only PNG, JPEG, GIF and WebP can".into()
+    })
+}
+
+/// A PNG's or a JPEG's width and height.
+pub(crate) fn image_size(path: &Path) -> Option<(u32, u32)> {
+    png_size(path).or_else(|| jpeg_size(std::io::BufReader::new(std::fs::File::open(path).ok()?)))
+}
+
+/// A JPEG's width and height: in its frame header, past the segments before it (a photo's EXIF, its colour profile).
+fn jpeg_size(mut f: impl std::io::BufRead) -> Option<(u32, u32)> {
+    let mut b = [0u8; 2];
+    f.read_exact(&mut b).ok()?;
+    if b != [0xff, 0xd8] {
+        return None;
+    }
+    loop {
+        let mut head = [0u8; 4];
+        f.read_exact(&mut head).ok()?;
+        let (kind, len) = (head[1], u16::from_be_bytes([head[2], head[3]]) as u64);
+        if head[0] != 0xff || len < 2 {
+            return None;
+        }
+        if matches!(kind, 0xc0..=0xcf) && !matches!(kind, 0xc4 | 0xc8 | 0xcc) {
+            let mut frame = [0u8; 5];
+            f.read_exact(&mut frame).ok()?;
+            return Some((u16::from_be_bytes([frame[3], frame[4]]) as u32, u16::from_be_bytes([frame[1], frame[2]]) as u32));
+        }
+        std::io::copy(&mut std::io::Read::take(&mut f, len - 2), &mut std::io::sink()).ok()?;
+    }
 }
 
 /// A PNG's width and height, from its first bytes.
@@ -5052,6 +5092,21 @@ mod tests {
         // a PNG's size, for its name in the box
         std::fs::write(dir.join("real.png"), b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x05\0\0\0\x03\x20\x08\x02").unwrap();
         assert_eq!((png_size(&dir.join("real.png")), png_size(&dir.join("shot.png"))), (Some((1280, 800)), None));
+        // a JPEG's, past what stands before its frame header; one cut short, or no JPEG, has none
+        let jpeg = [b"\xff\xd8\xff\xe1\0\x08EXIFxx\xff\xdb\0\x03q\xff\xc2\0\x11\x08".as_slice(), &4000u16.to_be_bytes(), &6000u16.to_be_bytes(), b"\x03"].concat();
+        assert_eq!((jpeg_size(&jpeg[..]), jpeg_size(&jpeg[..20]), jpeg_size(&b"\x89PNG and more"[..])), (Some((6000, 4000)), None, None));
+        assert_eq!(jpeg_size(&b"\xff\xd8\xff\xe1\0\0\xff\xc0"[..]), None, "a segment shorter than its own length");
+        // too many pixels in a small file: made to fit by the Mac, else said (GPT-6.3 Astra went silent on 5120x6800)
+        #[cfg(target_os = "macos")]
+        {
+            let icon = Path::new(env!("CARGO_MANIFEST_DIR")).join("desktop/src-tauri/icons/32x32.png");
+            let huge = dir.join("huge.png");
+            assert!(std::process::Command::new("/usr/bin/sips").args(["-z", "6800", "5120"]).arg(&icon).arg("--out").arg(&huge).output().unwrap().status.success());
+            let size = std::fs::metadata(&huge).unwrap().len();
+            assert!(size <= MAX_IMAGE && image_size(&huge) == Some((5120, 6800)), "{size}");
+            let (media, data) = image_to_send(&huge, "png", size).unwrap();
+            assert_eq!((media, jpeg_size(&data[..])), ("image/jpeg", Some((1506, 2000))));
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 

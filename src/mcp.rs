@@ -449,9 +449,11 @@ impl Server {
                 _ => {}
             }
         }
-        let pixels = crate::live::png_size(&path).map_or(String::new(), |(w, h)| format!(", {w}x{h} pixels"));
+        let pixels = crate::live::image_size(&path).map_or(String::new(), |(w, h)| format!(", {w}x{h} pixels"));
+        // one made to fit: without a word the model takes its places on the picture for places in the file
+        let smaller = if data.len() as u64 == size { "" } else { ", made smaller to fit (crop a part in bash to see its detail)" };
         let number = if self.seen.is_some() { format!("read #{}: ", self.reads) } else { String::new() };
-        Ok((format!("[{number}the picture {name}{pixels}, shown to you with this result]"), Some(json!({"type": "image", "data": base64(&data), "mimeType": media}))))
+        Ok((format!("[{number}the picture {name}{pixels}, shown to you with this result{smaller}]"), Some(json!({"type": "image", "data": base64(&data), "mimeType": media}))))
     }
 
     fn resolve(&self, p: &str) -> PathBuf {
@@ -1166,6 +1168,10 @@ mod tests {
             let r = read("big.png");
             assert!(r["isError"] == true && r["content"][0]["text"].as_str().unwrap().contains("the most a provider takes"), "{r}");
         }
+        // a small file of too many pixels: a provider went silent on it (this one is a header alone, so nothing can shrink it)
+        std::fs::write(dir.join("huge.png"), b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x14\0\0\0\x1a\x90\x08\x06\0\0\0").unwrap();
+        let r = read("huge.png");
+        assert!(r["isError"] == true && r["content"][0]["text"].as_str().unwrap().contains("it is 5120x6800 pixels, and 25 million"), "{r}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
