@@ -33,12 +33,15 @@ if (scene === "now") {
   ok("the first message goes to the new folder", /wt-1/.test((await chip()) ?? ""), await chip()); await p.waitForTimeout(500); const body = await f.locator("main").innerText(); ok("with what was typed", body.includes("Add a list of branches") && body.includes("works in"), body.slice(0, 300)); await shot("sent");
 }
 if (scene === "clean") {
+  // (a branch another folder has open right now: which one changes with the repository)
+  const other = await f.evaluate(() => { const R = window.__REPO__, b = R.list.find((b) => b.folder && b.name !== R.on && b.name !== "main"); return b && { name: b.name, dir: b.folder.split("/").pop() }; });
+  ok("another folder has a branch open", !!other, other);
   await row("main").click(); await p.waitForTimeout(900); ok("switched", (await said()) === "main" && (await chip()) === "main", [await said(), await chip()]); ok("the menu is shut", await gone()); await shot("switched");
   await word(); await f.waitForSelector("[data-branch]"); const first = (await names())[0]; ok("main is first now", first === "main", first); ok("under its word there too", await under());
-  await f.getByRole("radio", { name: "A folder of its own" }).click(); await p.waitForTimeout(150); await shot("own"); await row("feat/sound").click(); await p.waitForTimeout(200); ok("from another folder's branch", (await said()) === "a new branch from feat/sound", await said());
-  await word(); await f.waitForSelector("[data-branch]"); ok("opens on what was picked", (await f.getByRole("radio", { name: "A folder of its own" }).getAttribute("aria-checked")) === "true" && (await row("feat/sound").getAttribute("aria-checked")) === "true");
+  await f.getByRole("radio", { name: "A folder of its own" }).click(); await p.waitForTimeout(150); await shot("own"); await row(other.name).click(); await p.waitForTimeout(200); ok("from another folder's branch", (await said()) === `a new branch from ${other.name}`, await said());
+  await word(); await f.waitForSelector("[data-branch]"); ok("opens on what was picked", (await f.getByRole("radio", { name: "A folder of its own" }).getAttribute("aria-checked")) === "true" && (await row(other.name).getAttribute("aria-checked")) === "true");
   await f.getByRole("radio", { name: "This folder" }).click(); await row("main").click(); await p.waitForTimeout(200); ok("back to this folder", (await said()) === "main", await said());
-  await word(); await f.waitForSelector("[data-branch]"); await row("feat/sound").click(); await p.waitForTimeout(700); ok("goes to the folder that has it", (await chip()) === "feat/sound" && /tazuna-far/.test(await f.locator("header").innerText()), await chip());
+  await word(); await f.waitForSelector("[data-branch]"); await row(other.name).click(); await p.waitForTimeout(700); ok("goes to the folder that has it", (await chip()) === other.name && (await f.locator("header").innerText()).includes(other.dir), await chip());
   await word(); await f.waitForSelector("[data-branch]"); await p.keyboard.press("Escape"); await p.waitForTimeout(250); ok("Esc shuts it", await gone());
 }
 if (scene === "busy") {
