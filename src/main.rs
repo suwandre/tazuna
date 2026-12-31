@@ -58,6 +58,7 @@ mod select;
 mod session;
 mod subagents;
 mod team;
+mod switches;
 mod trust;
 mod turns;
 mod ui;
@@ -70,6 +71,7 @@ mod beside;
 mod browse;
 mod hear;
 mod make;
+mod sound;
 mod changes;
 mod chats;
 mod create;
@@ -474,13 +476,16 @@ fn main() -> Result<()> {
         println!("{}", h.text);
         std::process::exit(i32::from(h.failed));
     }
-    // `tazuna make WORDS [COUNT]`: pictures by the model picked for them (make.rs; /image or the app's Settings)
+    // `tazuna make WORDS [COUNT] [picture|voice|music] [VOICE] [HOW]`: by the model picked for it (make.rs; /image, /music, /speak or the
+    // app's Settings)
     if std::env::args().nth(1).as_deref() == Some("make") {
         let a: Vec<String> = std::env::args().skip(2).collect();
         let place = make::Place { cwd: std::env::current_dir()?, base: labels::dir()?, chat: "terminal".into() };
         // (typed by the user, who is there: no question)
-        let (said, failed) = make::call(&json!({"prompt": a.first(), "count": a.get(1)}), &place, &|_| Ok(true), &|| false, std::sync::Arc::new(|_| {}));
-        println!("{}", said[0]["text"].as_str().unwrap_or_default().replacen(" The user sees them on a card.", "", 1).trim_end_matches("Here it is, small:").trim_end_matches("Here they are, small, in this order:").trim_end());
+        let (said, failed) = make::call(&make::typed(&a), &place, &|_| Ok(true), &|| false, std::sync::Arc::new(|_| {}));
+        // (what is meant for an agent, which hears nothing and sees a card, is left out)
+        let text = said[0]["text"].as_str().unwrap_or_default().lines().filter(|l| !l.contains("only the user can tell") && !l.starts_with("Here ")).collect::<Vec<_>>().join("\n");
+        println!("{}", [" The user sees them on a card.", " The user hears it on a card.", " The user hears them on a card."].iter().fold(text, |t, w| t.replacen(w, "", 1)));
         std::process::exit(i32::from(failed));
     }
     if std::env::args().nth(1).as_deref() == Some("automations") {
@@ -2369,6 +2374,20 @@ fn app_server(a: &Args) -> Result<()> {
                         Some("send") => {
                             // a mode just picked goes first: the message runs in it
                             settle_mode(&mut live, &mut s, &mut pending_mode, true);
+                            // a setting typed with its value is no message (switches.rs)
+                            if model_restore.is_none() && let Some(done) = switches::typed(cmd["text"].as_str().unwrap_or_default(), &mut live, s.paused.is_some()) {
+                                let before = s.blocks.len();
+                                s.apply(&note(done.as_ref().unwrap_or_else(|e| e).as_str(), done.is_err()), at);
+                                match done {
+                                    Ok(_) => drop(tx.send(json!({"op": "settings"}))),
+                                    Err(_) => if let Some(event) = send_rejected(&cmd["draft"]).or_else(|| Some(json!({"type": "send_rejected", "text": cmd["text"]}))) {
+                                        s.mark_rejected(before);
+                                        send_back(&event, &cmd["draft"]);
+                                    },
+                                }
+                                changed = true;
+                                continue;
+                            }
                             // what came in elsewhere first (continuity.rs)
                             let there = elsewhere.before_send(&mut live, &mut s);
                             if matches!(there, Ok(continuity::Came::Turns)) {
@@ -3319,15 +3338,14 @@ fn app_server(a: &Args) -> Result<()> {
                             unsaved = match cmd["job"].as_str() {
                                 None if cmd["clear"] == true => labels::dir().map_err(|e| format!("{e:#}")).and_then(|d| make::clear(&d)),
                                 None => make::ask_from(cmd["ask_from"].as_f64()),
-                                Some("picture") => make::pick(cmd["pick"].as_str()),
-                                Some(j) => Err(format!("no model does {j} yet")),
+                                Some(j) => match make::Job::of(j) { Some(j) => make::pick(j, cmd["pick"].as_str()), None => Err(format!("no model does {j} yet")) },
                             }.err();
                             let _ = tx.send(json!({"op": "settings"}));
                         }
                         // pictures: asked for at the message box ("do": "new"), or what is done with a card ("id": its step)
                         Some("make") if cmd["do"] == "new" => match busy(&s) || !live.idle() || !live.pending.is_empty() {
                             true => {
-                                info(&mut s, "Your pictures are made as soon as this reply is done.".into());
+                                info(&mut s, match cmd["job"].as_str() { Some("voice" | "music") => "It is made as soon as this reply is done.", _ => "Your pictures are made as soon as this reply is done." }.into());
                                 own_pictures.push(cmd);
                             }
                             false => own_picture(&mut live, &mut s, &cmd, &send_back),
@@ -4704,6 +4722,7 @@ fn asking_view(req: &serde_json::Value) -> serde_json::Value {
     if p["kind"] == "price" {
         a["page"] = serde_json::Value::Null;
         a["notice"] = json!({"title": p["title"], "text": p["text"], "yes": p["yes"], "no": p["no"]});
+        if p["job"].is_string() { a["notice"]["job"] = p["job"].clone() }
     }
     // no permission but something to know, with its own two answers
     if let Some(title) = notice_title(req) {
@@ -8568,7 +8587,8 @@ fn run_live(
                     }
                     continue;
                 }
-                if text == "/login" {
+                // (with words after it too: they may be the key, which went to the model as a message)
+                if text == "/login" || text.starts_with("/login ") {
                     // while nothing can run, on Claude or the provider whose key is there; else on the first with a key of its own
                     let mut lp = LoginPick::at(have.login_row());
                     // on the first of yours after Claude, or the first there is
@@ -8639,21 +8659,6 @@ fn run_live(
                     }));
                     continue;
                 }
-                // /recall on|off: whether the agent may look up the project's earlier conversations. Kept, as in the app's
-                // Settings: the tools of the conversation under way start its cached prompt and stay as they are
-                if text == "/recall" || text.starts_with("/recall ") {
-                    let at = live.elapsed_ms();
-                    let saved = match text["/recall".len()..].trim() {
-                        "on" => keep_setting(recall::setting_file(), None),
-                        "off" => keep_setting(recall::setting_file(), Some("off")),
-                        _ => Ok(()),
-                    };
-                    s.apply(&json!({"type": "harness_info", "text": match saved {
-                        Ok(()) => format!("recall: {}, when you refer to earlier work the agent can look it up in this project's conversations (/recall on, /recall off; a new conversation follows it)", if recall::enabled() { "on" } else { "off" }),
-                        Err(e) => format!("recall: not saved: {e:#}"),
-                    }}), at);
-                    continue;
-                }
                 // /listen [N|on|off]: who listens to recordings for the agent (hear.rs), as in the app's Settings
                 if text == "/listen" || text.starts_with("/listen ") {
                     let arg = text["/listen".len()..].trim();
@@ -8674,24 +8679,23 @@ fn run_live(
                     }
                     continue;
                 }
-                // /image: who makes pictures (make.rs), as in the app's Settings; /image and words: made by it, without the agent
-                if text == "/image" || text.starts_with("/image ") {
-                    let arg = text["/image".len()..].trim();
+                // /image, /music, /speak: who makes them (make.rs), as in the app's Settings; with words: made by it, without the agent
+                if let Some((job, arg)) = make::Job::ALL.into_iter().find_map(|j| { let r = text.strip_prefix('/')?.strip_prefix(j.command())?; (r.is_empty() || r.starts_with(' ')).then(|| (j, r.trim())) }) {
                     let find = arg.strip_prefix("find").filter(|r| r.is_empty() || r.starts_with(' ')).map(str::trim);
                     let no = match (arg.parse::<usize>(), arg, find) {
-                        (Ok(n), ..) => match make::numbered(n) { Some(id) => make::pick(Some(&id)).err(), None => Some(format!("There is no {n} in the list shown last.")) },
-                        (_, "off", _) => make::pick(None).err(),
+                        (Ok(n), ..) => match make::numbered(job, n) { Some(id) => make::pick(job, Some(&id)).err(), None => Some(format!("There is no {n} in the list shown last.")) },
+                        (_, "off", _) => make::pick(job, None).err(),
                         (_, "", _) | (.., Some(_)) => None,
-                        _ if !live.idle() => Some("Wait until the reply is done, then ask for the picture.".into()),
+                        _ if !live.idle() => Some(format!("Wait until the reply is done, then ask for {}.", match job { make::Job::Picture => "the picture", _ => "it" })),
                         _ => {
-                            match live.make_own(&json!({"words": arg, "said": text, "want": 1})) {
+                            match live.make_own(&json!({"job": job.id(), "words": arg, "said": text, "want": 1})) {
                                 Ok((t, e)) => s.apply(&e, t),
                                 Err(why) => s.apply(&json!({"type": "harness_info", "text": format!("not made: {why}")}), live.elapsed_ms()),
                             }
                             continue;
                         }
                     };
-                    v.list = Some(info_panel("image", make::panel(find.unwrap_or_default(), no.as_deref()).into_iter().map(|(l, dim)| (l, if dim { ui::Tone::Dim } else { ui::Tone::Plain })).collect()));
+                    v.list = Some(info_panel(job.command(), make::panel(job, find.unwrap_or_default(), no.as_deref()).into_iter().map(|(l, dim)| (l, if dim { ui::Tone::Dim } else { ui::Tone::Plain })).collect()));
                     continue;
                 }
                 // /subagents: which models help, and when (team.rs), as in the app's Settings
@@ -8700,50 +8704,9 @@ fn run_live(
                     v.list = Some(info_panel("subagents", team::panel(said).into_iter().map(|(l, dim)| (l, if dim { ui::Tone::Dim } else { ui::Tone::Plain })).collect()));
                     continue;
                 }
-                // /keep-warm on|off: whether a paused Claude conversation's cache is kept warm. Kept, as in the app's Settings
-                if text == "/keep-warm" || text.starts_with("/keep-warm ") {
-                    let at = live.elapsed_ms();
-                    let saved = match text["/keep-warm".len()..].trim() {
-                        "on" => keep_setting(live::keep_warm_file(), None),
-                        "off" => keep_setting(live::keep_warm_file(), Some("off")),
-                        _ => Ok(()),
-                    };
-                    s.apply(&json!({"type": "harness_info", "text": match saved {
-                        Ok(()) => format!("keep-warm: {}, a large Claude conversation you leave open keeps its cache for about two and a half hours instead of one, so coming back doesn't store it all again (/keep-warm on, /keep-warm off)", if live::keeps_warm() { "on" } else { "off" }),
-                        Err(e) => format!("keep-warm: not saved: {e:#}"),
-                    }}), at);
-                    continue;
-                }
-                // /firecrawl on|off: whether Firecrawl reads the pages tazuna cannot. Kept, as in the app's Settings
-                if text == "/firecrawl" || text.starts_with("/firecrawl ") {
-                    let at = live.elapsed_ms();
-                    let saved = match text["/firecrawl".len()..].trim() {
-                        "on" => keep_setting(firecrawl::file(), Some("on")),
-                        "off" => keep_setting(firecrawl::file(), Some("off")),
-                        _ => Ok(()),
-                    };
-                    s.apply(&json!({"type": "harness_info", "text": match saved {
-                        Ok(()) => format!("firecrawl: {}, a page that blocks tazuna, needs a browser or is a PDF is read by Firecrawl, which gets its address and nothing else. It also searches when Exa's free limit is reached. Free up to a daily limit (/firecrawl on, /firecrawl off)", if firecrawl::on() { "on" } else { "off" }),
-                        Err(e) => format!("firecrawl: not saved: {e:#}"),
-                    }}), at);
-                    continue;
-                }
-                // /pause-at-limit on|off|skip: whether Claude pauses at 99% of the plan (pause.rs); skip: this one goes on now
-                if text == "/pause-at-limit" || text.starts_with("/pause-at-limit ") {
-                    let at = live.elapsed_ms();
-                    let arg = text["/pause-at-limit".len()..].trim();
-                    let done = match arg {
-                        "on" => keep_setting(pause::file(), Some("on")),
-                        "off" => keep_setting(pause::file(), None),
-                        "skip" => live.go_on(),
-                        _ => Ok(()),
-                    };
-                    s.apply(&json!({"type": "harness_info", "text": match done {
-                        Err(e) => format!("pause-at-limit: {}: {e:#}", if arg == "skip" { "it could not go on" } else { "not saved" }),
-                        Ok(()) if arg == "skip" => if s.paused.is_some() { "goes on now, although the plan is nearly used up".into() } else { "nothing is paused here".to_string() },
-                        Ok(()) if pause::wanted() => "pause-at-limit: on, Claude's chats pause at 99% of the plan's 5 hours or week and go on by themselves after the reset, while tazuna is open (/pause-at-limit off; skip: this chat goes on now)".into(),
-                        Ok(()) => "pause-at-limit: off, Claude's chats go on until the plan is used up (/pause-at-limit on: they pause at 99% and go on after the reset)".into(),
-                    }}), at);
+                // /recall, /keep-warm, /firecrawl, /pause-at-limit and their values. Kept, as in the app's Settings (switches.rs)
+                if let Some(said) = text.strip_prefix('/').map(|t| t.split_once(' ').unwrap_or((t, ""))).and_then(|(c, a)| switches::set(c, a.trim(), live, s.paused.is_some())) {
+                    s.apply(&json!({"type": "harness_info", "text": said}), live.elapsed_ms());
                     continue;
                 }
                 // /explorer [on|off|MODEL], /verify [on|off], /review [on|off|MODEL]: as their flags at start, for the rest of
@@ -10084,12 +10047,15 @@ fn own_picture(live: &mut live::Live, s: &mut Session, cmd: &serde_json::Value, 
         Ok((t, e)) => s.apply(&e, t),
         Err(why) => {
             s.apply(&note(format!("not made: {why}"), true), live.elapsed_ms());
-            send_back(&json!({"type": "send_rejected", "text": cmd["said"].as_str().or(cmd["words"].as_str())}), &cmd["draft"]);
+            // (what was attached comes back to the box with the words)
+            let mut back = json!({"type": "send_rejected", "text": cmd["said"].as_str().or(cmd["words"].as_str())});
+            if cmd["from"].is_array() { back["files"] = cmd["from"].clone() }
+            send_back(&back, &cmd["draft"]);
         }
     }
 }
 
-/// What the user does with a card of pictures (make.rs): put in the project or taken back out, changed, more, stopped.
+/// What the user does with a card of what was made (make.rs): put in the project or taken back out, changed, more, stopped.
 fn card_op(live: &mut live::Live, s: &mut Session, cmd: &serde_json::Value, cwd: &Path) {
     let Some(made) = s.made.iter().find(|m| Some(m.0.as_str()) == cmd["id"].as_str()).map(|m| m.1.clone()) else { return };
     let done = match cmd["do"].as_str() {
@@ -10108,7 +10074,7 @@ fn card_op(live: &mut live::Live, s: &mut Session, cmd: &serde_json::Value, cwd:
             s.apply(&e, t);
         }
         Ok(None) => {}
-        Err(why) => s.apply(&note(format!("pictures: {why}"), true), live.elapsed_ms()),
+        Err(why) => s.apply(&note(format!("{}: {why}", if matches!(made["kind"].as_str(), Some("music" | "voice")) { "sounds" } else { "pictures" }), true), live.elapsed_ms()),
     }
 }
 
@@ -13779,7 +13745,7 @@ not json"#;
         assert_eq!(s.blocks.len(), n);
         op(&mut s, json!({"do": "use", "id": "made-1", "take": 3, "one": 0}));
         op(&mut s, json!({"do": "change", "id": "made-1", "take": 0, "one": 0, "text": "x"}));
-        assert!(matches!(&s.blocks[n], session::Block::Notice { text, error: true, .. } if text == "pictures: there is no such picture") && matches!(&s.blocks[n + 1], session::Block::Notice { text, .. } if text.contains("no model makes pictures any more")));
+        assert!(matches!(&s.blocks[n], session::Block::Notice { text, error: true, .. } if text == "pictures: there is no such one") && matches!(&s.blocks[n + 1], session::Block::Notice { text, .. } if text.contains("no model makes pictures any more")));
         // asked for at the box with nobody to make them: the words go back there
         let sent = std::cell::RefCell::new(vec![]);
         super::own_picture(&mut live, &mut s, &json!({"words": "a fox", "said": "/image a fox", "draft": 3}), &|e: &serde_json::Value, d: &serde_json::Value| sent.borrow_mut().push((e.clone(), d.clone())));

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """bench/drawings: does the desktop app's one sentence on pictures and diagrams (src/live.rs `WINDOW_RULE`) make a model draw
-where it helps, and leave it where it does not? Eight questions (cases.py), each with the sentence and without it
+where it helps, and leave it where it does not? Since 2026-12-31 it speaks of sounds too. Nine questions (cases.py), each with the sentence and without it
 (TAZUNA_WINDOW_RULE=0), through `tazuna app-server` as the window drives it, each run in a HOME and a repository of its own.
 
   python3 bench/drawings/run.py --offline                                   # no model: the arms are what they say
   GUARD_PAUSE_AT=95 GUARD_KILL_AT=99 GUARD_POLL=60 python3 bench/guard.py &
   python3 bench/drawings/run.py --harness drawings --round r1               # Opus 5.6 at low on the plan, 48 runs
   python3 bench/drawings/run.py --harness drawings --round r1 --own         # DeepSeek V4.1 Flash on Mortera, 24 runs
+  python3 bench/drawings/run.py --harness drawings --round r2 --arms with --cases chime,chart   # one arm; --bin: another build's sentence
   python3 bench/drawings/run.py --report [--round r1]
 
 (--harness: guard.py ends the runs of a command line that has it.) The plan's meter is read from each run's own recording as
@@ -59,7 +60,12 @@ def drawn(text, repo):
     fences = re.findall(r"```mermaid\s*\n(.*?)```", text, re.S)
     pics = re.findall(r"!\[[^\]\n]*\]\(<?([^)>\n]+?)>?(?:\s+\"[^\"]*\")?\)", text)
     there = lambda p: (Path(p.removeprefix("file://")) if p.startswith(("/", "file://")) else repo / p).exists()
-    return {"mermaid": [re.sub(r"%%.*", "", f).strip().split(None, 1)[0] if f.strip() else "" for f in fences], "sources": fences,
+    heard = [p for p in pics if re.search(r"\.(mp3|wav|ogg|m4a|flac|aac)$", p, re.I)]
+    # (a link to a sound that is all of its line plays there too, as one named in code marks does under the answer)
+    linked = re.findall(r"^\s*(?:[-*]\s+)?\[[^\]\n]+\]\(([^)\s]+\.(?:mp3|wav|ogg|m4a|flac|aac))\)\s*$", text, re.M | re.I)
+    named = re.findall(r"`([^`\n]+\.(?:mp3|wav|ogg|m4a|flac|aac))`", text, re.I)
+    pics = [p for p in pics if p not in heard]
+    return {"sounds": [[p, there(p)] for p in heard], "sounds_linked": [[p, there(p)] for p in linked], "sounds_named": [[p, there(p)] for p in dict.fromkeys(named)], "mermaid": [re.sub(r"%%.*", "", f).strip().split(None, 1)[0] if f.strip() else "" for f in fences], "sources": fences,
             "pictures": [[p, there(p)] for p in pics], "tables": len(re.findall(r"^\s*\|?\s*:?-{3,}:?\s*\|", text, re.M))}
 
 
@@ -205,13 +211,13 @@ def report(rows):
     for model in dict.fromkeys(r["model"] for r in rows):
         mine = [r for r in rows if r["model"] == model and not r.get("error")]
         print(f"\n{model} {mine[0]['effort'] if mine else ''}: {len(mine)} runs, {sum(1 for r in rows if r['model'] == model and r.get('error'))} failed")
-        print(f"{'question':<9} {'wants':<8} {'arm':<8} {'n':>2} {'right':>5} {'diagrams':>8} {'pictures':>8} {'tables':>6} {'chars':>6} {'out':>6} {'turns':>5} {'secs':>6} {'cost':>8}")
+        print(f"{'question':<9} {'wants':<8} {'arm':<8} {'n':>2} {'right':>5} {'diagrams':>8} {'pictures':>8} {'sounds':>6} {'tables':>6} {'chars':>6} {'out':>6} {'turns':>5} {'secs':>6} {'cost':>8}")
         for case in [*cases.CASES, "(no)", "(all)"]:
             for arm in ("without", "with"):
                 v = [r for r in mine if r["arm"] == arm and (r["case"] == case or case == "(all)" or (case == "(no)" and r["wants"] == "no"))]
                 if v:
                     f = statistics.mean if case[0] == "(" else med
-                    print(f"{case:<9} {v[0]['wants'] if case[0] != '(' else '':<8} {arm:<8} {len(v):>2} {sum(r['ok'] for r in v):>5} {sum(bool(r['mermaid']) for r in v):>8} {sum(any(t for _, t in r['pictures']) for r in v):>8} {sum(r['tables'] > 0 for r in v):>6} "
+                    print(f"{case:<9} {v[0]['wants'] if case[0] != '(' else '':<8} {arm:<8} {len(v):>2} {sum(r['ok'] for r in v):>5} {sum(bool(r['mermaid']) for r in v):>8} {sum(any(t for _, t in r['pictures']) for r in v):>8} {sum(any(t for _, t in r.get('sounds', [])) for r in v):>6} {sum(r['tables'] > 0 for r in v):>6} "
                           f"{f([len(r['answer']) for r in v]):>6.0f} {f([r['out'] or 0 for r in v]):>6.0f} {f([r['turns'] or 0 for r in v]):>5.1f} {f([r['secs'] for r in v]):>6.1f} {f([r['cost'] or 0 for r in v]):>8.4f}")
 
 
@@ -250,7 +256,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for f in ("--offline", "--report", "--own"):
         ap.add_argument(f, action="store_true")
-    ap.add_argument("--harness"); ap.add_argument("--round", default=""); ap.add_argument("--runs", type=int, default=3); ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--harness"); ap.add_argument("--round", default=""); ap.add_argument("--arms", default="with,without"); ap.add_argument("--runs", type=int, default=3); ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--cases", default=",".join(cases.CASES)); ap.add_argument("--timeout", type=int, default=300); ap.add_argument("--cap-usd", type=float, default=.25)
     ap.add_argument("--bin", default=str(BENCH.parent / "target/debug/tazuna")); ap.add_argument("--root", default=str(Path.home() / "bench-homes/drawings")); ap.add_argument("--claude-home", default=str(Path.home() / "bench-homes/cc"))
     a = ap.parse_args(); a.flags = []
@@ -263,11 +269,11 @@ def main():
     had = {(r["model"], r["case"], r["arm"], r["rep"]) for r in rows if r["round"] == a.round and not r.get("error")}
     if a.own:
         a.pick, a.keys, a.tag, a.price = OWN, exports(Path.home() / ".mortera-key"), "ds", (.121, .121, .0121, .604)
-        jobs = [(c, arm, i) for i in range(2) for c in a.cases.split(",") for arm in ("with", "without") if arm == "with" or i == 0]
+        jobs = [(c, arm, i) for i in range(2) for c in a.cases.split(",") for arm in a.arms.split(",") if arm == "with" or i == 0]
     else:
         # (the repo profile: what a project of more than fifty files starts with, claude's own prompt and tools)
         a.pick, a.keys, a.tag, a.flags = {"model": "claude-opus-5-6", "url": None, "key_env": None, "effort": "low"}, exports(Path.home() / ".bench-token"), "op", ["--profile", "repo"]
-        jobs = [(c, arm, i) for i in range(a.runs) for c in a.cases.split(",") for arm in ("with", "without")]
+        jobs = [(c, arm, i) for i in range(a.runs) for c in a.cases.split(",") for arm in a.arms.split(",")]
     jobs = [j for j in jobs if (a.pick["model"], *j) not in had]
     print(f"{len(jobs)} runs of {a.pick['model']}", flush=True)
     with concurrent.futures.ThreadPoolExecutor(a.workers) as ex, open(RESULTS, "a") as f:
@@ -277,7 +283,7 @@ def main():
                 continue
             with lock:
                 f.write(json.dumps(r).replace(str(Path.home()), "~") + "\n"); f.flush()
-            print(f"{r['case']:<7} {r['arm']:<8} {r['rep']} {'ERROR ' + r['error'] if r.get('error') else 'right' if r['ok'] else 'WRONG'} diagrams {r['mermaid']} pictures {r['pictures']} {r.get('secs')} s ${r['cost']} first {r['first_prompt']} {r['profile']} meter {r['meter'] or ''} {('asked ' + r['asked']) if r.get('asked') else ''}", flush=True)
+            print(f"{r['case']:<7} {r['arm']:<8} {r['rep']} {'ERROR ' + r['error'] if r.get('error') else 'right' if r['ok'] else 'WRONG'} diagrams {r['mermaid']} pictures {r['pictures']} sounds {r['sounds']}{r['sounds_linked'] or ''}{r['sounds_named'] or ''} {r.get('secs')} s ${r['cost']} first {r['first_prompt']} {r['profile']} meter {r['meter'] or ''} {('asked ' + r['asked']) if r.get('asked') else ''}", flush=True)
     print("done; meter", meter, "own loop $", round(spent[0], 4), "STOPPED" if stop.is_set() else "")
 
 

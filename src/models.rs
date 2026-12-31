@@ -556,7 +556,7 @@ pub fn claude_payer(key_source: Option<&str>, set: impl Fn(&str) -> bool) -> (bo
 /// A host that is the user's own: this machine, one on their network (a private, link-local or carrier-shared address,
 /// IPv6's too; a `.local`, `.lan` or `.internal` name, a Tailscale one; a name without a dot), so a turn there pays nobody.
 /// It named `gpu-box.local` and `[` (of `[::1]`) as providers (design review 11), and `gpu.tail1234.ts.net` (12).
-fn own_machine(host: &str) -> bool {
+pub(crate) fn own_machine(host: &str) -> bool {
     use std::net::IpAddr;
     let h = host.to_ascii_lowercase();
     let v4 = |a: std::net::Ipv4Addr| a.is_loopback() || a.is_private() || a.is_link_local() || a.is_unspecified() || (a.octets()[0] == 100 && a.octets()[1] & 0xc0 == 64);
@@ -1183,6 +1183,24 @@ pub fn save_antseed_url(typed: &str) -> anyhow::Result<String> {
 /// gateway lists, and nothing where it does not answer.
 pub fn forget_antseed_list(dir: &Path) {
     let _ = std::fs::remove_file(dir.join(ANTSEED_FILE));
+    let _ = std::fs::remove_file(dir.join(ANTSEED_MAKERS));
+}
+
+/// Antseed's models that make pictures and those that read aloud, with who sells them (make.rs `trim_antseed`).
+pub const ANTSEED_MAKERS: &str = "antseed-makers.json";
+
+/// That list again, from the user's gateway: 1.1 MB as it comes, 130 KB as it is kept (2026-12-31). Of a kind it does not
+/// answer for, an older gateway say, what was there stays.
+pub fn refresh_antseed_makers() {
+    let (Some(k), Ok(dir)) = (key("ANTSEED_API_KEY"), crate::labels::dir()) else { return };
+    let old: Value = std::fs::read_to_string(dir.join(ANTSEED_MAKERS)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let mut all: Vec<Value> = vec![];
+    for kind in ["image", "speech"] {
+        let got = list_body(&format!("{}/models?type={kind}", antseed_url()), Some(&k), 40 << 20).ok().and_then(|b| serde_json::from_str::<Value>(&b).ok());
+        let now = crate::make::trim_antseed(got.as_ref().and_then(|v| v["data"].as_array()).map_or(&[], Vec::as_slice));
+        if now.is_empty() { all.extend(old["data"].as_array().into_iter().flatten().filter(|m| m["type"] == kind).cloned()) } else { all.extend(now) }
+    }
+    let _ = keep_list(ANTSEED_MAKERS, &serde_json::json!({"data": all}).to_string(), !all.is_empty(), "Antseed");
 }
 
 /// The model lists of the gateways (OmniRoute's, Antseed's), where the picker opens and at start. `wait`: on a thread
@@ -1705,6 +1723,9 @@ pub fn refresh_openrouter() {
         let _ = refresh_public(name);
     }
     refresh_images();
+    if voices_wanted() { refresh_voices() }
+    // (its sellers and their prices change by the hour: only for who has something made there)
+    if crate::make::uses("Antseed") { refresh_antseed_makers() }
     refresh_lists(&[tokenrouter::KEY]);
     // models.dev's catalog after the price lists: a slow models.dev held them up for up to 60 s (review 11)
     refresh_modelsdev();
@@ -1724,6 +1745,48 @@ pub fn refresh_images() {
         return;
     }
     let _ = list_body(URL, None, 10 << 20).and_then(|body| keep_list(OPENROUTER_IMAGES, &body, serde_json::from_str::<Value>(&body).is_ok_and(|v| v["data"].as_array().is_some_and(|d| !d.is_empty())), host_of(URL)));
+}
+
+/// OpenRouter's models that read aloud, with their voices: neither list above has them.
+pub const OPENROUTER_VOICES: &str = "openrouter-voices.json";
+
+/// Whether `file` in the data folder is not there, or was fetched over a day ago.
+pub fn day_old(file: &str) -> bool {
+    older(file, 86_400)
+}
+
+/// The same for any number of seconds.
+pub fn older(file: &str, secs: u64) -> bool {
+    !crate::labels::dir().and_then(|d| Ok(std::fs::metadata(d.join(file))?.modified()?)).is_ok_and(|t| t.elapsed().is_ok_and(|e| e.as_secs() < secs))
+}
+
+/// Whether that list is due: it is of use at SubRouter too, which sells the same voices and does not name them.
+pub fn voices_wanted() -> bool {
+    (key("OPENROUTER_API_KEY").is_some() || key("SUBROUTER_API_KEY").is_some()) && day_old(OPENROUTER_VOICES)
+}
+
+/// That list again: the prices are in one of OpenRouter's lists, what a model takes in another.
+pub fn refresh_voices() {
+    const PRICES: &str = "https://openrouter.ai/api/v1/models?output_modalities=speech";
+    let get = |url: &str| list_body(url, None, 10 << 20).ok().and_then(|b| serde_json::from_str::<Value>(&b).ok());
+    let Some(prices) = get(PRICES) else { return };
+    let list = voice_list(&prices, &get("https://openrouter.ai/api/v1/audio/speech/models").unwrap_or_default());
+    let _ = keep_list(OPENROUTER_VOICES, &list.to_string(), list["data"].as_array().is_some_and(|d| !d.is_empty()), host_of(PRICES));
+}
+
+/// Both in one, with what sound.rs and make.rs read of them: `in` and `out`, dollars a letter or a token (or a second), the
+/// voices, the kinds of file, whether it takes directions (`how`), and the most letters at once.
+fn voice_list(prices: &Value, takes: &Value) -> Value {
+    let all = |v: &Value| v["data"].as_array().cloned().unwrap_or_default();
+    let more = all(takes);
+    serde_json::json!({"data": all(prices).iter().filter_map(|m| {
+        let t = more.iter().find(|x| x["id"] == m["id"]);
+        let can = t.and_then(|t| t["output_modalities"].as_array()?.iter().find(|o| o["type"] == "speech")).map(|o| o["supported_parameters"].clone()).unwrap_or_default();
+        let price = |k: &str| m["pricing"][k].as_str().and_then(|p| p.parse::<f64>().ok()).or(m["pricing"][k].as_f64()).unwrap_or(0.0);
+        let voices = [&m["supported_voices"], &can["voice"]["values"]].into_iter().find(|v| v.as_array().is_some_and(|a| !a.is_empty())).cloned().unwrap_or_else(|| serde_json::json!([]));
+        Some(serde_json::json!({"id": m["id"].as_str()?, "name": m["name"].as_str().map(|n| n.split_once(": ").map_or(n, |n| n.1)), "in": price("prompt"), "out": price("completion"), "voices": voices, "formats": can["response_format"]["values"],
+            "how": can["instructions"].is_object(), "most": t.and_then(|t| t["input_modalities"].as_array()?.iter().find_map(|i| i["max_characters"].as_u64()))}))
+    }).collect::<Vec<_>>()})
 }
 
 /// One public list again (`PUBLIC`); Err: why it could not be, the copy from before staying as it is.
@@ -4861,5 +4924,13 @@ mod tests {
         ENV_AT.set(None);
         KEYS_AT.set(None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn two_lists_of_voices_become_one() {
+        let prices = serde_json::json!({"data": [{"id": "a/one", "name": "A: One", "supported_voices": ["x"], "pricing": {"prompt": "0.000015", "completion": "0"}}, {"id": "b/two", "name": "Two", "supported_voices": null, "pricing": {"completion": "0.0025"}}, {"name": "no id"}]});
+        let takes = serde_json::json!({"data": [{"id": "b/two", "input_modalities": [{"type": "text", "max_characters": 3000}], "output_modalities": [{"type": "speech", "supported_parameters": {"voice": {"type": "enum", "values": ["y"]}, "response_format": {"type": "enum", "values": ["mp3"]}, "instructions": {"type": "string"}}}]}]});
+        assert_eq!(voice_list(&prices, &takes), serde_json::json!({"data": [{"id": "a/one", "name": "One", "in": 0.000015, "out": 0.0, "voices": ["x"], "formats": null, "how": false, "most": null}, {"id": "b/two", "name": "Two", "in": 0.0, "out": 0.0025, "voices": ["y"], "formats": ["mp3"], "how": true, "most": 3000}]}));
+        assert_eq!(voice_list(&Value::Null, &takes), serde_json::json!({"data": []}));
     }
 }

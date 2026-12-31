@@ -844,7 +844,7 @@ export default function App() {
   const far = farOf(folder), folderHere = far ? null : folder;
   // where an answer's pictures come from; none in a browser, where they are their words
   const picture = useCallback((p: string) => (farOf(folder) ? core.farImage(p) : core.imageData(p, folder ?? undefined)), [folder, active]);
-  const pictures = useMemo<PictureSource | null>(() => (inTauri ? { file: picture, web: core.webImage,
+  const pictures = useMemo<PictureSource | null>(() => (inTauri ? { file: picture, web: core.webImage, sound: (path) => (farOf(folder) ? core.farSound(path) : core.soundData(path, folder ?? undefined, dirs.current.extra)),
     open: (path) => window.dispatchEvent(new CustomEvent("tazuna-open-local", { detail: { path } })) } : null), [picture]);
   useEffect(() => {
     const on = (e: Event) => {
@@ -1922,10 +1922,10 @@ export default function App() {
   // the ID of the chat on screen, once it is saved
   const idHere = view ? [...(sessions[folder ?? home ?? ""] ?? []), ...pinned].find((r) => [view.session_id, ...(view.earlier_sessions ?? [])].includes(r.id))?.handle : undefined;
   const copyIdHere = () => (idHere ? void copyId(idHere) : toast("This chat has no ID yet: it gets one with its first reply"));
-  const windowCommands: Record<string, [string, () => void]> = inTauri ? {
+  const windowCommands: Record<string, [string, (words?: string) => void]> = inTauri ? {
     new: ["A fresh conversation", () => open(folder)],
     id: ["Copy this chat's ID, to name it in another chat", copyIdHere],
-    resume: ["Continue an earlier conversation", () => find("resume")],
+    resume: ["Continue an earlier conversation", (words) => find(words ?? "resume")],
     mcp: ["Your MCP servers for every model", () => settingsAt("Tools & plugins")],
     login: ["Save a provider's API key", () => settingsAt("Providers")],
     data: ["Which providers may see your code", () => settingsAt("Privacy & spend")],

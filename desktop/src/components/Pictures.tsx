@@ -12,7 +12,7 @@ import { accentButton, quietButton } from "./Controls";
 /** Where pictures come from, as data URLs: `file` for a path (relative ones from the conversation's folder), `web` for an
  * address, `open` for one in its own app or the browser. None (a browser, a conversation from elsewhere): an answer's
  * pictures are their words. */
-export type Source = { file: (path: string) => Promise<string>; web?: (url: string) => Promise<string>; open?: (target: string) => void };
+export type Source = { file: (path: string) => Promise<string>; web?: (url: string) => Promise<string>; open?: (target: string) => void; /** a sound, on a card (Made.tsx) or in an answer (Sounds.tsx) */ sound?: (path: string) => Promise<ArrayBuffer> };
 export const PicturesCtx = createContext<Source | null>(null);
 
 /** A picture in the viewer: `src` once it is loaded, `drawn` for a diagram (on the card's fill, as wide as there is room). */
@@ -27,12 +27,10 @@ async function decoded(src: string): Promise<Loaded> {
   return { src, w: i.naturalWidth, h: i.naturalHeight };
 }
 /** A path as an answer writes it: `file:///…` too, and "%20" for a space where there is no file of that very name. */
-async function fromFile(from: Source, path: string): Promise<Loaded> {
+export async function fromFile<T>(read: (path: string) => Promise<T>, path: string): Promise<T> {
   const plain = path.replace(/^file:\/\//i, "").replace(/^\/(?=[A-Za-z]:\/)/, ""), said = /%[0-9a-f]{2}/i.test(plain) ? (() => { try { return decodeURIComponent(plain); } catch { return plain; } })() : plain;
   if (elsewhere(plain) || elsewhere(said)) throw "not on this computer, so it is not loaded";
-  let src: string;
-  try { src = await from.file(plain); } catch (e) { if (said === plain) throw e; src = await from.file(said); }
-  return decoded(src);
+  try { return await read(plain); } catch (e) { if (said === plain) throw e; return read(said); }
 }
 // the last few loaded from the web, so an answer read again does not ask (nor load) again while the window is open
 const web = new Map<string, Loaded>();
@@ -50,7 +48,7 @@ export function useNear(box: RefObject<HTMLElement | null>, on: boolean, near: (
 }
 
 /** What went wrong, in words. */
-const reason = (e: unknown) => { const t = String((e as Error)?.message ?? e); return /os error [23]\b|no such file|cannot find/i.test(t) ? "There is no file there" : t.replace(/^./, (c) => c.toUpperCase()); };
+export const reason = (e: unknown) => { const t = String((e as Error)?.message ?? e); return /os error [23]\b|no such file|cannot find/i.test(t) ? "There is no file there" : t.replace(/^./, (c) => c.toUpperCase()); };
 
 /** Every picture of the answer `one` is in (those under it too), in its order, for the viewer to step through; one not loaded
  * yet is by the time it is shown. The keyboard comes back to `one` after: WebKit focuses no button for a click. */
@@ -67,7 +65,7 @@ function Figure({ alt, target, small }: { alt: string; target: string; small?: b
   const [show, setShow] = useState<{ pics: Pic[]; at: number } | null>(null);
   const box = useRef<HTMLElement>(null), here = useRef(true);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
-  useNear(box, !away && !got, () => { fromFile(from!, target).then((l) => { if (here.current) setGot(l); }, (e) => { if (here.current) setWhy(reason(e)); }); });
+  useNear(box, !away && !got, () => { fromFile(from!.file, target).then(decoded).then((l) => { if (here.current) setGot(l); }, (e) => { if (here.current) setWhy(reason(e)); }); });
   const fetchIt = async () => {
     if (busy) return;
     setBusy(true); setWhy(null);
@@ -133,7 +131,7 @@ export function Viewer({ pics, at: first = 0, dim, onRemove, onClose }: { pics: 
   }, [onClose, many]);
   // this one and those beside it: a step shows the next at once
   const near = [...new Set(many ? [at, (at + 1) % pics.length, (at + pics.length - 1) % pics.length] : [at])];
-  useEffect(() => { for (const n of near) if (!src(n) && pics[n].path && from) fromFile(from, pics[n].path!).then((l) => setLate((m) => ({ ...m, [n]: l.src })), () => {}); }, [at]);
+  useEffect(() => { for (const n of near) if (!src(n) && pics[n].path && from) fromFile(from.file, pics[n].path!).then(decoded).then((l) => setLate((m) => ({ ...m, [n]: l.src })), () => {}); }, [at]);
   const arrow = (by: number, mark: ReactNode, says: string) => <button type="button" onClick={() => step(by)} aria-label={says} title={says} className="grid size-6 flex-none place-items-center rounded text-muted hover:bg-hover hover:text-ink">{mark}</button>;
   return createPortal(
     <div onMouseDown={onClose} className="tz-fade fixed inset-0 z-50 grid place-items-center bg-scrim p-8">

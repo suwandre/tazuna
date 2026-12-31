@@ -1,10 +1,9 @@
 // A sound of the project's, to listen to: its wave from its own samples, a button, and where one is in it. Played through the
 // page's audio itself, from bytes the core's window read (the page may load no file, and no media).
-import { Pause, Play } from "lucide-react";
+import { Pause, Play, Repeat } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { quietButton } from "./Controls";
 
-export const SOUND = /\.(?:mp3|wav|ogg|oga|opus|m4a|aac|flac|weba|aiff?)$/i;
 const BARS = 150;
 /** "0:07"; below ten seconds with its tenths: a click of a quarter second is not "0:00". */
 export const clock = (s: number, all = s): string => (all < 10 ? `${s.toFixed(1)} s` : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`);
@@ -17,7 +16,9 @@ export function wave(d: Float32Array[], n = BARS): number[] {
 type Heard = { b: AudioBuffer; bars: number[] };
 /** What another part of the window may do with the player: play from a place. */
 export type Hand = { play: (from: number) => void };
-export function Sound({ name, load, onOpen, onReady, small, marks, hand, onAt, loop }: { /** it begins again at its end (music for a game) */ loop?: boolean; name: string; load: () => Promise<ArrayBuffer>; onOpen?: () => void; onReady?: (secs: number, bytes: number) => void;
+/** Stops the one that plays: another one begins (voices are heard one after the other, not together). */
+let quiet: (() => void) | null = null;
+export function Sound({ name, load, onOpen, onReady, small, marks, hand, onAt, loop, why }: { /** small, and it cannot be played: say why */ why?: boolean; /** it begins again at its end (music for a game) */ loop?: boolean; name: string; load: () => Promise<ArrayBuffer>; onOpen?: () => void; onReady?: (secs: number, bytes: number) => void;
   /** in a step: lower, and it does not take the keyboard */ small?: boolean; /** places worth a mark, in seconds */ marks?: number[]; hand?: RefObject<Hand | null>;
   /** where it is while it plays; null once it does not */ onAt?: (t: number | null) => void }) {
   const [s, setS] = useState<Heard | null>(null), [err, setErr] = useState<string | null>(null), [on, setOn] = useState(false), [at, setAt] = useState(0);
@@ -40,17 +41,19 @@ export function Sound({ name, load, onOpen, onReady, small, marks, hand, onAt, l
     const look = () => { if (now.current && ctx.current) { const t = ctx.current.currentTime - now.current.from; setAt(now.current.node.loop ? t % s.b.duration : Math.min(s.b.duration, t)); } f = requestAnimationFrame(look); };
     look(); return () => cancelAnimationFrame(f);
   }, [on, s]);
-  const halt = () => { const n = now.current; now.current = null; if (n) { n.node.onended = null; try { n.node.stop(); } catch { /* it is over */ } } };
+  const over = useRef(() => { halt(); setOn(false); });
+  const halt = () => { if (quiet === over.current) quiet = null; const n = now.current; now.current = null; if (n) { n.node.onended = null; try { n.node.stop(); } catch { /* it is over */ } } };
   const play = (from: number) => {
-    if (!s) return; halt(); const c = (ctx.current ??= new AudioContext()); void c.resume();
+    if (!s) return; halt(); quiet?.(); quiet = over.current; const c = (ctx.current ??= new AudioContext()); void c.resume();
     const node = c.createBufferSource(), t = from >= s.b.duration - 0.02 ? 0 : from; node.buffer = s.b; node.loop = !!loop; node.connect(c.destination); node.start(0, t);
-    now.current = { node, from: c.currentTime - t }; node.onended = () => { now.current = null; setOn(false); setAt(0); }; setAt(t); setOn(true);
+    now.current = { node, from: c.currentTime - t }; node.onended = () => { if (quiet === over.current) quiet = null; now.current = null; setOn(false); setAt(0); }; setAt(t); setOn(true);
   };
   useEffect(() => { if (now.current && s) { const c = ctx.current!, t = (c.currentTime - now.current.from) % s.b.duration; now.current.from = c.currentTime - t; now.current.node.loop = !!loop; } }, [loop]);
   const toggle = () => { if (on) { halt(); setOn(false); } else play(at); }, move = (t: number) => { const to = Math.max(0, Math.min(s!.b.duration, t)); if (on) play(to); else setAt(to); };
   if (hand) hand.current = s ? { play } : null;
   const where = (x: number) => { const r = box.current!.getBoundingClientRect(); return ((x - r.left) / r.width) * s!.b.duration; };
   const part = s ? at / s.b.duration : 0, bars = useMemo(() => s?.bars ?? Array.from({ length: BARS }, () => 0), [s]), step = s ? Math.max(0.1, s.b.duration / 20) : 1;
+  if (err && small && why) return <p className="px-3 py-3 text-[12.5px] text-muted">It cannot be played: {err}.</p>;
   if (err && small) return <p className="px-3 pb-1 pt-2.5 text-[11.5px] text-faint">The recording is not kept on this computer.</p>;
   if (err) return <div className="px-4 py-8 text-center font-sans text-[12.5px] text-muted">{name} cannot be played here: {err}.{onOpen && <div className="mt-3"><button type="button" onClick={onOpen} className={quietButton}>Open it in its own app</button></div>}</div>;
   return (
@@ -66,6 +69,17 @@ export function Sound({ name, load, onOpen, onReady, small, marks, hand, onAt, l
         {s && marks?.map((m, i) => m <= s.b.duration && <span key={i} aria-hidden="true" className={`absolute -bottom-1 h-1 w-[2px] -translate-x-px rounded-full ${m <= at + 0.03 && on ? "bg-accent" : "bg-muted"}`} style={{ left: `${(m / s.b.duration) * 100}%` }} />)}
       </div>
       <span className={`${small ? "w-[74px] text-[11.5px]" : "w-[92px] text-[12px]"} flex-none text-right tabular-nums text-muted`}>{s ? <><span className="text-ink">{clock(at, s.b.duration)}</span> / {clock(s.b.duration)}</> : "Reading…"}</span>
+    </div>
+  );
+}
+
+/** The same with a button that plays it round and round, as a game has its music. `first`: it does so from the start. */
+export function Looped({ first = false, name, load }: { first?: boolean; name: string; load: () => Promise<ArrayBuffer> }) {
+  const [loop, setLoop] = useState(first), [ready, setReady] = useState(false);
+  return (
+    <div className="flex items-center gap-1 pr-2.5">
+      <div className="min-w-0 flex-1"><Sound small why name={name} loop={loop} load={load} onReady={() => setReady(true)} /></div>
+      <button type="button" aria-pressed={loop} onClick={() => setLoop(!loop)} aria-label="Play it round and round" title={loop ? "It begins again at its end" : "It ends at its end"} className={`grid size-7 flex-none place-items-center rounded-md hover:bg-hover ${ready ? "" : "invisible"} ${loop ? "bg-accent-soft text-accent-ink" : "text-faint"}`}><Repeat size={14} strokeWidth={1.6} /></button>
     </div>
   );
 }

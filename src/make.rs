@@ -1,13 +1,14 @@
-//! The `make` tool: pictures from a model that makes them, for the agent (which cannot) and for the user at the message box.
+//! The `make` tool: pictures, music and sounds, and texts read aloud, each from a model that makes them, for the agent (which
+//! cannot) and for the user at the message box. One tool for all of it: another kind costs a few words in it.
 //!
-//! Off until the user picks a model (Settings, Models by job; `/image`): until then nothing is told to the agent and nothing is
-//! paid. Everything made is kept in tazuna's own folder (`made/<chat>/`) and stands on a card in the conversation; into the
+//! Each kind (`Job`) is off until the user picks a model for it (Settings, Models by job; `/image`, `/music`, `/speak`): until
+//! then nothing is told to the agent and nothing is paid. Everything made is kept in tazuna's own folder (`made/<chat>/`) and stands on a card in the conversation; into the
 //! project goes only the one that is chosen, by the user's click or by the agent with its usual permissions. What a round may
-//! cost is asked about from `ask_from` dollars on, and always where the provider's list has no price for a picture.
+//! cost is asked about from `ask_from` dollars on, and always where nobody can say before what it will be.
 //!
 //! A card is one JSON value (`Made` in desktop/src/lib/making.ts), sent and recorded whole at each change (`harness_made`), so a
 //! conversation opened again has it as it was left. `news`: the agent has not been told of it yet (`told`).
-use crate::models;
+use crate::{models, sound};
 use serde_json::{json, Value};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -16,76 +17,219 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const TOOL: &str = "mcp__tazuna_window__make";
-/// The most pictures of one round.
+/// The most of one round.
 const MOST: usize = 4;
-/// A bigger answer is no picture for a window.
+/// A bigger answer is nothing for a window.
 const BIGGEST: u64 = 40 << 20;
-/// How long one picture may take.
+/// How long one may take.
 const LONGEST: Duration = Duration::from_secs(300);
 /// When a provider that had too much to do is asked once more.
 const AGAIN: Duration = Duration::from_millis(if cfg!(test) { 40 } else { 6_000 });
 
-/// The words every conversation pays for while it is on, on a model without a tool search.
-pub fn tool() -> Value {
-    json!({"name": "make", "description": "Makes pictures with the image model the user picked, and shows them on a card. It costs the user money: for photos, illustrations, logos, textures, not for what SVG or code draws as well. They are kept outside the project and come back small for you to look at; copy the one that is used to where it belongs (resize or convert it as needed). Made more than one, the user can choose on the card: say which you would take.",
-        "inputSchema": {"type": "object", "properties": {
-            "prompt": {"type": "string", "description": "what is on it, its style and background, words on it in quotes"},
-            "title": {"type": "string", "description": "2 to 4 words for the card"},
-            "count": {"type": "integer", "description": "1 to 4, default 1"},
-            "shape": {"type": "string", "description": "1:1 (default), 16:9, 9:16, 4:3, 3:4, 3:2 or 2:3"},
-            "from": {"type": "array", "items": {"type": "string"}, "description": "paths of pictures to change or go by"},
-            "put": {"type": "string", "description": "where it belongs in the project, like assets/logo.png: the card's button puts the user's choice there"}}, "required": ["prompt"]}})
+/// What can be made: each kind has a model of its own, kept in the setting under this name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Job { #[default] Picture, Music, Voice }
+
+impl Job {
+    pub const ALL: [Job; 3] = [Job::Picture, Job::Music, Job::Voice];
+
+    pub fn id(self) -> &'static str {
+        match self { Job::Picture => "picture", Job::Music => "music", Job::Voice => "voice" }
+    }
+
+    pub fn of(id: &str) -> Option<Job> {
+        Job::ALL.into_iter().find(|j| j.id() == id)
+    }
+
+    /// Its command at the message box, without the slash.
+    pub fn command(self) -> &'static str {
+        match self { Job::Picture => "image", Job::Music => "music", Job::Voice => "speak" }
+    }
+
+    fn does(self) -> &'static str {
+        match self { Job::Picture => "makes pictures", Job::Music => "makes music and sounds", Job::Voice => "reads aloud" }
+    }
+
+    fn nobody(self, when: &str) -> String {
+        format!("no model {} {when}: pick one in Settings, Models by job, or with /{}", self.does(), self.command())
+    }
+
+    /// The one a call is for, by what it says; as models say it, too ("speech", "sound").
+    fn said(v: &Value, on: &[Job]) -> Job {
+        let t = v.as_str().unwrap_or_default().to_lowercase();
+        let has = |w: &[&str]| w.iter().any(|x| t.contains(x));
+        if has(&["voice", "speech", "speak", "read"]) { Job::Voice } else if has(&["music", "sound", "song", "track", "audio"]) { Job::Music } else if t.is_empty() && on.len() == 1 { on[0] } else { Job::Picture }
+    }
 }
 
-/// A model that makes pictures, at one of the user's providers.
+/// The words every conversation pays for while it is on, on a model without a tool search: only of the kinds that are.
+pub fn tool() -> Value {
+    tool_for(&on())
+}
+
+fn tool_for(on: &[Job]) -> Value {
+    let (pictures, music, voice) = (on.contains(&Job::Picture) || on.is_empty(), on.contains(&Job::Music), on.contains(&Job::Voice));
+    let sounds = music || voice;
+    let several = usize::from(pictures) + usize::from(music) + usize::from(voice) > 1;
+    let join = |a: &[(bool, &str)], and: &str| {
+        let w: Vec<&str> = a.iter().filter(|x| x.0).map(|x| x.1).collect();
+        w.split_last().map_or(String::new(), |(l, r)| if r.is_empty() { l.to_string() } else { format!("{}{and}{l}", r.join(", ")) })
+    };
+    let about = if !sounds {
+        "Makes pictures with the image model the user picked, and shows them on a card. It costs the user money: for photos, illustrations, logos, textures, not for what SVG or code draws as well. They are kept outside the project and come back small for you to look at; copy the one that is used to where it belongs (resize or convert it as needed). Made more than one, the user can choose on the card: say which you would take.".to_string()
+    } else {
+        let makes = join(&[(pictures, "pictures"), (music, "music"), (music, "sounds")], " and ");
+        let does = match (makes.is_empty(), voice) { (true, _) => "Reads a text aloud".to_string(), (_, true) => format!("Makes {makes}, or reads a text aloud,"), _ => format!("Makes {makes}") };
+        format!("{does} with models the user picked, and shows them on a card. It costs the user money{}. They are kept outside the project{}; copy the one that is used to where it belongs (convert it as needed). You cannot hear a sound: say what you asked for, not how it came out. Made more than one, the user can choose on the card.",
+            if pictures { ": pictures for photos, illustrations, logos, textures, not for what SVG or code draws as well" } else { "" }, if pictures { ", and pictures come back small for you to look at" } else { "" })
+    };
+    let s = |d: &str| json!({"type": "string", "description": d});
+    let mut p = serde_json::Map::new();
+    if several { p.insert("kind".into(), json!({"type": "string", "enum": Job::ALL.iter().filter(|j| on.contains(j)).map(|j| j.id()).collect::<Vec<_>>()})); }
+    let prompt = [(pictures, "what is on it, its style and background, words on it in quotes"), (music, "style, instruments, mood, tempo, length, whether anyone sings, or the sound itself"), (voice, "the words to read, nothing else")];
+    let named = |x: &[(bool, &str)]| if several { x.iter().zip(["picture: ", "music: ", "voice: "]).filter(|(x, _)| x.0).map(|(x, n)| format!("{n}{}", x.1)).collect::<Vec<_>>().join("; ") } else { join(x, "") };
+    p.insert("prompt".into(), s(&named(&prompt)));
+    p.insert("title".into(), s("2 to 4 words for the card"));
+    if pictures || voice { p.insert("count".into(), json!({"type": "integer", "description": match (pictures, voice) { (true, false) => "1 to 4, default 1", (false, _) => "how many voices to choose from, 1 to 4, default 1", _ => "1 to 4 pictures or voices to choose from, default 1" }})); }
+    if voice {
+        p.insert("voice".into(), s("a voice's name, or what it is like: \"calm older woman, Irish\". Lines that belong together: the same name each time"));
+        p.insert("how".into(), s("how it is spoken: \"slowly, like a secret\""));
+    }
+    if pictures { p.insert("shape".into(), s(if sounds { "of a picture: 1:1 (default), 16:9, 9:16, 4:3, 3:4, 3:2 or 2:3" } else { "1:1 (default), 16:9, 9:16, 4:3, 3:4, 3:2 or 2:3" })); }
+    if pictures || music { p.insert("from".into(), json!({"type": "array", "items": {"type": "string"}, "description": match (pictures, music) { (true, false) => "paths of pictures to change or go by", (true, true) => "paths of pictures, or of a track, to change or go by", _ => "path of a track to change or go by" }})); }
+    p.insert("put".into(), s(&format!("where it belongs in the project, like {}: the card's button puts the user's choice there", if pictures { "assets/logo.png" } else { "assets/intro.mp3" })));
+    json!({"name": "make", "description": about, "inputSchema": {"type": "object", "properties": p, "required": ["prompt"]}})
+}
+
+/// What a price is for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Each { #[default] One, /** 1,000 letters read */ Letters, /** a second of it, however long it gets */ Second }
+
+/// A model that makes one of them, at one of the user's providers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Maker {
+    pub job: Job,
     pub id: String,
     pub name: String,
     pub via: String,
     model: String,
     url: String,
     var: String,
-    /** dollars a picture; None: the list does not say */ pub price: Option<f64>,
+    /** dollars for `each`; None: the list does not say */ pub price: Option<f64>,
+    each: Each,
     /** dollars per token, in and out, where it is charged by them */ per: Option<[f64; 2]>,
-    /** it can go by a picture given to it */ edits: bool,
+    /** it can go by a picture or a track given to it; a voice: it takes directions */ edits: bool,
     /** the pixels to ask for by shape, where its list says them */ sizes: Vec<(String, String)>,
+    /** a voice's kind of file ("" as "mp3"), and the most letters it reads at once */ format: String,
+    most: Option<usize>,
+    /** it names no voices to choose from */ unnamed: bool,
+    /** it only changes a picture that is given to it */ needs: bool,
+    /** Antseed's: who sells it there, the cheapest first */ sellers: Vec<Seller>,
 }
+
+/// One who sells a model on Antseed's market.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct Seller { peer: String, name: String, /** the model as this one calls it */ service: String, price: Option<f64>, per: Option<[f64; 2]>, /** the words a request to it may have; None: it does not say */ takes: Option<Vec<String>>, /** it takes pictures to change */ image: bool, /** a voice's kinds of file */ formats: Vec<String> }
 
 impl Maker {
     fn json(&self) -> Value {
-        json!({"id": self.id, "name": self.name, "via": self.via, "model": self.model, "url": self.url, "var": self.var, "price": self.price, "per": self.per, "edits": self.edits, "sizes": self.sizes})
+        json!({"id": self.id, "name": self.name, "via": self.via, "model": self.model, "url": self.url, "var": self.var, "price": self.price, "per": self.per, "edits": self.edits, "sizes": self.sizes, "job": self.job.id(), "each": match self.each { Each::One => "one", Each::Letters => "letters", Each::Second => "second" }, "format": self.format, "unnamed": self.unnamed, "most": self.most, "needs": self.needs, "sellers": self.sellers})
     }
 
     fn read(v: &Value) -> Option<Maker> {
         let s = |k: &str| v[k].as_str().filter(|s| !s.is_empty()).map(String::from);
         Some(Maker { id: s("id")?, name: s("name")?, via: s("via")?, model: s("model")?, url: s("url")?, var: s("var")?, price: v["price"].as_f64(), per: serde_json::from_value(v["per"].clone()).unwrap_or_default(),
-            edits: v["edits"] == true, sizes: serde_json::from_value(v["sizes"].clone()).unwrap_or_default() })
+            edits: v["edits"] == true, sizes: serde_json::from_value(v["sizes"].clone()).unwrap_or_default(), job: v["job"].as_str().and_then(Job::of).unwrap_or_default(),
+            each: match v["each"].as_str() { Some("letters") => Each::Letters, Some("second") => Each::Second, _ => Each::One }, format: s("format").unwrap_or_default(), most: v["most"].as_u64().map(|n| n as usize), unnamed: v["unnamed"] == true,
+            needs: v["needs"] == true, sellers: serde_json::from_value(v["sellers"].clone()).unwrap_or_default() })
+    }
+
+    /// What its price is for, after the sum.
+    fn unit(&self) -> &'static str {
+        match (self.job, self.each) { (_, Each::Second) => "a second", (Job::Voice, _) => "for 1,000 letters", (Job::Music, _) => "a track", _ => "a picture" }
+    }
+
+    /// What one is of what is counted: a voice's thousands of letters.
+    fn size(&self, words: &str) -> f64 {
+        if self.job == Job::Voice { words.chars().count() as f64 / 1000.0 } else { 1.0 }
     }
 
     fn openrouter(&self) -> bool {
         self.via == "OpenRouter"
     }
+
+    /// The model as a request names it: at Antseed with the seller, or its gateway would pick one, at that one's price.
+    fn asked_as(&self) -> String {
+        self.sellers.first().map_or_else(|| self.model.clone(), |s| format!("{}@{}", s.peer, s.service))
+    }
+
+    fn url(&self) -> String {
+        models::antseed_now(&self.url).trim_end_matches('/').to_string()
+    }
+
+    /// As it is for this one: a picture to change goes to a seller who takes one, at that seller's price.
+    fn given(mut self, change: bool) -> Maker {
+        if change && self.sellers.iter().any(|s| s.image) {
+            self.sellers.retain(|s| s.image);
+            (self.price, self.per) = (self.sellers[0].price, self.sellers[0].per);
+        }
+        self
+    }
+
+    /// OpenRouter's second entry for a model, at half the price: it is made some time within a day, by another way of asking.
+    fn batch(&self) -> bool {
+        self.openrouter() && self.model.ends_with(":batch")
+    }
+
+    /// What there is to know of it before it is picked.
+    fn says(&self) -> Option<&'static str> {
+        if self.batch() { Some("only in batches, hours later") } else if self.needs { Some("only changes pictures") }
+        // (what SubRouter's sellers write for it, one of them in Chinese: found under one word)
+        else if self.model.to_lowercase().contains("nsfw") || self.model.contains("无限制") { Some("uncensored") } else { None }
+    }
+
+    /// Why it cannot do this one, by whether it is given something to go by.
+    fn cannot(&self, given: bool) -> Option<String> {
+        if self.batch() { return Some(format!("{} is made in batches, hours after it was asked for, which tazuna cannot do yet. The same model without “batch” makes it now", self.name)) }
+        if self.needs && !given { return Some(format!("{} only changes pictures: it has to be given one", self.name)) }
+        None
+    }
 }
 
 // ── who can: from the providers' own lists, as they were last fetched (models.rs) ──
 
-/// Left out: what is not for making a picture from words, a batch's delay, and models offered for having no limits.
-fn left_out(id: &str) -> bool {
+// All of them are listed, whatever they are for or let through: what one cannot do is said on it (`Maker::says`).
+
+/// It only changes a picture, by its name.
+fn needs(id: &str) -> bool {
     let id = id.to_lowercase();
-    ["nsfw", "uncensored", "无限制", ":batch", "-fill", "-edit", "remove-background", "upscale", "panorama"].iter().any(|w| id.contains(w))
+    id.ends_with("-edit") || ["-fill", "remove-background", "upscale"].iter().any(|w| id.contains(w))
 }
 
 /// "gemini-nano-banana-2.1" as "Gemini Nano Banana 2.1".
 fn nice(id: &str) -> String {
-    id.rsplit('/').next().unwrap_or(id).split(['-', '_', ' ']).filter(|w| !w.is_empty()).map(|w| match w {
-        "gpt" | "mai" | "nai" => w.to_uppercase(),
+    tidy(&id.rsplit('/').next().unwrap_or(id).split(['-', '_', ' ']).filter(|w| !w.is_empty()).map(|w| match w {
+        "gpt" | "mai" | "nai" | "nsfw" => w.to_uppercase(),
         _ => { let mut c = w.chars(); c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect()) }
-    }).collect::<Vec<_>>().join(" ")
+    }).collect::<Vec<_>>().join(" "))
+}
+
+/// A version that lost its dot has it again: "GPT Image 2 6 Flare", "Seedream V5 5", "Qwen3 0 6b".
+fn tidy(name: &str) -> String {
+    let digits = |w: &str| !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit());
+    let mut out: Vec<String> = vec![];
+    for w in name.split_whitespace() {
+        let last = out.last().map(|l| l.trim_start_matches(['v', 'V']).to_string()).unwrap_or_default();
+        let w = match w { "Hd" => "HD", "Xl" => "XL", "Sdxl" => "SDXL", "Elevenlabs" => "ElevenLabs", w => w };
+        let small = w.strip_suffix('b').is_some_and(digits) && matches!(last.as_str(), "0" | "1");
+        if last.len() == 1 && digits(&last) && w.len() <= 2 && (digits(w) || small) { let l = out.last_mut().unwrap(); l.push('.'); l.push_str(w) } else { out.push(w.into()) }
+    }
+    out.join(" ")
 }
 
 fn maker(via: &str, (url, var): (&str, &str), model: &str, name: String) -> Maker {
-    Maker { id: format!("{}:{model}", via.to_lowercase()), name, via: via.into(), model: model.into(), url: url.into(), var: var.into(), price: None, per: None, edits: false, sizes: vec![] }
+    Maker { id: format!("{}:{model}", via.to_lowercase()), name, via: via.into(), model: model.into(), url: url.into(), var: var.into(), price: None, per: None, edits: false, sizes: vec![], job: Job::Picture, each: Each::One, format: String::new(), most: None, unnamed: false, needs: false, sellers: vec![] }
 }
 
 /// OpenRouter's (`/models?output_modalities=image`): a price for a picture is written there as one for 4,175 tokens (4,096 with
@@ -94,47 +238,104 @@ fn on_openrouter(list: &Value, at: (&str, &str)) -> Vec<Maker> {
     let has = |x: &Value, k: &str, w: &str| x["architecture"][k].as_array().is_some_and(|a| a.iter().any(|m| m == w));
     let data = list["data"].as_array().or(list.as_array());
     data.into_iter().flatten().filter(|x| has(x, "output_modalities", "image")).filter_map(|x| {
-        let id = x["id"].as_str().filter(|i| !left_out(i))?;
+        let id = x["id"].as_str()?;
         let name = x["name"].as_str().map(|n| n.split_once(": ").map_or(n, |n| n.1).to_string()).unwrap_or_else(|| nice(id));
         let p = |k: &str| x["pricing"][k].as_str().and_then(|p| p.parse::<f64>().ok()).or(x["pricing"][k].as_f64()).unwrap_or(0.0);
         let mut m = maker("OpenRouter", at, id, name);
         m.edits = has(x, "input_modalities", "image");
+        m.needs = m.edits && (needs(id) || !has(x, "input_modalities", "text"));
         m.price = Some(p("image_output")).filter(|t| *t > 0.0 && p("prompt") == 0.0).and_then(|t| [4175.0, 4096.0].iter().map(|n| t * n).find(|d| (d * 1e4 - (d * 1e4).round()).abs() < 0.02).map(|d| (d * 1e4).round() / 1e4));
         Some(m)
     }).collect()
 }
 
-/// SubRouter's: a price where the model has one, or where all who sell it there ask the same.
-fn on_subrouter(list: &str, at: (&str, &str)) -> Vec<Maker> {
+/// OpenRouter's that make music, from the list of those that also write: at a price for each request.
+fn tunes_on_openrouter(list: &Value, at: (&str, &str)) -> Vec<Maker> {
+    let has = |x: &Value, k: &str| x["architecture"][k].as_array().is_some_and(|a| a.iter().any(|m| m == "audio"));
+    list["data"].as_array().or(list.as_array()).into_iter().flatten().filter_map(|x| {
+        let (id, price) = (x["id"].as_str().filter(|_| has(x, "output_modalities"))?, x["pricing"]["request"].as_str()?.parse::<f64>().ok().filter(|p| *p > 0.0)?);
+        let name = x["name"].as_str().map_or_else(|| nice(id), |n| n.split_once(": ").map_or(n, |n| n.1).to_string());
+        Some(Maker { job: Job::Music, price: Some(price), edits: has(x, "input_modalities"), ..maker("OpenRouter", at, id, name) })
+    }).collect()
+}
+
+/// OpenRouter's voices (models.rs `voice_list`): by the letter, or by tokens; what is charged by the second makes sounds of
+/// any kind from a description, so it stands with the music.
+fn voices_on_openrouter(list: &Value, at: (&str, &str)) -> Vec<Maker> {
+    list["data"].as_array().into_iter().flatten().filter_map(|x| {
+        let id = x["id"].as_str()?;
+        let mut m = maker("OpenRouter", at, id, x["name"].as_str().map_or_else(|| nice(id), String::from));
+        speaks(&mut m, x);
+        match (x["in"].as_f64().unwrap_or(0.0), x["out"].as_f64().unwrap_or(0.0)) {
+            (0.0, 0.0) => m.price = id.ends_with(":free").then_some(0.0),
+            (0.0, s) => (m.job, m.each, m.price, m.edits) = (Job::Music, Each::Second, Some(s), false),
+            (l, 0.0) => m.price = Some(l * 1000.0),
+            (i, o) => m.per = Some([i, o]),
+        }
+        Some(m)
+    }).collect()
+}
+
+/// `m` as one that reads aloud, with what OpenRouter's list has on it.
+fn speaks(m: &mut Maker, x: &Value) {
+    let has = |f: &str| x["formats"].as_array().is_some_and(|a| a.iter().any(|v| v == f));
+    (m.job, m.each, m.edits, m.most) = (Job::Voice, Each::Letters, x["how"] == true, x["most"].as_u64().map(|n| n as usize));
+    m.unnamed = x["voices"].as_array().is_some_and(Vec::is_empty);
+    // (an MP3 plays everywhere and is small; bare samples are put in a file here, sound.rs `wav`)
+    m.format = ["mp3", "wav", "pcm"].into_iter().find(|f| has(f)).unwrap_or("mp3").into();
+}
+
+/// SubRouter's: a price where the model has one, or where all who sell it there ask the same. `said`: OpenRouter's voices, by
+/// whose names SubRouter sells the same ones.
+fn on_subrouter(list: &str, at: (&str, &str), said: &Value) -> Vec<Maker> {
     #[derive(serde::Deserialize)]
     struct List { data: Vec<Model> }
     #[derive(serde::Deserialize)]
     struct Model { #[serde(default)] model_name: String, #[serde(default)] quota_type: u8, #[serde(default)] model_price: f64, #[serde(default)] supported_endpoint_types: Option<Vec<String>>, #[serde(default)] provider_prices: Option<Vec<Offer>> }
     #[derive(serde::Deserialize)]
-    struct Offer { #[serde(default)] category: Option<String>, #[serde(default)] is_per_call: bool, #[serde(default)] fixed_price: f64, #[serde(default)] input_price: f64, #[serde(default)] output_price: f64 }
+    struct Offer { #[serde(default)] category: Option<String>, #[serde(default)] is_per_call: bool, #[serde(default)] fixed_price: f64, #[serde(default)] input_price: f64, #[serde(default)] output_price: f64, #[serde(default)] billing_expr: Option<String> }
     let Ok(list) = serde_json::from_str::<List>(list) else { return vec![] };
     list.data.into_iter().filter_map(|x| {
         let (id, ways, by) = (x.model_name.as_str(), x.supported_endpoint_types.unwrap_or_default(), x.provider_prices.unwrap_or_default());
-        // (a model that talks has the way too: Gemini 2.5 Flash)
-        if left_out(id) || !ways.iter().any(|w| w == "image-generation") || by.is_empty() || !by.iter().any(|o| o.category.as_deref().is_some_and(|c| c.contains("image"))) { return None }
+        let of = |w: &str| by.iter().any(|o| o.category.as_deref().is_some_and(|c| c.contains(w)));
+        if ways.iter().any(|w| w == "audio-speech") {
+            let mut m = maker("SubRouter", at, id, nice(id));
+            speaks(&mut m, sound::entry(said, id).unwrap_or(&Value::Null));
+            // ("strlen(…) * 15.3": dollars for a million letters)
+            let letter = |o: &Offer| o.billing_expr.as_deref().filter(|e| e.contains("strlen("))?.rsplit('*').next()?.trim_matches(|c: char| !c.is_ascii_digit()).parse::<f64>().ok();
+            m.price = by.iter().map(letter).reduce(|a, b| if a == b { a } else { None }).flatten().map(|p| (p * 1e3).round() / 1e6);
+            return Some(m);
+        }
+        if id.contains("lyria") { return Some(Maker { job: Job::Music, ..maker("SubRouter", at, id, nice(id)) }) }
+        let way = |w: &str| ways.iter().any(|x| x == w);
+        if !way("image-generation") && !way("image-edit") && !way("openai-image") && !of("image") { return None }
         let mut m = maker("SubRouter", at, id, nice(id));
-        m.edits = ways.iter().any(|w| w == "image-edit");
-        let one = by[0].fixed_price;
+        m.needs = needs(id) || way("image-edit") && !way("image-generation");
+        m.edits = m.needs || way("image-edit");
+        let one = by.first().map_or(0.0, |o| o.fixed_price);
         m.price = Some(if x.quota_type == 1 { x.model_price } else if by.iter().all(|o| o.is_per_call && o.fixed_price == one) { one } else { 0.0 }).filter(|p| *p > 0.0);
         let all = by.iter().filter(|o| !o.is_per_call && o.output_price > 0.0).map(|o| [o.input_price / 1e6, o.output_price / 1e6]).collect::<Vec<_>>();
-        m.per = (all.len() == by.len()).then(|| all.into_iter().reduce(|a, b| if b[1] < a[1] { b } else { a })).flatten().filter(|_| m.price.is_none());
+        m.per = (all.len() == by.len() && !by.is_empty()).then(|| all.into_iter().reduce(|a, b| if b[1] < a[1] { b } else { a })).flatten().filter(|_| m.price.is_none());
         Some(m)
     }).collect()
 }
 
-/// Mortera's: rupiah a picture, by how large it is; those that only change a picture are left out.
+/// Mortera's: rupiah a picture, by how large it is, or a letter read. (Its list has "image" alone as what some take, which
+/// draw from words all the same: Muse Image 2, tried on 2026-12-31.)
 fn on_mortera(list: &Value, at: (&str, &str)) -> Vec<Maker> {
     let data = list["data"].as_array().or(list.as_array());
     data.into_iter().flatten().filter_map(|x| {
-        let (id, takes, p) = (x["id"].as_str().filter(|i| !left_out(i))?, x["architecture"]["input_modalities"].as_array()?, &x["pricing"]);
-        if x["architecture"]["output_modalities"] != json!(["image"]) || !takes.iter().any(|t| t == "text") { return None }
+        let (id, takes, p) = (x["id"].as_str()?, x["architecture"]["input_modalities"].as_array()?, &x["pricing"]);
+        if x["architecture"]["output_modalities"] == json!(["audio"]) {
+            let mut m = maker("Mortera", at, id, x["name"].as_str().map_or_else(|| nice(id), String::from));
+            speaks(&mut m, &Value::Null);
+            m.price = p["unit_prices"]["perUnit"]["default"].as_f64().filter(|_| p["unit_prices"]["unit"] == "character").map(|r| r * 1000.0 / crate::engine::IDR_PER_USD);
+            return Some(m);
+        }
+        if x["architecture"]["output_modalities"] != json!(["image"]) { return None }
         let mut m = maker("Mortera", at, id, x["name"].as_str().map_or_else(|| nice(id), String::from));
         m.edits = takes.iter().any(|t| t == "image");
+        m.needs = m.edits && needs(id);
         let (spec, per) = (&p["generation_spec"], &p["unit_prices"]["perUnit"]);
         // (no size said: it makes the one it is set to)
         let size = if spec["sizeMode"] == "pixels" { "1k" } else { spec["defaultResolution"].as_str().unwrap_or("1k") };
@@ -144,23 +345,78 @@ fn on_mortera(list: &Value, at: (&str, &str)) -> Vec<Maker> {
     }).collect()
 }
 
+/// Antseed's answers on who sells pictures and voices, as tazuna keeps them (models.rs `refresh_antseed_makers`): of each model
+/// what `on_antseed` reads, its sellers the cheapest first. A seller with a price from … to … is taken at the higher one, so
+/// that nothing costs more than was said; who gives it away to holders of Antseed's own coin alone comes after who does to all.
+pub fn trim_antseed(data: &[Value]) -> Vec<Value> {
+    data.iter().filter_map(|m| {
+        let voice = match m["type"].as_str()? { "speech" => true, "image" => false, _ => return None };
+        let mut by: Vec<(bool, Seller, Value)> = m["peers"].as_array()?.iter().filter_map(|p| {
+            let (can, usd) = (&p["capabilities"], |k: &str| p[k].as_f64().filter(|d| d.is_finite() && *d >= 0.0));
+            let list = |v: &Value| v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect::<Vec<_>>()).filter(|a| !a.is_empty());
+            let units = p["unitBillingModels"]["openai-audio-speech"]["components"].as_array();
+            // (by the letter; any other way of counting is not known here)
+            let price = if voice { units.filter(|u| u.len() == 1 && u[0]["unit"] == "input_characters").and_then(|u| u[0]["priceUsd"].as_f64()).map(|d| (d * 1e12).round() / 1e9) } else { usd("maxImageUsdPerImage") };
+            let per = (!voice && price.is_none()).then(|| Some([usd("inputUsdPerMillion")? / 1e6, usd("outputUsdPerMillion")? / 1e6])).flatten().filter(|p| p[1] > 0.0);
+            let takes = list(&can["supportedParameters"]);
+            let image = takes.as_ref().map_or_else(|| can["inputs"].as_array().is_some_and(|i| i.iter().any(|x| x == "image")), |t| t.iter().any(|x| x == "image"));
+            let peer = p["peerId"].as_str().filter(|i| i.len() == 40)?;
+            Some((p["freeTier"]["base"]["stakersOnly"] == true && price == Some(0.0), Seller { peer: peer.into(), name: p["displayName"].as_str().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&peer[..8]).into(),
+                service: p["serviceId"].as_str().or(m["id"].as_str())?.into(), price, per, takes, image, formats: list(&can["speech"]["formats"]).unwrap_or_default() }, can["speech"]["voices"].clone()))
+        }).collect();
+        by.sort_by(|a, b| a.1.price.unwrap_or(f64::MAX).total_cmp(&b.1.price.unwrap_or(f64::MAX)).then(a.0.cmp(&b.0)));
+        let voices = by.iter().map(|b| &b.2).chain([&m["voices"]]).find(|v| v.as_array().is_some_and(|a| !a.is_empty())).cloned().unwrap_or_else(|| json!([]));
+        (!by.is_empty()).then(|| json!({"id": m["id"], "name": m["name"], "type": m["type"], "voices": voices, "sellers": by.into_iter().map(|b| b.1).collect::<Vec<_>>()}))
+    }).collect()
+}
+
+/// Antseed's, a market: each model with who sells it, at the cheapest one's price. One some give away and others sell stands
+/// there twice, so that what was picked as free never costs.
+fn on_antseed(list: &Value, at: (&str, &str)) -> Vec<Maker> {
+    list["data"].as_array().into_iter().flatten().flat_map(|x| {
+        let id = x["id"].as_str().unwrap_or_default();
+        let all: Vec<Seller> = serde_json::from_value(x["sellers"].clone()).unwrap_or_default();
+        let name = x["name"].as_str().map_or_else(|| nice(id), |n| tidy(n.rsplit('/').next().unwrap_or(n))).trim_start_matches("Tts ").to_string();
+        let (free, paid): (Vec<Seller>, Vec<Seller>) = all.into_iter().partition(|s| s.price == Some(0.0));
+        [(free, ":free", " (free)"), (paid, "", "")].into_iter().filter(|s| !s.0.is_empty() && !id.is_empty()).map(|(mut by, tail, said)| {
+            let mut m = maker("Antseed", at, id, format!("{name}{said}"));
+            m.id.push_str(tail);
+            if x["type"] == "speech" {
+                (m.job, m.each, m.unnamed) = (Job::Voice, Each::Letters, x["voices"].as_array().is_none_or(Vec::is_empty));
+                m.format = ["mp3", "wav", "pcm"].into_iter().find(|f| by[0].formats.iter().any(|x| x == f)).unwrap_or("mp3").into();
+                // (another seller only in its place who sends the same kind of file)
+                let first = by[0].peer.clone();
+                by.retain(|s| s.peer == first || s.formats.contains(&m.format));
+            } else { (m.edits, m.needs) = (by.iter().any(|s| s.image), needs(id)) }
+            (m.price, m.per, m.sellers) = (by[0].price, by[0].per, by);
+            m
+        }).collect::<Vec<_>>()
+    }).collect()
+}
+
 /// Every maker of the user's providers, where there is a key.
 pub fn makers() -> Vec<Maker> {
     let Ok(dir) = crate::labels::dir() else { return vec![] };
     let text = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_default();
     let value = |f: &str| serde_json::from_str::<Value>(&text(f)).unwrap_or_default();
-    ["OpenRouter", "SubRouter", "Mortera"].into_iter().filter_map(|n| {
+    let said = value(models::OPENROUTER_VOICES);
+    ["OpenRouter", "SubRouter", "Mortera", "Antseed"].into_iter().filter_map(|n| {
         let l = models::LOGINS.iter().find(|l| l.name == n)?;
         let at = (l.url, *l.vars.iter().find(|v| models::key(v).is_some_and(|k| k != "signed-in"))?);
         Some(match n {
-            "OpenRouter" => { let own = on_openrouter(&value(models::OPENROUTER_IMAGES), at); if own.is_empty() { on_openrouter(&value("openrouter-models.json"), at) } else { own } }
-            "SubRouter" => on_subrouter(&text("subrouter-pricing.json"), at),
+            "OpenRouter" => {
+                let (own, all) = (on_openrouter(&value(models::OPENROUTER_IMAGES), at), value("openrouter-models.json"));
+                let own = if own.is_empty() { on_openrouter(&all, at) } else { own };
+                own.into_iter().chain(tunes_on_openrouter(&all, at)).chain(voices_on_openrouter(&said, at)).collect()
+            }
+            "SubRouter" => on_subrouter(&text("subrouter-pricing.json"), at, &said),
+            "Antseed" => on_antseed(&value(models::ANTSEED_MAKERS), at),
             _ => on_mortera(&value("mortera-models.json"), at),
         })
     }).flatten().collect()
 }
 
-// ── the setting: {"picture": {…}, "ask_from": 0.1, "seen": {id: {"cost": 0.04, "secs": 14}}} ──
+// ── the setting: {"picture": {…}, "music": {…}, "voice": {…}, "ask_from": 0.1, "seen": {id: {"cost": 0.04, "secs": 14}}} ──
 
 fn setting_file() -> Option<PathBuf> {
     // (a test never reads or changes the user's own)
@@ -182,32 +438,40 @@ fn keep(file: Option<PathBuf>, change: impl FnOnce(&mut Value)) -> Result<(), St
 }
 
 #[cfg(test)]
-thread_local! { /// A test's own maker.
-    static CHOSEN: std::cell::RefCell<Option<Maker>> = const { std::cell::RefCell::new(None) } }
+thread_local! { /// A test's own makers.
+    static CHOSEN: std::cell::RefCell<Vec<Maker>> = const { std::cell::RefCell::new(vec![]) } }
 
 /// A maker for a test, on its own thread (none: nobody): at `url`, `price` a picture.
 #[cfg(test)]
 pub fn makes(at: Option<(&str, Option<f64>)>) {
-    CHOSEN.set(at.map(|(url, price)| Maker { price, edits: true, ..maker("X", (url, "TAZUNA_TEST_MAKE_KEY"), "m", "M".into()) }));
+    CHOSEN.set(at.map(|(url, price)| Maker { price, edits: true, ..maker("X", (url, "TAZUNA_TEST_MAKE_KEY"), "m", "M".into()) }).into_iter().collect());
 }
 
-/// Who makes the pictures: picked, and with a key still.
-pub fn chosen() -> Option<Maker> {
+/// Who makes these: picked, and with a key still.
+pub fn chosen(job: Job) -> Option<Maker> {
     #[cfg(test)]
-    if let Some(m) = CHOSEN.with_borrow(Clone::clone) { return Some(m) }
-    Maker::read(&kept(setting_file())["picture"]).filter(|m| models::key(&m.var).is_some())
+    if let Some(m) = CHOSEN.with_borrow(|c| c.iter().find(|m| m.job == job).cloned()) { return Some(m) }
+    Maker::read(&kept(setting_file())[job.id()]).filter(|m| m.job == job && models::key(&m.var).is_some())
+}
+
+/// What there is a model for.
+pub fn on() -> Vec<Job> {
+    Job::ALL.into_iter().filter(|j| chosen(*j).is_some()).collect()
 }
 
 /// The one named `id`, as its provider's list has it now; the one picked as it was picked, where the list lost it.
-fn named(id: &str) -> Option<Maker> {
-    let mine = chosen().filter(|m| m.id == id);
-    makers().into_iter().find(|m| m.id == id).or(mine)
+fn named(job: Job, id: &str) -> Option<Maker> {
+    let mine = chosen(job).filter(|m| m.id == id);
+    makers().into_iter().find(|m| m.job == job && m.id == id).or(mine)
 }
 
-/// Picks who makes pictures (None: nobody).
-pub fn pick(id: Option<&str>) -> Result<(), String> {
-    let m = match id { Some(id) => Some(named(id).ok_or("none of your providers has that model any more")?), None => None };
-    keep(setting_file(), |v| v["picture"] = m.map_or(Value::Null, |m| m.json()))
+/// Picks who makes them (None: nobody).
+pub fn pick(job: Job, id: Option<&str>) -> Result<(), String> {
+    let m = match id { Some(id) => Some(named(job, id).ok_or("none of your providers has that model any more")?), None => None };
+    if let Some(why) = m.as_ref().filter(|m| m.batch()).and_then(|m| m.cannot(true)) { return Err(why) }
+    // (its voices, which can take ten seconds to come: there by the time the first one is asked for)
+    if let Some(m) = m.clone().filter(|m| m.job == Job::Voice && !cfg!(test)) { std::thread::spawn(move || sound::voices(&m.via, &m.model, &m.url, &models::key(&m.var).unwrap_or_default())); }
+    keep(setting_file(), |v| v[job.id()] = m.map_or(Value::Null, |m| m.json()))
 }
 
 /// From how many dollars on the user is asked first (0: always; None: never).
@@ -244,14 +508,14 @@ fn chats(made: &Path) -> Vec<PathBuf> {
 }
 
 fn files_in(dir: &Path) -> Vec<PathBuf> {
-    let ours = |p: &Path| p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["png", "jpg", "webp", "gif", "svg"].contains(&e));
+    let ours = |p: &Path| p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["png", "jpg", "webp", "gif", "svg", "mp3", "wav", "ogg", "flac", "m4a"].contains(&e));
     std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|f| f.file_type().is_ok_and(|t| t.is_file())).map(|f| f.path()).filter(|p| ours(p)).collect()
 }
 
 /// Deletes what was made, in every conversation (the user's, asked first by who calls). What was put in a project is a copy
 /// there and stays. A conversation's folder goes once it is empty.
 pub fn clear(base: &Path) -> Result<(), String> {
-    if !STOPS.lock().unwrap().is_empty() { return Err("pictures are being made right now: clear them once they are done".into()) }
+    if !STOPS.lock().unwrap().is_empty() { return Err("something is being made right now: clear them once it is done".into()) }
     let mut not = None;
     for d in chats(&made(base)) {
         for f in files_in(&d) { if let Err(e) = std::fs::remove_file(&f) { not.get_or_insert(format!("{}: {e}", f.display())); } }
@@ -260,68 +524,91 @@ pub fn clear(base: &Path) -> Result<(), String> {
     not.map_or(Ok(()), Err)
 }
 
-/// OpenRouter's list of models that make pictures, fetched where there is none yet or it is over a day old (the hourly one
-/// may be an hour away for who has just added a key); `then` once it is there. At most one try in ten minutes.
-pub fn look(then: impl FnOnce() + Send + 'static) {
+/// Whether one of the models picked is at this provider.
+pub fn uses(via: &str) -> bool {
+    Job::ALL.into_iter().any(|j| chosen(j).is_some_and(|m| m.via == via))
+}
+
+/// OpenRouter's lists of models that make pictures and of voices, fetched where there is none yet or it is over a day old (the
+/// hourly one may be an hour away for who has just added a key), and Antseed's, whose sellers change by the hour; `then` as
+/// they come. At most one try in ten minutes.
+pub fn look(then: impl Fn() + Send + 'static) {
     static TRIED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
-    let Ok(file) = crate::labels::dir().map(|d| d.join(models::OPENROUTER_IMAGES)) else { return };
-    let fresh = std::fs::metadata(&file).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e.as_secs() < 86_400));
-    if cfg!(test) || fresh || models::key("OPENROUTER_API_KEY").is_none() { return }
+    let (pictures, voices) = (models::key("OPENROUTER_API_KEY").is_some() && models::day_old(models::OPENROUTER_IMAGES), models::voices_wanted());
+    let market = models::key("ANTSEED_API_KEY").is_some() && models::older(models::ANTSEED_MAKERS, 3600);
+    if cfg!(test) || !pictures && !voices && !market { return }
     let mut tried = TRIED.lock().unwrap();
     if tried.is_some_and(|t| t.elapsed().as_secs() < 600) { return }
     *tried = Some(std::time::Instant::now());
-    std::thread::spawn(move || { models::refresh_images(); if file.exists() { then() } });
+    std::thread::spawn(move || {
+        if pictures { models::refresh_images() }
+        if voices { models::refresh_voices() }
+        if pictures || voices { then() }
+        // (from the user's own gateway, which may be a slow line away)
+        if market { models::refresh_antseed_makers(); then() }
+    });
 }
 
-fn shown(v: &Value, mut all: Vec<Maker>) -> Value {
-    let pick = Maker::read(&v["picture"]);
-    // (a model picked never goes away by itself, whatever its provider's list says today)
-    if let Some(p) = &pick && !all.iter().any(|m| m.id == p.id) { all.insert(0, p.clone()) }
-    json!({"ask_from": asks_from(v), "list": [{"id": "picture", "pick": pick.map(|p| p.id), "models": all.iter().map(|m| {
-        let mut j = json!({"id": m.id, "name": m.name, "via": m.via, "price": m.price, "unit": "a picture", "edits": m.edits});
-        if let Some(c) = v["seen"][&m.id]["cost"].as_f64().filter(|_| m.price.is_none()) { j["last"] = json!(c) }
-        j
-    }).collect::<Vec<_>>()}]})
+fn shown(v: &Value, all: Vec<Maker>) -> Value {
+    json!({"ask_from": asks_from(v), "list": Job::ALL.map(|job| {
+        let (pick, mut all) = (Maker::read(&v[job.id()]), all.iter().filter(|m| m.job == job).cloned().collect::<Vec<_>>());
+        // (a model picked never goes away by itself, whatever its provider's list says today)
+        if let Some(p) = &pick && !all.iter().any(|m| m.id == p.id) { all.insert(0, p.clone()) }
+        json!({"id": job.id(), "pick": pick.map(|p| p.id), "models": all.iter().map(|m| {
+            // (music is always made anew, also when it is to be changed)
+            let mut j = json!({"id": m.id, "name": m.name, "via": m.via, "price": m.price, "unit": m.unit(), "edits": m.edits || job == Job::Music});
+            if let Some(c) = v["seen"][&m.id]["cost"].as_f64().filter(|_| m.price.is_none()) { j["last"] = json!(c) }
+            if m.unnamed { j["unnamed"] = json!(true) }
+            if m.needs { j["needs"] = json!(true) }
+            // (to change one it may go to another seller, at another price)
+            if m.edits && let c = m.clone().given(true) && c.price != m.price { j["change"] = json!(c.price) }
+            if let Some(s) = m.says() { j["says"] = json!(s) }
+            if m.batch() { j["off"] = json!(m.cannot(true)) }
+            j
+        }).collect::<Vec<_>>()})
+    })})
 }
 
-/// The terminal's list as it was last shown: `/image 3` means what stood there then.
-static NAMED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// The terminal's lists as they were last shown: `/image 3` means what stood there then.
+static NAMED: Mutex<[Vec<String>; 3]> = Mutex::new([const { Vec::new() }; 3]);
 
-pub fn numbered(n: usize) -> Option<String> {
-    NAMED.lock().unwrap().get(n.checked_sub(1)?).cloned()
+pub fn numbered(job: Job, n: usize) -> Option<String> {
+    NAMED.lock().unwrap()[job as usize].get(n.checked_sub(1)?).cloned()
 }
 
-/// The setting for the terminal (`/image`), line by line, and whether a line stands back: the models whose name or provider has
-/// `q` in it, those with a price first.
-pub fn panel(q: &str, no: Option<&str>) -> Vec<(String, bool)> {
+/// The setting for the terminal (`/image`, `/music`, `/speak`), line by line, and whether a line stands back: the models whose
+/// name or provider has `q` in it, those with a price first.
+pub fn panel(job: Job, q: &str, no: Option<&str>) -> Vec<(String, bool)> {
     let v = kept(setting_file());
-    lines(&v, makers(), q, no)
+    lines(job, &v, makers(), q, no)
 }
 
-fn lines(v: &Value, all: Vec<Maker>, q: &str, no: Option<&str>) -> Vec<(String, bool)> {
-    let pick = Maker::read(&v["picture"]);
+fn lines(job: Job, v: &Value, all: Vec<Maker>, q: &str, no: Option<&str>) -> Vec<(String, bool)> {
+    let (pick, c) = (Maker::read(&v[job.id()]), job.command());
     let mut out: Vec<(String, bool)> = no.map(|n| (n.to_string(), false)).into_iter().collect();
     out.push((match &pick {
-        Some(m) => format!("{} through {} makes pictures, when the agent asks for one or you write /image and what it should show. /image off ends that.", m.name, m.via),
-        None => "Nobody makes pictures yet: pick a model by its number, /image 1.".into(),
+        Some(m) => format!("{} through {} {}, when the agent asks for {} or you write /{c} and {}. /{c} off ends that.", m.name, m.via, job.does(), if job == Job::Picture { "one" } else { "it" }, match job { Job::Picture => "what it should show", Job::Music => "what it should sound like", Job::Voice => "what it should read" }),
+        None => format!("Nobody {} yet: pick a model by its number, /{c} 1.", job.does()),
     }, false));
     let words: Vec<String> = q.to_lowercase().split_whitespace().map(String::from).collect();
-    let mut all: Vec<Maker> = all.into_iter().filter(|m| { let t = format!("{} {} {}", m.name, m.model, m.via).to_lowercase(); words.iter().all(|w| t.contains(w)) }).collect();
-    all.sort_by(|a, b| a.price.unwrap_or(f64::MAX).total_cmp(&b.price.unwrap_or(f64::MAX)).then(a.name.cmp(&b.name)));
+    let mut all: Vec<Maker> = all.into_iter().filter(|m| m.job == job).filter(|m| { let t = format!("{} {} {}", m.name, m.model, m.via).to_lowercase(); words.iter().all(|w| t.contains(w)) }).collect();
+    // (what is charged by the second is no price beside one for a whole track)
+    all.sort_by(|a, b| (a.each == Each::Second).cmp(&(b.each == Each::Second)).then(a.price.unwrap_or(f64::MAX).total_cmp(&b.price.unwrap_or(f64::MAX))).then(a.name.cmp(&b.name)));
     if all.is_empty() {
-        out.push((if words.is_empty() { "None of your providers has one. OpenRouter, SubRouter and Mortera do: /login adds one.".into() } else { format!("No model for pictures has “{q}” in its name.") }, true));
-        NAMED.lock().unwrap().clear();
+        out.push((if words.is_empty() { format!("None of your providers has one. {} do: /login adds one.", if job == Job::Music { "OpenRouter and SubRouter" } else { "OpenRouter, SubRouter, Mortera and Antseed" }) } else { format!("No model for {} has “{q}” in its name.", match job { Job::Picture => "pictures", Job::Music => "music and sounds", Job::Voice => "voices" }) }, true));
+        NAMED.lock().unwrap()[job as usize].clear();
         return out;
     }
     let more = all.len().saturating_sub(30);
     all.truncate(30);
-    *NAMED.lock().unwrap() = all.iter().map(|m| m.id.clone()).collect();
+    NAMED.lock().unwrap()[job as usize] = all.iter().map(|m| m.id.clone()).collect();
     out.push((String::new(), true));
+    let unit = |m: &Maker| if job == Job::Picture { String::new() } else { format!(" {}", m.unit()) };
     for (i, m) in all.iter().enumerate() {
-        let cost = m.price.map(dollars).or_else(|| v["seen"][&m.id]["cost"].as_f64().map(|c| format!("{} last time", dollars(c)))).unwrap_or_else(|| "its price is not listed".into());
-        out.push((format!("{:>2}  {} through {}, {cost}", i + 1, m.name, m.via), pick.as_ref().is_some_and(|p| p.id != m.id)));
+        let cost = m.price.map(|p| if p == 0.0 { "free".into() } else { format!("{}{}", dollars(p), unit(m)) }).or_else(|| v["seen"][&m.id]["cost"].as_f64().map(|c| format!("{}{} last time", dollars(c), unit(m)))).unwrap_or_else(|| "its price is not listed".into());
+        out.push((format!("{:>2}  {} through {}, {cost}{}", i + 1, m.name, m.via, m.says().map_or(String::new(), |s| format!(", {s}"))), pick.as_ref().is_some_and(|p| p.id != m.id)));
     }
-    if more > 0 { out.push((format!("and {more} more: /image find and a word of its name"), true)) }
+    if more > 0 { out.push((format!("and {more} more: /{c} find and a word of its name"), true)) }
     out
 }
 
@@ -343,12 +630,17 @@ fn shape_of(v: &Value) -> usize {
     (0..SHAPES.len()).min_by(|a, b| (SHAPES[*a].1.ln() - ratio.ln()).abs().total_cmp(&(SHAPES[*b].1.ln() - ratio.ln()).abs())).unwrap_or(0)
 }
 
-struct Ask { prompt: String, shape: usize, /** pictures to go by: their media type and bytes */ from: Vec<(&'static str, Vec<u8>)> }
+#[derive(Default)]
+struct Ask { /** a voice: the words it reads */ prompt: String, shape: usize, /** pictures (or a track) to go by: their media type and bytes */ from: Vec<(&'static str, Vec<u8>)>, /** a voice's: which one, and how it speaks */ voice: Option<String>, how: Option<String> }
+
+/// One of a round: what is asked for, and what it is called on the card (a picture: by its number).
+#[derive(Default)]
+struct One { ask: Ask, name: String, note: String }
 
 /// What goes out for one picture: where to, its kind, and the body.
 fn request(m: &Maker, a: &Ask) -> (String, String, Vec<u8>) {
     let (shape, _, gpt, other) = SHAPES[a.shape];
-    let url = m.url.trim_end_matches('/');
+    let url = m.url();
     if m.openrouter() {
         let mut b = json!({"model": m.model, "prompt": a.prompt, "n": 1, "aspect_ratio": shape});
         if !a.from.is_empty() {
@@ -359,15 +651,24 @@ fn request(m: &Maker, a: &Ask) -> (String, String, Vec<u8>) {
     let size = m.sizes.iter().find(|s| s.0 == shape).map_or(if m.model.contains("gpt-image") { gpt } else { other }, |s| s.1.as_str());
     // (some behind a gateway take no size and make a square: the words say it too)
     let prompt = if a.shape == 0 { a.prompt.clone() } else { format!("{}\n\nFormat: {}, {shape}.", a.prompt, if SHAPES[a.shape].1 > 1.0 { "wide" } else { "tall" }) };
+    let mut words = vec![("model", m.asked_as()), ("prompt", prompt), ("n", "1".into()), ("size", size.to_string())];
+    // (OpenAI's own models refuse the word; Mortera's docs have it)
+    if m.via == "Mortera" && a.from.is_empty() { words.push(("response_format", "b64_json".into())) }
+    // (Antseed's sellers each say what they take, and some refuse the rest: one that sends addresses alone refuses "b64_json".
+    // Where one says nothing, what Antseed's own guide sends)
+    if let Some(s) = m.sellers.first() {
+        let takes = |w: &str| s.takes.as_ref().map_or(w == "n" || w == "response_format", |t| t.iter().any(|x| x == w));
+        if a.shape != 0 && takes("aspect_ratio") && !takes("size") { words.push(("aspect_ratio", shape.into())) }
+        words.push(("response_format", "b64_json".into()));
+        words.retain(|w| matches!(w.0, "model" | "prompt") || takes(w.0));
+    }
     if a.from.is_empty() {
-        let mut b = json!({"model": m.model, "prompt": prompt, "n": 1, "size": size});
-        // (OpenAI's own models refuse the word; Mortera's docs have it)
-        if m.via == "Mortera" { b["response_format"] = json!("b64_json") }
+        let b: Value = words.into_iter().map(|(k, v)| (k.to_string(), if k == "n" { json!(1) } else { json!(v) })).collect::<serde_json::Map<_, _>>().into();
         return (format!("{url}/images/generations"), "application/json".into(), b.to_string().into_bytes());
     }
     let edge = format!("tazuna-{:x}", now().as_nanos());
     let mut b: Vec<u8> = vec![];
-    for (k, v) in [("model", m.model.as_str()), ("prompt", &prompt), ("n", "1"), ("size", size)] {
+    for (k, v) in words {
         b.extend(format!("--{edge}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").bytes());
     }
     let field = if a.from.len() == 1 { "image" } else { "image[]" };
@@ -384,7 +685,7 @@ fn now() -> Duration {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default()
 }
 
-/// What a file is by how it begins: its ending and media type. Only what a browser shows as a picture.
+/// What a file is by how it begins: its ending and media type. Only what a browser shows as a picture (sounds: `kind_of`).
 fn kind(b: &[u8]) -> Option<(&'static str, &'static str)> {
     match b {
         [0x89, b'P', b'N', b'G', ..] => Some(("png", "image/png")),
@@ -395,43 +696,102 @@ fn kind(b: &[u8]) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// One picture asked for: its bytes, and what it cost where that is known. An error says whether it may have been charged.
-fn picture(m: &Maker, a: &Ask) -> Result<(Vec<u8>, Option<f64>), String> {
+/// A picture or a sound.
+fn kind_of(b: &[u8]) -> Option<(&'static str, &'static str)> {
+    kind(b).or_else(|| sound::kind(b))
+}
+
+fn http(most: Duration, hops: u32) -> ureq::Agent {
+    ureq::Agent::config_builder().timeout_global(Some(most)).max_redirects(hops).http_status_as_error(false).build().into()
+}
+
+/// What came back: the bytes, what they are said to be, the name OpenRouter has for the request, and what Antseed says it cost
+/// (what is sold by tokens; for one with a price of its own it says nothing).
+#[derive(Default)]
+struct Came { bytes: Vec<u8>, kind: String, id: Option<String>, cost: Option<f64> }
+
+/// Why nothing came: the provider's number for it (0: none, and it may be paid for), and in words.
+struct No { code: u16, why: String }
+
+impl From<No> for String { fn from(n: No) -> String { n.why } }
+impl From<String> for No { fn from(why: String) -> No { No { code: 0, why } } }
+
+/// The answer, and the maker as it was asked. At Antseed the cheapest seller is asked, and where that one is gone or busy the
+/// next, up to three, none much dearer than was said. Only then: who refuses what is asked for has answered.
+fn asked(m: &Maker, what: impl Fn(&Maker) -> (String, String, Vec<u8>)) -> Result<(Came, Maker), No> {
+    if m.sellers.is_empty() { return Ok((sent(m, what(m), true)?, m.clone())) }
+    let by: Vec<Seller> = m.sellers.iter().filter(|s| s.price == m.price || s.price.zip(m.price).is_some_and(|(a, b)| a <= b * 1.5)).take(3).cloned().collect();
+    let mut no = None;
+    for (i, s) in by.iter().enumerate() {
+        let one = Maker { price: s.price, per: s.per, sellers: vec![s.clone()], ..m.clone() };
+        match sent(&one, what(&one), i + 1 == by.len()) {
+            Ok(c) => return Ok((c, one)),
+            Err(n) if !matches!(n.code, 404 | 408 | 422 | 429 | 500..) => return Err(n),
+            Err(n) => { no.get_or_insert(n); }
+        }
+    }
+    Err(no.unwrap_or_else(|| format!("nobody sells {} at {} right now", m.name, m.via).into()))
+}
+
+/// One request to who makes it; `wait`: it is asked once more where it has too much to do. An error says whether it may have been
+/// charged.
+fn sent(m: &Maker, (url, kind_of, body): (String, String, Vec<u8>), wait: bool) -> Result<Came, No> {
     let key = models::key(&m.var).ok_or_else(|| format!("there is no key for {} any more", m.via))?;
-    let (url, kind_of, body) = request(m, a);
-    let agent = |most: Duration, hops: u32| -> ureq::Agent { ureq::Agent::config_builder().timeout_global(Some(most)).max_redirects(hops).http_status_as_error(false).build().into() };
-    let (http, start) = (agent(LONGEST, 0), Instant::now());
-    let v: Value = loop {
+    let (http, start) = (http(LONGEST, 0), Instant::now());
+    loop {
         let r = http.post(&url).header("Authorization", format!("Bearer {}", key.trim())).header("Content-Type", kind_of.as_str()).send(&body[..]);
-        let (code, text) = match r {
-            Ok(mut r) => (r.status().as_u16(), r.body_mut().with_config().limit(BIGGEST * 2).read_to_string().map_err(|_| format!("{} broke off its answer; it may have charged for it", m.via))?),
-            Err(ureq::Error::Timeout(_)) => return Err(format!("{} did not answer within {} minutes; it may have charged for it", m.via, LONGEST.as_secs() / 60)),
-            Err(_) => return Err(format!("{} cannot be reached", m.via)),
+        let (code, came) = match r {
+            Ok(mut r) => {
+                let h = |k: &str| r.headers().get(k).and_then(|v| v.to_str().ok()).map(String::from);
+                let (kind, id) = (h("content-type").unwrap_or_default().to_lowercase(), h("x-generation-id"));
+                let cost = h("x-antseed-estimated-cost-usd").and_then(|c| c.parse::<f64>().ok()).filter(|c| c.is_finite() && *c > 0.0 && !m.sellers.is_empty());
+                (r.status().as_u16(), Came { bytes: r.body_mut().with_config().limit(BIGGEST * 2).read_to_vec().map_err(|_| format!("{} broke off its answer; it may have charged for it", m.via))?, kind, id, cost })
+            }
+            Err(ureq::Error::Timeout(_)) => return Err(format!("{} did not answer within {} minutes; it may have charged for it", m.via, LONGEST.as_secs() / 60).into()),
+            Err(_) => return Err(format!("{} cannot be reached", m.via).into()),
         };
-        let v: Value = serde_json::from_str(&text).unwrap_or_default();
-        if (200..300).contains(&code) && v["error"].is_null() { break v }
+        let v: Value = if (200..300).contains(&code) && !came.bytes.trim_ascii_start().starts_with(b"{") { Value::Null } else { serde_json::from_slice(&came.bytes).unwrap_or_default() };
+        if (200..300).contains(&code) && v["error"].is_null() { return Ok(came) }
         // (too much at once: nothing was made, so once more. Any other error could have been charged: never by itself)
-        if code == 429 && start.elapsed() < AGAIN * 3 {
+        if code == 429 && wait && start.elapsed() < AGAIN * 3 {
             std::thread::sleep(AGAIN);
             continue;
         }
-        let why = [&v["error"]["message"], &v["message"], &v["error"]].into_iter().find_map(|m| m.as_str()).map(|m| m.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(240).collect::<String>()).filter(|m| !m.is_empty());
-        return Err(match code {
-            401 | 403 if why.is_none() => format!("{} refused the key", m.via),
-            402 => format!("there is no credit left at {}", m.via),
-            429 => format!("{} is busy, or a limit there is reached", m.via),
-            _ => format!("{} answered {code}{}", m.via, why.map_or(String::new(), |w| format!(": {w}"))),
-        });
-    };
-    let (d, u) = (&v["data"][0], &v["usage"]);
+        return Err(No { code, why: refused(m, code, &v) });
+    }
+}
+
+/// Why it was not made, by what the provider answered.
+fn refused(m: &Maker, code: u16, v: &Value) -> String {
+    // (a seller's own words, without Antseed's around them)
+    let why = [&v["error"]["peer_message"], &v["error"]["message"], &v["message"], &v["error"]].into_iter().find_map(|m| m.as_str()).map(|m| m.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(240).collect::<String>()).filter(|m| !m.is_empty());
+    match code {
+        401 | 403 if why.is_none() => format!("{} refused the key", m.via),
+        402 => format!("there is no credit left at {}", m.via),
+        429 => format!("{} is busy, or a limit there is reached", m.via),
+        _ => format!("{}{} answered {code}{}", m.via, m.sellers.first().map_or(String::new(), |s| format!("’s seller {}", s.name)), why.map_or(String::new(), |w| format!(": {w}"))),
+    }
+}
+
+/// One asked for: its bytes, and what it cost where that is known.
+fn one(m: &Maker, a: &Ask) -> Result<(Vec<u8>, Option<f64>), String> {
+    match m.job { Job::Picture => picture(m, a), Job::Voice => speech(m, a), Job::Music => track(m, a) }
+}
+
+fn picture(m: &Maker, a: &Ask) -> Result<(Vec<u8>, Option<f64>), String> {
+    let (came, m) = asked(m, |m| request(m, a))?;
+    let v: Value = serde_json::from_slice(&came.bytes).unwrap_or_default();
+    let (d, u, market) = (&v["data"][0], &v["usage"], !m.sellers.is_empty());
     let n = |a: &str, b: &str| u[a].as_f64().or(u[b].as_f64());
-    let cost = u["cost"].as_f64().or(m.price).or_else(|| Some(n("input_tokens", "prompt_tokens")? * m.per?[0] + n("output_tokens", "completion_tokens")? * m.per?[1])).filter(|c| c.is_finite() && *c >= 0.0);
+    let cost = u["cost"].as_f64().filter(|_| !market).or(came.cost).or(m.price).or_else(|| Some(n("input_tokens", "prompt_tokens")? * m.per?[0] + n("output_tokens", "completion_tokens")? * m.per?[1])).filter(|c| c.is_finite() && *c >= 0.0);
     let inline = |t: &str| crate::browse::unbase64(&t.split_once("base64,").map_or(t, |t| t.1).split_whitespace().collect::<String>());
-    let bytes = match (d["b64_json"].as_str().filter(|t| !t.is_empty()), d["url"].as_str()) {
+    // (some of Antseed's sellers answer as Venice does)
+    let bytes = match (d["b64_json"].as_str().or(v["images"][0].as_str()).filter(|t| !t.is_empty()), d["url"].as_str()) {
         (Some(t), _) => inline(t),
         (_, Some(u)) if u.starts_with("data:") => inline(u),
-        // (its address, for an hour or so: no key goes along)
-        (_, Some(u)) if u.starts_with("https://") || u.starts_with("http://") => agent(Duration::from_secs(90), 4).get(u).call().ok().filter(|r| r.status().is_success()).and_then(|mut r| r.body_mut().with_config().limit(BIGGEST).read_to_vec().ok()),
+        // (its address, for an hour or so: no key goes along. A stranger's leads out to the internet, nowhere else)
+        (_, Some(u)) if market && (!u.starts_with("https://") || models::own_machine(models::host_of(u))) => None,
+        (_, Some(u)) if u.starts_with("https://") || u.starts_with("http://") => http(Duration::from_secs(90), 4).get(u).call().ok().filter(|r| r.status().is_success()).and_then(|mut r| r.body_mut().with_config().limit(BIGGEST).read_to_vec().ok()),
         _ => None,
     };
     match bytes.filter(|b| kind(b).is_some()) {
@@ -440,9 +800,80 @@ fn picture(m: &Maker, a: &Ask) -> Result<(Vec<u8>, Option<f64>), String> {
     }
 }
 
+/// A request to have something read or, by the models that do, heard: the same everywhere (OpenAI's).
+fn spoken(m: &Maker, a: &Ask) -> (String, String, Vec<u8>) {
+    let mut b = json!({"model": m.asked_as(), "input": a.prompt, "response_format": if m.format.is_empty() { "mp3" } else { &m.format }});
+    if let Some(v) = &a.voice { b["voice"] = json!(v) }
+    // (one that takes no directions would refuse the word, or read on as before)
+    if let Some(h) = a.how.as_ref().filter(|_| m.edits && m.job == Job::Voice) { b["instructions"] = json!(h) }
+    (format!("{}/audio/speech", m.url()), "application/json".into(), b.to_string().into_bytes())
+}
+
+/// The sound itself, as a file: bare samples get a head that says how fast they play ("audio/pcm;rate=44100;channels=1").
+fn heard(m: &Maker, came: Came) -> Result<Vec<u8>, String> {
+    let of = |k: &str| came.kind.split(';').find_map(|p| p.trim().strip_prefix(k)?.parse::<u32>().ok());
+    if came.kind.starts_with("audio/pcm") || came.kind.starts_with("audio/l16") || sound::kind(&came.bytes).is_none() && m.format == "pcm" && !came.kind.contains("json") && !came.kind.starts_with("text/") {
+        if came.bytes.len() > 400 { return Ok(sound::wav(&came.bytes, of("rate=").unwrap_or(24_000), of("channels=").unwrap_or(1) as u16)) }
+    } else if sound::kind(&came.bytes).is_some() { return Ok(came.bytes) }
+    Err(format!("{} sent no sound that can be read; it may have charged for it", m.via))
+}
+
+/// What OpenRouter charged for a request, asked for by its name: a moment later it knows.
+fn billed(m: &Maker, id: Option<&str>) -> Option<f64> {
+    let (id, key) = (id.filter(|_| m.openrouter())?, models::key(&m.var)?);
+    let http = http(Duration::from_secs(10), 0);
+    (0..5).find_map(|n| {
+        if n > 0 { std::thread::sleep(AGAIN / 5) }
+        let v: Value = serde_json::from_str(&http.get(format!("{}/generation", m.url.trim_end_matches('/'))).query("id", id).header("Authorization", format!("Bearer {}", key.trim())).call().ok()?.body_mut().read_to_string().ok()?).ok()?;
+        v["data"]["total_cost"].as_f64().filter(|c| c.is_finite() && *c >= 0.0)
+    })
+}
+
+fn speech(m: &Maker, a: &Ask) -> Result<(Vec<u8>, Option<f64>), String> {
+    let (came, m) = asked(m, |m| spoken(m, a))?;
+    let (id, m) = (came.id.clone(), &m);
+    let b = heard(m, came)?;
+    // (SubRouter's formula counts with `strlen`, which may be bytes: rather too much said than too little)
+    let letters = if m.via == "SubRouter" { a.prompt.len() } else { a.prompt.chars().count() };
+    Ok((b, m.price.map(|p| p * letters as f64 / 1000.0).or_else(|| billed(m, id.as_deref()))))
+}
+
+/// Music: Google's models write it as a chat's answer, in parts, each MP3 on its own in base64. Sounds: as a voice is asked.
+fn track(m: &Maker, a: &Ask) -> Result<(Vec<u8>, Option<f64>), String> {
+    if m.each == Each::Second {
+        let came = sent(m, spoken(m, a), true)?;
+        let id = came.id.clone();
+        let b = heard(m, came)?;
+        let cost = billed(m, id.as_deref()).or_else(|| Some(m.price? * sound::secs(&b)?));
+        return Ok((b, cost));
+    }
+    let content = if a.from.is_empty() { json!(a.prompt) } else {
+        std::iter::once(json!({"type": "text", "text": a.prompt})).chain(a.from.iter().map(|(mime, d)| json!({"type": "input_audio", "input_audio": {"data": crate::mcp::base64(d), "format": if *mime == "audio/wav" { "wav" } else { "mp3" }}}))).collect()
+    };
+    let b = json!({"model": m.model, "modalities": ["audio", "text"], "stream": true, "messages": [{"role": "user", "content": content}]});
+    let came = sent(m, (format!("{}/chat/completions", m.url.trim_end_matches('/')), "application/json".into(), b.to_string().into_bytes()), true)?;
+    let text = String::from_utf8_lossy(&came.bytes);
+    let (mut bytes, mut cost) = (vec![], None);
+    // (an answer in one piece: the same under `message`)
+    let parts = text.lines().filter_map(|l| l.strip_prefix("data:")).map(str::trim).filter(|l| l.starts_with('{')).chain(Some(text.trim()).filter(|t| t.starts_with('{')));
+    for v in parts.filter_map(|p| serde_json::from_str::<Value>(p).ok()) {
+        let c = &v["choices"][0];
+        if !v["error"].is_null() || c["finish_reason"] == "error" { return Err(refused(m, came_code(&v), if v["error"].is_null() { c } else { &v })) }
+        for d in [&c["delta"], &c["message"]] { if let Some(b) = d["audio"]["data"].as_str().and_then(crate::browse::unbase64) { bytes.extend(b) } }
+        cost = v["usage"]["cost"].as_f64().filter(|c| c.is_finite() && *c >= 0.0).or(cost);
+    }
+    if sound::kind(&bytes).is_none() { return Err(format!("{} sent no sound that can be read; it may have charged for it", m.via)) }
+    Ok((bytes, cost.or(m.price)))
+}
+
+/// The number of an error that came in the middle of an answer.
+fn came_code(v: &Value) -> u16 {
+    v["error"]["code"].as_u64().and_then(|c| u16::try_from(c).ok()).unwrap_or(502)
+}
+
 // ── a card ──
 
-/// Where things go: the project, tazuna's own folder, and the conversation, whose name the folder of its pictures has.
+/// Where things go: the project, tazuna's own folder, and the conversation, whose name the folder of what it had made has.
 #[derive(Clone, Debug, Default)]
 pub struct Place { pub cwd: PathBuf, pub base: PathBuf, pub chat: String }
 
@@ -451,6 +882,17 @@ fn slug(t: &str) -> String {
     let s: String = t.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { ' ' }).collect();
     let s = s.split_whitespace().collect::<Vec<_>>().join("-").chars().take(40).collect::<String>();
     if s.trim_matches('-').is_empty() { "picture".into() } else { s.trim_matches('-').into() }
+}
+
+/// The first words of it, whole ones, up to `most` letters (one that is longer: its beginning).
+fn words_of(t: &str, most: usize) -> String {
+    let mut out = String::new();
+    for w in t.split_whitespace() {
+        if !out.is_empty() && out.chars().count() + 1 + w.chars().count() > most { break }
+        if !out.is_empty() { out.push(' ') }
+        out.push_str(w);
+    }
+    out.chars().take(most).collect()
 }
 
 /// A title for a card nobody gave one: the first words of what was asked for.
@@ -466,25 +908,26 @@ fn title_of(prompt: &str) -> String {
     c.next().map_or("Pictures".into(), |f| f.to_uppercase().chain(c).collect())
 }
 
-/// A place in the project as it may be written to: inside it, a picture by its ending, nothing hidden.
-fn put_of(v: &Value, cwd: &Path) -> Option<String> {
+/// A place in the project as it may be written to: inside it, a picture (or a sound) by its ending, nothing hidden.
+fn put_of(v: &Value, cwd: &Path, job: Job) -> Option<String> {
     let t = v.as_str()?.trim();
     let p = Path::new(t);
     let p = if p.is_absolute() { p.strip_prefix(cwd).ok()? } else { p };
     let parts: Vec<&str> = p.components().filter(|c| *c != Component::CurDir).map(|c| match c { Component::Normal(n) => n.to_str().filter(|n| !n.starts_with('.')), _ => None }).collect::<Option<_>>()?;
-    let ends = p.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg"));
+    let ends = p.extension().and_then(|e| e.to_str()).is_some_and(|e| match e.to_lowercase().as_str() { "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" => job == Job::Picture, "mp3" | "wav" | "ogg" | "flac" | "m4a" => job != Job::Picture, _ => false });
     (ends && !parts.is_empty()).then(|| parts.join("/"))
 }
 
 /// Where one made from the message box would go: the project's folder for such files, if it has one.
-fn place_for(title: &str, cwd: &Path) -> Option<String> {
+fn place_for(m: &Maker, title: &str, cwd: &Path) -> Option<String> {
     if crate::platform::home().is_some_and(|h| h == cwd) || !cwd.is_dir() { return None }
-    let dir = ["assets", "public", "static", "images", "img", "src/assets"].into_iter().find(|d| cwd.join(d).is_dir());
-    Some(format!("{}{}.png", dir.map_or(String::new(), |d| format!("{d}/")), slug(title)))
+    let (own, end): (&[&str], _) = if m.job == Job::Picture { (&[], "png") } else { (&["assets/audio", "assets/sounds", "public/audio", "public/sounds", "audio", "sounds"], if matches!(m.format.as_str(), "wav" | "pcm") { "wav" } else { "mp3" }) };
+    let dir = own.iter().chain(&["assets", "public", "static", "images", "img", "src/assets"]).find(|d| (m.job == Job::Picture || !d.starts_with("im")) && cwd.join(d).is_dir());
+    Some(format!("{}{}.{end}", dir.map_or(String::new(), |d| format!("{d}/")), slug(title)))
 }
 
 fn new_card(m: &Maker, title: String, put: Option<String>) -> Value {
-    json!({"id": format!("made-{}", crate::live::new_uuid()), "kind": "picture", "title": title, "by": m.name, "via": m.via, "maker": m.id, "state": "making", "want": 1, "shape": 1.0, "takes": [], "put": put, "at": null})
+    json!({"id": format!("made-{}", crate::live::new_uuid()), "kind": m.job.id(), "title": title, "by": m.name, "via": m.via, "maker": m.id, "state": "making", "want": 1, "shape": 1.0, "takes": [], "put": put, "at": null})
 }
 
 /// The rounds under way in this process, by their card: the user's stop.
@@ -503,7 +946,9 @@ pub fn under_way(id: &str) -> bool {
 /// What a round tells tazuna on its way: {"made": the card}, {"heard": what was paid, for the conversation's sum}.
 pub type Say = Arc<dyn Fn(Value) + Send + Sync>;
 
-struct Round { made: Value, maker: Maker, ask: Ask, want: usize, place: Place, /** from the card or the box, not the agent */ own: bool, say: Say }
+struct Round { made: Value, maker: Maker, ones: Arc<Vec<One>>, place: Place, /** from the card or the box, not the agent */ own: bool, say: Say }
+
+type Answer = (usize, Result<(Vec<u8>, Option<f64>), String>);
 
 impl Round {
     /// Makes them, each saved and shown as it comes. Back once all are there, or at the stop: what was on its way by then still
@@ -513,17 +958,16 @@ impl Round {
         let halt = Arc::new(AtomicBool::new(false));
         STOPS.lock().unwrap().push((id, halt.clone()));
         let seen = kept(setting_file())["seen"][&self.maker.id]["secs"].as_f64();
-        (self.made["state"], self.made["want"], self.made["began"], self.made["shape"]) = (json!("making"), json!(self.want), json!(now().as_millis() as u64), json!(SHAPES[self.ask.shape].1));
+        (self.made["state"], self.made["want"], self.made["began"], self.made["shape"]) = (json!("making"), json!(self.ones.len()), json!(now().as_millis() as u64), json!(self.ones.first().map_or(1.0, |o| SHAPES[o.ask.shape].1)));
         self.made.as_object_mut().map(|m| { m.remove("why"); match seen { Some(s) => m.insert("about".into(), json!(s.round())), None => m.remove("about") } });
         (self.say)(json!({"made": self.made}));
         let (tx, rx) = channel();
-        let ask = Arc::new(std::mem::replace(&mut self.ask, Ask { prompt: String::new(), shape: 0, from: vec![] }));
-        for _ in 0..self.want {
-            let (tx, m, a) = (tx.clone(), self.maker.clone(), ask.clone());
-            std::thread::spawn(move || drop(tx.send(picture(&m, &a))));
+        for i in 0..self.ones.len() {
+            let (tx, m, o) = (tx.clone(), self.maker.clone(), self.ones.clone());
+            std::thread::spawn(move || drop(tx.send((i, one(&m, &o[i].ask)))));
         }
         drop(tx);
-        let mut got = Got { left: self.want, ..Default::default() };
+        let mut got = Got { left: self.ones.len(), ..Default::default() };
         while got.left > 0 {
             if halt.load(SeqCst) || over() {
                 (self.made["state"], self.made["late"]) = (json!("stopped"), json!(got.left));
@@ -539,23 +983,35 @@ impl Round {
     }
 
     /// One answer, if it comes within `most`.
-    fn take(&mut self, rx: &Receiver<Result<(Vec<u8>, Option<f64>), String>>, got: &mut Got, most: Duration) {
-        let r = match rx.recv_timeout(most) { Ok(r) => r, Err(RecvTimeoutError::Timeout) => return, Err(_) => { got.left = 0; return } };
+    fn take(&mut self, rx: &Receiver<Answer>, got: &mut Got, most: Duration) {
+        let (slot, r) = match rx.recv_timeout(most) { Ok(r) => r, Err(RecvTimeoutError::Timeout) => return, Err(_) => { got.left = 0; return } };
         got.left -= 1;
+        let (it, picture) = (&self.ones[slot], self.maker.job == Job::Picture);
+        let mut long = None;
         let kept = r.and_then(|(b, cost)| {
             // (paid, whatever becomes of the file)
             match cost { Some(c) => got.cost += c, None => got.unknown = true }
             got.came += 1;
-            save(&b, &self.place, self.made["title"].as_str().unwrap_or_default())
+            long = sound::secs(&b);
+            let title = self.made["title"].as_str().unwrap_or_default();
+            // (a voice's file says whose it is)
+            if it.ask.voice.is_some() { save(&b, &self.place, &format!("{} {}", words_of(title, 22), words_of(&it.name, 16))) } else { save(&b, &self.place, title) }
         });
         match kept {
             Ok(path) => {
                 let i = self.made["takes"].as_array().map_or(0, |t| t.len().saturating_sub(1));
-                let shape = crate::live::image_size(&path).map(|(w, h)| f64::from(w) / f64::from(h.max(1)));
+                let shape = crate::live::image_size(&path).filter(|_| picture).map(|(w, h)| f64::from(w) / f64::from(h.max(1)));
                 if let Some(s) = shape { self.made["shape"] = json!((s * 1e4).round() / 1e4) }
                 let t = &mut self.made["takes"][i];
                 let n = t["files"].as_array().map_or(0, Vec::len);
-                if let Some(f) = t["files"].as_array_mut() { f.push(json!({"path": path, "name": format!("Picture {}", n + 1)})) }
+                let mut one = json!({"path": path, "name": if picture { format!("Picture {}", n + 1) } else { it.name.clone() }});
+                if !it.note.is_empty() { one["note"] = json!(it.note) }
+                if let Some(s) = long { one["secs"] = json!((s * 100.0).round() / 100.0) }
+                if let Some(v) = &it.ask.voice { one["voice"] = json!(v) }
+                // (voices stand as they suit, the best first, whichever came first; pictures as they come)
+                let at = if self.maker.job == Job::Voice { got.slots.iter().filter(|s| **s < slot).count() } else { n };
+                got.slots.push(slot);
+                if let Some(f) = t["files"].as_array_mut() { f.insert(at.min(n), one) }
                 t["cost"] = json!(got.cost);
                 if got.unknown { t["unpriced"] = json!(true) }
                 (self.say)(json!({"made": self.made}));
@@ -566,7 +1022,7 @@ impl Round {
 
     /// The round is over: the card says so, and what was paid goes to the log and into the conversation's sum.
     fn end(self, got: Got) -> Value {
-        let Round { mut made, maker, place, own, say, .. } = self;
+        let Round { mut made, maker, ones, place, own, say } = self;
         let id = made["id"].as_str().unwrap_or_default().to_string();
         let i = made["takes"].as_array().map_or(0, |t| t.len().saturating_sub(1));
         let n = made["takes"][i]["files"].as_array().map_or(0, Vec::len);
@@ -583,7 +1039,8 @@ impl Round {
         }
         let secs = now().as_secs_f64() - made["began"].as_f64().unwrap_or(0.0) / 1000.0;
         if got.came > 0 && !stopped {
-            let each = (!got.unknown).then(|| got.cost / got.came as f64);
+            let size = ones.first().map_or(1.0, |o| maker.size(&o.ask.prompt)).max(0.001);
+            let each = (!got.unknown).then(|| got.cost / got.came as f64 / size);
             let _ = keep(setting_file(), |v| v["seen"][&maker.id] = json!({"cost": each, "secs": (secs * 10.0).round() / 10.0}));
         }
         say(json!({"made": made}));
@@ -597,7 +1054,7 @@ impl Round {
 }
 
 #[derive(Default)]
-struct Got { left: usize, came: usize, cost: f64, /** one came without what it cost */ unknown: bool, whys: Vec<String> }
+struct Got { left: usize, came: usize, cost: f64, /** one came without what it cost */ unknown: bool, /** which of those asked for are there */ slots: Vec<usize>, whys: Vec<String> }
 
 impl Got {
     fn whys_n(&self, n: usize, made: &Value) -> u64 {
@@ -610,9 +1067,9 @@ fn upper(t: &str) -> String {
     c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
 }
 
-/// A picture into the conversation's folder, under a name nothing there has.
+/// One into the conversation's folder, under a name nothing there has.
 fn save(b: &[u8], place: &Place, title: &str) -> Result<PathBuf, String> {
-    let (ext, _) = kind(b).ok_or("it is no picture")?;
+    let (ext, _) = kind_of(b).ok_or("it is no picture and no sound")?;
     let chat = if place.chat.is_empty() { "chat".to_string() } else { place.chat.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(60).collect() };
     let (dir, name) = (made(&place.base).join(chat), slug(title));
     let not = |e: std::io::Error| format!("it could not be saved in {}: {e}", dir.display());
@@ -640,6 +1097,52 @@ fn refs(paths: &[PathBuf]) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
     }).collect()
 }
 
+/// The files something is to go by, as they were said: in the project, or anywhere.
+fn paths(v: &Value, cwd: &Path) -> Vec<PathBuf> {
+    let all = match v { Value::Array(a) => a.iter().filter_map(Value::as_str).collect(), Value::String(t) => vec![t.as_str()], _ => vec![] };
+    all.into_iter().map(str::trim).filter(|p| !p.is_empty()).take(8).map(|p| cwd.join(match p.strip_prefix("~/") { Some(r) => crate::platform::home().unwrap_or_default().join(r), None => PathBuf::from(p) })).collect()
+}
+
+/// `n` of what is made from words and what is given with them: pictures, or a track. Err: why this model cannot.
+fn drawn(m: &Maker, prompt: &str, shape: usize, from: &[PathBuf], n: usize) -> Result<Vec<One>, String> {
+    if let Some(why) = m.cannot(!from.is_empty()) { return Err(why) }
+    if !from.is_empty() && !m.edits { return Err(format!("{} makes {} from words alone, not from others", m.name, if m.job == Job::Picture { "pictures" } else { "music" })) }
+    let from = if m.job == Job::Picture { refs(from)? } else { tracks(from)? };
+    Ok((0..n).map(|_| One { ask: Ask { prompt: prompt.into(), shape, from: from.clone(), ..Default::default() }, name: if m.job == Job::Music { "Track".into() } else { String::new() }, ..Default::default() }).collect())
+}
+
+/// A track to go by, read.
+fn tracks(paths: &[PathBuf]) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
+    paths.iter().take(1).map(|p| {
+        let size = std::fs::metadata(p).map_err(|_| format!("there is no file {}", p.display()))?.len();
+        if size > 20 << 20 { return Err(format!("{} is larger than 20 MB", p.display())) }
+        let b = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        let (_, mime) = sound::kind(&b).filter(|k| matches!(k.0, "mp3" | "wav")).ok_or_else(|| format!("{} is no track that can be sent (MP3 or WAV)", p.display()))?;
+        Ok((mime, b))
+    }).collect()
+}
+
+/// Whether it is short enough to be read at once.
+fn fits(m: &Maker, words: &str) -> Result<(), String> {
+    let letters = words.chars().count();
+    m.most.filter(|most| m.job == Job::Voice && letters > *most).map_or(Ok(()), |most| Err(format!("{} reads at most {most} letters at a time, and these are {letters}. Have it read in parts", m.name)))
+}
+
+/// `n` readings of `words`: by voices that suit, or by its own where it has no list of them (then each is another try, and what
+/// was wished of the voice goes along as a direction, where it takes any).
+fn readings(m: &Maker, words: &str, wish: &str, how: Option<&str>, n: usize, not: &[String]) -> Result<Vec<One>, String> {
+    fits(m, words)?;
+    let ask = |voice: Option<String>| Ask { prompt: words.into(), voice, how: how.map(String::from), ..Default::default() };
+    let noted = |note: &str| [Some(note).filter(|n| !n.is_empty()), how.filter(|_| m.edits)].into_iter().flatten().collect::<Vec<_>>().join(", ").chars().take(80).collect::<String>();
+    let all = sound::voices(&m.via, &m.model, &m.url, &models::key(&m.var).unwrap_or_default());
+    if all.is_empty() {
+        let how = [Some(wish), how].into_iter().flatten().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(". ");
+        let ask = |v| Ask { how: Some(how.clone()).filter(|h| !h.is_empty()), ..ask(v) };
+        return Ok((0..n).map(|i| One { ask: ask(None), name: format!("Reading {}", i + 1), note: noted("") }).collect());
+    }
+    Ok(sound::choose(&all, wish, words, n, not).into_iter().map(|v| One { ask: ask(Some(v.id)), name: v.name, note: noted(&v.note) }).collect())
+}
+
 /// Whether the user's cap on API spend leaves room.
 fn capped(m: &Maker, base: &Path) -> Result<(), String> {
     let Some(cap) = crate::live::spend_cap().filter(|_| m.price != Some(0.0)) else { return Ok(()) };
@@ -647,18 +1150,28 @@ fn capped(m: &Maker, base: &Path) -> Result<(), String> {
     Err(format!("the user's cap on API spend (${cap:.2} in 24 hours) is reached"))
 }
 
-/// What is asked before a round, where it has to be: None, it goes ahead.
-fn question(m: &Maker, want: usize, v: &Value) -> Option<Value> {
+/// What is asked before a round, where it has to be: None, it goes ahead. `size`: `Maker::size`.
+fn question(m: &Maker, want: usize, size: f64, v: &Value) -> Option<Value> {
     let from = asks_from(v)?;
-    let (each, listed) = (m.price.or(v["seen"][&m.id]["cost"].as_f64()), m.price.is_some());
-    let what = if want == 1 { "a picture".to_string() } else { format!("{want} pictures") };
-    let (title, text) = match each {
-        Some(c) if c * (want as f64) < from => return None,
-        Some(0.0) if from > 0.0 => return None,
-        Some(c) => (format!("Make {what} for about {}?", dollars(c * want as f64)), format!("{} through {}{}.", m.name, m.via, if listed { "" } else { ", as much as last time: its list has no price for a picture" })),
-        None => (format!("Make {what}? The price is not known"), format!("{} lists no price for a picture from {}. What it cost is shown afterwards.", m.via, m.name)),
+    // (by the second: how many there will be is the model's to say)
+    let (each, listed) = (m.price.filter(|_| m.each != Each::Second).or(v["seen"][&m.id]["cost"].as_f64()), m.price.is_some() && m.each != Each::Second);
+    let what = match (m.job, want) {
+        (Job::Picture, 1) => "a picture".to_string(),
+        (Job::Picture, _) => format!("{want} pictures"),
+        (Job::Music, _) => if m.each == Each::Second { "this sound" } else { "this track" }.into(),
+        (Job::Voice, 1) => "this read aloud".into(),
+        (Job::Voice, _) => format!("{want} voices read this"),
     };
-    Some(json!({"kind": "price", "tool": TOOL, "title": title, "text": text, "yes": "Make it", "no": "Don’t"}))
+    let verb = if m.job == Job::Voice { "Have" } else { "Make" };
+    let one = match m.job { Job::Picture => "a picture", Job::Music => "a track", Job::Voice => "a text read" };
+    let (title, text) = match each.map(|c| c * want as f64 * size) {
+        Some(c) if c < from => return None,
+        Some(0.0) if from > 0.0 => return None,
+        Some(c) => (format!("{verb} {what} for about {}?", dollars(c)), format!("{} through {}{}.", m.name, m.via, if listed { "".into() } else if m.each == Each::Second { ", as much as last time: how long it gets is its own to say".to_string() } else { format!(", {}: its list has no price for {one}", if m.job == Job::Voice { "going by last time" } else { "as much as last time" }) })),
+        None if m.each == Each::Second => (format!("{verb} {what}? The price depends on how long it gets"), format!("{} takes {} a second from {}, for 2 minutes at most. What it cost is shown afterwards.", m.via, dollars(m.price.unwrap_or(0.0)), m.name)),
+        None => (format!("{verb} {what}? The price is not known"), format!("{} lists no price for {one} from {}. What it cost is shown afterwards.", m.via, m.name)),
+    };
+    Some(json!({"kind": "price", "job": m.job.id(), "tool": TOOL, "title": title, "text": text, "yes": "Make it", "no": "Don’t"}))
 }
 
 /// One call of the agent's. `ask`: a question to the user, yes or no (an error: the reply was stopped); `over`: it was stopped.
@@ -666,21 +1179,28 @@ pub fn call(input: &Value, place: &Place, ask: &dyn Fn(Value) -> Result<bool, St
     let text = |t: String| json!({"type": "text", "text": t});
     let not = |w: String| (vec![text(format!("Not made: {w}"))], true);
     let s = |k: &str| input[k].as_str().map(str::trim).filter(|t| !t.is_empty());
-    let Some(prompt) = s("prompt") else { return not("prompt says what should be on it".into()) };
-    let Some(m) = chosen() else { return not("no model makes pictures any more: the user switched it off (Settings, Models by job, or /image)".into()) };
+    let job = Job::said(&input["kind"], &on());
+    let Some(prompt) = s("prompt") else { return not(match job { Job::Picture => "prompt says what should be on it", Job::Music => "prompt says what it should sound like", Job::Voice => "prompt has the words to read" }.into()) };
+    let Some(m) = chosen(job) else { return not(format!("no model {}: the user picked none or switched it off (Settings, Models by job, or /{})", job.does(), job.command())) };
     // (its price as the list has it today)
-    let m = if cfg!(test) { m } else { named(&m.id).unwrap_or(m) };
+    let m = if cfg!(test) { m } else { named(job, &m.id).unwrap_or(m) };
+    let from = if job == Job::Voice { vec![] } else { paths(&input["from"], &place.cwd) };
+    let m = m.given(!from.is_empty());
     if let Err(e) = capped(&m, &place.base) { return not(e) }
     let want = input["count"].as_u64().or_else(|| s("count")?.parse().ok()).unwrap_or(1).clamp(1, MOST as u64) as usize;
-    let from: Vec<PathBuf> = match &input["from"] { Value::Array(a) => a.iter().filter_map(Value::as_str).map(String::from).collect(), Value::String(t) if !t.trim().is_empty() => vec![t.clone()], _ => vec![] }
-        .iter().take(8).map(|p| place.cwd.join(match p.trim().strip_prefix("~/") { Some(r) => crate::platform::home().unwrap_or_default().join(r), None => PathBuf::from(p.trim()) })).collect();
-    if !from.is_empty() && !m.edits { return not(format!("{} makes pictures from words alone, not from others. Describe it in the prompt, or the user picks another model", m.name)) }
-    let from = match refs(&from) { Ok(f) => f, Err(e) => return not(e) };
+    let shape = if job == Job::Picture { shape_of(&input["shape"]) } else { 0 };
+    let ones = match job {
+        Job::Voice => m.cannot(true).map_or_else(|| readings(&m, prompt, s("voice").unwrap_or_default(), s("how"), want, &[]), Err),
+        _ => drawn(&m, prompt, shape, &from, if job == Job::Music { 1 } else { want }).map_err(|e| if from.is_empty() && m.needs { format!("{e}. Say which in `from`, or the user picks another model") } else if !from.is_empty() && !m.edits { format!("{e}. Describe it in the prompt, or the user picks another model") } else { e }),
+    };
+    let ones: Vec<One> = match ones { Ok(o) => o, Err(e) => return not(e) };
+    let want = ones.len();
     let title = s("title").map_or_else(|| title_of(prompt), |t| t.chars().take(60).collect());
-    let mut made = new_card(&m, title, put_of(&input["put"], &place.cwd));
+    let mut made = new_card(&m, title, put_of(&input["put"], &place.cwd, job));
     (made["want"], made["call"]) = (json!(want), json!(prompt));
-    let shape = shape_of(&input["shape"]);
-    if let Some(mut q) = question(&m, want, &kept(setting_file())) {
+    if job == Job::Voice { made["words"] = json!(prompt) }
+    if !from.is_empty() { made["given"] = json!(from) }
+    if let Some(mut q) = question(&m, want, m.size(prompt), &kept(setting_file())) {
         q["what"] = json!(prompt.chars().take(400).collect::<String>());
         (made["state"], made["shape"]) = (json!("asks"), json!(SHAPES[shape].1));
         say(json!({"made": made}));
@@ -695,19 +1215,44 @@ pub fn call(input: &Value, place: &Place, ask: &dyn Fn(Value) -> Result<bool, St
         }
     }
     made["takes"] = json!([{"said": "First", "files": [], "cost": 0}]);
-    let (made, whys) = Round { made, maker: m.clone(), ask: Ask { prompt: prompt.into(), shape, from }, want, place: place.clone(), own: false, say }.go(over);
-    let files: Vec<PathBuf> = made["takes"][0]["files"].as_array().into_iter().flatten().filter_map(|f| f["path"].as_str().map(PathBuf::from)).collect();
-    if made["state"] == "stopped" { return not("the user stopped it. Pictures already on their way still come on the card".into()) }
-    if files.is_empty() { return not(format!("{}. The user can pick another model in Settings, Models by job, or with /image", whys.join("; "))) }
+    let (made, whys) = Round { made, maker: m.clone(), ones: Arc::new(ones), place: place.clone(), own: false, say }.go(over);
+    let its: Vec<Value> = made["takes"][0]["files"].as_array().cloned().unwrap_or_default();
+    let files: Vec<PathBuf> = its.iter().filter_map(|f| f["path"].as_str().map(PathBuf::from)).collect();
+    if made["state"] == "stopped" { return not(format!("the user stopped it. {} already on their way still come on the card", if job == Job::Picture { "Pictures" } else { "Sounds" })) }
+    if files.is_empty() { return not(format!("{}. The user can pick another model in Settings, Models by job, or with /{}", whys.join("; "), job.command())) }
     let cost = &made["takes"][0];
-    let mut out = format!("Made by {} through {}{}. The user sees them on a card.\n", m.name, m.via, if cost["unpriced"] == true { ", what it cost was not said".into() } else { format!(", {}", dollars(cost["cost"].as_f64().unwrap_or(0.0))) });
-    for (i, p) in files.iter().enumerate() {
-        out.push_str(&format!("{}. {}{}\n", i + 1, p.display(), crate::live::image_size(p).map_or(String::new(), |(w, h)| format!(", {w} x {h}"))));
+    let mut out = format!("{} by {} through {}{}. The user {} on a card.\n", if job == Job::Voice { "Read" } else { "Made" }, m.name, m.via, if cost["unpriced"] == true { ", what it cost was not said".into() } else if m.price == Some(0.0) { ", free".into() } else { format!(", {}", dollars(cost["cost"].as_f64().unwrap_or(0.0))) }, match job { Job::Picture => "sees them", Job::Music => "hears it", Job::Voice => if files.len() == 1 { "hears it" } else { "hears them" } });
+    for (i, (p, f)) in files.iter().zip(&its).enumerate() {
+        let who = if job == Job::Voice { format!("{}{}: ", f["name"].as_str().unwrap_or_default(), f["note"].as_str().map_or(String::new(), |n| format!(" ({n})"))) } else { String::new() };
+        let long = f["secs"].as_f64().map(|s| format!(", {s:.1} s"));
+        out.push_str(&format!("{}. {who}{}{}\n", i + 1, p.display(), long.or_else(|| crate::live::image_size(p).filter(|_| job == Job::Picture).map(|(w, h)| format!(", {w} x {h}"))).unwrap_or_default()));
     }
+    // (a list of bare names says nothing of what they are like: who knows the names can pick one)
+    if let Some(wish) = s("voice").filter(|w| job == Job::Voice && its.iter().all(|f| f["voice"].is_string()) && !its.iter().any(|f| f["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(w)))) {
+        let all = sound::voices(&m.via, &m.model, &m.url, &models::key(&m.var).unwrap_or_default());
+        if !all.iter().any(|v| sound::suits(v, wish)) {
+            let names: Vec<&str> = all.iter().take(40).map(|v| v.name.as_str()).collect();
+            out.push_str(&format!("Its list says only the voices' names, not what they are like: {}{}. Name one if this does not suit\n", names.join(", "), if all.len() > 40 { format!(" and {} more", all.len() - 40) } else { String::new() }));
+        }
+    }
+    if job == Job::Voice && its.iter().all(|f| f["voice"].is_null()) {
+        out.push_str(&format!("{} has no list of voices{}. How alike its readings sound only the user can tell: no more of them to compare, a model with named voices is theirs to pick\n", m.name, if s("voice").is_some() && m.edits { ": it went by what you wrote of the voice" } else { "" }));
+    }
+    if job != Job::Picture && files.len() > 1 && let Some(p) = made["put"].as_str() { out.push_str(&format!("Leave the choice to the user, who hears the difference: the card's button puts the one they choose at {p}\n")) }
+    if job == Job::Voice && s("how").is_some() && !m.edits { out.push_str(&format!("{} takes no directions for how to speak: it read plainly\n", m.name)) }
     if !whys.is_empty() { out.push_str(&format!("{} did not come: {}\n", want.saturating_sub(files.len()), whys.join("; "))) }
-    let small: Vec<Value> = files.iter().filter_map(|p| small(p)).collect();
+    let small: Vec<Value> = files.iter().filter(|_| job == Job::Picture).filter_map(|p| small(p)).collect();
     if !small.is_empty() { out.push_str(if files.len() == 1 { "Here it is, small:" } else { "Here they are, small, in this order:" }) }
     (std::iter::once(text(out.trim_end().to_string())).chain(small).collect(), false)
+}
+
+/// The same call from words typed after `tazuna make`: what to make, then how many and which kind where they are said, then for
+/// a voice whose and how.
+pub fn typed(a: &[String]) -> Value {
+    let mut rest = a.iter().skip(1).peekable();
+    let count = rest.next_if(|n| n.parse::<u8>().is_ok());
+    let kind = rest.next_if(|k| Job::of(k).is_some());
+    json!({"prompt": a.first(), "count": count, "kind": kind.map_or("picture", String::as_str), "voice": rest.next(), "how": rest.next()})
 }
 
 /// A picture small enough for a model to look at: by the Mac's own `sips`; elsewhere as it is, unless it is heavy.
@@ -729,18 +1274,33 @@ fn small(path: &Path) -> Option<Value> {
 
 // ── the user's own: from the message box and on a card ──
 
-/// Pictures asked for at the box: the card to show at once, and the work (blocking) that fills it.
+/// Asked for at the box: the card to show at once, and the work (blocking) that fills it.
 pub fn own(cmd: &Value, place: Place, say: Say) -> Result<(Value, impl FnOnce() + Send + 'static), String> {
-    let words = cmd["words"].as_str().map(str::trim).filter(|w| !w.is_empty()).ok_or("write what the picture should show")?.to_string();
-    let m = match cmd["model"].as_str() { Some(id) => named(id).ok_or("none of your providers has that model any more")?, None => chosen().ok_or("no model makes pictures yet: pick one in Settings, Models by job, or with /image")? };
+    let job = cmd["job"].as_str().map_or(Some(Job::Picture), Job::of).ok_or("no model does that yet")?;
+    let words = cmd["words"].as_str().map(str::trim).filter(|w| !w.is_empty()).ok_or(match job { Job::Picture => "write what the picture should show", Job::Music => "write what it should sound like", Job::Voice => "write what should be read" })?.to_string();
+    let m = match cmd["model"].as_str() { Some(id) => named(job, id).ok_or("none of your providers has that model any more")?, None => chosen(job).ok_or_else(|| job.nobody("yet"))? };
+    let from = if job == Job::Voice { vec![] } else { paths(&cmd["from"], &place.cwd) };
+    let m = m.given(!from.is_empty());
     capped(&m, &place.base).map_err(|e| e.replace("the user's cap", "your cap"))?;
     let want = cmd["want"].as_u64().unwrap_or(1).clamp(1, MOST as u64) as usize;
     let (title, shape) = (title_of(&words), shape_of(&cmd["shape"]));
-    let mut made = new_card(&m, title.clone(), place_for(&title, &place.cwd));
+    // (which voices there are may have to be asked for first: the card says how many once that is known)
+    let mut made = new_card(&m, title.clone(), place_for(&m, &title, &place.cwd));
+    let want = if job == Job::Music { 1 } else { want };
     (made["want"], made["shape"], made["began"], made["call"], made["own"]) = (json!(want), json!(SHAPES[shape].1), json!(now().as_millis() as u64), json!(words), json!(true));
     made["takes"] = json!([{"said": "First", "files": [], "cost": 0}]);
-    let r = Round { made: made.clone(), maker: m, ask: Ask { prompt: words, shape, from: vec![] }, want, place, own: true, say };
-    Ok((made, move || drop(r.go(&|| false))))
+    if job == Job::Voice { made["words"] = json!(words) }
+    if !from.is_empty() { made["given"] = json!(from) }
+    fits(&m, &words)?;
+    let drawn = if job == Job::Voice { m.cannot(true).map_or(Ok(vec![]), Err)? } else { drawn(&m, &words, shape, &from, want)? };
+    let (card, wish) = (made.clone(), cmd["voice"].as_str().unwrap_or_default().to_string());
+    Ok((card, move || {
+        let ones = match job {
+            Job::Voice => readings(&m, &words, &wish, None, want, &[]).unwrap_or_default(),
+            _ => drawn,
+        };
+        Round { made, maker: m, ones: Arc::new(ones), place, own: true, say }.go(&|| false);
+    }))
 }
 
 /// Another round on a card: changed as `cmd.text` says from the one chosen (`change`), or more of the same (`more`).
@@ -749,25 +1309,46 @@ pub fn again(made: &Value, cmd: &Value, place: Place, say: Say) -> Result<impl F
     let change = cmd["do"] == "change";
     let text = cmd["text"].as_str().map(str::trim).filter(|t| !t.is_empty());
     if change && text.is_none() { return Err("write what should change".into()) }
-    let m = made["maker"].as_str().and_then(named).or_else(chosen).ok_or("no model makes pictures any more: pick one in Settings, Models by job, or with /image")?;
+    let job = made["kind"].as_str().and_then(Job::of).unwrap_or_default();
+    let m = made["maker"].as_str().and_then(|id| named(job, id)).or_else(|| chosen(job)).ok_or_else(|| job.nobody("any more"))?;
+    // (what it was made from goes along again, where it is still there)
+    let given: Vec<PathBuf> = if change || job == Job::Voice { vec![] } else { paths(&made["given"], &place.cwd).into_iter().filter(|p| p.is_file()).collect() };
+    let m = m.given(change || !given.is_empty());
+    if let Some(why) = m.cannot(change || !given.is_empty()) { return Err(format!("{why}.")) }
     capped(&m, &place.base).map_err(|e| e.replace("the user's cap", "your cap"))?;
     let (t, one) = (cmd["take"].as_u64().unwrap_or(0) as usize, cmd["one"].as_u64().unwrap_or(0) as usize);
-    let was = made["takes"][t]["files"][one]["path"].as_str().map(PathBuf::from);
-    if change && !m.edits { return Err(format!("{} makes pictures from words alone and cannot change one. Another model can: Settings, Models by job.", m.name)) }
-    let from = if change { refs(&[was.ok_or("that picture is not there any more")?])? } else { vec![] };
+    let file = made["takes"][t]["files"][one].clone();
+    let was = file["path"].as_str().map(PathBuf::from).ok_or("that one is not there any more");
+    if change && !m.edits && job != Job::Music { return Err(match job { Job::Voice => format!("{} takes no directions for how to speak. Another model does: Settings, Models by job.", m.name), _ => format!("{} makes pictures from words alone and cannot change one. Another model can: Settings, Models by job.", m.name) }) }
+    let from = match job { Job::Picture if change => refs(&[was?])?, Job::Music if change && m.edits => tracks(&[was?])?, _ if change => { was?; vec![] } Job::Picture if m.edits => refs(&given)?, Job::Music if m.edits => tracks(&given)?, _ => vec![] };
     let first = made["call"].as_str().unwrap_or_default();
-    let prompt = match text { Some(t) if change => format!("Change this picture: {t}\nLeave everything else as it is."), _ => first.to_string() };
+    let prompt = match (text.filter(|_| change), job) {
+        (Some(t), Job::Picture) => format!("Change this picture: {t}\nLeave everything else as it is."),
+        // (it went by these words, and by the track itself where the model takes one)
+        (Some(t), Job::Music) => format!("{first}\n\n{}: {t}", if from.is_empty() { "But with this change" } else { "Keep to the track that is attached, but change this" }),
+        _ => first.to_string(),
+    };
     let mut made = made.clone();
     // (a first round nothing came of: this is it once more, as many as were asked for)
     let none = !made["takes"].as_array().into_iter().flatten().any(|t| t["files"].as_array().is_some_and(|f| !f.is_empty()));
     if none { made["takes"] = json!([]) }
     let want = if change { 1 } else if none { made["want"].as_u64().unwrap_or(1) as usize } else { made["takes"][0]["files"].as_array().map_or(1, Vec::len) }.clamp(1, MOST);
-    let said = text.filter(|_| change).map_or(if none { "First" } else { "More" }.to_string(), |t| upper(&t.chars().take(60).collect::<String>()));
+    let said = text.filter(|_| change).map_or(if none { "First" } else { match job { Job::Picture => "More", Job::Music => "Another", Job::Voice => "Others" } }.to_string(), |t| upper(&t.chars().take(60).collect::<String>()));
     if let Some(l) = made["takes"].as_array_mut() { l.push(json!({"said": said, "files": [], "cost": 0, "from": change.then_some([t, one])})) }
-    let shape = shape_of(&made["shape"]);
+    let shape = if job == Job::Picture { shape_of(&made["shape"]) } else { 0 };
+    // (voices heard already, over all rounds: "others" are others)
+    let known: Vec<String> = made["takes"].as_array().into_iter().flatten().flat_map(|t| t["files"].as_array().into_iter().flatten()).filter_map(|f| f["voice"].as_str().map(String::from)).collect();
     (made["by"], made["via"], made["maker"]) = (json!(m.name), json!(m.via), json!(m.id));
-    let r = Round { made, maker: m, ask: Ask { prompt, shape, from }, want, place, own: true, say };
-    Ok(move || drop(r.go(&|| false)))
+    let how = text.filter(|_| change).map(String::from);
+    fits(&m, &prompt)?;
+    Ok(move || {
+        let ones = match job {
+            // (the same voice, told how to speak)
+            Job::Voice => readings(&m, &prompt, file["voice"].as_str().filter(|_| change).unwrap_or_default(), how.as_deref(), want, if change { &[] } else { &known }).unwrap_or_default(),
+            _ => (0..want).map(|_| One { ask: Ask { prompt: prompt.clone(), shape, from: from.clone(), ..Default::default() }, name: "Track".into(), ..Default::default() }).collect(),
+        };
+        Round { made, maker: m, ones: Arc::new(ones), place, own: true, say }.go(&|| false);
+    })
 }
 
 /// A sum of a file's bytes, to know it again (FNV, 64 bits).
@@ -779,14 +1360,14 @@ fn sum(b: &[u8]) -> String {
 /// next free name. In another format than its name says, it is converted where the system can (Mac), else it gets its own ending.
 pub fn put(made: &Value, cmd: &Value, cwd: &Path) -> Result<Value, String> {
     let (t, one) = (cmd["take"].as_u64().unwrap_or(0) as usize, cmd["one"].as_u64().unwrap_or(0) as usize);
-    let src = made["takes"][t]["files"][one]["path"].as_str().map(PathBuf::from).ok_or("there is no such picture")?;
-    let to = put_of(&made["put"], cwd).ok_or("it has no place in this project")?;
+    let src = made["takes"][t]["files"][one]["path"].as_str().map(PathBuf::from).ok_or("there is no such one")?;
+    let to = put_of(&made["put"], cwd, made["kind"].as_str().and_then(Job::of).unwrap_or_default()).ok_or("it has no place in this project")?;
     let bytes = std::fs::read(&src).map_err(|e| format!("{}: {e}", src.display()))?;
-    let (ext, _) = kind(&bytes).ok_or("the file is no picture any more")?;
+    let (ext, _) = kind_of(&bytes).ok_or("the file is no picture or sound any more")?;
     let mut at = cwd.join(&to);
     let wants = at.extension().and_then(|e| e.to_str()).unwrap_or_default().to_lowercase();
     let same = |a: &str, b: &str| a == b || a == "jpeg" && b == "jpg";
-    let bytes = if same(&wants, ext) { bytes } else { match converted(&src, &wants) { Some(b) => b, None => { at.set_extension(ext); bytes } } };
+    let bytes = if same(&wants, ext) { bytes } else { match if sound::kind(&bytes).is_some() { sound::converted(&src, &wants) } else { converted(&src, &wants) } { Some(b) => b, None => { at.set_extension(ext); bytes } } };
     let dir = at.parent().unwrap_or(cwd).to_path_buf();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     // (a link in the project can lead out of it)
@@ -807,7 +1388,7 @@ pub fn put(made: &Value, cmd: &Value, cwd: &Path) -> Result<Value, String> {
 
 /// Out of the project again: only the copy this card put there, unchanged since.
 pub fn back(made: &Value, cwd: &Path) -> Result<Value, String> {
-    let to = put_of(&made["put"], cwd).filter(|_| made["at"].is_array()).ok_or("it is not in the project")?;
+    let to = put_of(&made["put"], cwd, made["kind"].as_str().and_then(Job::of).unwrap_or_default()).filter(|_| made["at"].is_array()).ok_or("it is not in the project")?;
     let at = cwd.join(&to);
     match std::fs::read(&at) {
         Ok(b) if made["sum"] == sum(&b).as_str() => std::fs::remove_file(&at).map_err(|e| format!("{to}: {e}"))?,
@@ -832,10 +1413,11 @@ fn converted(path: &Path, to: &str) -> Option<Vec<u8>> {
 
 /// What the agent has not been told of the cards the user worked on, as a note before the next message; the cards told of.
 pub fn told<'a>(cards: impl Iterator<Item = &'a Value>) -> Option<(String, Vec<Value>)> {
-    let (mut said, mut done) = (vec![], vec![]);
+    let (mut said, mut done, mut sounds) = (vec![], vec![], false);
     for m in cards.filter(|m| m["news"] == true && m["state"] != "making") {
         let t = m["takes"].as_array().map_or(0, |t| t.len().saturating_sub(1));
-        let files: Vec<&str> = m["takes"][t]["files"].as_array().into_iter().flatten().filter_map(|f| f["path"].as_str()).collect();
+        let its: Vec<&Value> = m["takes"][t]["files"].as_array().into_iter().flatten().filter(|f| f["path"].is_string()).collect();
+        let files: Vec<&str> = its.iter().filter_map(|f| f["path"].as_str()).collect();
         let mut one = m.clone();
         one.as_object_mut().map(|o| o.remove("news"));
         done.push(one);
@@ -843,11 +1425,13 @@ pub fn told<'a>(cards: impl Iterator<Item = &'a Value>) -> Option<(String, Vec<V
         let there = match (&m["at"], m["put"].as_str()) { (Value::Array(_), Some(p)) => format!("; the one the user chose is in the project as {p}"), _ => String::new() };
         // (names under their folder: whole paths would be taken for pictures the user attached, live.rs `send_typed`)
         let dir = Path::new(files[0]).parent().unwrap_or(Path::new("")).display().to_string();
-        let names: Vec<_> = files.iter().filter_map(|f| Path::new(f).file_name()?.to_str()).collect();
+        sounds |= m["kind"] == "voice" || m["kind"] == "music";
+        // (a voice's name, so that the next line can have the same)
+        let names: Vec<String> = its.iter().filter_map(|f| { let n = Path::new(f["path"].as_str()?).file_name()?.to_str()?; Some(f["name"].as_str().filter(|_| m["kind"] == "voice").map_or_else(|| n.to_string(), |v| format!("{n} ({v})"))) }).collect();
         said.push(format!("“{}” by {}, in the folder {dir}/ : {}{there}", m["title"].as_str().unwrap_or_default(), m["by"].as_str().unwrap_or_default(), names.join(", ")));
     }
     if done.is_empty() { return None }
-    let note = if said.is_empty() { String::new() } else { format!("[tazuna: the user had pictures made without you, they are on screen: {}]", said.join(". ")) };
+    let note = if said.is_empty() { String::new() } else { format!("[tazuna: the user had {} made without you, they are on screen: {}]", if sounds { "these" } else { "pictures" }, said.join(". ")) };
     Some((note, done))
 }
 
@@ -911,11 +1495,15 @@ mod tests {
             {"id": "meta/muse-image-2", "name": "Meta: Muse Image 2", "architecture": {"input_modalities": ["text", "image"], "output_modalities": ["image"]}, "pricing": {"image_token": "0.00000239520958083832", "image_output": "0.00000239520958083832"}},
             {"id": "black-forest-labs/flux.2-pro", "name": "FLUX.2 Pro", "architecture": {"input_modalities": ["text"], "output_modalities": ["image"]}, "pricing": {"image_output": "0.00000732421875"}},
             {"id": "openai/gpt-image-2.6-flare", "name": "OpenAI: GPT Image 2.6 Flare", "architecture": {"input_modalities": ["text", "image"], "output_modalities": ["image"]}, "pricing": {"prompt": "0.000008", "image_output": "0.00003"}},
-            {"id": "recraft/remove-background", "name": "x", "architecture": {"output_modalities": ["image"]}, "pricing": {}},
+            {"id": "recraft/remove-background", "name": "Recraft: Remove Background", "architecture": {"input_modalities": ["image"], "output_modalities": ["image"]}, "pricing": {}},
+            {"id": "openai/gpt-image-2.6-flare:batch", "name": "OpenAI: GPT Image 2.6 Flare (batch)", "architecture": {"input_modalities": ["text", "image"], "output_modalities": ["image"]}, "pricing": {}},
+            {"id": "a/uncensored", "name": "A: Uncensored", "architecture": {"input_modalities": ["text"], "output_modalities": ["image"]}, "pricing": {}},
             {"id": "a/talks", "name": "A: Talks", "architecture": {"output_modalities": ["text"]}, "pricing": {}}]});
         let m = on_openrouter(&or, at());
         assert_eq!(m.iter().map(|m| (m.id.as_str(), m.name.as_str(), m.price, m.edits)).collect::<Vec<_>>(),
-            [("openrouter:meta/muse-image-2", "Muse Image 2", Some(0.01), true), ("openrouter:black-forest-labs/flux.2-pro", "FLUX.2 Pro", Some(0.03), false), ("openrouter:openai/gpt-image-2.6-flare", "GPT Image 2.6 Flare", None, true)], "by its tokens: no price made up");
+            [("openrouter:meta/muse-image-2", "Muse Image 2", Some(0.01), true), ("openrouter:black-forest-labs/flux.2-pro", "FLUX.2 Pro", Some(0.03), false), ("openrouter:openai/gpt-image-2.6-flare", "GPT Image 2.6 Flare", None, true),
+             ("openrouter:recraft/remove-background", "Remove Background", None, true), ("openrouter:openai/gpt-image-2.6-flare:batch", "GPT Image 2.6 Flare (batch)", None, true), ("openrouter:a/uncensored", "Uncensored", None, false)], "all that make pictures; by its tokens: no price made up");
+        assert_eq!(m.iter().map(|m| (m.says(), m.cannot(false).is_some(), m.cannot(true).is_some())).collect::<Vec<_>>()[2..], [(None, false, false), (Some("only changes pictures"), true, false), (Some("only in batches, hours later"), true, true), (None, false, false)]);
         let call = |p: f64| json!({"category": "image", "is_per_call": true, "fixed_price": p, "input_price": 0, "output_price": 0});
         let by = |i: f64, o: f64| json!({"category": "image", "is_per_call": false, "fixed_price": 0, "input_price": i, "output_price": o});
         let sr = json!({"data": [
@@ -925,19 +1513,124 @@ mod tests {
             {"model_name": "mai-image-2.7", "quota_type": 0, "model_price": 0, "supported_endpoint_types": ["image-generation"], "provider_prices": [by(6.0, 40.0), by(5.0, 30.0)]},
             {"model_name": "gemini-2.5-flash", "quota_type": 0, "supported_endpoint_types": ["image-generation"], "provider_prices": [{"category": "chat", "input_price": 1, "output_price": 2}]},
             {"model_name": "seedream-5.5-NSFW", "quota_type": 1, "model_price": 0.1, "supported_endpoint_types": ["image-generation"], "provider_prices": [call(0.1)]},
+            {"model_name": "wonder-3.5", "quota_type": 0, "supported_endpoint_types": ["openai", "image-edit"], "provider_prices": [call(0.02)]},
+            {"model_name": "grok-image-edit", "quota_type": 0, "supported_endpoint_types": ["image-generation"], "provider_prices": [call(0.02)]},
             {"model_name": "nobody-sells-it", "quota_type": 0, "supported_endpoint_types": ["image-generation"], "provider_prices": null},
             {"model_name": "talks", "quota_type": 0, "supported_endpoint_types": null}]}).to_string();
-        let m = on_subrouter(&sr, at());
+        let m = on_subrouter(&sr, at(), &Value::Null);
         assert_eq!(m.iter().map(|m| (m.name.as_str(), m.price, m.edits, m.per)).collect::<Vec<_>>(),
-            [("Muse Image 2.0", Some(0.0059), true, None), ("GPT Image 2.6 4k", None, false, None), ("GPT Image 9", Some(0.04), false, None), ("MAI Image 2.7", None, false, Some([5e-6, 3e-5]))], "sellers at two prices: not known which");
-        assert!(on_subrouter("not json", at()).is_empty() && on_openrouter(&Value::Null, at()).is_empty() && on_mortera(&json!({}), at()).is_empty());
+            [("Muse Image 2.0", Some(0.0059), true, None), ("GPT Image 2.6 4k", None, false, None), ("GPT Image 9", Some(0.04), false, None), ("MAI Image 2.7", None, false, Some([5e-6, 3e-5])),
+             ("Gemini 2.5 Flash", None, false, Some([1e-6, 2e-6])), ("Seedream 5.5 NSFW", Some(0.1), false, None), ("Wonder 3.5", Some(0.02), true, None), ("Grok Image Edit", Some(0.02), true, None), ("Nobody Sells It", None, false, None)], "whatever has a way to ask for pictures; sellers at two prices: not known which");
+        assert_eq!(m.iter().filter(|m| m.needs).map(|m| m.name.as_str()).collect::<Vec<_>>(), ["Wonder 3.5", "Grok Image Edit"]);
+        assert!(m[5].says() == Some("uncensored") && maker("SubRouter", at(), "完全无限制-Qwen-2.1", String::new()).says() == Some("uncensored") && m[0].says().is_none());
+        assert!(on_subrouter("not json", at(), &Value::Null).is_empty() && on_openrouter(&Value::Null, at()).is_empty() && on_mortera(&json!({}), at()).is_empty());
         let im = |id: &str, takes: Value, spec: Value, per: Value| json!({"id": id, "name": "N", "architecture": {"input_modalities": takes, "output_modalities": ["image"]}, "pricing": {"generation_spec": spec, "unit_prices": {"unit": "image", "perUnit": per}}});
         let mo = json!([im("gpt-image-2", json!(["text", "image"]), json!({"sizeMode": "pixels", "pixelSizes": {"16:9": {"1k": "1024x576"}, "1:1": {"4k": "9x9"}}}), json!({"1k": 163, "2k": 326})),
             im("seedream-5.5", json!(["text"]), json!({"sizeMode": "tier", "defaultResolution": "2k"}), json!({"1k": 163, "2k": 326})), im("muse-image-2", json!(["image"]), json!({}), json!({"1k": 150}))]);
         let m = on_mortera(&mo, at());
-        assert_eq!(m.iter().map(|m| (m.id.as_str(), m.price, m.edits, m.sizes.len())).collect::<Vec<_>>(), [("mortera:gpt-image-2", Some(0.01), true, 1), ("mortera:seedream-5.5", Some(0.02), false, 0)], "one that only changes pictures is none");
+        assert_eq!(m.iter().map(|m| (m.id.as_str(), m.price, m.edits, m.sizes.len())).collect::<Vec<_>>(), [("mortera:gpt-image-2", Some(0.01), true, 1), ("mortera:seedream-5.5", Some(0.02), false, 0), ("mortera:muse-image-2", Some(150.0 / crate::engine::IDR_PER_USD), true, 0)]);
+        assert!(!m[2].needs, "its list says pictures alone, and it draws from words");
         assert_eq!(Maker::read(&m[0].json()), Some(m[0].clone()));
         assert!(Maker::read(&json!({"id": "x"})).is_none() && Maker::read(&Value::Null).is_none());
+    }
+
+    /// Antseed's list as its gateway sends it, cut down to what is read.
+    fn market() -> Value {
+        let peer = |c: char, name: &str, more: Value| { let mut p = json!({"peerId": c.to_string().repeat(40), "displayName": name, "serviceId": "m"}); p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone()); p };
+        let usd = |a: f64, b: f64, takes: Value| json!({"minImageUsdPerImage": a, "maxImageUsdPerImage": b, "inputUsdPerMillion": 0, "outputUsdPerMillion": 0, "capabilities": {"inputs": ["text"], "supportedParameters": takes}});
+        let letters = |d: f64, f: Value, v: Value| json!({"unitBillingModels": {"openai-audio-speech": {"components": [{"unit": "input_characters", "priceUsd": d}]}}, "capabilities": {"speech": {"formats": f, "voices": v}}});
+        let mut stakers = usd(0.0, 0.0, json!(["size"]));
+        stakers["freeTier"] = json!({"base": {"stakersOnly": true}});
+        json!([
+            {"id": "z-image", "name": "Z Image", "type": "image", "peers": [peer('a', "Dear", usd(0.01, 0.01, json!(["size", "image"]))), peer('b', "Stakers", stakers), peer('c', "Gives", usd(0.0, 0.0, json!(["size"]))), peer('d', "Cheap", usd(0.001, 0.005, json!(["size", "n"]))), peer('e', "Near", usd(0.007, 0.007, Value::Null))]},
+            {"id": "venice-gpt-image-2-6-flare-edit", "name": "Venice GPT Image 2 6 Flare Edit", "type": "image", "peers": [peer('a', "Hive", json!({"maxImageUsdPerImage": 0.18, "capabilities": {"inputs": ["text", "image"]}}))]},
+            {"id": "ms/mai", "name": "a/Mai Image 2.7", "type": "image", "peers": [peer('a', "ByTokens", json!({"inputUsdPerMillion": 1.5, "outputUsdPerMillion": 11.0}))]},
+            {"id": "tts-kokoro", "name": "Tts Kokoro", "type": "speech", "peers": [peer('a', "Wav", letters(2e-6, json!(["wav"]), json!(["af_heart"]))), peer('b', "Mp3", letters(1e-6, json!(["mp3", "wav"]), json!(["af_heart", "am_adam"])))]},
+            {"id": "tts-speech-02", "name": "Tts Speech 02", "type": "speech", "peers": [peer('a', "One", letters(6e-5, json!(["mp3"]), json!([])))]},
+            {"id": "gone", "type": "image", "peers": []}, {"id": "talks", "type": "text", "peers": [peer('a', "T", json!({}))]}, {"id": "clip", "type": "video", "peers": [peer('a', "V", json!({}))]}])
+    }
+
+    #[test]
+    fn antseeds_market_is_listed_whole_at_its_cheapest_sellers() {
+        let kept = trim_antseed(market().as_array().unwrap());
+        let m = on_antseed(&json!({"data": kept}), at());
+        assert_eq!(m.iter().map(|m| (m.id.as_str(), m.name.as_str(), m.job, m.price.map(|p| (p * 1e6).round() / 1e6), m.edits, m.needs, m.sellers.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(" "))).collect::<Vec<_>>(), [
+            ("antseed:z-image:free", "Z Image (free)", Job::Picture, Some(0.0), false, false, "Gives Stakers".to_string()),
+            ("antseed:z-image", "Z Image", Job::Picture, Some(0.005), true, false, "Cheap Near Dear".into()),
+            ("antseed:venice-gpt-image-2-6-flare-edit", "Venice GPT Image 2.6 Flare Edit", Job::Picture, Some(0.18), true, true, "Hive".into()),
+            ("antseed:ms/mai", "Mai Image 2.7", Job::Picture, None, false, false, "ByTokens".into()),
+            ("antseed:tts-kokoro", "Kokoro", Job::Voice, Some(0.001), false, false, "Mp3".into()),
+            ("antseed:tts-speech-02", "Speech 02", Job::Voice, Some(0.06), false, false, "One".into())], "free and paid apart, the higher end of a price, a voice only from who sends the same kind of file");
+        assert!(m[3].per == Some([1.5e-6, 1.1e-5]) && m[4].format == "mp3" && !m[4].unnamed && m[5].unnamed && kept[3]["voices"] == json!(["af_heart", "am_adam"]));
+        assert!(m.iter().all(|m| Maker::read(&m.json()).as_ref() == Some(m)), "as it is kept once picked");
+        // to change a picture: from who takes one, at that price
+        let c = m[1].clone().given(true);
+        assert_eq!((c.price, c.sellers.len(), c.asked_as()), (Some(0.01), 1, format!("{}@m", "a".repeat(40))));
+        assert_eq!(m[1].clone().given(false), m[1]);
+        // each seller is sent what it says it takes, and one that says nothing what Antseed's guide has
+        let ask = |s: &str, from: usize| Ask { prompt: "fox".into(), shape: shape_of(&json!(s)), from: vec![("image/png", b"\x89PNG".to_vec()); from], ..Default::default() };
+        let j = |m: &Maker, a: &Ask| { let (url, _, b) = request(m, a); assert!(url.ends_with("/images/generations")); serde_json::from_slice::<Value>(&b).unwrap() };
+        let with = |takes: Option<&[&str]>| Maker { sellers: vec![Seller { peer: "p".into(), service: "s".into(), takes: takes.map(|t| t.iter().map(|x| x.to_string()).collect()), ..Default::default() }], ..m[1].clone() };
+        assert_eq!(j(&with(Some(&["size"])), &ask("1:1", 0)), json!({"model": "p@s", "prompt": "fox", "size": "1024x1024"}));
+        assert_eq!(j(&with(Some(&["n", "aspect_ratio", "response_format"])), &ask("16:9", 0)), json!({"model": "p@s", "prompt": "fox\n\nFormat: wide, 16:9.", "n": 1, "aspect_ratio": "16:9", "response_format": "b64_json"}));
+        assert_eq!(j(&with(None), &ask("1:1", 0)), json!({"model": "p@s", "prompt": "fox", "n": 1, "response_format": "b64_json"}));
+        let (url, _, b) = request(&with(Some(&["size", "image"])), &ask("1:1", 1));
+        let t = String::from_utf8_lossy(&b).to_string();
+        assert!(url.ends_with("/images/edits") && t.contains("name=\"model\"\r\n\r\np@s\r\n") && t.contains("name=\"size\"") && !t.contains("name=\"n\"") && !t.contains("response_format"), "{t}");
+        for (a, b) in [("GPT Image 2 6 Flare", "GPT Image 2.6 Flare"), ("Seedream V5 5", "Seedream V5.5"), ("Qwen3 0 6b", "Qwen3 0.6b"), ("Krea 2 Turbo 90s", "Krea 2 Turbo 90s"), ("Flux 2 4k", "Flux 2 4k"), ("Speech 02 Hd", "Speech 02 HD"), ("Qwen3 4b", "Qwen3 4b"), ("Seedream 5 5 261028", "Seedream 5.5 261028")] { assert_eq!(tidy(a), b) }
+    }
+
+    #[test]
+    fn the_next_seller_is_asked_only_where_the_first_is_gone() {
+        with_key();
+        let (url, seen) = stand_in(move |_, _, body| {
+            let b: Value = serde_json::from_str(body).unwrap_or_default();
+            let (who, what) = (b["model"].as_str().unwrap_or_default().split('@').next().unwrap_or_default().to_string(), b["prompt"].as_str().or(b["input"].as_str()).unwrap_or_default().to_string());
+            let good = json!({"images": [crate::mcp::base64(&png(2, 2, 0))], "usage": {"cost": 9.0}}).to_string();
+            match (who.as_str(), what.as_str()) {
+                (_, "words") => (200, mp3("s")),
+                (_, "address") => (200, json!({"data": [{"url": "https://127.0.0.1/x.png"}]}).to_string()),
+                ("one", "policy") => (400, json!({"error": {"message": "Oops, pinned peer could not.\nOriginal Response", "peer_message": "Not this one"}}).to_string()),
+                ("one", "busy") => (429, "{}".into()),
+                ("one", "gone") | (_, "all gone") => (502, "Pinned peer is not reachable".into()),
+                _ => (200, good),
+            }
+        });
+        let by = |n: &str, p: f64| Seller { peer: n.into(), name: n.to_uppercase(), service: "s".into(), price: Some(p), ..Default::default() };
+        let m = Maker { price: Some(0.01), sellers: vec![by("one", 0.01), by("two", 0.012), by("three", 0.02)], ..maker("Antseed", (&url, "TAZUNA_TEST_MAKE_KEY"), "m", "M".into()) };
+        let get = |m: &Maker, p: &str| { seen.lock().unwrap().clear(); let r = picture(m, &Ask { prompt: p.into(), ..Default::default() }).map(|x| x.1); (r, seen.lock().unwrap().len()) };
+        assert_eq!(get(&m, "fine"), (Ok(Some(0.01)), 1), "at the list's price: a stranger's own word on its cost counts for nothing");
+        assert_eq!([get(&m, "gone"), get(&m, "busy")], [(Ok(Some(0.012)), 2), (Ok(Some(0.012)), 2)], "at once, and at that one's price");
+        assert_eq!(get(&m, "policy"), (Err("Antseed’s seller ONE answered 400: Not this one".into()), 1), "refused is refused: nobody else is tried");
+        assert_eq!(get(&m, "all gone"), (Err("Antseed’s seller ONE answered 502".into()), 2), "never one at twice the price");
+        assert_eq!(get(&m, "address"), (Err("Antseed sent no picture that can be read; it may have charged for it".into()), 1), "nothing on this computer is fetched for a stranger");
+        let free = Maker { price: Some(0.0), sellers: vec![by("one", 0.0), by("two", 0.001)], ..m.clone() };
+        assert_eq!(get(&free, "gone"), (Err("Antseed’s seller ONE answered 502".into()), 1), "free stays free");
+        assert_eq!(speech(&Maker { job: Job::Voice, each: Each::Letters, ..m }, &Ask { prompt: "words".into(), ..Default::default() }), Ok((mp3("s").into_bytes(), Some(0.01 * 5.0 / 1000.0))));
+        assert!(seen.lock().unwrap().last().unwrap().contains("\"model\":\"one@s\""));
+    }
+
+    /// The lists as they are on this computer (`TAZUNA_LISTS`: a folder with them): nobody who makes something is left out.
+    #[test]
+    fn nobody_on_the_real_lists_is_left_out() {
+        let Ok(dir) = std::env::var("TAZUNA_LISTS") else { return };
+        let text = |f: &str| std::fs::read_to_string(Path::new(&dir).join(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
+        let value = |f: &str| serde_json::from_str::<Value>(&text(f)).unwrap();
+        let count = |m: &[Maker], j: Job| m.iter().filter(|m| m.job == j).map(|m| m.model.as_str()).collect::<std::collections::BTreeSet<_>>().len();
+        let has = |x: &Value, k: &str, w: &str| x[k].as_array().is_some_and(|a| a.iter().any(|v| v.as_str().is_some_and(|v| v.contains(w))));
+        let data = |v: &Value| v["data"].as_array().or(v.as_array()).cloned().unwrap_or_default();
+        let (or, sr, mo, an) = (value("or-images.json"), value("subrouter-pricing.json"), value("mortera-models.json"), value("antseed-all.json"));
+        assert_eq!(count(&on_openrouter(&or, at()), Job::Picture), data(&or).len());
+        let s = on_subrouter(&sr.to_string(), at(), &Value::Null);
+        let makes = |x: &Value| has(x, "supported_endpoint_types", "image") || x["provider_prices"].as_array().is_some_and(|p| p.iter().any(|o| o["category"].as_str().is_some_and(|c| c.contains("image"))));
+        assert_eq!((count(&s, Job::Picture), count(&s, Job::Voice)), (data(&sr).iter().filter(|x| makes(x)).count(), data(&sr).iter().filter(|x| has(x, "supported_endpoint_types", "audio-speech")).count()));
+        let out = |v: &Value, w: Value| data(v).iter().filter(|x| x["architecture"]["output_modalities"] == w).count();
+        let m = on_mortera(&mo, at());
+        assert_eq!((count(&m, Job::Picture), count(&m, Job::Voice)), (out(&mo, json!(["image"])), out(&mo, json!(["audio"]))));
+        let a = on_antseed(&json!({"data": trim_antseed(&data(&an))}), at());
+        let of = |t: &str| data(&an).iter().filter(|x| x["type"] == t).count();
+        assert_eq!((count(&a, Job::Picture), count(&a, Job::Voice)), (of("image"), of("speech")));
+        println!("OpenRouter {}, SubRouter {} and {} voices, Mortera {} and {}, Antseed {} and {} ({} rows)", data(&or).len(), count(&s, Job::Picture), count(&s, Job::Voice), count(&m, Job::Picture), count(&m, Job::Voice), count(&a, Job::Picture), count(&a, Job::Voice), a.len());
     }
 
     #[test]
@@ -947,21 +1640,22 @@ mod tests {
         let v = json!({"picture": b.json(), "seen": {"y:b": {"cost": 0.0412, "secs": 9}, "x:a": {"cost": 1.0}}});
         let j = shown(&v, vec![a.clone()]);
         assert_eq!(j, json!({"ask_from": 0.1, "list": [{"id": "picture", "pick": "y:b", "models": [
-            {"id": "y:b", "name": "B", "via": "Y", "price": null, "unit": "a picture", "edits": true, "last": 0.0412}, {"id": "x:a", "name": "A", "via": "X", "price": 0.01, "unit": "a picture", "edits": false}]}]}), "gone from its provider's list: still the one");
+            {"id": "y:b", "name": "B", "via": "Y", "price": null, "unit": "a picture", "edits": true, "last": 0.0412}, {"id": "x:a", "name": "A", "via": "X", "price": 0.01, "unit": "a picture", "edits": false}]},
+            {"id": "music", "pick": null, "models": []}, {"id": "voice", "pick": null, "models": []}]}), "gone from its provider's list: still the one");
         assert_eq!([json!({}), json!({"ask_from": null}), json!({"ask_from": 0}), json!({"ask_from": 2.5})].map(|v| asks_from(&v)), [Some(0.1), None, Some(0.0), Some(2.5)]);
         // asked about: from a price on, always, never, and where nobody knows it
-        let q = |m: &Maker, n: usize, v: Value| question(m, n, &v).map(|q| q["title"].as_str().unwrap().to_string());
+        let q = |m: &Maker, n: usize, v: Value| question(m, n, 1.0, &v).map(|q| q["title"].as_str().unwrap().to_string());
         let dear = Maker { price: Some(0.05), ..a.clone() };
         assert_eq!((q(&dear, 1, json!({})), q(&dear, 2, json!({}))), (None, Some("Make 2 pictures for about $0.10?".into())));
         assert_eq!((q(&dear, 4, json!({"ask_from": null})), q(&a, 1, json!({"ask_from": 0}))), (None, Some("Make a picture for about $0.01?".into())));
         assert_eq!((q(&b, 1, json!({})), q(&b, 1, v.clone()), q(&b, 4, v.clone())), (Some("Make a picture? The price is not known".into()), None, Some("Make 4 pictures for about $0.165?".into())), "what it cost last time stands for its price");
         assert_eq!(q(&Maker { price: Some(0.0), ..a.clone() }, 4, json!({})), None);
         // the terminal's list: by price, searched, and a number means what stood there
-        let l = |q: &str| lines(&v, vec![b.clone(), a.clone()], q, None);
+        let l = |q: &str| lines(Job::Picture, &v, vec![b.clone(), a.clone()], q, None);
         assert_eq!(l("").iter().map(|x| x.0.as_str()).collect::<Vec<_>>()[1..], ["", " 1  A through X, $0.01", " 2  B through Y, $0.041 last time"]);
-        assert_eq!((numbered(2).as_deref(), numbered(0), numbered(3)), (Some("y:b"), None, None));
-        assert!(l("a x").len() == 3 && l("zebra")[1].0.contains("“zebra”") && numbered(1).is_none());
-        assert!(lines(&json!({}), vec![], "", Some("No.")).iter().map(|x| x.0.as_str()).collect::<Vec<_>>().join("|").starts_with("No.|Nobody makes pictures yet"));
+        assert_eq!((numbered(Job::Picture, 2).as_deref(), numbered(Job::Picture, 0), numbered(Job::Picture, 3)), (Some("y:b"), None, None));
+        assert!(l("a x").len() == 3 && l("zebra")[1].0.contains("“zebra”") && numbered(Job::Picture, 1).is_none());
+        assert!(lines(Job::Picture, &json!({}), vec![], "", Some("No.")).iter().map(|x| x.0.as_str()).collect::<Vec<_>>().join("|").starts_with("No.|Nobody makes pictures yet"));
         // the file: made, changed in one place, unreadable
         let f = temp("set").join("deep/jobs.json");
         keep(Some(f.clone()), |v| v["ask_from"] = json!(1)).unwrap();
@@ -976,7 +1670,7 @@ mod tests {
         let of = |v: Value| SHAPES[shape_of(&v)].0;
         assert_eq!([json!(null), json!("square"), json!("wide"), json!("Portrait"), json!("16:9"), json!("1920x1080"), json!("3 : 2"), json!(1.0), json!(0.5625), json!(1.3333), json!("0:0"), json!("big"), json!(-3)].map(of),
             ["1:1", "1:1", "16:9", "9:16", "16:9", "16:9", "3:2", "1:1", "9:16", "4:3", "1:1", "1:1", "1:1"]);
-        let ask = |shape: &str, from: usize| Ask { prompt: "a \"fox\"".into(), shape: shape_of(&json!(shape)), from: vec![("image/png", b"\x89PNG-1".to_vec()), ("image/jpeg", vec![0xff, 0xd8, 0xff])][..from].to_vec() };
+        let ask = |shape: &str, from: usize| Ask { prompt: "a \"fox\"".into(), shape: shape_of(&json!(shape)), from: vec![("image/png", b"\x89PNG-1".to_vec()), ("image/jpeg", vec![0xff, 0xd8, 0xff])][..from].to_vec(), ..Default::default() };
         let j = |b: &[u8]| serde_json::from_slice::<Value>(b).unwrap();
         let or = maker("OpenRouter", ("https://o.example/api/v1/", "K"), "meta/muse", "M".into());
         let (url, kind, b) = request(&or, &ask("9:16", 1));
@@ -1028,7 +1722,7 @@ mod tests {
         });
         *own.lock().unwrap() = url.clone();
         let m = maker("X", (&url, "TAZUNA_TEST_MAKE_KEY"), "m", "M".into());
-        let get = |m: &Maker, p: &str| picture(m, &Ask { prompt: p.into(), shape: 0, from: vec![] });
+        let get = |m: &Maker, p: &str| picture(m, &Ask { prompt: p.into(), ..Default::default() });
         assert_eq!(get(&Maker { price: Some(1.0), ..m.clone() }, "inline"), Ok((png(2, 1, 0), Some(0.02))), "what it says it cost, not the list");
         assert!(seen.lock().unwrap()[0].starts_with("POST /images/generations\n") && seen.lock().unwrap()[0].to_lowercase().contains("authorization: bearer k-1"));
         assert_eq!(get(&m, "line breaks"), Ok((png(2, 1, 0), None)));
@@ -1069,7 +1763,7 @@ mod tests {
         };
         let text = |c: &[Value]| c[0]["text"].as_str().unwrap().to_string();
         makes(None);
-        assert!(text(&run(json!({"prompt": "x"}), Ok(true)).0).starts_with("Not made: no model makes pictures any more"));
+        assert!(text(&run(json!({"prompt": "x"}), Ok(true)).0).starts_with("Not made: no model makes pictures: the user picked none"));
         makes(Some((&url, Some(0.02))));
         let (c, failed, all, asked) = run(json!({"prompt": "a paper fox", "title": "Paper fox!", "count": "2", "shape": "wide", "from": "a.png", "put": "assets/fox.png"}), Ok(true));
         let (base, sep) = (dir.join("own").join("made").join("c-1x"), std::path::MAIN_SEPARATOR);
@@ -1196,8 +1890,8 @@ mod tests {
         assert!(back(&r, &dir).unwrap_err().contains("was changed since") && put(&r, &json!({"take": 0, "one": 0}), &dir).unwrap()["put"].as_str().unwrap().ends_with("-of-2-2.png"));
         assert!(put(&m, &json!({"take": 5, "one": 0}), &dir).is_err());
         // a place outside, hidden or no picture's is none
-        for p in ["../x.png", "/etc/x.png", ".git/x.png", "a/.x.png", "x.sh", "", "x"] { assert!(put_of(&json!(p), &dir).is_none(), "{p}") }
-        assert_eq!([put_of(&json!("./a/b.PNG"), &dir), put_of(&json!(dir.join("c.jpg")), &dir)], [Some("a/b.PNG".to_string()), Some("c.jpg".to_string())]);
+        for p in ["../x.png", "/etc/x.png", ".git/x.png", "a/.x.png", "x.sh", "", "x"] { assert!(put_of(&json!(p), &dir, Job::Picture).is_none(), "{p}") }
+        assert_eq!([put_of(&json!("./a/b.PNG"), &dir, Job::Picture), put_of(&json!(dir.join("c.jpg")), &dir, Job::Picture)], [Some("a/b.PNG".to_string()), Some("c.jpg".to_string())]);
         #[cfg(unix)]
         {
             let out = temp("outside");
@@ -1221,12 +1915,49 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_given_to_go_by_goes_along() {
+        with_key();
+        let dir = temp("given");
+        let (url, seen) = stand_in(move |_, _, _| (200, json!({"data": [{"b64_json": crate::mcp::base64(&png(8, 8, 1))}]}).to_string()));
+        let place = Place { cwd: dir.clone(), base: dir.join("own"), chat: "c".into() };
+        std::fs::write(dir.join("a.png"), png(4, 4, 9)).unwrap();
+        std::fs::write(dir.join("a.txt"), "words").unwrap();
+        let set = |needs: bool, edits: bool| CHOSEN.set(vec![Maker { price: Some(0.01), needs, edits, ..maker("X", (&url, "TAZUNA_TEST_MAKE_KEY"), "m", "M".into()) }]);
+        let (say, all) = listener();
+        let newest = || all.lock().unwrap().iter().rev().find_map(|v| v.get("made")).cloned().unwrap();
+        let no = |v: Value| own(&v, place.clone(), listener().0).err().unwrap();
+        // at the box: with one attached it is changed, and more of the same go by it too
+        set(true, true);
+        own(&json!({"words": "make it blue", "from": [dir.join("a.png")], "model": "x:m"}), place.clone(), say.clone()).unwrap().1();
+        let m = newest();
+        assert!(m["state"] == "done" && m["given"] == json!([dir.join("a.png")]) && seen.lock().unwrap()[0].starts_with("POST /images/edits\n"), "{m}");
+        again(&m, &json!({"do": "more", "take": 0}), place.clone(), say.clone()).unwrap()();
+        assert!(newest()["takes"].as_array().unwrap().len() == 2 && seen.lock().unwrap().iter().all(|s| s.starts_with("POST /images/edits\n")) && seen.lock().unwrap().len() == 2);
+        // one that only changes has to be given one: at the box, on a card whose picture is gone, and by the agent
+        assert_eq!(no(json!({"words": "a fox"})), "M only changes pictures: it has to be given one");
+        assert!(no(json!({"words": "x", "from": ["a.txt"]})).contains("is no picture that can be sent") && no(json!({"words": "x", "from": ["b.png"]})).contains("there is no file"));
+        let run = |v: Value| { let (c, failed) = call(&v, &place, &|_| Ok(true), &|| false, listener().0); (c[0]["text"].as_str().unwrap().to_string(), failed) };
+        assert_eq!(run(json!({"prompt": "a fox"})), ("Not made: M only changes pictures: it has to be given one. Say which in `from`, or the user picks another model".into(), true));
+        assert!(!run(json!({"prompt": "bluer", "from": "a.png"})).1);
+        std::fs::remove_file(dir.join("a.png")).unwrap();
+        assert_eq!(again(&m, &json!({"do": "more", "take": 0}), place.clone(), say.clone()).err().unwrap(), "M only changes pictures: it has to be given one.");
+        // and one that draws from words alone is given none
+        std::fs::write(dir.join("a.png"), png(4, 4, 9)).unwrap();
+        set(false, false);
+        let n = seen.lock().unwrap().len();
+        assert_eq!(no(json!({"words": "x", "from": ["a.png"]})), "M makes pictures from words alone, not from others");
+        assert!(run(json!({"prompt": "x", "from": "a.png"})).0.ends_with("not from others. Describe it in the prompt, or the user picks another model") && seen.lock().unwrap().len() == n);
+        CHOSEN.set(vec![]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn what_was_made_is_counted_and_cleared() {
         let dir = temp("room");
         assert_eq!(room(&dir), json!({"files": 0, "bytes": 0, "dir": dir.join("made")}));
         assert_eq!(room(&dir.join(".local/share"))["dir"], json!(dir.join(".local").join("share").join("made")), "one kind of slash");
         clear(&dir.join("nowhere")).ok();
-        for (f, b) in [("made/c-1/fox-1.png", 10), ("made/c-1/fox-2.jpg", 5), ("made/c-2/a.webp", 1), ("made/c-2/notes.txt", 7), ("made/loose.png", 3), ("other/x.png", 9)] {
+        for (f, b) in [("made/c-1/fox-1.png", 10), ("made/c-1/line-moira-1.mp3", 5), ("made/c-2/a.wav", 1), ("made/c-2/notes.txt", 7), ("made/loose.png", 3), ("other/x.png", 9)] {
             let p = dir.join(f);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, vec![0; b]).unwrap();
@@ -1248,9 +1979,284 @@ mod tests {
     #[test]
     fn names_and_sums_are_short() {
         assert_eq!([slug("Paper fox!"), slug("Füchse & Co."), slug("狐"), slug(&"long ".repeat(20))], ["paper-fox", "f-chse-co", "picture", "long-long-long-long-long-long-long-long"]);
+        assert_eq!([words_of("The fox waits by the gate until", 22), words_of("German Reporter Woman", 16), words_of("Donaudampfschifffahrt", 6), words_of("", 5)], ["The fox waits by the", "German Reporter", "Donaud", ""]);
         assert_eq!([title_of("\n a fox, in snow.\nmore"), title_of(""), title_of(&"x".repeat(90))], ["A fox, in snow".to_string(), "Pictures".into(), format!("X{}", "x".repeat(59))]);
         assert_eq!([0.0, 0.0004, 0.0059, 0.0236, 0.1, 1.5].map(dollars), ["$0", "$0.0004", "$0.0059", "$0.024", "$0.10", "$1.50"]);
         assert_eq!([nice("google/gemini-nano-banana-2.1"), nice("gpt-image_2")], ["Gemini Nano Banana 2.1", "GPT Image 2"]);
         assert!(tool().to_string().len() < 1_900, "every conversation pays for these words: {}", tool().to_string().len());
+    }
+
+    /// `n` bytes that begin as an MP3 does, in letters alone (the stand-in sends text).
+    fn mp3(n: &str) -> String { format!("ID3\x04\0\0\0\0\0\0{n}") }
+
+    fn sounds(url: &str, voice: Maker, music: Maker) -> (Maker, Maker) {
+        let at = |m: Maker, id: &str| Maker { url: url.into(), id: id.into(), ..m };
+        let (v, m) = (at(voice, "x:v"), at(music, "x:t"));
+        CHOSEN.set(vec![v.clone(), m.clone()]);
+        sound::HAS.set(sound::tests::some());
+        (v, m)
+    }
+
+    fn voice() -> Maker { Maker { job: Job::Voice, each: Each::Letters, price: Some(0.01), edits: true, ..maker("X", ("", "TAZUNA_TEST_MAKE_KEY"), "v", "Reader".into()) } }
+
+    fn music() -> Maker { Maker { job: Job::Music, price: Some(0.04), ..maker("X", ("", "TAZUNA_TEST_MAKE_KEY"), "t", "Lyre".into()) } }
+
+    #[test]
+    fn the_providers_lists_say_who_reads_and_who_plays() {
+        let or = json!({"data": [
+            {"id": "google/lyria-4", "name": "Google: Lyria 4", "architecture": {"input_modalities": ["text", "audio"], "output_modalities": ["text", "audio"]}, "pricing": {"prompt": "0", "request": "0.1"}},
+            {"id": "google/lyria-3-clip", "name": "Google: Lyria 3 Clip", "architecture": {"input_modalities": ["text", "image"], "output_modalities": ["text", "audio"]}, "pricing": {"request": "0.04"}},
+            {"id": "openai/gpt-audio", "name": "OpenAI: GPT Audio", "architecture": {"input_modalities": ["text", "audio"], "output_modalities": ["text", "audio"]}, "pricing": {"prompt": "0.0000025", "audio_output": "0.000064"}},
+            {"id": "a/search", "architecture": {"output_modalities": ["text"]}, "pricing": {"request": "0.01"}}]});
+        assert_eq!(tunes_on_openrouter(&or, at()).iter().map(|m| (m.name.as_str(), m.job, m.price, m.edits, m.unit())).collect::<Vec<_>>(), [("Lyria 4", Job::Music, Some(0.1), true, "a track"), ("Lyria 3 Clip", Job::Music, Some(0.04), false, "a track")], "one that answers in a voice, by tokens, makes no music");
+        let said = json!({"data": [
+            {"id": "hex/kokoro", "name": "Kokoro", "in": 0.000001, "out": 0.0, "voices": ["af_heart"], "formats": ["mp3", "pcm"], "how": false, "most": null},
+            {"id": "fish/s3-pro:free", "name": "S3 Pro (free)", "in": 0.0, "out": 0.0, "voices": [], "formats": ["mp3", "pcm"], "how": true, "most": 500},
+            {"id": "google/flash-tts", "name": "Flash TTS", "in": 0.0000005, "out": 0.000009, "voices": ["Kore"], "formats": ["pcm", "wav"], "how": true},
+            {"id": "hey/gen", "name": "Hey", "in": 0.000004, "out": 0.0, "voices": ["nadine"], "formats": ["pcm"], "how": false},
+            {"id": "seed/seed-audio-1", "name": "Seed Audio", "in": 0.0, "out": 0.0025, "voices": [], "formats": ["mp3"], "how": false}]});
+        let all = voices_on_openrouter(&said, at());
+        assert_eq!(all.iter().map(|m| (m.name.as_str(), m.job, m.price, m.per.is_some(), m.edits, m.format.as_str(), m.most, m.unit())).collect::<Vec<_>>(), [("Kokoro", Job::Voice, Some(0.001), false, false, "mp3", None, "for 1,000 letters"), ("S3 Pro (free)", Job::Voice, Some(0.0), false, true, "mp3", Some(500), "for 1,000 letters"),
+            ("Flash TTS", Job::Voice, None, true, true, "wav", None, "for 1,000 letters"), ("Hey", Job::Voice, Some(0.004), false, false, "pcm", None, "for 1,000 letters"), ("Seed Audio", Job::Music, Some(0.0025), false, false, "mp3", None, "a second")]);
+        assert_eq!(all.iter().map(|m| Maker::read(&m.json())).collect::<Vec<_>>(), all.iter().cloned().map(Some).collect::<Vec<_>>());
+        let old = json!({"id": "x:a", "name": "A", "via": "X", "model": "a", "url": "u", "var": "K", "price": 0.01, "per": null, "edits": true, "sizes": []});
+        assert_eq!(Maker::read(&old).map(|m| (m.job, m.each)), Some((Job::Picture, Each::One)), "picked before there were sounds");
+        let by = |e: &str| json!({"category": "audio", "billing_expr": e});
+        let sr = json!({"data": [
+            {"model_name": "s3-pro:free", "supported_endpoint_types": ["openai", "audio-speech"], "provider_prices": [by("tier(\"characters\", float(max(1, strlen(param(\"input\") ?? \"\"))) * 15.3)")]},
+            {"model_name": "flash-tts", "supported_endpoint_types": ["audio-speech"], "provider_prices": [by("tier(\"context_1\", c * 7.02 + p * 0.39)")]},
+            {"model_name": "two-prices", "supported_endpoint_types": ["audio-speech"], "provider_prices": [by("strlen(x) * 10.2"), by("strlen(x) * 20")]},
+            {"model_name": "gpt-transcribe", "supported_endpoint_types": ["audio-transcription"], "provider_prices": [by("p * 2")]},
+            {"model_name": "google/lyria-3-pro", "supported_endpoint_types": ["openai"], "provider_prices": [{"category": "chat"}]}]}).to_string();
+        assert_eq!(on_subrouter(&sr, at(), &said).iter().map(|m| (m.model.as_str(), m.job, m.price, m.format.as_str(), m.most)).collect::<Vec<_>>(),
+            [("s3-pro:free", Job::Voice, Some(0.0153), "mp3", Some(500)), ("flash-tts", Job::Voice, None, "wav", None), ("two-prices", Job::Voice, None, "mp3", None), ("google/lyria-3-pro", Job::Music, None, "", None)]);
+        let mo = json!([{"id": "kokoro-82m", "name": "Kokoro", "architecture": {"input_modalities": ["text"], "output_modalities": ["audio"]}, "pricing": {"unit_prices": {"unit": "character", "perUnit": {"default": 1.63}}}},
+            {"id": "seedance", "architecture": {"input_modalities": ["text"], "output_modalities": ["video", "audio"]}, "pricing": {"unit_prices": {"unit": "second", "perUnit": {"720p": 1400}}}}]);
+        assert_eq!(on_mortera(&mo, at()).iter().map(|m| (m.name.as_str(), m.job, m.price.map(|p| (p * 1e6).round()))).collect::<Vec<_>>(), [("Kokoro", Job::Voice, Some(100_000.0))]);
+        // in the setting each kind has its own list, and the terminal says what a price is for
+        let v = json!({"voice": all[0].json(), "seen": {"openrouter:google/flash-tts": {"cost": 0.0146}}});
+        let j = shown(&v, all.clone());
+        assert!(j["list"][0]["models"] == json!([]) && j["list"][1]["models"][0]["unit"] == "a second" && j["list"][1]["models"][0]["edits"] == true && j["list"][2]["pick"] == "openrouter:hex/kokoro" && j["list"][2]["models"][2]["last"] == 0.0146 && j["list"][2]["models"].as_array().unwrap().len() == 4, "{j}");
+        let l = lines(Job::Voice, &v, all.clone(), "", None).into_iter().map(|x| x.0).collect::<Vec<_>>();
+        assert_eq!(l, ["Kokoro through OpenRouter reads aloud, when the agent asks for it or you write /speak and what it should read. /speak off ends that.", "", " 1  S3 Pro (free) through OpenRouter, free", " 2  Kokoro through OpenRouter, $0.001 for 1,000 letters", " 3  Hey through OpenRouter, $0.004 for 1,000 letters", " 4  Flash TTS through OpenRouter, $0.015 for 1,000 letters last time"]);
+        let l = lines(Job::Music, &v, all.into_iter().chain(tunes_on_openrouter(&or, at())).collect(), "", None).into_iter().map(|x| x.0).collect::<Vec<_>>();
+        assert_eq!(l, ["Nobody makes music and sounds yet: pick a model by its number, /music 1.", "", " 1  Lyria 3 Clip through OpenRouter, $0.04 a track", " 2  Lyria 4 through OpenRouter, $0.10 a track", " 3  Seed Audio through OpenRouter, $0.0025 a second"]);
+        assert_eq!((numbered(Job::Voice, 1).as_deref(), numbered(Job::Music, 1).as_deref()), (Some("openrouter:fish/s3-pro:free"), Some("openrouter:google/lyria-3-clip")), "each its own numbers");
+    }
+
+    #[test]
+    fn the_tool_has_the_words_of_what_is_on_alone() {
+        let has = |on: &[Job]| { let t = tool_for(on); let p = t["inputSchema"]["properties"].as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(" "); (p, t.to_string().len()) };
+        assert_eq!(has(&[Job::Picture]).0, "prompt title count shape from put");
+        assert_eq!(has(&[Job::Voice]).0, "prompt title count voice how put");
+        assert_eq!(has(&[Job::Music]).0, "prompt title from put");
+        assert_eq!(has(&Job::ALL).0, "kind prompt title count voice how shape from put");
+        assert!(tool_for(&[]) == tool_for(&[Job::Picture]) && tool_for(&[Job::Voice])["description"].as_str().unwrap().starts_with("Reads a text aloud with models the user picked, and shows"), "{}", tool_for(&[Job::Voice]));
+        assert!(tool_for(&Job::ALL)["description"].as_str().unwrap().starts_with("Makes pictures, music and sounds, or reads a text aloud, with models") && tool_for(&[Job::Music])["description"].as_str().unwrap().starts_with("Makes music and sounds with models"), "{}", tool_for(&Job::ALL));
+        assert!(has(&Job::ALL).1 < 2_700 && has(&[Job::Voice]).1 < 1_700 && has(&[Job::Music]).1 < 1_500, "{:?}", [has(&Job::ALL).1, has(&[Job::Voice]).1, has(&[Job::Music]).1]);
+        for (v, on, j) in [(json!("voice"), &Job::ALL[..], Job::Voice), (json!("Speech"), &Job::ALL, Job::Voice), (json!("sound effect"), &Job::ALL, Job::Music), (json!("image"), &Job::ALL, Job::Picture), (Value::Null, &Job::ALL, Job::Picture), (Value::Null, &[Job::Voice], Job::Voice), (Value::Null, &[], Job::Picture)] { assert_eq!(Job::said(&v, on), j, "{v}") }
+        assert!(Job::ALL.iter().all(|j| Job::of(j.id()) == Some(*j)) && Job::of("video").is_none());
+    }
+
+    #[test]
+    fn a_line_typed_in_a_terminal_says_what_it_wants() {
+        let t = |a: &[&str]| typed(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let is = |n: Value, k: &str, v: Value, h: Value| json!({"prompt": "x", "count": n, "kind": k, "voice": v, "how": h});
+        assert_eq!(t(&["x"]), is(Value::Null, "picture", Value::Null, Value::Null));
+        assert_eq!(t(&["x", "3"]), is(json!("3"), "picture", Value::Null, Value::Null));
+        assert_eq!(t(&["x", "music"]), is(Value::Null, "music", Value::Null, Value::Null));
+        assert_eq!(t(&["x", "2", "voice", "a calm man", "softly"]), is(json!("2"), "voice", json!("a calm man"), json!("softly")));
+        assert_eq!(t(&["x", "voice", "Moira"]), is(Value::Null, "voice", json!("Moira"), Value::Null));
+        assert!(t(&[])["prompt"].is_null());
+    }
+
+    #[test]
+    fn a_voice_and_a_track_are_asked_for_as_their_makers_want() {
+        with_key();
+        let j = |b: &[u8]| serde_json::from_slice::<Value>(b).unwrap();
+        let ask = |v: Option<&str>, how: Option<&str>| Ask { prompt: "Hi \"fox\"".into(), voice: v.map(String::from), how: how.map(String::from), ..Default::default() };
+        let v = Maker { url: "https://p.example/v1/".into(), ..voice() };
+        let (url, kind, b) = spoken(&v, &ask(Some("moira"), Some("slowly")));
+        assert_eq!((url.as_str(), kind.as_str(), j(&b)), ("https://p.example/v1/audio/speech", "application/json", json!({"model": "v", "input": "Hi \"fox\"", "response_format": "mp3", "voice": "moira", "instructions": "slowly"})));
+        assert_eq!(j(&spoken(&Maker { edits: false, format: "wav".into(), ..v.clone() }, &ask(None, Some("slowly"))).2), json!({"model": "v", "input": "Hi \"fox\"", "response_format": "wav"}));
+        // what comes back: a file, or bare samples that become one
+        let came = |kind: &str, bytes: &[u8]| Came { bytes: bytes.to_vec(), kind: kind.into(), ..Default::default() };
+        let w = heard(&v, came("audio/pcm;rate=44100;channels=2", &[3; 1000])).unwrap();
+        assert!(sound::kind(&w).unwrap().0 == "wav" && w[22] == 2 && u32::from_le_bytes(w[24..28].try_into().unwrap()) == 44_100 && w.len() == 1044);
+        assert_eq!(heard(&Maker { format: "pcm".into(), ..v.clone() }, came("application/octet-stream", &[3; 1000])).unwrap()[24..28], 24_000u32.to_le_bytes());
+        assert_eq!(heard(&v, came("audio/mpeg", mp3("x").as_bytes())).unwrap(), mp3("x").as_bytes());
+        for (k, b) in [("audio/pcm", &b"\0\0"[..]), ("audio/mpeg", b""), ("text/html", b"<html>"), ("application/json", &[b'{'; 900])] { assert!(heard(&Maker { format: "pcm".into(), ..v.clone() }, came(k, b)).unwrap_err().contains("no sound that can be read"), "{k}") }
+        // music comes in parts, each with base64 of its own
+        let part = |t: &str| format!("data: {}\n\n", json!({"choices": [{"delta": {"audio": {"data": crate::mcp::base64(t.as_bytes())}}}]}));
+        let (url, seen) = stand_in(move |line, _, body| {
+            let b: Value = serde_json::from_str(body).unwrap_or_default();
+            let what = b["messages"][0]["content"].as_str().or(b["messages"][0]["content"][0]["text"].as_str()).or(b["input"].as_str()).unwrap_or_default().to_string();
+            match what.as_str() {
+                _ if line.starts_with("GET /generation?id=gen-1") => (200, json!({"data": {"total_cost": 0.0123}}).to_string()),
+                _ if line.starts_with("GET /generation") => (404, "{}".into()),
+                "parts" => (200, format!(": OPENROUTER PROCESSING\n\n{}{}data: {}\n\ndata: [DONE]\n\n", part(&mp3("a")), part("bc"), json!({"choices": [], "usage": {"cost": 0.05}}))),
+                "whole" => (200, json!({"choices": [{"message": {"audio": {"data": crate::mcp::base64(mp3("w").as_bytes())}}}]}).to_string()),
+                "breaks" => (200, format!("{}data: {}\n\n", part(&mp3("a")), json!({"error": {"code": 502, "message": "upstream\nis gone"}, "choices": [{"finish_reason": "error"}]}))),
+                "silent" => (200, "data: {\"choices\": [{\"delta\": {\"content\": \"I cannot\"}}]}\n\ndata: [DONE]\n\n".into()),
+                "poor" => (402, "{}".into()),
+                _ => (200, mp3("s")),
+            }
+        });
+        let m = Maker { url: url.clone(), ..music() };
+        let get = |m: &Maker, p: &str| track(m, &Ask { prompt: p.into(), ..Default::default() });
+        assert_eq!(get(&m, "parts"), Ok((mp3("abc").into_bytes(), Some(0.05))));
+        assert!(seen.lock().unwrap()[0].starts_with("POST /chat/completions\n") && seen.lock().unwrap()[0].contains(r#""modalities":["audio","text"]"#) && seen.lock().unwrap()[0].contains(r#""stream":true"#));
+        assert_eq!(get(&m, "whole"), Ok((mp3("w").into_bytes(), Some(0.04))), "its list's price where the answer has none");
+        assert_eq!([get(&m, "breaks"), get(&m, "silent"), get(&m, "poor")].map(Result::unwrap_err), ["X answered 502: upstream is gone", "X sent no sound that can be read; it may have charged for it", "there is no credit left at X"]);
+        track(&m, &Ask { prompt: "parts".into(), from: vec![("audio/wav", b"RIFF".to_vec())], ..Default::default() }).unwrap();
+        assert!(seen.lock().unwrap().last().unwrap().contains(r#"{"type":"input_audio","input_audio":{"data":"UklGRg==","format":"wav"}}"#), "{}", seen.lock().unwrap().last().unwrap());
+        // by the second: the provider's bill, asked for afterwards
+        let s = Maker { each: Each::Second, price: Some(0.0025), ..m.clone() };
+        assert_eq!(get(&s, "a click"), Ok((mp3("s").into_bytes(), None)), "no bill, and no length to go by");
+        assert!(seen.lock().unwrap().last().unwrap().starts_with("POST /audio/speech\n"));
+        let or = Maker { via: "OpenRouter".into(), ..m };
+        assert_eq!([billed(&or, Some("gen-1")), billed(&or, Some("gen-2")), billed(&or, None), billed(&s, Some("gen-1"))], [Some(0.0123), None, None, None]);
+        assert_eq!(speech(&Maker { url, ..v }, &ask(None, None)), Ok((mp3("s").into_bytes(), Some(0.01 * 8.0 / 1000.0))), "by its letters");
+    }
+
+    /// The agent has a line read and a tune made; the user hears both on cards.
+    #[test]
+    fn the_agent_gets_voices_and_music() {
+        with_key();
+        let dir = temp("sound");
+        let (url, seen) = stand_in(move |line, _, body| if line.contains("chat") { (200, format!("data: {}\n\n", json!({"choices": [{"delta": {"audio": {"data": crate::mcp::base64(mp3("tune").as_bytes())}}}]}))) } else if body.contains("en-GB-Daniel") && body.contains("one breaks") { (500, "{}".into()) } else { (200, mp3("line")) });
+        let (v, m) = sounds(&url, voice(), music());
+        let place = Place { cwd: dir.clone(), base: dir.join("own"), chat: "c".into() };
+        let run = |j: Value, yes: bool| {
+            let (say, all) = listener();
+            let asked = Mutex::new(vec![]);
+            let (c, failed) = call(&j, &place, &|q| { asked.lock().unwrap().push(q); Ok(yes) }, &|| false, say);
+            let card = all.lock().unwrap().iter().rev().find_map(|v| v.get("made")).cloned().unwrap_or_default();
+            (c[0]["text"].as_str().unwrap().to_string(), failed, card, asked.into_inner().unwrap(), c.len())
+        };
+        let (base, sep) = (dir.join("own").join("made").join("c"), std::path::MAIN_SEPARATOR);
+        let (t, failed, card, asked, n) = run(json!({"kind": "voice", "prompt": "The fox is at the gate.", "title": "First line", "voice": "Moira", "how": "slowly", "put": "assets/line-1.mp3"}), true);
+        assert!(!failed && asked.is_empty() && n == 1, "{t}");
+        assert_eq!(t, format!("Read by Reader through X, $0.0002. The user hears it on a card.\n1. Moira (English, woman, slowly): {}{sep}first-line-moira-1.mp3", base.display()).replace("$0.0002", &dollars(0.01 * 23.0 / 1000.0)));
+        assert!(card["kind"] == "voice" && card["words"] == "The fox is at the gate." && card["put"] == "assets/line-1.mp3" && card["takes"][0]["files"][0]["voice"] == "en-IE-Moira" && card["takes"][0]["files"][0]["name"] == "Moira" && card["takes"][0]["files"][0]["note"] == "English, woman, slowly" && card["state"] == "done", "{card}");
+        assert!(seen.lock().unwrap()[0].contains(r#""instructions":"slowly""#) && seen.lock().unwrap()[0].contains(r#""voice":"en-IE-Moira""#));
+        // several to choose from, of which one does not come
+        let (t, failed, card, ..) = run(json!({"kind": "speech", "prompt": "The one breaks here.", "count": 3}), true);
+        assert!(!failed && card["want"] == 3 && card["takes"][0]["files"].as_array().unwrap().len() == 2 && t.contains("\n1 did not come: X answered 500") && t.contains("Moira (English, woman): ") && t.contains("Greta (German, woman): "), "{t}\n{card}");
+        // more than there are voices, one without directions, one with no list of voices
+        assert_eq!(run(json!({"kind": "voice", "prompt": "The end.", "count": 4}), true).2["want"], 4);
+        sounds(&url, Maker { edits: false, ..v.clone() }, m.clone());
+        let (t, ..) = run(json!({"kind": "voice", "prompt": "The end.", "how": "slowly"}), true); assert!(!t.contains("Leave the choice"), "{t}");
+        assert!(t.ends_with("Reader takes no directions for how to speak: it read plainly") && t.contains("Moira (English, woman): "), "{t}");
+        sound::HAS.set(vec![]);
+        let (_, _, card, ..) = run(json!({"kind": "voice", "prompt": "The end.", "count": 2, "voice": "Moira"}), true);
+        assert!(card["takes"][0]["files"][0]["name"] == "Reading 1" && card["takes"][0]["files"][1]["name"] == "Reading 2" && card["takes"][0]["files"][0]["voice"].is_null(), "{card}");
+        assert!(!seen.lock().unwrap().last().unwrap().contains("instructions"), "one that takes no directions gets none");
+        // no list, but directions: what was wished of the voice is one of them, and the choice is the user's
+        sounds(&url, v.clone(), m.clone());
+        sound::HAS.set(vec![]);
+        let (t, ..) = run(json!({"kind": "voice", "prompt": "The end.", "count": 2, "voice": "an old man", "how": "slowly", "put": "assets/end.mp3"}), true);
+        assert!(seen.lock().unwrap().last().unwrap().contains(r#""instructions":"an old man. slowly""#) && t.contains("(slowly): ") && t.contains("Reader has no list of voices: it went by what you wrote of the voice. How alike") && t.contains("Leave the choice to the user") && t.ends_with("puts the one they choose at assets/end.mp3"), "{t}");
+        // names alone: the agent is told them
+        sounds(&url, v.clone(), m.clone());
+        sound::HAS.set(sound::tests::named(&["tabitha", "bram"]));
+        assert!(run(json!({"kind": "voice", "prompt": "The end.", "voice": "a calm man"}), true).0.ends_with("Its list says only the voices' names, not what they are like: Tabitha, Bram. Name one if this does not suit"));
+        assert!(!run(json!({"kind": "voice", "prompt": "The end.", "voice": "bram"}), true).0.contains("Its list says") && !run(json!({"kind": "voice", "prompt": "The end."}), true).0.contains("Its list says"));
+        // what cannot be read, and what is asked about first: by the letters, for each voice
+        sounds(&url, Maker { most: Some(20), ..v.clone() }, m.clone());
+        let before = seen.lock().unwrap().len();
+        let (t, failed, ..) = run(json!({"kind": "voice", "prompt": "This one is too long for it."}), true);
+        assert!(failed && t.starts_with("Not made: Reader reads at most 20 letters at a time, and these are 28"), "{t}");
+        assert!(run(json!({"kind": "voice"}), true).0.contains("prompt has the words to read") && run(json!({"kind": "music", "prompt": " "}), true).0.contains("what it should sound like"));
+        sounds(&url, v.clone(), m.clone());
+        let (t, failed, card, asked, _) = run(json!({"kind": "voice", "prompt": "word ".repeat(1000).trim(), "count": 3}), false);
+        assert!(failed && t.contains("the user said no") && asked[0]["title"] == "Have 3 voices read this for about $0.15?" && card["state"] == "failed" && seen.lock().unwrap().len() == before, "{asked:?}");
+        // music: one at a time, whatever is asked for
+        let (t, failed, card, ..) = run(json!({"kind": "music", "prompt": "a calm harp, no vocals", "title": "Theme", "count": 3, "put": "assets/theme.png"}), true);
+        assert_eq!((t, failed), (format!("Made by Lyre through X, $0.04. The user hears it on a card.\n1. {}{sep}theme-1.mp3", base.display()), false));
+        assert!(card["kind"] == "music" && card["want"] == 1 && card["put"].is_null() && card["words"].is_null(), "a picture's place is none for it: {card}");
+        std::fs::write(dir.join("a.mp3"), mp3("a")).unwrap();
+        std::fs::write(dir.join("a.txt"), "x").unwrap();
+        assert!(run(json!({"kind": "music", "prompt": "x", "from": ["a.mp3"]}), true).0.contains("Lyre makes music from words alone"));
+        sounds(&url, v.clone(), Maker { edits: true, ..m.clone() });
+        assert!(!run(json!({"kind": "music", "prompt": "x", "from": ["a.mp3"]}), true).1 && run(json!({"kind": "music", "prompt": "x", "from": ["a.txt"]}), true).0.contains("is no track that can be sent") && run(json!({"kind": "music", "prompt": "x", "from": "no.mp3"}), true).0.contains("there is no file"));
+        // a kind nobody makes
+        assert!(run(json!({"kind": "picture", "prompt": "x"}), true).0.starts_with("Not made: no model makes pictures: the user picked none"));
+        let q = |m: &Maker, v: Value| question(m, 1, 1.0, &v).map(|q| format!("{} {}", q["title"].as_str().unwrap(), q["text"].as_str().unwrap()));
+        let s = Maker { each: Each::Second, price: Some(0.0025), ..m.clone() };
+        assert_eq!([q(&m, json!({})), q(&s, json!({})), q(&s, json!({"seen": {"x:t": {"cost": 0.02}}})), q(&Maker { price: Some(0.1), ..m.clone() }, json!({}))], [None, Some("Make this sound? The price depends on how long it gets X takes $0.0025 a second from Lyre, for 2 minutes at most. What it cost is shown afterwards.".into()), None, Some("Make this track for about $0.10? Lyre through X.".into())]);
+        makes(None);
+        sound::HAS.set(vec![]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_user_has_words_read_and_a_tune_changed() {
+        with_key();
+        let dir = temp("ownsound");
+        std::fs::create_dir_all(dir.join("assets/audio")).unwrap();
+        let n = std::sync::atomic::AtomicUsize::new(0);
+        let (url, seen) = stand_in(move |line, _, _| { let x = mp3(&format!("{}", n.fetch_add(1, SeqCst))); if line.contains("chat") { (200, format!("data: {}\n\n", json!({"choices": [{"delta": {"audio": {"data": crate::mcp::base64(x.as_bytes())}}}]}))) } else { (200, x) } });
+        let (v, m) = sounds(&url, voice(), music());
+        let place = Place { cwd: dir.clone(), base: dir.join("own"), chat: "c".into() };
+        let (say, all) = listener();
+        let newest = || all.lock().unwrap().iter().rev().find_map(|v| v.get("made")).cloned().unwrap();
+        let names = |m: &Value, t: usize| m["takes"][t]["files"].as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap().to_string()).collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(" ");
+        let (made, work) = own(&json!({"job": "voice", "words": "The fox is here.", "want": 2}), place.clone(), say.clone()).unwrap();
+        assert!(made["kind"] == "voice" && made["words"] == "The fox is here." && made["put"] == "assets/audio/the-fox-is-here.mp3" && made["state"] == "making", "{made}");
+        work();
+        let c = newest();
+        assert!(names(&c, 0) == "Daniel Moira" && c["news"] == true && c["state"] == "done", "{c}");
+        // others are others; a changed one is the same voice, told how
+        again(&c, &json!({"do": "more", "take": 0}), place.clone(), say.clone()).unwrap()();
+        let c = newest();
+        assert!(names(&c, 1) == "Greta Klaus" && c["takes"][1]["said"] == "Others", "{c}");
+        let i = c["takes"][0]["files"].as_array().unwrap().iter().position(|f| f["name"] == "Daniel").unwrap();
+        again(&c, &json!({"do": "change", "take": 0, "one": i, "text": "like a secret"}), place.clone(), say.clone()).unwrap()();
+        let c = newest();
+        assert!(names(&c, 2) == "Daniel" && c["takes"][2]["files"][0]["note"] == "English, man, like a secret" && c["takes"][2]["from"] == json!([0, i]) && seen.lock().unwrap().last().unwrap().contains(r#""instructions":"like a secret""#), "{c}");
+        // into the project, under its own ending where the place wants another that cannot be had (this is no whole MP3)
+        let p = put(&c, &json!({"take": 2, "one": 0}), &dir).unwrap();
+        assert!(p["put"] == "assets/audio/the-fox-is-here.mp3" && dir.join("assets/audio/the-fox-is-here.mp3").is_file());
+        let mut w = c.clone();
+        w["put"] = json!("assets/line.wav");
+        assert_eq!(put(&w, &json!({"take": 2, "one": 0}), &dir).unwrap()["put"], "assets/line.mp3");
+        let (note, _) = told([&p].into_iter()).unwrap();
+        assert!(note.starts_with("[tazuna: the user had these made without you") && note.contains("(Daniel); the one the user chose is in the project as assets/audio/the-fox"), "{note}");
+        // one that takes no directions, and a text too long for it
+        sounds(&url, Maker { edits: false, most: Some(10), ..v.clone() }, m.clone());
+        assert!(again(&c, &json!({"do": "change", "take": 0, "one": 0, "text": "x"}), place.clone(), say.clone()).err().unwrap().contains("takes no directions") && again(&c, &json!({"do": "more", "take": 0}), place.clone(), say.clone()).err().unwrap().contains("at most 10 letters"));
+        assert!(own(&json!({"job": "voice", "words": "more than ten letters"}), place.clone(), say.clone()).err().unwrap().contains("at most 10 letters") && own(&json!({"job": "video", "words": "x"}), place.clone(), say.clone()).is_err() && own(&json!({"job": "voice", "words": " "}), place.clone(), say.clone()).err() == Some("write what should be read".into()));
+        // a tune: one, changed by words alone, or by the tune itself where the model takes one
+        sounds(&url, v.clone(), m.clone());
+        let (made, work) = own(&json!({"job": "music", "words": "a calm harp", "want": 4}), place.clone(), say.clone()).unwrap();
+        assert!(made["want"] == 1 && made["put"] == "assets/audio/a-calm-harp.mp3", "{made}");
+        work();
+        let c = newest();
+        again(&c, &json!({"do": "change", "take": 0, "one": 0, "text": "with a flute"}), place.clone(), say.clone()).unwrap()();
+        assert!(seen.lock().unwrap().last().unwrap().contains(r"a calm harp\n\nBut with this change: with a flute") && newest()["takes"][1]["said"] == "With a flute");
+        sounds(&url, v, Maker { edits: true, ..m });
+        again(&c, &json!({"do": "change", "take": 0, "one": 0, "text": "with a flute"}), place.clone(), say.clone()).unwrap()();
+        assert!(seen.lock().unwrap().last().unwrap().contains("input_audio") && seen.lock().unwrap().last().unwrap().contains("Keep to the track that is attached"));
+        again(&c, &json!({"do": "more", "take": 0}), place.clone(), say.clone()).unwrap()();
+        assert!(newest()["takes"][1]["said"] == "Another" && again(&c, &json!({"do": "change", "take": 0, "one": 5, "text": "x"}), place.clone(), say.clone()).is_err());
+        makes(None);
+        assert!(own(&json!({"job": "music", "words": "x"}), place, say).err().unwrap().starts_with("no model makes music and sounds yet: pick one in Settings"));
+        sound::HAS.set(vec![]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The Mac turns an MP3 into the WAV a project wants (`afconvert`), and a WAV into an M4A.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_mac_makes_the_kind_of_file_the_place_wants() {
+        let dir = temp("as");
+        let at = dir.join("a.wav");
+        std::fs::write(&at, sound::wav(&(0..48_000).map(|i: i32| ((f64::from(i) * 0.05).sin() * 9000.0) as i16).flat_map(i16::to_le_bytes).collect::<Vec<_>>(), 24_000, 1)).unwrap();
+        let m4a = sound::converted(&at, "m4a").unwrap();
+        std::fs::write(dir.join("a.m4a"), &m4a).unwrap();
+        let back = sound::converted(&dir.join("a.m4a"), "wav").unwrap();
+        assert!(sound::kind(&m4a).unwrap().0 == "m4a" && (sound::secs(&back).unwrap() - 2.0).abs() < 0.2 && sound::converted(&at, "mp3").is_none() && sound::converted(&dir.join("no.wav"), "wav").is_none());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

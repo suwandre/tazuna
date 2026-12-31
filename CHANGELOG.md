@@ -16,6 +16,62 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.37.0 (2026-12-31): voices and music, by models you pick
+
+What changes for you:
+
+- **Have a text read aloud**: `/speak` and your line, or ask in the chat. Three voices read it, you play them on a card and choose. **Change it…** tells the same voice how to speak, and the next line can have the voice you chose last.
+- **Have music and sounds made**: `/music a slow theme for a forest, harp`, or ask in the chat. A theme goes round and round on its card, as it would in a game.
+- **Pick who does it once** in **Settings → Models by job** or with `/speak` and `/music`. OpenRouter, SubRouter, Mortera and Antseed have voices, some of them free; OpenRouter and SubRouter have music.
+- **Antseed's models make pictures and voices too**: 205 for pictures and 16 for voices today, at the cheapest seller's price, some free.
+- **A sound plays right in the answer**: what the agent made with a script, or a file it names, has a play button there, as pictures already show there. Before, you clicked its name. Any model can do this, without a music model.
+- **Every model of your providers is listed now.** 0.35.0 left out 28 without a word: uncensored ones, and those that only change a picture. What is special about one stands beside it.
+- **Make a picture from one of yours**: attach it at the box and write what should change.
+- **The price stands in the box before you send**, for these letters and this many voices. The rest is as with pictures: off until you pick a model, asked first from $0.10 on, files on your computer until one is put in a project.
+- The agent cannot hear what came out: it says so and leaves the choice to you.
+- One sound plays at a time: starting another stops the first, on every card and preview.
+- A card of a chat on another computer plays here, once both have this version. On the phone you see that something was made, not yet the sounds. [More](docs/GUIDE.md#have-a-text-read-aloud-or-music-made)
+
+| Asked for a chime as `assets/paid.wav` (Opus 5.6 low, 3 runs each, 2026-12-31) | 0.35.0 | 0.37.0 |
+|---|---:|---:|
+| the answer shows the sound | 0 of 3 | 3 of 3 |
+| the sentence that tells the agent so, tokens a request (cached) | about 95 | about 101 |
+
+The sentence was the one about pictures and diagrams, so those were asked for again (`bench/drawings`, round r2): Opus drew in 5 of 5 answers and in none of the 3 where nothing helps, DeepSeek V4.1 Flash in 8 of 8 and none of 8, as before. DeepSeek named the sound's file without showing it, both times; a file that is only named has its player under the answer. 32 runs, $0.005 and about 2% of a 5-hour window.
+
+| Tokens the tool adds to a conversation (Claude Haiku 5.5, 2026-12-31) | |
+|---|---:|
+| nothing picked | 0 |
+| pictures alone | as in 0.35.0, the same text |
+| voices alone, or music alone | 22 or 93 fewer than pictures |
+| all three | 228 more than pictures |
+
+| | 0.35.0 | 0.35.0 with these changes |
+|---|---|---|
+| binary, both built without the phone's page | 12,602,400 bytes | 12,718,192 bytes |
+| memory in the terminal, at rest after a start in an empty home folder (median of 3) | 16.0 MB | 16.2 MB |
+
+Tried with real models: voices at Mortera and free ones at OpenRouter. Real music has not been tried yet, only its documented way against a stand-in.
+
+Also in this version, settings typed in the desktop app:
+
+- **A setting typed with its value works in the desktop app and on the phone**, as in the terminal: `/subagents auto`, `/firecrawl off`, `/keep-warm`, `/recall`, `/route`, `/pause-at-limit`, `/listen`. Only the name alone was known there; with a value the line went to the model as a message. A typo comes back into the box and says what the setting takes.
+- **`/login`, `/mcp`, `/data`, `/hook`, `/model` and `/effort` with words after them open their page**, and the words stay in the box. `/resume` and words searches your chats for them.
+- **A key typed after `/login` no longer goes to the model**, in the terminal too.
+- **`/image`, `/speak` and `/music` know their model from the start on a busy computer too.** A window asked for it before the conversation was up, was refused and did not ask again, so it could say that no model is picked. A conversation closed that early left its program running until you quit.
+
+And for your projects and downloads:
+
+- **A project can say itself how it is checked**, in a file `.tazuna.json`: its test command, its type check in any language, and files a new worktree gets. Its commands run once you trust the folder. [More](docs/GUIDE.md#tests-and-automation)
+- **Auto asks on Windows too before a command that destroys something**, as PowerShell and cmd write it (`Remove-Item`, `del`, `Format-Volume`, `icacls` and more).
+- **On Linux, commands that review mode allows run in a sandbox** if `bwrap` (bubblewrap) is there and may be used: no network, no keys, nothing written outside the project and the cache folder. Without it you are asked, as before. One gap that macOS does not have: a file that runs later and is not there yet, such as `.envrc`, can be made in the project.
+- **Downloads are checked against `SHA256SUMS.txt`** by the installers and `tazuna upgrade`, beside the signature. Each release says which build on GitHub made its files.
+
+With `--diagnostics` (off by default), the errors an edit brings are shown to the model right after it:
+
+- **Go's compile errors are among them now.** Only what `go vet` finds itself was, since 0.0.12: before a compile error it puts another word.
+- **Rust's are too, on Windows as well**, where cargo writes `src\lib.rs`.
+
 ## 0.36.0 (2026-12-31): an Outbox for each computer
 
 What changes for you:

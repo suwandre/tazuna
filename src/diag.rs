@@ -83,14 +83,12 @@ fn check(dir: &Path, cwd: &Path) -> Result<Option<String>> {
     if !pkgs.is_empty() {
         let cmd = format!("go vet {}", pkgs.join(" "));
         // a Go tree compiles before the agent starts, so every error in a file it touched is its own
-        let errors = verify::run_raw(cwd, &cmd).1.lines().filter(|l| changed.iter().any(|f| f.ends_with(".go") && l.trim_start_matches("./").starts_with(&format!("{f}:")))).map(String::from).collect();
+        let errors = verify::run_raw(cwd, &cmd).1.lines().filter_map(|l| in_changed(l, ".go", &changed)).collect();
         found.push((cmd, errors));
     }
     if cwd.join("Cargo.toml").exists() && changed.iter().any(|f| f.ends_with(".rs") && cwd.join(f).exists()) {
         let cmd = "cargo check --quiet --message-format=short".to_string();
-        let errors = verify::run_raw(cwd, &cmd).1.lines()
-            .filter(|l| l.contains(": error") && changed.iter().any(|f| f.ends_with(".rs") && l.trim_start_matches("./").starts_with(&format!("{f}:"))))
-            .map(String::from).collect();
+        let errors = verify::run_raw(cwd, &cmd).1.lines().filter(|l| l.contains(": error")).filter_map(|l| in_changed(l, ".rs", &changed)).collect();
         found.push((cmd, errors));
     }
     let errors: Vec<String> = found.iter().flat_map(|(_, e)| e.iter().cloned()).collect();
@@ -110,6 +108,16 @@ fn check(dir: &Path, cwd: &Path) -> Result<Option<String>> {
         cmds.join("`, `"),
         shown.join("\n")
     )))
+}
+
+/// A compiler's line, if it is about one of the changed files (named as git does, with /). On Windows cargo and go write
+/// `src\lib.rs:1:24:`; it is passed on with / there, which every shell takes. Before a compile error go puts `vet: `.
+fn in_changed(line: &str, ending: &str, changed: &[String]) -> Option<String> {
+    let line = line.strip_prefix("vet: ").unwrap_or(line);
+    let end = line.find(&format!("{ending}:"))? + ending.len();
+    let path = line[..end].replace('\\', "/");
+    let path = path.trim_start_matches("./");
+    changed.iter().any(|f| f == path).then(|| format!("{path}{}", &line[end..]))
 }
 
 fn go_packages(cwd: &Path, changed: &[String]) -> Vec<String> {
@@ -171,6 +179,45 @@ mod tests {
         assert_eq!(check(&dir, &repo).unwrap(), None, "fixed: nothing to say");
         let s: Value = serde_json::from_str(&settings(Path::new("/x/it's/tazuna"), &dir)).unwrap();
         assert!(s["hooks"]["PostToolUse"][0]["hooks"][0]["command"].as_str().unwrap().starts_with(r"'/x/it'\''s/tazuna' diag '"));
+        std::fs::remove_dir_all(&repo).ok();
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Lines as cargo and go print them on each system (go 1.27, cargo 1.98).
+    #[test]
+    fn a_compilers_line_is_known_by_its_file_on_every_system() {
+        let changed = ["src/lib.rs".to_string(), "a/a.go".into(), "main.go".into()];
+        let said = |l: &str, e: &str| in_changed(l, e, &changed);
+        for l in ["src/lib.rs:1:24: error[E0308]: mismatched types: '\\n'", r"src\lib.rs:1:24: error[E0308]: mismatched types: '\n'"] {
+            assert_eq!(said(l, ".rs").as_deref(), Some(r"src/lib.rs:1:24: error[E0308]: mismatched types: '\n'"), "what follows the name stays as it is");
+        }
+        for l in ["vet: a/a.go:3:23: cannot use", r"vet: a\a.go:3:23: cannot use", "./a/a.go:3:23: cannot use", r".\a\a.go:3:23: cannot use"] {
+            assert_eq!(said(l, ".go").as_deref(), Some("a/a.go:3:23: cannot use"), "{l}");
+        }
+        assert_eq!(said("main.go:5:27: fmt.Printf format", ".go").as_deref(), Some("main.go:5:27: fmt.Printf format"));
+        for l in ["# x/a", "b/a/a.go:1:1: not this one", "src/lib.rs.go:1:1: nor this", "error: could not compile `x`", ""] {
+            assert_eq!(said(l, ".go"), None, "{l}");
+        }
+    }
+
+    /// Go's compile errors, which `go vet` words otherwise than what it finds itself: they went unreported (until 0.37.0).
+    #[test]
+    fn reports_go_compile_errors_and_what_vet_finds() {
+        if !std::process::Command::new("go").arg("version").output().is_ok_and(|o| o.status.success()) {
+            return;
+        }
+        let repo = std::env::temp_dir().join(format!("tazuna-diag-go-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&repo);
+        std::fs::create_dir_all(repo.join("a")).unwrap();
+        std::fs::write(repo.join("go.mod"), "module x\n\ngo 1.21\n").unwrap();
+        std::fs::write(repo.join("a/a.go"), "package a\n\nfunc F() int { return 1 }\n").unwrap();
+        sh(&repo, "git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm base");
+        let dir = prepare(&repo).unwrap();
+        for (now, want) in [("package a\n\nfunc F() int { return \"x\" }\n", "a/a.go:3:23: cannot use"), ("package a\n\nimport \"fmt\"\n\nfunc F() { fmt.Printf(\"%d\", \"x\") }\n", "a/a.go:5:")] {
+            std::fs::write(repo.join("a/a.go"), now).unwrap();
+            let msg = check(&dir, &repo).unwrap().unwrap_or_else(|| panic!("not reported: {:?}", verify::run_raw(&repo, "go vet ./a/").1));
+            assert!(msg.contains("go vet ./a/") && msg.contains(want), "{msg}");
+        }
         std::fs::remove_dir_all(&repo).ok();
         std::fs::remove_dir_all(&dir).ok();
     }

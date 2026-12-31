@@ -405,7 +405,7 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
 .prose-answer blockquote > :last-child { margin-bottom: 0; }
 /* an item with more than one paragraph */
 .prose-answer li > p { margin: 0 0 6px; }
-.prose-answer li:is(:has(> p), :has(> .tz-pics)) + li { margin-top: 10px; }
+.prose-answer li:is(:has(> p), :has(> .tz-pics), :has(> .tz-sounds)) + li { margin-top: 10px; }
 .prose-answer li > :last-child { margin-bottom: 0; }
 .prose-answer kbd { padding: 1px 5px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 5px; background: var(--card);
   font-family: var(--font-ui); font-size: 0.78em; white-space: nowrap; }
@@ -470,6 +470,13 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
 .prose-answer .tz-pic.small { margin: 0; } .prose-answer .tz-pic.small .tz-shot { border-radius: 6px; } .prose-answer .tz-pic.small .tz-shot > img { max-height: 220px; } .prose-answer .tz-pic.small .tz-pic-wait { height: 80px; }
 .prose-answer .tz-pic-row { display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--muted); }
 .prose-answer .tz-pic-row > svg { flex: none; }
+/* sounds where the answer names them: a card, a row each, its name before the player or, where there is little room, over it */
+.prose-answer .tz-sounds { margin: 14px 0 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font: 12.5px/1.45 var(--font-ui); container-type: inline-size; }
+.tz-sound { display: flex; align-items: center; } .tz-sound + .tz-sound { border-top: 1px solid var(--line-soft); }
+.tz-sound-name { flex: 0 0 168px; min-width: 0; padding-left: 14px; } .tz-sound-name > * { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .tz-sound-name > span:first-child:not(:last-child) { color: var(--ink); font-weight: 500; }
+.prose-answer .tz-sound-file { width: fit-content; padding: 0; color: var(--muted); font: 11.5px/1.5 var(--font-mono); text-align: left; } .prose-answer button.tz-sound-file:hover { background: none; color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; }
+.tz-sound-play { display: grid; align-items: center; flex: 1; min-width: 0; min-height: 62px; user-select: none; -webkit-user-select: none; } .prose-answer .tz-sound-play p { margin: 0; } .tz-sound.small { min-width: 250px; } .tz-sound.small .tz-sound-play { min-height: 50px; }
+@container (max-width: 440px) { .tz-sound { display: block; } .tz-sound-name { padding: 10px 14px 0; } }
 /* a diagram, in the code block's frame: no smaller than three quarters of its size, then it scrolls by itself */
 .prose-answer .code-head > .tz-diagram-as { overflow: visible; margin-left: -10px; font-family: inherit; } .tz-diagram-as > [role=radiogroup] { font-size: 12px; }
 /* a drawing wider than the column fades where more of it is (Diagram.tsx): cut clean, its last box out of sight, it looked

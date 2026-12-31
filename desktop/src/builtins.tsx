@@ -8,7 +8,7 @@ import { PlanSection } from "./components/Plan";
 import { StatsSection } from "./components/Stats";
 import { NewChatButton, OpenFolderButton, SettingsRow } from "./components/Sidebar";
 import { Step } from "./components/Step";
-import { MessageChange, MessageFailure, MessageImages, MessageMeta, UserMessage } from "./components/Transcript";
+import { MessageChange, MessageFailure, MessageImages, MessageMeta, MessageSounds, UserMessage } from "./components/Transcript";
 import { Suspense } from "react";
 import { Markdown } from "./lib/markdown";
 import { slots } from "./lib/slots";
@@ -44,6 +44,7 @@ slots.register({ id: "message.user.default", slot: "message.user", order: 10, so
 slots.register({ id: "message.text.markdown", slot: "message.text", order: 10, source: own, render: ({ text, live }: { text: string; live?: boolean }) => <Markdown text={text} live={live} /> });
 slots.register({ id: "message.failure", slot: "message.after", order: 5, source: own, render: MessageFailure });
 slots.register({ id: "message.images", slot: "message.after", order: 8, source: own, render: MessageImages });
+slots.register({ id: "message.sounds", slot: "message.after", order: 8, source: own, render: MessageSounds });
 slots.register({ id: "message.change", slot: "message.after", order: 10, source: own, render: MessageChange });
 slots.register({ id: "message.subagents", slot: "message.after", order: 15, source: own,
   render: ({ message }: { message: Message }) => (message.role === "agent" && message.subs?.length ? <Suspense fallback={null}><SubPart part="SubCard" message={message} /></Suspense> : null) });
