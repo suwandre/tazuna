@@ -3137,9 +3137,14 @@ pub fn st(c: Color) -> Style {
 
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-/// A step's or a reply's spinner; a chat whose computer can't be reached stands still.
-fn spin_of(s: &Session, v: &View) -> &'static str {
-    if s.on.as_ref().is_some_and(|o| o.off.is_some()) { "○" } else { spinner(v.clock_ms) }
+/// A step's or a reply's spinner, in its colour; a chat whose computer can't be reached stands still, and so does one held
+/// until the plan has room again.
+fn spin_of(s: &Session, v: &View, th: &Theme) -> (&'static str, Color) {
+    match (s.on.as_ref().is_some_and(|o| o.off.is_some()), &s.paused) {
+        (true, _) => ("○", th.accent),
+        (_, Some(_)) => ("‖", th.warn),
+        _ => (spinner(v.clock_ms), th.accent),
+    }
 }
 
 pub fn spinner(clock_ms: f64) -> &'static str {
@@ -3162,6 +3167,10 @@ pub fn activity(s: &Session, v: &View, th: &Theme) -> (&'static str, String, Col
     }
     if s.on.as_ref().is_some_and(|o| o.off.is_some()) {
         return ("", "only to read".into(), th.faint);
+    }
+    // held until the plan has room again (pause.rs): nothing moves, so no spinner
+    if let Some((_, until, _)) = &s.paused {
+        return ("", format!("paused until {}", crate::pause::moment(*until)), th.warn);
     }
     if let Some(secs) = s.retry_in(v.clock_ms) {
         return (spin, if secs > 0.0 { format!("retrying in {}", wait_str(secs)) } else { "retrying".into() }, th.err);
@@ -4131,7 +4140,7 @@ pub fn transcript_rows(s: &Session, v: &View, th: &Theme, o: &Opts, width: usize
     out.shade = v.hover.filter(|o| *o < TASK_ROW).map(|o| (o, if matches!(s.blocks.get(o), Some(Block::Prompt(_))) { th.field } else { th.surface }));
     // the run at work, at the live end: rows of no block, so a new block's fade leaves them be (design review 13)
     let before = out.lines.len();
-    if working(s, v) && out.len() > 0 {
+    if (working(s, v) || s.paused.is_some()) && out.len() > 0 {
         out.gap(wrap(working_row(s, v, th), width.max(10), &[Span::raw("   ")]));
     }
     // messages typed during the run wait under it, dim, until they go: they were drawn as sent, amid its retries (design
@@ -4145,6 +4154,9 @@ pub fn transcript_rows(s: &Session, v: &View, th: &Theme, o: &Opts, width: usize
         let n = s.queued.len();
         let who = if s.on_claude() { "Claude" } else { "the model" };
         let when = match (s.activity != Activity::Verifying, n) {
+            // held until the plan has room again: the row above says when
+            _ if s.paused.is_some() && n == 1 => "queued, goes then".to_string(),
+            _ if s.paused.is_some() => format!("{n} queued, they go then"),
             (true, 1) => format!("queued, {who} reads it after this step"),
             (true, _) => format!("{n} queued, {who} reads them after this step"),
             (_, 1) => "queued, goes after this reply".to_string(),
@@ -4271,6 +4283,11 @@ pub fn working(s: &Session, v: &View) -> bool {
 /// The working row: the pulsing Ai spinner, "Working" with one cell lit in the accent, then the time, output so far
 /// and current step. Zero generic system-font kanji inline.
 fn working_row(s: &Session, v: &View, th: &Theme) -> Line<'static> {
+    if let Some((window, until, _)) = &s.paused {
+        let facts = [format!("goes on {}", crate::pause::when(*until)), "/pause-at-limit skip: now".into()];
+        return Line::from(vec![Span::styled(whole(&format!("Paused at 99% of the {window}")), st(th.warn).add_modifier(Modifier::BOLD)),
+            Span::styled(format!("  {}", facts.iter().map(|f| whole(f)).collect::<Vec<_>>().join("\u{a0}\u{a0} ")), st(th.faint))]);
+    }
     const WORD: &str = "Working";
     let frame = (v.clock_ms / 80.0) as usize;
     let pulse = 0.5 + 0.5 * (frame as f64 / 20.0 * std::f64::consts::TAU).cos();
@@ -5251,7 +5268,7 @@ fn tool_rows(under: bool, t: &Tool, s: &Session, v: &View, th: &Theme, o: &Opts,
         // cut off when its run was stopped: it has an end and no result
         None if t.done_ms.is_some() => ("■", th.dim),
         None if behind(t, s, v) => ("·", th.faint),
-        None => (spin_of(s, v), th.accent),
+        None => spin_of(s, v, th),
         Some(_) if t.declined() || t.stopped() => ("■", th.dim),
         Some(_) if t.failed() => ("✗", th.err),
         // a pipe hides how it went
@@ -8936,6 +8953,17 @@ mod tests {
         let screen = render(&s, &v);
         assert!(screen.contains("✓ ran      ls") && screen.contains("running  make all") && screen.contains("running  make docs") && !screen.contains("thinking"), "one of three ended: {screen}");
         assert!(screen.matches("2 queued, Claude reads them after this step").count() == 1 && screen.contains("and the changelog"), "{screen}");
+        // held until the plan has room again (pause.rs): said once at the end and in the status, nothing spins, and what
+        // waits has not begun
+        let run = s.paused.replace(("week".into(), 1_800_000_000, 5800.0));
+        let render = |s: &Session, v: &View| render(s, v).replace('\u{a0}', " ");
+        let screen = render(&s, &v);
+        assert!(run.is_none() && screen.contains("Paused at 99% of the week") && screen.contains("goes on ") && screen.contains("/pause-at-limit skip: now")
+            && screen.contains("2 queued, they go then") && !screen.contains("Working") && screen.contains("‖ next     make all") && !screen.contains("running"), "{screen}");
+        assert!(activity(&s, &v, v.design.theme()).1.starts_with("paused until ") && activity(&s, &v, v.design.theme()).0.is_empty());
+        let was = std::mem::replace(&mut s.activity, Activity::Done); // nothing at work: a message that waits
+        assert!(render(&s, &v).contains("Paused at 99% of the week"), "{}", render(&s, &v));
+        (s.activity, s.paused) = (was, None);
         // another model does so too (engine.rs `take_in`); what comes while the tests run waits for them
         let was = (std::mem::replace(&mut s.model, "deepseek-v4.1-flash".into()), s.activity);
         assert!(render(&s, &v).contains("2 queued, the model reads them after this step"), "{}", render(&s, &v));

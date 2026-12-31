@@ -182,15 +182,19 @@ export const batchOf = (v: View | null | undefined, refused: ReadonlyMap<number,
   return (v?.subagents ?? []).filter((s) => s.block > last || s.status === "running");
 };
 
+/** Nothing is at work in it: no reply, and no message held until the plan has room again. */
+export const atRest = (v: Pick<View, "activity" | "paused">) => ["Ready", "Done"].includes(v.activity) && !v.paused;
+
 /** A running reply's clock: when it began and how long questions held it (the time a question waited for you is no work:
  * "Worked 14 s" for a 2 s turn after an approval, design review 14). Kept from every view of its conversation, on screen
  * or not; a new message or the reply's end (a Retry is a new reply) starts it again. The live count is now - start - paused. */
 export type Clock = { turn: number; start: number; paused: number; at?: number };
 export function clockOf(c: Clock | undefined, v: View, now: number): Clock | undefined {
   if (["Ready", "Done"].includes(v.activity)) return undefined;
-  const turn = promptsIn(v), k: Clock = c?.turn === turn ? { ...c } : { turn, start: now, paused: 0 };
-  if (v.asking && k.at == null) k.at = now;
-  else if (!v.asking && k.at != null) { k.paused += now - k.at; k.at = undefined; }
+  // (a pause for the plan is no work either)
+  const turn = promptsIn(v), k: Clock = c?.turn === turn ? { ...c } : { turn, start: now, paused: 0 }, held = !!v.asking || !!v.paused;
+  if (held && k.at == null) k.at = now;
+  else if (!held && k.at != null) { k.paused += now - k.at; k.at = undefined; }
   return k;
 }
 
@@ -348,7 +352,7 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
     else if (b.kind === "tool") {
       const t: ToolStep = { kind: "tool", id: b.id, name: b.name, verb: verb(b.name, b.input), target: b.input ? target(b.input, v.cwd) : "", secs: b.secs ?? 0, ok: !b.error && !b.tests?.[1],
         running: b.running, stopped: b.stopped, declined: b.declined, refused: b.refused, unclear: b.unclear, input: b.input, result: b.declined && !b.refused ? undefined : b.result ?? undefined,
-        waiting: !!(b.running && v.asking), cwd: v.cwd, sub: byCall.get(b.id), tests: b.tests };
+        waiting: !!(b.running && v.asking), paused: !!(b.running && v.paused), cwd: v.cwd, sub: byCall.get(b.id), tests: b.tests };
       if (isBrowser(b.name)) { const { verb: did, target: to, detail } = browsedSaid(b.input, b.result); t.verb = did; t.target = to; t.detail = detail; }
       if (isHear(b.name)) { if (pageSound(b.input?.path)) t.target = PAGE_SOUND; if (b.result && !b.error) t.detail = heardLong(b.result); }
       // a look at earlier conversations: the words searched for and how many it found, one read by its title
@@ -843,7 +847,7 @@ export const unsaved = (v: View | null, refused?: ReadonlyMap<number, string>) =
  * still to wait for the last one sent to be taken (one more message of yours in the view; a command that adds none counts
  * after 2 s), 0 now. */
 export function heldTurn(v: View | null, last: { prompts: number; at: number } | undefined, now: number): number {
-  if (!v || !["Ready", "Done"].includes(v.activity) || v.asking) return -1;
+  if (!v || !atRest(v) || v.asking) return -1;
   const prompts = promptsIn(v), wait = last ? 2000 - (now - last.at) : 0;
   return last && prompts <= last.prompts && wait > 0 ? wait : 0;
 }
@@ -872,7 +876,7 @@ export const askedBefore = (v: View | null | undefined, onWay: Sent[]) => prompt
  * command that adds none is done with once idle for 2 s. */
 export function landed(v: View | null, f: Sent & { at: number }, now: number): boolean {
   if (!v) return false;
-  return there(v, f) ? !!v.session_id : ["Ready", "Done"].includes(v.activity) && now - f.at > 2000;
+  return there(v, f) ? !!v.session_id : atRest(v) && now - f.at > 2000;
 }
 
 /** Whether the view shows that message: as a turn, or waiting in the core behind a reply. */
@@ -880,7 +884,7 @@ export const shown = (v: View, f: Sent): boolean => queued(v).some((t) => t.trim
 
 /** A view whose core is gone: what it had written stays, and nothing in it runs or asks any more (it said "Working" for
  * good, P0 review). */
-export const coreGone = (v: View, now = Date.now()): View => ({ ...v, activity: "Done", asking: null, live: null, waiting: null, compacting: false, stopping: false,
+export const coreGone = (v: View, now = Date.now()): View => ({ ...v, activity: "Done", asking: null, paused: null, live: null, waiting: null, compacting: false, stopping: false,
   blocks: v.blocks.map((b) => (b.kind === "tool" && b.running ? { ...b, running: false, stopped: true } : "live" in b && b.live ? { ...b, live: false } : b)),
   tasks: v.tasks?.map((t) => (t.running ? { ...t, running: false, status: "stopped" } : t)),
   subagents: v.subagents?.map((s) => (s.status === "running" ? { ...s, status: "stopped" as const, stopping: false, ended_at: now } : s)) });

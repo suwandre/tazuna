@@ -5,7 +5,7 @@
 //! next message resumes the session with `--resume`.
 
 use crate::session::HISTORY;
-use crate::{diag, review, route::{Lane, Profile}, runlog::{self, Run}, verify};
+use crate::{diag, pause, review, route::{Lane, Profile}, runlog::{self, Run}, verify};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::{
@@ -1228,6 +1228,13 @@ pub struct Live {
     task: String,
     task_reviewed: bool,
     diag_dir: Option<PathBuf>,
+    /// The pause at 99% of the plan (pause.rs): the conversation's folder its hook reads, what is full now (a test's own), the
+    /// pause as it was last told, when it was looked at, and up to which window's end the user said to go on.
+    pause_dir: Option<PathBuf>,
+    plan_full: fn() -> Option<pause::Full>,
+    paused: Option<pause::Full>,
+    pause_looked: Option<Instant>,
+    go_on_until: u64,
     /// Add the repo's CLAUDE.md / AGENTS.md to the system prompt (lean profile; the repo profile lets Claude Code load them).
     pub project_instructions: bool,
     /// The repo's nested instruction files, listed on a thread as the session opens: the first message started the agent
@@ -1429,6 +1436,11 @@ impl Live {
             warm_looked: None,
             tasks_done: None,
             diag_dir: None,
+            pause_dir: None,
+            plan_full: if cfg!(test) { || None } else { pause::full },
+            paused: None,
+            pause_looked: None,
+            go_on_until: 0,
             project_instructions: true,
             instruction_files: Some(listing),
             profile: Profile::Lean,
@@ -1822,7 +1834,8 @@ impl Live {
         // that turn (`hand_back`), not into the one thrown away; and behind anything held before it
         // behind a hand-off that waits only for background commands, it starts now (send_held lets it pass)
         let behind = self.held.iter().any(|h| h.2.is_none()) || (!self.held.is_empty() && !self.runs.is_empty());
-        let held = self.verifying || self.handoff.is_some() || behind;
+        // and until the plan has room again (`hold`); one sent into a run at work goes with its next step, which waits itself
+        let held = self.verifying || self.handoff.is_some() || behind || (self.runs.is_empty() && self.hold().is_some());
         // the agent takes it itself, into the running turn at its next step or once that ends (claude; the own loop since
         // 2026-12-26, engine.rs `take_in`): until it does it waits on screen (`taken`). It stood as sent at once, its answer
         // pages below it (review 43)
@@ -2993,6 +3006,11 @@ impl Live {
 
     fn interrupt_with(&mut self, cancel_queued: bool) -> Option<(f64, Value)> {
         let lag = self.clicked_w.take().map(|c| wall_now().saturating_sub(c));
+        // a message that waits for the plan's next window, with nothing at work, is not sent: back in the box
+        if self.runs.is_empty() && !self.verifying && self.paused.is_some() {
+            self.give_back_held();
+            return None;
+        }
         // nothing runs: nothing to stop. A stop sent then stayed marked as waiting for its answer, and the next run was
         // killed as "the model did not respond" a moment after it began (review 16: a Retry after a model change)
         if self.idle() && self.pending.is_empty() {
@@ -3138,6 +3156,9 @@ impl Live {
             match msg {
                 Msg::Line(l) => {
                     let Ok(mut e) = serde_json::from_str::<Value>(&l) else { continue };
+                    if e["type"] == "rate_limit_event" && self.provider.is_none() && !cfg!(test) {
+                        pause::note(&e); // for every tazuna here
+                    }
                     if e["type"] == "system" && e["subtype"] == "init" {
                         // who pays claude's runs (models::claude_payer): its key's source, and the billing variables set in
                         // the environment it runs in (this one), written into the init by name for the session and its replays
@@ -3556,11 +3577,78 @@ impl Live {
             out.push(self.kill(&format!("stopped ({who} did not respond, process restarted)")));
             out.append(&mut self.outbox);
         }
-        // a hand-off that waited for the agent's background commands to end (`send_held`)
+        // a hand-off that waited for the agent's background commands to end, a message for the plan's next window (`send_held`)
+        out.extend(self.watch_pause());
         if self.runs.is_empty() && !self.verifying && !self.held.is_empty() {
             out.extend(self.send_held());
         }
         out
+    }
+
+    /// Whether this conversation pauses when the plan is full: claude's own, on the plan. An automation waits for the window
+    /// before it starts (automations.rs), and its runs have a time limit.
+    fn pauses(&self) -> bool {
+        self.provider.is_none() && !self.own_engine && self.alone.is_none()
+    }
+
+    /// The full window this conversation waits for (pause.rs), unless the user said to go on.
+    fn hold(&self) -> Option<pause::Full> {
+        self.pauses().then(|| (self.plan_full)()).flatten().filter(|f| f.until > self.go_on_until)
+    }
+
+    /// Whether what is sent now waits for the plan's next window: no general question goes to a chat meanwhile, which is
+    /// Claude on the same plan.
+    pub fn waits_for_plan(&self) -> bool {
+        self.hold().is_some()
+    }
+
+    /// The hook that holds a run between two steps, with the folder it looks in.
+    fn pause_hook(&mut self) -> Result<Option<Value>> {
+        let dir = match &self.pause_dir {
+            Some(d) => d.clone(),
+            None => {
+                let d = std::env::temp_dir().join(format!("tazuna-pause-{}-{}", std::process::id(), new_uuid()));
+                crate::platform::private_dir(&d, false)?;
+                if self.go_on_until > 0 {
+                    pause::go_on(&d, self.go_on_until)?;
+                }
+                self.pause_dir.insert(d).clone()
+            }
+        };
+        Ok(pause::settings(&std::env::current_exe().context("locating the tazuna binary")?, &dir))
+    }
+
+    /// The pause as it begins and ends, for the screen and the recording: a step held by the hook, or a message that waits
+    /// here. Looked at twice a second.
+    fn watch_pause(&mut self) -> Option<(f64, Value)> {
+        if self.pause_looked.is_some_and(|t| t.elapsed().as_millis() < 500) {
+            return None;
+        }
+        self.pause_looked = Some(Instant::now());
+        let now = self.hold().filter(|_| match self.runs.is_empty() {
+            true => !self.held.is_empty() && !self.verifying,
+            false => self.pause_dir.as_deref().is_some_and(pause::waits),
+        });
+        if now == self.paused {
+            return None;
+        }
+        self.paused = now;
+        let e = match &self.paused {
+            Some(f) => json!({"type": "harness_paused", "window": f.window, "until": f.until}),
+            None => json!({"type": "harness_resumed"}),
+        };
+        Some(self.record(e))
+    }
+
+    /// The user goes on in this conversation although the plan is nearly used up: up to the end of the window it waits for.
+    pub fn go_on(&mut self) -> Result<()> {
+        let Some(f) = self.hold() else { return Ok(()) };
+        if let Some(d) = &self.pause_dir {
+            pause::go_on(d, f.until)?;
+        }
+        self.go_on_until = f.until;
+        self.pause_looked = None;
+        Ok(())
     }
 
     /// Keeps the cache of a conversation at rest for another hour, where the session says it is time (session.rs `warm_due`;
@@ -3936,7 +4024,7 @@ impl Live {
     #[inline(never)]
     fn send_held(&mut self) -> Vec<(f64, Value)> {
         let mut out: Vec<(f64, Value)> = (self.runs.is_empty() && !self.verifying).then(|| self.hand_back()).flatten().into_iter().collect();
-        while self.runs.is_empty() && !self.verifying {
+        while self.runs.is_empty() && !self.verifying && self.hold().is_none() {
             // a hand-off replaces the agent's process: not while its background commands run or may still wake it (`poll`
             // comes back for it)
             let busy = !self.tasks.is_empty() || self.tasks_done.is_some_and(|t| t.elapsed().as_secs() < 5);
@@ -4599,6 +4687,11 @@ impl Live {
             pre.push(json!({"matcher": "Bash", "hooks": [{"type": "command", "command": "rtk hook claude"}]}));
             settings["hooks"]["PreToolUse"] = json!(pre);
         }
+        if self.pauses() && self.profile != Profile::Chat && let Some(h) = self.pause_hook()? {
+            let mut pre = settings["hooks"]["PreToolUse"].as_array().cloned().unwrap_or_default();
+            pre.push(h);
+            settings["hooks"]["PreToolUse"] = json!(pre);
+        }
         if let Some(m) = &self.advisor {
             settings["advisorModel"] = json!(m);
         }
@@ -4693,7 +4786,7 @@ impl Live {
 
 impl Drop for Live {
     fn drop(&mut self) {
-        if let Some(d) = self.diag_dir.take() {
+        for d in [self.diag_dir.take(), self.pause_dir.take()].into_iter().flatten() {
             let _ = std::fs::remove_dir_all(d);
         }
         if self.mode != "headless" {
@@ -5908,6 +6001,66 @@ mod tests {
         live.leave("  ");
         assert!(live.unsent == 0 && left(&dir).is_empty() && !dir.join("runs.jsonl").exists());
         drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The plan at 99% (pause.rs): a message waits here with nothing started, a run's next step waits in the hook claude was
+    /// given, both are said once and go on after the reset; a stop puts the message back in the box, "go on now" holds for
+    /// that window alone, and only claude's own conversations on the plan wait at all.
+    #[cfg(unix)]
+    #[test]
+    fn a_full_plan_holds_messages_and_steps_until_the_window_starts_again() {
+        use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+        static UNTIL: AtomicU64 = AtomicU64::new(0);
+        let look = |live: &mut Live| {
+            live.pause_looked = None;
+            live.poll().into_iter().map(|(_, e)| e).filter(|e| ["harness_paused", "harness_resumed", "harness_held_start", "harness_unqueued"].iter().any(|t| e["type"] == *t))
+                .map(|e| format!("{} {}", e["type"].as_str().unwrap().trim_start_matches("harness_"), e["text"].as_str().or(e["window"].as_str()).unwrap_or(""))).collect::<Vec<_>>()
+        };
+        let (mut live, dir) = stub::live("plan-full");
+        live.plan_full = || Some(UNTIL.load(Relaxed)).filter(|u| *u > 0).map(|until| pause::Full { window: "week", until });
+        UNTIL.store(5_000, Relaxed);
+        let (_, e) = live.send_typed("one").unwrap();
+        assert!(e["queued"] == true && live.held.len() == 1 && live.runs.is_empty() && live.child.is_none(), "{e}");
+        assert_eq!(look(&mut live), ["paused week"]);
+        assert!(look(&mut live).is_empty(), "said once");
+        // a stop: back in the box, nothing goes later; the window's stop (`interrupt`) as the terminal's
+        assert!(live.stop().is_none());
+        assert_eq!(look(&mut live), ["unqueued one", "resumed "]);
+        live.send_typed("one").unwrap();
+        look(&mut live);
+        assert!(live.interrupt().is_none() && live.interrupting.is_none());
+        assert_eq!(look(&mut live), ["unqueued one", "resumed "]);
+        // the window starts again: what waited goes
+        live.send_typed("one").unwrap();
+        live.send_typed("two").unwrap();
+        assert_eq!(look(&mut live), ["paused week"]);
+        UNTIL.store(0, Relaxed);
+        assert_eq!(look(&mut live)[..2], ["resumed ", "held_start one"]);
+        let args = stub::started(&dir);
+        let folder = live.pause_dir.clone().unwrap();
+        assert!(stub::flag(&args, "--settings").is_some_and(|x| x.contains("pause-hook") && x.contains(folder.to_str().unwrap())), "{args:?}");
+        // full again in the middle of a run: it is paused once a step waits, and a message goes to claude as ever
+        UNTIL.store(23_000, Relaxed);
+        assert!(look(&mut live).is_empty(), "a request under way is not held");
+        std::fs::write(folder.join(format!("wait-{}", std::process::id())), "").unwrap();
+        assert_eq!(look(&mut live), ["paused week"]);
+        live.go_on().unwrap();
+        assert!(live.hold().is_none() && std::fs::read_to_string(folder.join("go")).unwrap() == "23000", "the hook reads it there");
+        std::fs::remove_file(folder.join(format!("wait-{}", std::process::id()))).unwrap();
+        assert_eq!(look(&mut live), ["resumed "]);
+        UNTIL.store(41_000, Relaxed);
+        assert!(live.hold().is_some(), "the next window is another");
+        // not for another model, the own loop or an automation
+        live.alone = Some(String::new());
+        assert!(live.hold().is_none());
+        (live.alone, live.own_engine) = (None, true);
+        assert!(live.hold().is_none());
+        (live.own_engine, live.provider) = (false, Some(("https://api.example".into(), "KEY".into())));
+        assert!(live.hold().is_none());
+        live.go_on().unwrap();
+        drop(live);
+        assert!(!folder.exists(), "a hook that still waits ends with it");
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -92,9 +92,9 @@ const dollars = (typed: string) => typed.trim().replace(/^\$\s*/, "").replace(/^
 const amountText = (n: number) => n.toLocaleString("en-US", { useGrouping: false, maximumFractionDigits: 20 });
 
 /** The settings the core keeps, each as one word: what was asked and what came back are compared by it. */
-type Kept = "route" | "data" | "compact" | "reasoning" | "recall" | "warm" | "cap";
+type Kept = "route" | "data" | "compact" | "reasoning" | "recall" | "warm" | "pause" | "cap";
 const keptNow = (x: Settings): Record<Kept, string> => ({ route: x.route ? "on" : "off", data: x.data_any ? "any" : "trusted", compact: x.autocompact == null ? "default" : String(x.autocompact),
-  reasoning: x.reasoning_as_text === "off" ? "off" : "auto", recall: x.recall === false ? "off" : "on", warm: x.keep_warm === false ? "off" : "on", cap: x.spend_cap == null ? "none" : String(x.spend_cap) });
+  reasoning: x.reasoning_as_text === "off" ? "off" : "auto", recall: x.recall === false ? "off" : "on", warm: x.keep_warm === false ? "off" : "on", pause: x.pause_at_limit ? "on" : "off", cap: x.spend_cap == null ? "none" : String(x.spend_cap) });
 
 /** What was typed and not saved when Settings closed: there again when it opens (a key never is). */
 const left: { cap?: string; hook?: { cwd: string; text: string }; server?: { name: string; target: string } } = {};
@@ -587,6 +587,10 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
               {st.keep_warm !== undefined && <Row title="Keep Claude's cache warm" note={<>Leave a large conversation open and its cache lasts about 2½ hours instead of one, so coming back doesn't store it all again. Uses a little of your plan or API credit.{notSaved("warm")}</>}>
                 {saving("warm")}
                 <Switch label="Keep Claude's cache warm" on={(waiting.warm ?? keptNow(st).warm) === "on"} onChange={(on) => keep("warm", on ? "on" : "off", () => core.setKeepWarm(on))} />
+              </Row>}
+              {st.pause_at_limit !== undefined && <Row title="Pause Claude at 99% of the plan" note={<>Once 99% of your 5 hours or your week is used, Claude's chats wait between two steps and go on by themselves after the reset, while tazuna is open. Off, they run until the plan is used up, or into paid extra usage.{notSaved("pause")}</>}>
+                {saving("pause")}
+                <Switch label="Pause Claude at 99% of the plan" on={(waiting.pause ?? keptNow(st).pause) === "on"} onChange={(on) => keep("pause", on ? "on" : "off", () => core.setPauseAtLimit(on))} />
               </Row>}
               {st.reasoning_as_text !== undefined && <Row title="Send earlier reasoning back as text" note={<>Faster and cheaper; slightly less thorough.{notSaved("reasoning")}</>}>
                 {saving("reasoning")}

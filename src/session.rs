@@ -140,7 +140,7 @@ impl Blocks {
         self.list.get_mut(i)
     }
 
-    /// The tool calls that are still open (`f`), each to be ended.
+    /// The tool calls that are still open (`f`), each to be ended (or its time to be moved).
     fn end_tools(&mut self, f: impl Fn(&Tool) -> bool, mut end: impl FnMut(&mut Tool)) {
         for i in 0..self.list.len() {
             if matches!(&self.list[i], Block::Tool(t) if f(t)) {
@@ -999,6 +999,9 @@ pub struct Session {
     /// it lasts, not "thinking"; the view gives its start on the wall clock (`compacting_since`) for the window's timer.
     /// Over at claude's `compact_result`, the own loop's `status: null`, the boundary, a failure or the turn's end.
     pub compacting: Option<f64>,
+    /// It waits for the plan's next window (pause.rs): which one is full, when that ends (Unix seconds), and since when it
+    /// waits (ms into the session).
+    pub paused: Option<(String, u64, f64)>,
     /// The run in progress compacted the conversation (or tried to): its done block says so (`compaction`), so the window
     /// can say what its cost went into (a /compact's receipt read "$0.344 | 1 min 2 s" and nothing more, 2026-12-01).
     run_compacted: bool,
@@ -1201,7 +1204,7 @@ const WARM_TIMES: u32 = 2;
 const WARM_LIMIT: f64 = 90.0;
 const WARM_SAID: &str = "Claude's cache kept warm while you were away";
 
-pub const OWN_COMMANDS: [&str; 42] = ["add-dir", "agent", "automations", "good", "bad", "boss", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "exit", "explorer", "hook", "id", "jira", "keep-warm", "keys", "listen", "login", "loop", "mcp", "mode", "model", "new", "phone", "preset", "profile", "project", "recall", "resume", "review", "route", "verify", "rewind", "sync", "usage", "update", "vim"];
+pub const OWN_COMMANDS: [&str; 43] = ["add-dir", "agent", "automations", "good", "bad", "boss", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "exit", "explorer", "hook", "id", "jira", "keep-warm", "keys", "listen", "login", "loop", "mcp", "mode", "model", "new", "pause-at-limit", "phone", "preset", "profile", "project", "recall", "resume", "review", "route", "verify", "rewind", "sync", "usage", "update", "vim"];
 
 impl Session {
     pub fn new(prompt: &str, effort: &str) -> Self {
@@ -1265,6 +1268,7 @@ impl Session {
             waiting_note: None,
             check_at: None,
             compacting: None,
+            paused: None,
             run_compacted: false,
             run_heard: Vec::new(),
             retry: None,
@@ -1558,7 +1562,8 @@ impl Session {
     /// How long the work in progress has been at it by `now_ms` (0 when nothing runs): since its message, the call that
     /// began it, or the tests; the waits for the user's answers left out (`clock_off`).
     pub fn working_for(&self, now_ms: f64) -> f64 {
-        let asked = self.asked_ms + self.asking_since.map_or(0.0, |t| (now_ms - t).max(0.0));
+        let since = |t: f64| (now_ms - t).max(0.0);
+        let asked = self.asked_ms + self.asking_since.map_or(0.0, since) + self.paused.as_ref().map_or(0.0, |p| since(p.2));
         self.run_since.map_or(0.0, |r| (now_ms - r - asked).max(0.0))
     }
 
@@ -1584,6 +1589,7 @@ impl Session {
     #[inline(never)]
     fn clock_off(&mut self, at_ms: f64, secs: f64) -> f64 {
         self.answered(at_ms);
+        self.go_on(at_ms);
         let ran = if secs > 0.0 { secs * 1000.0 } else { self.run_since.map_or(0.0, |r| (at_ms - r).max(0.0)) };
         let ran = (ran - std::mem::take(&mut self.asked_ms)).max(0.0);
         self.busy_ms += ran;
@@ -1601,6 +1607,21 @@ impl Session {
             t.started_ms += (at_ms - since.max(t.started_ms)).max(0.0);
         }
         true
+    }
+
+    /// The pause as a window and a phone get it.
+    pub fn paused_now(&self) -> Option<Value> {
+        self.paused.as_ref().map(|(window, until, _)| json!({"window": window, "until": until, "at": crate::pause::moment(*until)}))
+    }
+
+    /// A pause for the plan ends at `at_ms`: it was no work, neither the run's nor the steps' it held.
+    fn go_on(&mut self, at_ms: f64) {
+        let Some((.., since)) = self.paused.take() else { return };
+        if self.run_since.is_none() {
+            return;
+        }
+        self.asked_ms += (at_ms - since).max(0.0);
+        self.blocks.end_tools(Tool::open, |t| t.started_ms += (at_ms - since.max(t.started_ms)).max(0.0));
     }
 
     /// The open questions are answered (or gone) at `at_ms`: their wait joins the run's time spent asking.
@@ -1788,6 +1809,8 @@ impl Session {
             // the provider holds the call open with no output yet (the core's keep-alive note): the window says so rather
             // than "thinking" (review 16: two minutes of "thinking" on a call that never started)
             "waiting": self.waiting_note,
+            // held until the plan has room again: which window is full, and when it starts anew (Unix seconds)
+            "paused": self.paused_now(),
             // the user's stop went and the run has not ended yet: the window says "Stopping…" (a stop of 8.7 s looked like
             // clicks that did nothing, 2026-12-12)
             "stopping": self.is_stopping(),
@@ -2218,6 +2241,7 @@ impl Session {
     /// closed in order said so itself (`harness_left`); a crash left them queued.
     pub fn process_gone(&mut self) {
         self.unsent.extend(self.queued.drain(..));
+        self.paused = None;
         if self.blocks.iter().rev().find_map(|b| if let Block::Done(d) = b { Some(d.cut) } else { None }) == Some(true) {
             self.unanswered = self.no_answer_yet();
         }
@@ -2460,7 +2484,7 @@ impl Session {
     fn quiet_since(&self) -> Option<f64> {
         // (claude going on by itself, a background task ended: its call is out, and no message or answer began the run yet)
         let at = self.heard_ms.max(self.run_since.or((self.activity == Activity::Waiting).then_some(0.0))?);
-        (self.compacting.is_none() && self.retry_in(at).is_none() && matches!(self.activity, Activity::Starting | Activity::Waiting | Activity::Thinking | Activity::Writing)
+        (self.compacting.is_none() && self.paused.is_none() && self.retry_in(at).is_none() && matches!(self.activity, Activity::Starting | Activity::Waiting | Activity::Thinking | Activity::Writing)
             && self.open_calls().is_empty()).then_some(at)
     }
 
@@ -2765,7 +2789,14 @@ impl Session {
                     None => {}
                 }
             }
+            // held between two steps, or before a message, until the plan has room again (live.rs `watch_pause`)
+            (Some("harness_paused"), _) => {
+                self.go_on(at_ms);
+                self.paused = Some((s(&e["window"]), e["until"].as_u64().unwrap_or(0), at_ms));
+            }
+            (Some("harness_resumed"), _) => self.go_on(at_ms),
             (Some("harness_interrupt"), _) => {
+                self.go_on(at_ms);
                 self.stopping = true;
                 if e["tazuna_chat"] == true {
                     self.chat_call = Flight::default();
@@ -4619,6 +4650,48 @@ mod tests {
         s.apply(&json!({"type": "harness_notice", "text": "stopped", "error": false}), 132_000.0);
         let Some(Block::Done(d)) = s.blocks.iter().rev().find(|b| matches!(b, Block::Done(_))) else { panic!() };
         assert_eq!(d.secs, 2.0);
+    }
+
+    /// Held until the plan has room again: no work of the run, nor of the step it held, and over with a stop or its process.
+    #[test]
+    fn a_pause_for_the_plan_is_no_work_and_ends_with_a_stop() {
+        let mut s = Session::new("", "medium");
+        let paused = |s: &mut Session, at: f64| s.apply(&json!({"type": "harness_paused", "window": "week", "until": 1_800_000_000u64}), at);
+        s.apply(&json!({"type": "harness_user", "text": "go"}), 0.0);
+        s.apply(&json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "c1", "name": "Bash", "input": {"command": "ls"}}]}}), 1000.0);
+        paused(&mut s, 1500.0);
+        let v = s.view();
+        assert!(v["paused"]["window"] == "week" && v["paused"]["until"] == 1_800_000_000u64 && v["paused"]["at"].as_str().is_some_and(|t| t.contains(':')), "{}", v["paused"]);
+        assert_eq!(s.working_for(3_601_500.0), 1500.0, "its clock stands still");
+        assert!(s.quiet_since().is_none());
+        s.apply(&json!({"type": "harness_resumed"}), 3_601_500.0);
+        assert!(s.view()["paused"].is_null());
+        s.apply(&json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "c1", "content": "a"}]}}), 3_602_000.0);
+        let Some(Block::Tool(t)) = s.blocks.last() else { panic!() };
+        assert_eq!(t.done_ms.unwrap() - t.started_ms, 1000.0, "the step's own time");
+        s.apply(&json!({"type": "result", "subtype": "success", "result": "done", "duration_ms": 3_603_000}), 3_603_000.0);
+        let Some(Block::Done(d)) = s.blocks.last() else { panic!() };
+        assert_eq!(d.secs, 3.0, "an hour and 3 s less the hour");
+        // a message that waits with nothing at work counts nothing, and goes on as one more
+        s.apply(&json!({"type": "harness_user", "text": "next", "queued": true}), 3_700_000.0);
+        paused(&mut s, 3_700_100.0);
+        assert!(s.working_for(3_800_000.0) == 0.0 && matches!(s.activity, Activity::Done | Activity::Ready) && s.queued == ["next"]);
+        s.apply(&json!({"type": "harness_resumed"}), 7_300_000.0);
+        s.apply(&json!({"type": "harness_held_start", "text": "next"}), 7_300_000.0);
+        s.apply(&json!({"type": "result", "subtype": "success", "result": "done", "duration_ms": 2000}), 7_302_000.0);
+        let Some(Block::Done(d)) = s.blocks.last() else { panic!() };
+        assert_eq!(d.secs, 2.0);
+        // stopped while it waited, and closed while it waited (the recording ends there)
+        s.apply(&json!({"type": "harness_user", "text": "more"}), 8_000_000.0);
+        paused(&mut s, 8_001_000.0);
+        s.apply(&json!({"type": "harness_interrupt"}), 8_060_000.0);
+        assert!(s.paused.is_none() && s.is_stopping());
+        s.apply(&json!({"type": "harness_notice", "text": "stopped", "error": false}), 8_060_000.0);
+        let Some(Block::Done(d)) = s.blocks.iter().rev().find(|b| matches!(b, Block::Done(_))) else { panic!() };
+        assert_eq!(d.secs, 1.0);
+        paused(&mut s, 8_100_000.0);
+        s.process_gone();
+        assert!(s.paused.is_none());
     }
 
     #[test]

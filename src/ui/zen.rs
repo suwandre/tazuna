@@ -60,11 +60,11 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     // too, there were two spinners a few rows apart, and "✓ done" under "✓ Done" (review 55). Scrolled up, that end is out of
     // sight and the state is here. A question, what keeps tazuna from running and work in the background are said always.
     let busy = working(s, v);
-    let above = v.scroll == 0 && v.asking.is_none() && (busy || s.retry_in(v.clock_ms).is_some() || (matches!(s.activity, Activity::Ready | Activity::Done) && v.bg_running == 0 && glyph != "!"));
+    let above = v.scroll == 0 && v.asking.is_none() && (busy || s.paused.is_some() || s.retry_in(v.clock_ms).is_some() || (matches!(s.activity, Activity::Ready | Activity::Done) && v.bg_running == 0 && glyph != "!"));
     // nothing can run yet: in a narrow column the command alone (at 40 columns the sentence left no room for the prompt)
     let label = match &v.cant_run { Some(why) if col.width < 60 && glyph == "!" => why.status(true).to_string(), _ => label };
     let state = if above { String::new() } else { format!("{glyph} {}", if busy && s.waiting_note.is_none() { "working" } else { &label }).trim_start().to_string() };
-    let hint = if busy { esc_hint(v) } else { "" };
+    let hint = if busy || s.paused.is_some() { esc_hint(v) } else { "" };
     let said = vec![Span::styled(state.clone(), st(color)), Span::styled(if state.is_empty() { hint.trim_start() } else { hint }, st(th.faint))];
     let typing = v.live && !v.input.is_empty() && v.asking.is_none();
     // a note for a moment ("copied 12 chars", the design ctrl-t switched to); while typing it is the row under the draft

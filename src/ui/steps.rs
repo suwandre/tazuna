@@ -548,7 +548,9 @@ pub(super) fn rows(base: usize, blocks: &[Block], s: &Session, v: &View, th: &Th
             x if matches!(short_name(&t.name), "read" | "edit" | "write") => short_end(&x, room),
             x => ellipsis(&x, room),
         };
-        out.push((row((spin_of(s, v), th.accent), doing_now(t), vec![Span::styled(what, st(th.text))], said, "", th), *k));
+        // (a call the plan's pause holds has not begun; a subagent has, and waits itself)
+        let verb = if s.paused.is_some() && !matches!(short_name(&t.name), "Agent" | "Task" | "agent") { "next" } else { doing_now(t) };
+        out.push((row(spin_of(s, v, th), verb, vec![Span::styled(what, st(th.text))], said, "", th), *k));
         // an agent's own step at the moment, in its place under its row
         if let Some((_, step)) = t.sub.as_ref().filter(|x| !x.1.is_empty()) {
             out.push(((Line::from(vec![Span::raw(" ".repeat(NAME)), Span::styled(ellipsis(step, width.saturating_sub(NAME)), st(th.faint))]), vec![]), *k));

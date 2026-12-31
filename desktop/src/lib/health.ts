@@ -69,6 +69,12 @@ export function whenReset(at: number | undefined, now = Date.now()): string | un
   return `${d.toLocaleString("en-US", { month: "short" })} ${d.getDate()}`;
 }
 
+/** When something goes on, after those words: "at 06:50" today, "Sat 3am" from tomorrow on. */
+export function goesOnAt(at: number, now = Date.now()): string {
+  const d = new Date(at);
+  return d.toDateString() === new Date(now).toDateString() ? `at ${clock(d)}` : `${d.toLocaleString("en-US", { weekday: "short" })} ${clock(d)}`;
+}
+
 /** The exact time, for a hover: "Thursday, November 21, 3:00 AM". */
 export const exactly = (at?: number) => (at == null ? undefined : new Date(at).toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", hour12: !hours24() }));
 

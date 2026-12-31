@@ -186,6 +186,9 @@ export type View = {
   quiet_since?: number | null;
   /** your Stop went and the reply has not ended yet (newer cores): Stop and Send now say "Stopping…" */
   stopping?: boolean;
+  /** it waits for the plan's next window (core pause.rs): the full one ("5-hour window", "week"), when it starts again (Unix
+   * seconds) and that as the core says it. The step or the message it holds goes on then */
+  paused?: { window: string; until: number; at: string } | null;
   /** the worktree claude keeps this session in (its refusals, EnterWorktree, its ~/.claude.json; newer cores): git and edits
    * outside it are refused until it leaves (ExitWorktree, keep) */
   worktree_isolated?: { path: string } | null;
@@ -239,6 +242,8 @@ export type Settings = { providers: Provider[]; data_any: boolean; route: boolea
   ears?: Ears | null;
   /** whether a paused Claude conversation's cache is kept warm (absent: a core before it) */
   keep_warm?: boolean;
+  /** whether Claude's conversations pause at 99% of the plan and go on after the reset (absent: a core before it) */
+  pause_at_limit?: boolean;
   /** core 0.11 on: why the last setting sent was not kept (said once); why keys.json cannot be read; the model in use is not
    * one the data policy lets see the code, so nothing is sent */
   unsaved?: string | null; keys_error?: string | null; model_blocked?: boolean };
@@ -547,6 +552,9 @@ export const core = {
   setAutocompact: (value: number | null) => to("op", { msg: { op: "autocompact", value } }),
   /** a paused Claude conversation's cache kept warm: every open conversation follows it */
   setKeepWarm: (on: boolean) => to("op", { msg: { op: "keep_warm", on } }),
+  /** Pause Claude at 99% of the plan, and the paused conversation on screen going on now all the same (until that window ends) */
+  setPauseAtLimit: (on: boolean) => to("op", { msg: { op: "pause_at_limit", on } }),
+  goOn: () => to("op", { msg: { op: "go_on" } }),
   /** reasoning as text where a provider drops it: auto (the default), off or on; taken as each own-loop engine starts */
   setRecall: (on: boolean) => to("op", { msg: { op: "recall", on } }),
   /** who listens: played a test sound first (the answer is the next settings) */

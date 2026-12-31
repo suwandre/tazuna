@@ -1,6 +1,7 @@
 // One conversation: what was said, what was done, and the box. It opens at its end; older messages come at its top.
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { askedStep, messages, readableError, short } from "../src/lib/fromView";
+import { askedStep, atRest, messages, readableError, short } from "../src/lib/fromView";
+import { goesOnAt } from "../src/lib/health";
 import { ask, ChatsCtx, Named, titled } from "../src/lib/chats";
 import { Markdown } from "../src/lib/markdown";
 import { attachments, usd, type Message, type ToolStep } from "../src/lib/types";
@@ -71,7 +72,7 @@ export function Talk({ c, dir }: { c: string; dir: string | null }) {
   const b = a.home?.running.find((r) => sameTalk(r, c)), row = a.home?.list.find((r) => r.ids.includes(c)), known = useContext(ChatsCtx);
   const v = useMemo(() => t && viewOf(t), [t]), all = useMemo(() => (v ? messages(v) : []), [v]);
   const asking = !off && v?.asking && !a.answered.has((v.asking as Asking).id) ? (v.asking as Asking) : null;
-  const busy = !!v && !["Ready", "Done"].includes(v.activity) && !off, at = (id: string) => { const i = t!.blocks.findLastIndex((x) => x.kind === "tool" && x.id === id); return i < 0 ? -1 : i + t!.base; };
+  const paused = (!off && v?.paused) || null, busy = !!v && !atRest(v) && !off, at = (id: string) => { const i = t!.blocks.findLastIndex((x) => x.kind === "tool" && x.id === id); return i < 0 ? -1 : i + t!.base; };
   const waits: (Waiting & { gone?: boolean })[] = [...a.sent.filter((w) => w.c === c).map((w) => ({ ...w, gone: true })), ...a.queue.filter((w) => w.c === c)];
   const first = all.find((m) => m.role === "user"), title = titled(b?.title || row?.title || (first?.role === "user" ? first.text.slice(0, 60) : waits[0]?.text.slice(0, 60)), known) || "New conversation", cwd = v?.cwd ?? dir;
 
@@ -104,7 +105,7 @@ export function Talk({ c, dir }: { c: string; dir: string | null }) {
 
   const last = all.findLastIndex((m) => m.role === "agent" && !m.meta && !m.failure), step = v?.blocks.findLast((x) => x.kind === "tool" && x.running);
   const writing = v?.blocks.findLast((x) => x.kind === "text")?.kind === "text" && (v.blocks.at(-1) as { live?: boolean })?.live && v.blocks.at(-1)?.kind === "text";
-  const now = !busy || asking ? null : v.stopping ? "Stopping" : v.compacting ? "Compacting the conversation" : v.waiting ? "Waiting for the model" : step?.kind === "tool" ? doing(step.name, step.input, cwd ?? undefined) : writing ? null : "Thinking";
+  const now = !busy || asking ? null : v.stopping ? "Stopping" : paused ? null : v.compacting ? "Compacting the conversation" : v.waiting ? "Waiting for the model" : step?.kind === "tool" ? doing(step.name, step.input, cwd ?? undefined) : writing ? null : "Thinking";
   const agentLast = last >= 0 && last === all.findLastIndex((m) => m.role !== "user" || !m.queued);
   const made = useMemo(() => touched(t?.top), [t?.top.changes, t?.top.files]);
   const five = accountsOf(a.home).claude.find((i) => i.label === "5 hours"), onPlan = !!v && !v.blocks.some((x) => x.kind === "done" && x.plan === false) && /^claude-/.test(v.model), tight = !!five && five.pct! >= 90 && onPlan && !off;
@@ -121,10 +122,11 @@ export function Talk({ c, dir }: { c: string; dir: string | null }) {
       {t && t.base > 0 && <p className="cap mid">{off ? "Older messages are on your computer" : "Older messages"}</p>}
       <Stay>{[...all.map((m, k) => {
         const key = `m${k - s.by}`;
-        return <In key={key} way="rise">{m.role === "user" ? <Me text={m.text} queued={m.queued} named={m.named} note={!m.queued ? undefined : v?.activity === "Verifying" ? "Goes when this reply is done" : `${/^claude-/.test(v?.model ?? "") ? "Claude" : "The model"} reads it after this step`} />
+        return <In key={key} way="rise">{m.role === "user" ? <Me text={m.text} queued={m.queued} named={m.named} note={!m.queued ? undefined : paused ? "Goes once Claude goes on" : v?.activity === "Verifying" ? "Goes when this reply is done" : `${/^claude-/.test(v?.model ?? "") ? "Claude" : "The model"} reads it after this step`} />
           : m.role === "notice" ? <p className="div"><span>{m.text}</span></p>
             : <Reply m={m} live={busy && k === last && agentLast} off={off} c={c} at={at} now={k === last && agentLast ? now : null} />}</In>;
       }), ...waits.map((w) => <In key={`w${w.id}`} way="rise"><Me text={w.text} own={w.files} queued={!w.gone} note={w.gone ? undefined : off ? "Goes when your computer is back" : a.there[w.id] != null ? `Sending ${w.files!.length > 1 ? `${w.files!.length} files` : w.files![0].name}, ${Math.round(a.there[w.id] * 100)}%` : undefined} onBack={off && !w.gone ? () => a.unsend(w) : undefined} /></In>)]}</Stay>
+      {paused && !asking && !v!.stopping && <div className="step paused" role="status"><Icon n="pause" size={17} /><span className="cut"><b>Paused at 99% of your {paused.window}</b>, goes on {goesOnAt(paused.until * 1000)}</span><button onClick={() => void app.do(c, { op: "go_on" })}>Go on now</button></div>}
       {busy && !agentLast && now && <div className="step now" role="status"><Ring size={17} /><span className="live cut">{now}</span></div>}
       {!t && <p className="cap mid">{waits.length ? (off ? "" : "Starting on your computer") : off ? "This conversation was not open here yet. It is on your computer." : "Opening it on your computer"}</p>}
       <div className="end-room" />
@@ -134,7 +136,7 @@ export function Talk({ c, dir }: { c: string; dir: string | null }) {
         <Stay>{far && <In key="down" way="fade" className="far"><button aria-label="To the latest" onClick={down}><Icon n="latest" size={18} w={2} /></button></In>}</Stay>
         <Stay>{[made.files > 0 && <In key="files" way="grow"><button className="strip" disabled={off} onClick={() => a.go({ page: "review", c, dir }, "in")}><Icon n="diff" size={17} /><span>{made.files} file{made.files === 1 ? "" : "s"} changed</span><span className="p">+{made.added}</span><span className="m">−{made.removed}</span>{!off && <u>Review</u>}</button></In>,
           tight && <In key="tight" way="grow"><div className="tight"><span><b>5 hours: {Math.round(five!.pct!)}% used.</b>{five!.note && <><br />{cap(five!.note)}.</>}</span><button onClick={() => a.set({ sheet: { is: "model" } })}>Change model</button></div></In>]}</Stay>
-        <Composer c={c} ph={off ? "Write now, it goes when it is back" : busy ? "Add something, it goes after this" : "Reply"} busy={busy} stopping={!!v?.stopping} onSend={(x) => { end.current = true; a.send(x); }}
+        <Composer c={c} ph={off ? "Write now, it goes when it is back" : paused ? "Add something, it goes once Claude goes on" : busy ? "Add something, it goes after this" : "Reply"} busy={busy} stopping={!!v?.stopping} onSend={(x) => { end.current = true; a.send(x); }}
           chips={<ModelChip model={v?.model ?? b?.model ?? row?.model} effort={v?.effort ?? b?.effort} />} />
       </In>}</Stay>
   </PicturesCtx.Provider>);

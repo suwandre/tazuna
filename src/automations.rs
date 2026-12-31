@@ -637,13 +637,18 @@ fn heads(dir: &Path) -> Value {
     json!(["HEAD", "@{u}", "origin/HEAD"].map(|r| git(dir, &["rev-parse", "--verify", "--quiet", r], 10).unwrap_or_default()))
 }
 
+/// From where on nothing starts: also from 99% where Claude's chats pause there (pause.rs).
+fn full() -> f64 {
+    if crate::pause::wanted() { 99.0 } else { FULL }
+}
+
 /// Whether the plan is used up: why, and when to try again.
-fn used_up(limits: Option<(f64, f64, u64, Option<u64>)>, now: i64) -> Option<(&'static str, i64)> {
+fn used_up(limits: Option<(f64, f64, u64, Option<u64>)>, now: i64, full: f64) -> Option<(&'static str, i64)> {
     let (h5, week, _, reset) = limits?;
-    if week >= FULL {
+    if week >= full {
         return Some(("your plan's week is used up", now + 3 * 3600));
     }
-    reset.filter(|_| h5 >= FULL).map(|r| ("your plan's 5 hours are used up", r as i64 + 60))
+    reset.filter(|_| h5 >= full).map(|r| ("your plan's 5 hours are used up", r as i64 + 60))
 }
 
 fn go(base: &Path, id: &str, rid: &str, due: bool) -> Result<End> {
@@ -677,7 +682,7 @@ fn go(base: &Path, id: &str, rid: &str, due: bool) -> Result<End> {
     }
     let claude = a["url"].is_null();
     let limits = || session::last_limits(&base.join("sessions")).filter(|_| claude);
-    if due && let Some((why, again)) = used_up(limits(), now()) {
+    if due && let Some((why, again)) = used_up(limits(), now(), full()) {
         set(base, id, json!({"retry_at": again}));
         return Ok(end("skipped", format!("{why}, it goes at {}", moment(again))));
     }
@@ -711,7 +716,7 @@ fn go(base: &Path, id: &str, rid: &str, due: bool) -> Result<End> {
         set(base, id, json!({"seen": if own { heads(&project) } else { stands }}));
     }
     // stopped by the plan's limit: again when it is over
-    if done.how == "failed" && due && let Some((why, again)) = used_up(limits(), now()) {
+    if done.how == "failed" && due && let Some((why, again)) = used_up(limits(), now(), full()) {
         set(base, id, json!({"retry_at": again}));
         done.line = format!("Stopped: {why}. It goes again at {}", moment(again));
     }
@@ -1299,10 +1304,11 @@ mod tests {
 
     #[test]
     fn a_used_up_plan_waits_and_an_answer_is_a_line() {
-        assert_eq!(used_up(None, 100), None);
-        assert_eq!(used_up(Some((99.4, 80.0, 0, Some(500))), 100), None);
-        assert_eq!(used_up(Some((100.0, 80.0, 0, Some(500))), 100).unwrap().1, 560);
-        assert_eq!(used_up(Some((3.0, 99.6, 0, Some(500))), 100).unwrap().1, 100 + 3 * 3600);
+        assert_eq!(used_up(None, 100, FULL), None);
+        assert_eq!(used_up(Some((99.4, 80.0, 0, Some(500))), 100, FULL), None);
+        assert_eq!(used_up(Some((100.0, 80.0, 0, Some(500))), 100, FULL).unwrap().1, 560);
+        assert_eq!(used_up(Some((99.0, 80.0, 0, Some(500))), 100, 99.0).unwrap().1, 560, "where Claude pauses at 99%");
+        assert_eq!(used_up(Some((3.0, 99.6, 0, Some(500))), 100, FULL).unwrap().1, 100 + 3 * 3600);
         assert_eq!(first_line("\n## **Two** commits, `a.rs`\n\nMore"), "Two commits, a.rs");
         assert_eq!(first_line("- one\n- two"), "one");
         assert_eq!(first_line(&"ä".repeat(300)).chars().count(), 161);
