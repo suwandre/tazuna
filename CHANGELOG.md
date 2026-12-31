@@ -26,6 +26,8 @@ What changes for you:
 
 The embedded phone page is 284,431 bytes, up from 281,819 (+0.93%), built with the same tools. The model loop is unchanged.
 
+QA: the installed iPhone simulator upgrade and two-computer delivery passed, as did real iPhone push and chat opening with one computer. A notification from one computer while another is selected on a physical iPhone, and push on a physical Android phone, remain unverified.
+
 ## 0.35.0 (2026-12-31): pictures, made by a model you pick
 
 What changes for you:
