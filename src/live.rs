@@ -6334,7 +6334,8 @@ mod tests {
             "message": {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": tool, "arguments": arguments, "_meta": {"claudecode/toolUseId": format!("toolu-{id}")}}}}}));
     }
 
-    /// What `live` says until `f` holds of it (5 s at most).
+    /// What `live` says until `f` holds of it (5 s at most). A helper's report is looked for so too: it comes after its cost, as a
+    /// message of its own, and only a session that is polled takes it in.
     #[cfg(unix)]
     fn until(live: &mut Live, out: &mut Vec<Value>, f: impl Fn(&Live, &[Value]) -> bool) -> bool {
         for _ in 0..200 {
@@ -6469,7 +6470,7 @@ mod tests {
         assert!(stub::sent(&dir, "# Your part: 2: part one\nWrite src/a.js."));
         live.answer(true, false);
         assert!(until(&mut live, &mut out, |_, o| o.iter().any(|e| e["type"] == "harness_helped")), "{out:?}");
-        assert!(stub::sent(&dir, "helper-1 reports:\nPart one is in src/a.js:1.\n[Checked it? Then tick step 2"), "the call's answer");
+        assert!(until(&mut live, &mut out, |_, _| stub::has(&dir, "helper-1 reports:\nPart one is in src/a.js:1.\n[Checked it? Then tick step 2")), "the call's answer");
         for e in &out { s.apply(e, 1.0) }
         let sub = &s.view()["subagents"][0];
         assert_eq!((&sub["id"], &sub["status"], &sub["type"], &sub["model"]), (&json!("helper-1"), &json!("done"), &json!("worker"), &json!("claude-opus-5-5")), "{sub}");
@@ -6514,7 +6515,7 @@ mod tests {
         calls(&live, "h1", "helper", json!({"description": "serve it", "prompt": "Start it."}));
         let mut out = vec![];
         assert!(until(&mut live, &mut out, |l, o| !l.crew.working() && o.iter().any(|e| e["type"] == "harness_helped")), "{out:?}");
-        assert!(stub::sent(&dir, "helper-1 reports:\nThe server runs.\n[It had left something running in the background, which ended with it.]"));
+        assert!(until(&mut live, &mut out, |_, _| stub::has(&dir, "helper-1 reports:\nThe server runs.\n[It had left something running in the background, which ended with it.]")));
         assert!(std::fs::read_to_string(dir.join("stdin")).unwrap().contains(r#""subtype":"stop_task","task_id":"b1""#), "claude ends it: it would run on without anyone");
         assert_eq!(std::fs::read_to_string(dir.join("ends")).unwrap().lines().count(), 1, "and gets to: it says so before it does it");
         // the lead's process goes: the helper at work ends too, and nothing is reported to the one that comes after it
@@ -7123,7 +7124,7 @@ mod tests {
             live.set_mode("bypassPermissions");
             live.send_typed("read it").unwrap();
             stub::started(&dir);
-            let got = |want: &str| (0..80).any(|_| std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains(want)) || { std::thread::sleep(Duration::from_millis(25)); false });
+            let got = |want: &str| (0..200).any(|_| std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains(want)) || { std::thread::sleep(Duration::from_millis(25)); false });
             // nobody there: no, and the next one who is there is told
             live.alone = Some("all".into());
             ask(&live, "n-0");
@@ -7170,7 +7171,7 @@ mod tests {
         ask(&live, "r-1", "Bash", "ls -la && rm -rf target");
         assert!(live.poll().iter().all(|(_, e)| e["type"] != "harness_permission") && live.pending.is_empty(), "runs without a question");
         // what claude was sent, as the stub copies it in: a moment after the write, so it is waited for
-        let got = |want: &str| (0..80).any(|_| std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains(want)) || { std::thread::sleep(Duration::from_millis(25)); false });
+        let got = |want: &str| (0..200).any(|_| std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains(want)) || { std::thread::sleep(Duration::from_millis(25)); false });
         assert!(got(r#""request_id":"r-1""#) && got(r#""behavior":"allow""#));
         ask(&live, "r-2", "Bash", "git push --force");
         assert!(live.poll().iter().any(|(_, e)| e["type"] == "harness_permission"));
@@ -7248,7 +7249,7 @@ mod tests {
         live.mode = "headless".into();
         ask(&live, "Write", json!({"file_path": ssh}));
         live.poll();
-        assert!(live.pending.is_empty() && (0..80).any(|_| std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains("No user is present")) || { std::thread::sleep(Duration::from_millis(25)); false }));
+        assert!(live.pending.is_empty() && (0..200).any(|_| std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains("No user is present")) || { std::thread::sleep(Duration::from_millis(25)); false }));
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -7292,7 +7293,7 @@ mod tests {
         live.send_typed("look around").unwrap();
         let args = stub::started(&dir);
         assert!(stub::flag(&args, "--settings").is_some_and(|x| x.contains(r#""ask":["*","mcp__*","Bash","Monitor","Edit","Write""#)), "{args:?}");
-        let got = |want: &str| (0..80).any(|_| std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains(want)) || { std::thread::sleep(Duration::from_millis(25)); false });
+        let got = |want: &str| (0..200).any(|_| std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains(want)) || { std::thread::sleep(Duration::from_millis(25)); false });
         for (id, tool, input, may) in [("a-1", "Bash", json!({"command": "git log -3"}), true), ("a-2", "Bash", json!({"command": "echo x>a.txt"}), false), ("a-3", "Monitor", json!({"command": "git push"}), false),
             ("a-4", "Edit", json!({"file_path": "a.txt"}), false), ("a-5", "Read", json!({"file_path": "a.txt"}), true), ("a-6", "AskUserQuestion", json!({"questions": [{"question": "Which one?"}]}), false)] {
             stub::feed(&live, json!({"type": "control_request", "request_id": id, "request": {"subtype": "can_use_tool", "tool_name": tool, "input": input}}));
@@ -7328,7 +7329,7 @@ mod tests {
         assert_eq!(live.pending.front().unwrap()["request_id"], "q-2");
         live.set_mode("bypassPermissions");
         assert_eq!((live.answer_for_mode().len(), live.pending.len()), (1, 0), "full: it goes too");
-        let sent = (0..80).find_map(|_| std::fs::read_to_string(dir.join("stdin")).ok().filter(|t| t.contains("q-2")).or_else(|| { std::thread::sleep(Duration::from_millis(25)); None })).unwrap();
+        let sent = (0..200).find_map(|_| std::fs::read_to_string(dir.join("stdin")).ok().filter(|t| t.contains("q-2")).or_else(|| { std::thread::sleep(Duration::from_millis(25)); None })).unwrap();
         assert!(sent.contains(r#""request_id":"q-1""#) && sent.matches(r#""behavior":"allow""#).count() == 2, "{sent}");
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
@@ -9024,7 +9025,8 @@ pub(crate) mod stub {
             use std::os::unix::fs::PermissionsExt;
             let bin = std::env::temp_dir().join(format!("tazuna-stub-claude-{}", std::process::id()));
             std::fs::create_dir_all(&bin).unwrap();
-            std::fs::write(bin.join("claude"), "#!/bin/sh\n[ -e stub ] || exec cat > /dev/null\nprintf '%s' \"$CLAUDE_CODE_ARTIFACT\" > artifact_env\nprintf '%s\\n' \"$@\" > args.$$ && mv args.$$ args\n[ -e replies ] || exec cat >> stdin\nwhile IFS= read -r l; do printf '%s\\n' \"$l\" >> stdin; case \"$l\" in *'\"type\":\"user\"'*) cat replies;; *control_response*) cat replies2;; *'\"interrupt\"'*) [ -e stops ] && cat stops;; esac; done\n[ -e ends ] && echo $$ >> ends\n").unwrap();
+            // (whether it plays `replies` is settled before it says that it started: a test writes them then, for the next one)
+            std::fs::write(bin.join("claude"), "#!/bin/sh\n[ -e stub ] || exec cat > /dev/null\nprintf '%s' \"$CLAUDE_CODE_ARTIFACT\" > artifact_env\n[ -e replies ] && plays=1\nprintf '%s\\n' \"$@\" > args.$$ && mv args.$$ args\n[ -n \"$plays\" ] || exec cat >> stdin\nwhile IFS= read -r l; do printf '%s\\n' \"$l\" >> stdin; case \"$l\" in *'\"type\":\"user\"'*) cat replies;; *control_response*) cat replies2;; *'\"interrupt\"'*) [ -e stops ] && cat stops;; esac; done\n[ -e ends ] && echo $$ >> ends\n").unwrap();
             std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
             // SAFETY: set once, and only prepended: everything else is found as before
             unsafe { std::env::set_var("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default())) };
@@ -9056,7 +9058,7 @@ pub(crate) mod stub {
 
     /// The arguments the stand-in last started with in `dir` (waited for), taken.
     pub fn started(dir: &Path) -> Vec<String> {
-        for _ in 0..200 {
+        for _ in 0..600 {
             if let Ok(a) = std::fs::read_to_string(dir.join("args")) && !a.is_empty() {
                 let _ = std::fs::remove_file(dir.join("args"));
                 return a.lines().map(String::from).collect();
@@ -9066,12 +9068,16 @@ pub(crate) mod stub {
         panic!("claude did not start in {}", dir.display());
     }
 
-    /// Whether the stand-ins in `dir` were sent `text` (waited for up to 2 s).
-    pub fn sent(dir: &Path, text: &str) -> bool {
+    /// Whether the stand-ins in `dir` were sent `text` by now.
+    pub fn has(dir: &Path, text: &str) -> bool {
         let want = serde_json::to_string(text).unwrap();
-        let want = &want[1..want.len() - 1];
-        for _ in 0..80 {
-            if std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains(want)) {
+        std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains(&want[1..want.len() - 1]))
+    }
+
+    /// The same, waited for up to 5 s: with all the tests at once on a small machine 2 s were too short now and then.
+    pub fn sent(dir: &Path, text: &str) -> bool {
+        for _ in 0..200 {
+            if has(dir, text) {
                 return true;
             }
             std::thread::sleep(Duration::from_millis(25));
