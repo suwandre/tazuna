@@ -459,7 +459,13 @@ fn head(d: &Did<'_>, s: &Session, th: &Theme, width: usize, open: bool, shown: b
                 Kind::Fetched => (quiet, "fetched"),
                 Kind::Recalled => (quiet, "recalled"),
                 Kind::Heard => (quiet, "heard"),
-                Kind::Made => (quiet, "made"),
+                // (the user's own go on after their row: it says how it stands)
+                Kind::Made => match d.calls.last().and_then(|c| s.made.iter().find(|m| m.0 == c.1.id)).map(|m| (m.1["state"].as_str().unwrap_or_default(), m.1["takes"].to_string().contains("\"path\""))) {
+                    Some(("making" | "asks", _)) => (quiet, "making"),
+                    Some(("failed", false)) => (bad, "not made"),
+                    Some(("stopped", false)) => (("■", th.dim), "stopped"),
+                    _ => (quiet, "made"),
+                },
                 Kind::Used => (quiet, "used"),
                 _ => (quiet, "searched"),
             };

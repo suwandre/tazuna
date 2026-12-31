@@ -478,7 +478,7 @@ fn main() -> Result<()> {
         let place = make::Place { cwd: std::env::current_dir()?, base: labels::dir()?, chat: "terminal".into() };
         // (typed by the user, who is there: no question)
         let (said, failed) = make::call(&json!({"prompt": a.first(), "count": a.get(1)}), &place, &|_| Ok(true), &|| false, std::sync::Arc::new(|_| {}));
-        println!("{}", said[0]["text"].as_str().unwrap_or_default().trim_end_matches("Here it is, small:").trim_end_matches("Here they are, small, in this order:").trim_end());
+        println!("{}", said[0]["text"].as_str().unwrap_or_default().replacen(" The user sees them on a card.", "", 1).trim_end_matches("Here it is, small:").trim_end_matches("Here they are, small, in this order:").trim_end());
         std::process::exit(i32::from(failed));
     }
     if std::env::args().nth(1).as_deref() == Some("automations") {

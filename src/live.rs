@@ -522,7 +522,21 @@ pub(crate) fn image_to_send(path: &Path, ext: &str, size: u64) -> Result<(&'stat
 
 /// A PNG's or a JPEG's width and height.
 pub(crate) fn image_size(path: &Path) -> Option<(u32, u32)> {
-    png_size(path).or_else(|| jpeg_size(std::io::BufReader::new(std::fs::File::open(path).ok()?)))
+    png_size(path).or_else(|| webp_size(path)).or_else(|| jpeg_size(std::io::BufReader::new(std::fs::File::open(path).ok()?)))
+}
+
+/// A WebP's, from its first chunk: each of the three kinds writes it in its own way.
+fn webp_size(path: &Path) -> Option<(u32, u32)> {
+    let mut b = [0u8; 30];
+    std::io::Read::read_exact(&mut std::fs::File::open(path).ok()?, &mut b).ok()?;
+    if !b.starts_with(b"RIFF") || &b[8..12] != b"WEBP" { return None }
+    let le = |i: usize, n: usize| (0..n).fold(0u32, |v, k| v | u32::from(b[i + k]) << (8 * k));
+    match &b[12..16] {
+        b"VP8X" => Some((le(24, 3) + 1, le(27, 3) + 1)),
+        b"VP8 " if b[23..26] == [0x9d, 0x01, 0x2a] => Some((le(26, 2) & 0x3fff, le(28, 2) & 0x3fff)),
+        b"VP8L" if b[20] == 0x2f => Some(((le(21, 4) & 0x3fff) + 1, (le(21, 4) >> 14 & 0x3fff) + 1)),
+        _ => None,
+    }
 }
 
 /// A JPEG's width and height: in its frame header, past the segments before it (a photo's EXIF, its colour profile).
@@ -5301,6 +5315,12 @@ mod tests {
         let jpeg = [b"\xff\xd8\xff\xe1\0\x08EXIFxx\xff\xdb\0\x03q\xff\xc2\0\x11\x08".as_slice(), &4000u16.to_be_bytes(), &6000u16.to_be_bytes(), b"\x03"].concat();
         assert_eq!((jpeg_size(&jpeg[..]), jpeg_size(&jpeg[..20]), jpeg_size(&b"\x89PNG and more"[..])), (Some((6000, 4000)), None, None));
         assert_eq!(jpeg_size(&b"\xff\xd8\xff\xe1\0\0\xff\xc0"[..]), None, "a segment shorter than its own length");
+        // a WebP says it in one of three ways
+        let webp = |chunk: &[u8]| { let f = std::env::temp_dir().join(format!("tazuna-webp-{}", new_uuid())); std::fs::write(&f, [&b"RIFF\0\0\0\0WEBP"[..], chunk].concat()).unwrap(); let s = image_size(&f); std::fs::remove_file(f).unwrap(); s };
+        assert_eq!(webp(b"VP8X\x0a\0\0\0\x04\0\0\0\x3f\x06\0\x1f\x03\0"), Some((1600, 800)));
+        assert_eq!(webp(b"VP8 \0\0\0\0\x70\xa3\x0c\x9d\x01\x2a\x40\x06\x20\x03"), Some((1600, 800)));
+        assert_eq!(webp(b"VP8L\0\0\0\0\x2f\x3f\xc6\xc7\0\0\0\0\0\0"), Some((1600, 800)));
+        assert_eq!((webp(b"VP8 \0\0\0\0 no frame begins"), webp(b"VP8X")), (None, None));
         // too many pixels in a small file: made to fit by the Mac, else said (GPT-6.3 Astra went silent on 5120x6800)
         #[cfg(target_os = "macos")]
         {

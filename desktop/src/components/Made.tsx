@@ -72,7 +72,7 @@ function Foot({ id, m, take, files, sel, making }: Part & { making: boolean }) {
   );
   return (
     <footer className="flex min-h-[46px] flex-wrap items-center gap-x-1.5 gap-y-1 px-2 pb-2 pt-1.5">
-      <Parts className="min-w-[120px] flex-1 truncate pl-1.5 text-[11.5px] text-faint" items={[m.kind === "watched" ? `${m.by} looked at ${files.length} of ${m.of} pictures, where something changed` : by, m.kind === "watched" ? m.tokens && `~${m.tokens.toLocaleString("en-US")} tokens` : <span className="tabular-nums">{paidSaid(m)}</span>]} />
+      <Parts className="min-w-[120px] flex-1 truncate pl-1.5 text-[11.5px] text-faint" items={[m.kind === "watched" ? `${m.by} looked at ${files.length} of ${m.of} pictures, where something changed` : by, m.kind === "watched" ? m.tokens && `~${m.tokens.toLocaleString("en-US")} tokens` : paidSaid(m) && <span className="tabular-nums">{paidSaid(m)}</span>]} />
       {next && files.length > 0 && <>
         <button type="button" onClick={() => void core.make("more", id, { take })} className={`${plainButton} text-ink-2`}>{next[0]}</button>
         <button type="button" disabled={fixed} title={fixed ? `${m.by} makes pictures from words alone. Another model can change one: Settings, Models by job` : undefined} onClick={() => setAsks(true)} className={`${plainButton} text-ink-2`}>{next[1]}</button>

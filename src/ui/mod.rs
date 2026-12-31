@@ -4073,7 +4073,7 @@ fn item_rows(i: usize, end: usize, run: bool, s: &Session, v: &View, th: &Theme,
         return lines.len() - before;
     }
     let open = v.expand_all || v.open.contains(&i);
-    let after_tool = i > 0 && matches!((&s.blocks[i - 1], b), (Block::Tool(_), Block::Tool(_)));
+    let after_tool = i > 0 && matches!((&s.blocks[i - 1], b), (Block::Tool(_), Block::Tool(_))) || matches!(b, Block::Done(d) if d.made);
     if above && !after_tool {
         lines.push(Line::default());
         owners.push(None);
@@ -4901,8 +4901,14 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
             out
         }
         Block::Tool(t) => tool_lines(t, s, v, th, o, open, v.open.contains(&i), width),
-        // (pictures the user asked for: their row has it all)
-        Block::Done(d) if d.made => vec![],
+        // pictures the user asked for (`/image`): where they are, what they cost, or why there are none, under their row
+        Block::Done(d) if d.made => {
+            let Some(Block::Tool(t)) = i.checked_sub(1).map(|p| &s.blocks[p]) else { return vec![] };
+            let home = crate::platform::home();
+            t.result.as_deref().unwrap_or_default().lines().map(|l| {
+                (Line::from(vec![Span::raw("  "), Span::styled(tilde(std::path::Path::new(l), home.as_deref()), st(th.dim))]), vec![Span::raw("  ")])
+            }).collect()
+        }
         Block::Done(d) => {
             let (glyph, word, color) = match (d.stopped, d.ok) {
                 (true, _) => ("■", "Stopped", th.dim),
@@ -10896,6 +10902,30 @@ mod tests {
     }
 
     /// A folder of another computer has its own words: a Windows path on a Mac, and a file's place in it.
+    /// Pictures asked for with `/image`: their row says how it stands, and under it are the files, the price, or why not.
+    #[test]
+    fn the_users_own_pictures_say_where_they_are_and_what_they_cost() {
+        let v = live_view();
+        let mut s = Session::new("m", "low");
+        let home = crate::platform::home().unwrap();
+        let at = home.join("made/fox-1.png");
+        let card = |id: &str, state: &str, files: serde_json::Value| serde_json::json!({"id": id, "own": true, "call": "a fox", "title": "A fox", "by": "M", "via": "X", "state": state, "want": 1, "takes": [{"said": "First", "files": files, "cost": if state == "done" { 0.0059 } else { 0.0 }}]});
+        let text = |s: &Session| { let r = transcript_rows(s, &v, &Design::Zen.theme(), &zen::OPTS, 90); r.kept.lines.iter().chain(r.lines.iter()).cloned().collect::<Vec<_>>() }.iter().map(|l| l.spans.iter().map(|x| x.content.as_ref()).collect::<String>().trim_end().to_string()).collect::<Vec<_>>().join("\n");
+        s.apply(&serde_json::json!({"type": "harness_make", "text": "/image a fox", "made": card("made-1", "making", serde_json::json!([]))}), 1.0);
+        assert!(text(&s).contains("making") && !text(&s).contains("Done"), "{}", text(&s));
+        s.apply(&serde_json::json!({"type": "harness_made", "made": card("made-1", "done", serde_json::json!([{"path": at}]))}), 2.0);
+        let t = text(&s);
+        assert!(t.contains("made ") && t.contains(&format!("~{}made{0}fox-1.png\n  $0.0059 by M through X", std::path::MAIN_SEPARATOR)) && !t.contains("making"), "{t}");
+        // (one that is done only after the next message went out)
+        let mut no = card("made-2", "failed", serde_json::json!([]));
+        s.apply(&serde_json::json!({"type": "harness_make", "text": "/image a storm", "made": card("made-2", "making", serde_json::json!([]))}), 3.0);
+        s.apply(&serde_json::json!({"type": "harness_user", "text": "meanwhile"}), 3.0);
+        assert!(text(&s).contains("making"));
+        no["why"] = serde_json::json!("X answered 500: busy");
+        s.apply(&serde_json::json!({"type": "harness_made", "made": no}), 4.0);
+        assert!(text(&s).contains("not made") && text(&s).contains("X answered 500: busy"), "{}", text(&s));
+    }
+
     #[test]
     fn a_folder_that_is_on_another_computer_is_named_as_it_is_there() {
         assert_eq!(rel_to("C:\\code\\shop", "C:\\code\\shop\\src\\a.rs"), "src\\a.rs");

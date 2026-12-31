@@ -65,6 +65,7 @@ export const costOf = (m: Made) => m.takes.reduce((n, t) => n + t.cost, 0);
 /** What it cost in all, in words: "price not said" where nobody told, "$0.02 and more" where some did. */
 export function paidSaid(m: Made): string {
   const cost = costOf(m), unsaid = m.takes.some((t) => t.unpriced);
+  if (m.late) return cost ? `${usd(cost)} so far` : "";
   return unsaid ? (cost ? `${usd(cost)} and more` : "price not said") : cost ? usd(cost) : m.takes.some((t) => t.files.length) ? "free" : "nothing paid";
 }
 /** What one costs, as far as is known: by its list, else as the last time. */
@@ -116,7 +117,7 @@ export function demo() {
   is([costSaid(job.models[0]), costSaid(job.models[2]), costSaid(job.models[3]), unitOf(job)], ["$0.02", "not listed", "free", "$ a picture"], "its prices");
   const seen = { ...job.models[2], last: 0.04 }; is([costSaid(seen), priceOf(seen), priceOf(job.models[2]), eachOf(seen), eachOf(job.models[2]), eachOf(job.models[3]), eachOf(undefined)], ["~$0.04", "$0.04 last time", "Price not listed", 0.04, null, 0, null], "one without a price in its list");
   const paid = (...t: [number, boolean?][]) => paidSaid({ ...m, takes: t.map(([cost, unpriced]) => ({ said: "", files: [{ path: "a" }], cost, unpriced })) });
-  is([paid([0.02], [0.005]), paid([0, true]), paid([0.02], [0, true]), paid([0]), paidSaid({ ...m, takes: [] })], ["$0.025", "price not said", "$0.02 and more", "free", "nothing paid"], "what it cost");
+  is([paid([0.02], [0.005]), paid([0, true]), paid([0.02], [0, true]), paid([0]), paidSaid({ ...m, takes: [] }), paidSaid({ ...m, late: 2 }), paidSaid({ ...m, takes: [], late: 2 })], ["$0.025", "price not said", "$0.02 and more", "free", "nothing paid", "$0.025 so far", ""], "what it cost");
   is([directAbout(null).length, directAbout({ ask_from: 0, list: [job] })], [0, [["/image", "Make pictures, straight from the image model"]]], "the commands there are");
   console.log("making ok");
 }

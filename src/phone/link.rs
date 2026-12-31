@@ -43,6 +43,8 @@ pub fn may_pc(v: &Value, writes: bool) -> bool {
         _ if !v["type"].is_null() => false,
         Some(o) if SHOWS.contains(&o) => true,
         Some("undo" | "redo" | "rewind" | "task_stop") => writes,
+        // (a card's own buttons: stopped, put in the project, changed; the box there asks for no pictures of its own)
+        Some("make") => writes && v["id"].is_string() && matches!(v["do"].as_str(), Some("stop" | "use" | "back" | "change" | "more")),
         _ => writes && may(v),
     }
 }
@@ -486,6 +488,10 @@ mod tests {
         for v in no {
             assert!(!may(&v), "{v}");
         }
+        // another computer: a card's buttons too, where it may write; no pictures asked for from there
+        let card = |what: &str| json!({"op": "make", "do": what, "id": "made-1"});
+        assert!(["stop", "use", "back", "change", "more"].iter().all(|d| may_pc(&card(d), true) && !may_pc(&card(d), false) && !may(&card(d))));
+        assert!(!may_pc(&card("new"), true) && !may_pc(&json!({"op": "make", "do": "use"}), true) && !may_pc(&json!({"op": "jobs", "clear": true}), true));
     }
 
     #[test]

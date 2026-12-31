@@ -34,7 +34,7 @@ pub fn split(dir: &str) -> Option<(&str, &str)> {
 
 /// What is done in the conversation, there: read, and written (the host there looks at both again, link.rs `may_pc`).
 const READS: [&str; 9] = ["models", "seller_costs", "seller_facts", "complete", "agent", "sub", "review", "diff", "context_info"];
-const WRITES: [&str; 13] = ["send", "interrupt", "go_on", "retry", "model", "effort", "mode", "answer", "undo", "redo", "rewind", "task_stop", "refresh_model_list"];
+const WRITES: [&str; 14] = ["send", "interrupt", "go_on", "retry", "model", "effort", "mode", "answer", "undo", "redo", "rewind", "task_stop", "make", "refresh_model_list"];
 /// What only the computer itself does with a conversation of its own. (`pr` and `hook` are asked by the window by itself.)
 const THERE: [&str; 15] = ["trust", "allow_checks", "add_dir", "profile", "fork", "fork_branch", "piece", "git", "allow_root", "worktree_new", "worktree_remove", "create", "create_enable", "create_discard", "new"];
 const QUIET: [&str; 3] = ["pr", "hook", "worktrees"];

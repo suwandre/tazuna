@@ -240,8 +240,8 @@ fn what_belongs_to_this_computer_is_answered_here() {
     }
     // each of them is one the host there takes
     for op in READS.iter().chain(&WRITES).filter(|o| **o != "refresh_model_list") {
-        assert!(crate::phone::link::may_pc(&json!({"op": op, "mode": "ask", "id": "q"}), true), "{op}");
-        assert_eq!(crate::phone::link::may_pc(&json!({"op": op, "mode": "ask", "id": "q"}), false), READS.contains(op), "{op}");
+        assert!(crate::phone::link::may_pc(&json!({"op": op, "mode": "ask", "id": "q", "do": "use"}), true), "{op}");
+        assert_eq!(crate::phone::link::may_pc(&json!({"op": op, "mode": "ask", "id": "q", "do": "use"}), false), READS.contains(op), "{op}");
     }
     let said = |f: &mut Far, v: Value| { f.notes.clear(); let o = f.op(&v).unwrap(); assert!(o.host.is_empty() && o.window.is_empty(), "{v}"); f.notes.first().map(|n| text(n, "text")) };
     for op in THERE {

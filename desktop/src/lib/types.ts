@@ -244,8 +244,8 @@ export const MODEL_NAMES: [string, string][] = [
   ["~anthropic/claude-opus-latest", "Claude Opus (latest)"], ["~openai/gpt-latest", "GPT (latest)"],
 ];
 export function demoTitles() {
-  const got = [titleFrom("github.com/acme/app/pull/1476 good to approve now?"), titleFrom("https://acme.atlassian.net/browse/T-1214\nwhat is this about?"), titleFrom("acme.atlassian.net/T-1214")];
-  if (got.join("|") !== "app PR #1476 good to approve now?|Jira T-1214: what is this about?|Jira T-1214") throw new Error(`titles: ${got.join("|")}`);
+  const got = [titleFrom("github.com/acme/app/pull/1476 good to approve now?"), titleFrom("https://acme.atlassian.net/browse/T-1214\nwhat is this about?"), titleFrom("acme.atlassian.net/T-1214"), titleFrom("/image a kite"), titleFrom("/image")];
+  if (got.join("|") !== "app PR #1476 good to approve now?|Jira T-1214: what is this about?|Jira T-1214|a kite|/image") throw new Error(`titles: ${got.join("|")}`);
   const short: [string, string][] = [
     ["can you please check my laptop and see if i can save some storage somehow? e.g. caches", "Check my laptop and see if i can save some storage somehow?"],
     ["The retry test fails on CI but passes locally. Can you find out why and fix it?", "The retry test fails on CI but passes locally"],
@@ -335,7 +335,7 @@ export function titleFrom(text?: string | null): string {
   // the files a message carries are not its title: their paths come off, an image alone is named by its file
   const { text: words, files } = attachments(text ?? "");
   text = words || (files[0] ? files[0].slice(Math.max(files[0].lastIndexOf("/"), files[0].lastIndexOf("\\")) + 1) : text);
-  const lines = (text ?? "").replace(/^\[tazuna: [\s\S]*?\]\n\n/, "").split("\n").map((l) => l.trim()).filter(Boolean);
+  const lines = (text ?? "").replace(/^\[tazuna: [\s\S]*?\]\n\n/, "").replace(/^\/image\s+(?=\S)/, "").split("\n").map((l) => l.trim()).filter(Boolean);
   if (!lines.length) return "";
   // a link pasted without its scheme ("github.com/acme/app/pull/1476") reads as one too (design review 7)
   const said = (l: string) => l.replace(/(?:https?:\/\/|\b(?=(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|ai|dev|de)\/))[^\s<>()]+/gi,

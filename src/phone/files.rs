@@ -81,7 +81,9 @@ pub fn shows_all(blocks: &[Value], path: &str) -> bool {
         }
         false
     };
-    shows(blocks, path) || path.len() > 2 && (shows(blocks, &address) || blocks.iter().any(|b| match (b["kind"].as_str(), b["text"].as_str()) {
+    // (what a model made for this conversation stands on its card)
+    let made = |b: &Value| b["made"]["takes"].as_array().into_iter().flatten().flat_map(|t| t["files"].as_array().into_iter().flatten()).any(|f| f["path"] == path);
+    shows(blocks, path) || path.len() > 2 && (shows(blocks, &address) || blocks.iter().any(made) || blocks.iter().any(|b| match (b["kind"].as_str(), b["text"].as_str()) {
         (Some("text"), Some(t)) => t.contains(&named),
         (Some("prompt"), Some(t)) => beside(t),
         _ => false,
@@ -200,8 +202,8 @@ mod tests {
             assert_eq!(shows_all(&blocks, path), yes, "{path}");
         }
         // another computer's window has those too that an answer names, and those beside a message
-        let more = [json!({"kind": "text", "text": "Saved `out/chart.png`, see ![b](file:///tmp/b.png)."}), json!({"kind": "prompt", "text": "Not /tmp/c.png, these\n\n\"/tmp/d 1.png\" \"C:\\in\\e.png\""}), json!({"kind": "tool", "text": "`f.png`"})];
-        for (path, yes) in [("out/chart.png", true), ("/tmp/b.png", true), ("/tmp/d 1.png", true), ("C:\\in\\e.png", true), ("/tmp/c.png", false), ("f.png", false), ("chart.png", false), ("", false)] {
+        let more = [json!({"kind": "text", "text": "Saved `out/chart.png`, see ![b](file:///tmp/b.png)."}), json!({"kind": "prompt", "text": "Not /tmp/c.png, these\n\n\"/tmp/d 1.png\" \"C:\\in\\e.png\""}), json!({"kind": "tool", "text": "`f.png`"}), json!({"kind": "tool", "made": {"title": "/tmp/t.png", "takes": [{"said": "First", "files": [{"path": "/m/fox-1.png"}]}]}})];
+        for (path, yes) in [("out/chart.png", true), ("/tmp/b.png", true), ("/tmp/d 1.png", true), ("C:\\in\\e.png", true), ("/m/fox-1.png", true), ("/tmp/t.png", false), ("fox-1.png", false), ("/tmp/c.png", false), ("f.png", false), ("chart.png", false), ("", false)] {
             assert_eq!((shows(&more, path), shows_all(&more, path)), (false, yes), "{path}");
         }
         let get = |p: &str, v: Value| picture(&cwd, p, &v);
