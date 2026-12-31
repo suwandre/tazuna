@@ -60,6 +60,8 @@ pub struct RepoConfig {
     pub other: usize,
     /// `.tazuna/setup.sh`: the desktop runs it in a new worktree (worktree.rs), so it needs trust like a hook.
     pub setup: bool,
+    /// `.tazuna.json` declaring shell commands (`verify` or `typecheck`): needs trust like a hook.
+    pub tazuna_config: bool,
 }
 
 impl RepoConfig {
@@ -102,6 +104,7 @@ impl RepoConfig {
         self.agents += count("agents");
         self.mcp |= file(".mcp.json");
         self.setup |= file(".tazuna/setup.sh");
+        self.tazuna_config |= crate::repo_config::has_commands(dir);
         let known = ["CLAUDE.md", "settings.json", "settings.local.json", "skills", "commands", "agents"];
         self.other += claude.and_then(|c| std::fs::read_dir(c).ok())
             .map_or(0, |r| r.flatten().filter(|e| !known.contains(&e.file_name().to_string_lossy().as_ref())).count());
@@ -114,7 +117,7 @@ impl RepoConfig {
     /// Fail closed: any settings file can run code (hooks, apiKeyHelper, statusLine, env, plugins, ...), and so can skills
     /// (they ship scripts), commands, subagent definitions and MCP servers. Only plain instruction files are inert.
     pub fn runs_code(&self) -> bool {
-        self.settings || self.skills > 0 || self.commands > 0 || self.agents > 0 || self.mcp || self.other > 0 || self.setup
+        self.settings || self.skills > 0 || self.commands > 0 || self.agents > 0 || self.mcp || self.other > 0 || self.setup || self.tazuna_config
     }
 
     pub fn summary(&self) -> String {
@@ -142,6 +145,9 @@ impl RepoConfig {
         }
         if self.setup {
             parts.push("a worktree setup script".into());
+        }
+        if self.tazuna_config {
+            parts.push(".tazuna.json commands".into());
         }
         parts.join(", ")
     }
@@ -316,6 +322,12 @@ mod tests {
         let c = RepoConfig::read(&dir);
         assert!(c.runs_code() && c.summary().ends_with("a worktree setup script"), "the desktop runs it in a new worktree: it needs trust");
         std::fs::remove_dir_all(dir.join(".tazuna")).unwrap();
+        std::fs::write(dir.join(".tazuna.json"), r#"{"verify": "make test"}"#).unwrap();
+        let c = RepoConfig::read(&dir);
+        assert!(c.runs_code() && c.summary().ends_with(".tazuna.json commands"), ".tazuna.json commands need trust: {c:?}");
+        std::fs::write(dir.join(".tazuna.json"), r#"{"worktree": {"include": ["local.json"]}}"#).unwrap();
+        assert!(!RepoConfig::read(&dir).runs_code(), "worktree-only .tazuna.json runs no commands");
+        std::fs::remove_file(dir.join(".tazuna.json")).unwrap();
         std::fs::write(dir.join(".claude/settings.json"), "{}").unwrap();
         std::fs::create_dir_all(dir.join("pkg/sub")).unwrap();
         assert!(RepoConfig::read(&dir.join("pkg/sub")).runs_code(), "config in a parent directory of the repo counts");

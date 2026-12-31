@@ -342,6 +342,12 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-31: add declarative `.tazuna.json` repo contract + universal diagnostics/verification.
+  `.tazuna.json` lets any language/monorepo declare `verify`, `typecheck`, `typecheck_extensions`, and
+  `worktree.include` behind the existing repo trust gate (`trust.rs`), `verify::new_type_errors` diffs
+  `path:line[:col]: error` / ` - error` diagnostics across TypeScript, Rust, mypy, and pyright, and `diag`
+  runs `cargo check --message-format=short` on `.rs` edits.
+
 - 2026-12-31, models for single jobs, pictures first (the user: tazuna "all in one"). A model that draws, speaks or writes down cannot lead a conversation, so it is no choice in the model picker's list of chat models: it is picked once for its job, and
   the one you talk to calls it, or you do without it. Off until picked: 413 tokens a conversation while on, none while off. One tool, `make`, for all that follows (music, voices, video), so more kinds cost words, not tools. What is made lies in
   tazuna's own folder, not in the project: the user chooses first, and a project's git stays clean. A stop does not pretend: what a provider has begun is paid for, so it is kept when it comes. Prices are the providers' own lists; one that names none is
