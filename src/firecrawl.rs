@@ -58,7 +58,11 @@ const PRIVATE_NAMES: [&str; 17] = ["key", "apikey", "sig", "auth", "pwd", "pass"
 pub fn may_send(url: &str) -> bool {
     let Some((_, rest)) = url.split_once("://") else { return false };
     let cut = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let (host, path) = (rest[..cut].split(':').next().unwrap_or_default().to_ascii_lowercase(), &rest[cut..]);
+    // (a login in the address, "name:password@": what stood before the first ":" was taken for the site, 2026-12-31)
+    if rest[..cut].contains('@') {
+        return false;
+    }
+    let (host, path) = (rest[..cut].split(':').next().unwrap_or_default().trim_end_matches('.').to_ascii_lowercase(), &rest[cut..]);
     if ACCOUNTS_ONLY.iter().any(|a| host == *a || host.ends_with(&format!(".{a}"))) {
         return false;
     }
@@ -227,10 +231,10 @@ mod tests {
     #[test]
     fn an_address_that_lets_its_holder_in_is_never_sent() {
         for u in ["https://example.com/", "https://www.npmjs.com/package/react", "https://arxiv.org/pdf/1706.03762", "https://stackoverflow.com/questions/11227809/why-is-processing-a-sorted-array-faster-than-processing-an-unsorted-array",
-            "https://x.com/someone/status/2138136444346769771", "https://medium.com/@someone/a-post-about-rust-in-2026", "https://shop.example/search?q=red+shoes&page=2&keyword=boots", "https://example.com/a_very_long_page_name_of_the_year_2026.html"] {
+            "https://x.com/someone/status/2100000000000000001", "https://medium.com/@someone/a-post-about-rust-in-2026", "https://shop.example/search?q=red+shoes&page=2&keyword=boots", "https://example.com/a_very_long_page_name_of_the_year_2026.html"] {
             assert!(may_send(u), "{u}");
         }
-        for u in ["https://example.com/reset?token=abc", "https://example.com/x?a=1&X-Amz-Signature=9f", "https://example.com/x?api_key=1", "https://example.com/cb?code=4", "https://example.com/x#access_token=9", "https://example.com/x?sig=1",
+        for u in ["https://ana:hunter2@example.com/x", "https://ana@example.com/", "https://ana:pw@acme.atlassian.net/x", "https://acme.atlassian.net./browse/T-1", "https://example.com/reset?token=abc", "https://example.com/x?a=1&X-Amz-Signature=9f", "https://example.com/x?api_key=1", "https://example.com/cb?code=4", "https://example.com/x#access_token=9", "https://example.com/x?sig=1",
             "https://example.com/share/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms", "https://example.com/d/3f2a9c1e-7b64-4d0a-9e21-5c8f0b7a6d13", "https://example.com/v?x=ZXlKaGJHY2lPaUpJVXpJ1NiJ9", "https://example.com/?next=%2Freset%3Ftoken%3Dabc",
             "https://example.com/unsubscribe/ana@example.org", "https://example.com/u?to=ana%40example.org", "https://acme.atlassian.net/browse/T-123", "https://docs.google.com/document/d/x", "https://slack.com/x", "not an address"] {
             assert!(!may_send(u), "{u} must stay here");

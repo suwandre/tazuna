@@ -25,7 +25,7 @@ What changes for you, with any model but Claude, which has its own way to the we
 - **Long pages no longer end at 20,000 characters.** The agent still gets that much at once; the whole page is in a file it can search.
 - **More pages come without any help:** those that have moved, those over 5 MB, old ones in another encoding, and large ones that took too long (they are now sent compressed). OpenAI's price page came with 500 characters of 17,500, because the rest is delivered out of order.
 - **Web search goes on when Exa's free limit is reached**, through Firecrawl too.
-- **Firecrawl gets the page's address or the search's words, nothing else**, and no address that looks private: with a token, a key or an e-mail address in it, a long random ID, on Jira, Slack, SharePoint or Google Docs, or on your own network. Behind a proxy it is never asked.
+- **Firecrawl gets the page's address or the search's words, nothing else**, and no address that looks private: with a login, a token, a key or an e-mail address in it, a long random ID, on Jira, Slack, SharePoint or Google Docs, or on your own network. Behind a proxy it is never asked.
 - On by default, free up to a daily limit, no account needed. Desktop **Settings → Privacy & spend → Read blocked pages through Firecrawl**, terminal `/firecrawl off`. [More](docs/GUIDE.md#pages-that-block-tazuna)
 - A page that stays unread now says why, where an empty one looked like a page with nothing on it.
 
