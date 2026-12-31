@@ -4750,6 +4750,14 @@ fn count_files(s: &mut Session, changed: &[ui::Changed]) {
     s.count_files(&changed.iter().filter(|c| c.diff.is_none()).map(|c| (c.path.as_str(), c.added, c.removed)).collect::<Vec<_>>());
 }
 
+/// Opens a link in the user's browser, and says how it went.
+fn open_link(url: &str) -> String {
+    match platform::open_url(url) {
+        Ok(()) => format!("opened {url}"),
+        Err(e) => format!("could not open {url}: {e}"),
+    }
+}
+
 /// Opens a changed file (`ui::Changed`'s path) at `line` in the user's editor; the toast says how it went.
 fn open_file(path: &str, line: u32) -> String {
     let full = ui::changed_at(path);
@@ -7234,7 +7242,7 @@ fn run_live(
                             } else if v.list.is_some() {
                                 // a click inside the list stays (on a link: opens it); outside it closes the list
                                 if let Some((_, url)) = list_links.iter().find(|(r, _)| r.contains(pos)) {
-                                    v.toast = Some((match platform::open_url(url) { Ok(()) => format!("opened {url}"), Err(e) => format!("could not open {url}: {e}") }, Instant::now()));
+                                    v.toast = Some((away.as_mut().and_then(|a| a.link(url)).unwrap_or_else(|| open_link(url)), Instant::now()));
                                 } else if let Some(&(_, i)) = list_rows.iter().find(|(r, _)| r.contains(pos)) {
                                     // a row unfolds its whole text under it, or folds it back
                                     if let Some(l) = v.list.as_mut().filter(|l| l.details.get(i).is_some_and(|d| d.is_some())) {
@@ -7262,11 +7270,10 @@ fn run_live(
                                 // the cost box: every account, as /usage
                                 open_usage(&mut v, &status_tx);
                             } else if let Some((_, url)) = links.iter().find(|(r, _)| r.contains(pos)) {
-                                let msg = match platform::open_url(url) {
-                                    Ok(()) => format!("opened {url}"),
-                                    Err(e) => format!("could not open {url}: {e}"),
-                                };
-                                s.apply(&json!({"type": "harness_info", "text": msg}), live.elapsed_ms());
+                                // (one of the other computer's own is opened from there, and says itself once it is)
+                                if away.as_mut().and_then(|a| a.link(url)).is_none() {
+                                    s.apply(&json!({"type": "harness_info", "text": open_link(url)}), live.elapsed_ms());
+                                }
                             } else if let Some(i) = block_at(transcript, &rows, m.column, m.row).and_then(|b| b.checked_sub(ui::TASK_ROW)) {
                                 // a running task under the transcript: it opens, as a click on it does in Claude Code (an
                                 // agent's conversation; a command's output in the ctrl-b list)

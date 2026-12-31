@@ -50,6 +50,8 @@ export const useTaken = (): string | null => useSyncExternalStore(subscribe, () 
 export const onFirstPage = (f: (tid: string) => void) => { const off = listen<string>("tazuna-browser-open", (e) => f(e.payload)); return () => { off.then((g) => g()).catch(() => {}); }; };
 /** The event that opens the Browser tab (a step's Watch): `window.dispatchEvent(new Event(BROWSE))`. */
 export const BROWSE = "tazuna-browse";
+/** What is said of a page's place, by number: a later one may arrive first. (From the clock: a window loaded anew goes on.) */
+let places = Date.now();
 const ask = (tid: string, msg: Record<string, unknown>) => invoke("browser", { tid, msg }).catch(() => {});
 /** What the user asked for and did not get is said (an address that is none, a page that is gone). */
 const said = (tid: string, msg: Record<string, unknown>) => invoke("browser", { tid, msg }).then(() => {}, (e) => { toast(String(e), { kind: "error", key: "browser" }); });
@@ -63,7 +65,7 @@ export const browser = {
   /** the page taken from the agent, and given back to it */
   take: (tid: string) => ask(tid, { do: "take" }), give: (tid: string) => ask(tid, { do: "give" }),
   site: (tid: string, host: string, may: Site["may"] | "forget") => said(tid, { do: "site", host, may }), outside: (tid: string) => said(tid, { do: "outside" }),
-  /** where the page lies: the frame's box in the window, null while the tab is not shown */ place: (tid: string, box: Box | null) => ask(tid, { do: "place", box }),
+  /** where the page lies: the frame's box in the window, null while the tab is not shown */ place: (tid: string, box: Box | null) => ask(tid, { do: "place", n: ++places, box }),
 };
 
 /** `covered`: something of the window's lies over it. */

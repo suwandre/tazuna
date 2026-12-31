@@ -3,9 +3,9 @@
 // it. The page itself is the system's web view, laid over the frame by the shell (lib/browser.ts `place`): this draws what is
 // around it. The frame's edge says the same as the line: the live colour while the agent works, amber while it waits for you.
 import { ArrowLeft, ArrowRight, Check, ChevronLeft, Copy, Ellipsis, ExternalLink, FileText, Globe, Hand, KeyRound, Unplug, MessageSquare, Monitor, MoveHorizontal, RotateCw, Server, Smartphone, SquareMousePointer, Tablet, Volume2, VolumeX, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { addressOf, addressSaid, browser, follow, pageShown, siteOf, SIZES, usePage, useStill, type Been, type Page, type PageSize } from "../lib/browser";
-import { farPage, farSaid, type Pc } from "../lib/farpages";
+import { farPage, farSaid, strays, type Pc } from "../lib/farpages";
 import { core } from "../lib/tazuna";
 import { toast } from "../lib/toast";
 import { accentButton, menuItem, MenuRule, PopMenu, quietButton } from "./Controls";
@@ -18,7 +18,7 @@ const SIZE_ICON: Record<PageSize, typeof Tablet> = { fit: MoveHorizontal, phone:
  * open by its address here, here or in the user's own browser). */
 export type Far = { pc: Pc; made: string[]; open: (typed: string) => boolean; again: (url: string, outside?: boolean) => void };
 export default function Browser({ tid, onAsk, far }: { tid: string; onAsk?: (text: string) => void; far?: Far }) {
-  const p = usePage(tid), [sites, setSites] = useState(false), [menu, setMenu] = useState<{ x: number; y: number } | null>(null), more = useRef<HTMLButtonElement>(null);
+  const all = usePage(tid), p = useMemo(() => (far ? { ...all, been: all.been.filter((b) => !strays(b.url)) } : all), [all, !!far]), [sites, setSites] = useState(false), [menu, setMenu] = useState<{ x: number; y: number } | null>(null), more = useRef<HTMLButtonElement>(null);
   useEffect(() => { void browser.open(tid); setSites(false); }, [tid]);
   useEffect(() => { if (p.holder !== "you") setSites(false); }, [p.holder]);
   useEffect(() => { pageShown(tid); return () => pageShown(null); }, [tid]);

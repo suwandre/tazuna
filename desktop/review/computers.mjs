@@ -22,6 +22,8 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", "
 /** The shell's part (src-tauri/src/main.rs `start`, `op`, `send`…) over HTTP, for one computer's window. */
 async function shell(s) {
   const kids = new Map(), ears = new Set(), refused = [], emit = (ev) => ears.forEach((r) => r.write(`data: ${JSON.stringify(ev)}\n\n`));
+  // (what its Browser tab was sent to, and the page as the shell tells it)
+  let front; const opened = [], page = (url, tid = front) => { front = tid; emit({ event: "tazuna-browser", payload: { tid, page: { url, title: "Shop", loading: false, failed: "", back: false, forward: false, holder: "you", doing: "", size: "fit", picking: false, picks: [], servers: [], lately: [], sites: [], been: [] } } }); };
   const say = (tid, v) => { if (!kids.has(tid)) throw "that conversation is not running"; kids.get(tid).stdin.write(`${JSON.stringify(v)}\n`); };
   const stop = (tid) => { const k = kids.get(tid); kids.delete(tid); k?.stdin.end('{"op":"quit"}\n'); };
   const T = {
@@ -35,6 +37,7 @@ async function shell(s) {
       return far ?? cwd ?? s.home;
     },
     op: ({ tid, msg }) => say(tid, msg), send: ({ tid, text, agent, draft }) => say(tid, { op: "send", text, agent, draft }), interrupt: ({ tid }) => say(tid, { op: "interrupt" }), stop: ({ tid }) => stop(tid),
+    browser: ({ tid, msg }) => { if (msg.do === "go") { opened.push({ in: "tab", url: msg.url }); page(msg.url, tid); } }, open_link: ({ url }) => { opened.push({ in: "outside", url }); },
     widgets_list: () => [], pick_files: () => [], open_apps: () => ["files", "vscode"], "plugin:app|version": () => "0.22.0", git_branch: ({ path: p }) => { if (p.startsWith("@")) throw `asked this computer for ${p}`; return "main"; },
   };
   const server = createServer(async (q, r) => {
@@ -53,7 +56,7 @@ async function shell(s) {
     r.writeHead(200, { "content-type": TYPES[path.extname(f)] ?? "application/octet-stream" }); r.end(fs.readFileSync(f));
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  return { url: `http://127.0.0.1:${server.address().port}/`, refused, menu: (id) => emit({ event: "menu", payload: id }), end: () => { for (const t of [...kids.keys()]) stop(t); server.closeAllConnections(); server.close(); } };
+  return { url: `http://127.0.0.1:${server.address().port}/`, refused, opened, page, menu: (id) => emit({ event: "menu", payload: id }), end: () => { for (const t of [...kids.keys()]) stop(t); server.closeAllConnections(); server.close(); } };
 }
 const inPage = ([projects, theme]) => {
   Object.defineProperty(navigator, "userAgent", { get: () => "Mozilla/5.0 (X11; Linux x86_64) Chrome/140" });
@@ -114,6 +117,24 @@ try {
   await m.side.getByText("The retry test fails", { exact: false }).first().click();
   await until("the chat is there", () => m.has("It passed 200 times in a row."));
   await m.look("5-chat");
+  // its links open in the Browser tab: "localhost" is the PC, by an address of its own here; with Ctrl held in the user's own
+  // browser. (The page itself: ../../bench/browser/window/far.mjs)
+  const shop = createServer((r1, r2) => r2.end(`<title>Shop</title>${r1.url} ${r1.headers.host}`)); await new Promise((r) => shop.listen(0, "127.0.0.1", r)); const at = shop.address().port;
+  PLAY.LINKS = [[], `It runs at http://localhost:${at}/cart?a=1 now, as [the docs](https://example.com/docs) say.`];
+  await m.say("LINKS please"); const link = (t) => m.p.locator("[data-msg] a", { hasText: t }).last(); await until("an answer with links", () => link("the docs").isVisible(), 20_000);
+  ok("a link says where it leads", /localhost.*\nOpens in the Browser tab, live from PC 1\. Ctrl\+click: in your own browser$/s.test(await link("localhost").getAttribute("title")) && /docs\nOpens in the Browser tab\. Ctrl/.test(await link("the docs").getAttribute("title")), [await link("localhost").getAttribute("title"), await link("the docs").getAttribute("title")]);
+  const went = () => m.sh.opened.splice(0), one = async (what, f) => { went(); await f(); let got; await until(what, () => (got = went())[0], 9000); return got; };
+  const tabOpen = () => m.p.getByRole("textbox", { name: "Address" }).isVisible(), away = async () => { m.sh.menu("browser"); await until("the tab is put away", async () => !(await tabOpen())); }; // (at this width it lies over the chat)
+  const [here1] = await one("the shop there opens", () => link("localhost").click()), inTab = new URL(here1.url);
+  ok("in the Browser tab", here1.in === "tab" && (await tabOpen()), here1); ok("from the PC, not from here", inTab.hostname === "localhost" && inTab.port !== String(at), here1);
+  const r1 = await fetch(here1.url, { redirect: "manual" }), page1 = await (await fetch(new URL(r1.headers.get("location"), here1.url), { headers: { cookie: r1.headers.get("set-cookie").split(";")[0] } })).text();
+  ok("the very page", page1.includes("/cart?a=1 "), page1);
+  await away(); const [own] = await one("with Ctrl held", () => link("localhost").click({ modifiers: [process.platform === "darwin" ? "Meta" : "Control"] })); ok("in the user's own browser, from the PC too", own.in === "outside" && new URL(own.url).port === inTab.port, own);
+  const [web1] = await one("a web page", () => link("the docs").click()); ok("a web page opens in the tab as it is", web1.in === "tab" && web1.url === "https://example.com/docs" && (await tabOpen()), web1);
+  await away(); const [web2] = await one("a web page outside", () => link("the docs").click({ modifiers: [process.platform === "darwin" ? "Meta" : "Control"] })); ok("or in the user's own browser", web2.in === "outside" && web2.url === "https://example.com/docs", web2);
+  // a page there that leads to another address of "localhost" (the shell says where the page is now)
+  went(); m.sh.page(`http://localhost:${at}/next`); let after; await until("a link on the page is followed there", () => (after = went())[0], 9000); ok("to the PC as well", after[0].in === "tab" && new URL(after[0].url).port === inTab.port, after);
+  m.sh.page(after[0].url); await sleep(500); ok("once", !went().length); shop.close();
   // what only works beside a chat's own files is not offered
   const offered = async () => { await m.p.keyboard.press("Control+k"); const d = m.p.getByRole("dialog"); await d.waitFor(); const t = await d.innerText(); await m.p.keyboard.press("Escape"); await until("the palette is gone", async () => !(await m.p.locator("[aria-modal=true]").count())); return t; };
   const there = await offered(), only = ["Commit…", "Side chat", "Try on several models", "New conversation in a worktree", "Create a panel", "Never asks"];

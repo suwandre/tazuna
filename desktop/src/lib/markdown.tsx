@@ -3,7 +3,8 @@
 // tables (aligned as their |:--:| line says), rules (---), paragraphs (a single newline is a line break, as chat apps have
 // it), `code`, **bold**, *italic*, _italic_, ~~struck~~, links, footnote marks, <br>, <kbd>, <sub> and <sup>, TeX between
 // $…$ (pandoc's rule), \(…\), $$…$$ or \[…\] (lib/math.tsx). React elements only, never raw HTML, so a reply cannot inject
-// markup. A web link opens in the browser through the core's opener (http and https only), never inside the window; a link
+// markup. A web link opens in the browser through the core's opener (http and https only), never inside the window (in a
+// conversation on another computer: in the Browser tab, farpages.tsx); a link
 // to a file here opens the read-only preview, or a page, PDF or picture its app. A picture stands where it is named
 // (components/Pictures.tsx), a ```mermaid block is drawn (Diagram.tsx), a table sorts, copies and charts (AnswerTable.tsx).
 import { createContext, Fragment, memo, useContext, useState, type ReactNode } from "react";
@@ -14,7 +15,7 @@ import { Diagram } from "../components/Diagram";
 import { Pictures, PicturesCtx } from "../components/Pictures";
 import { CHAT_ID, mayName, Named } from "./chats";
 import { elsewhere } from "./elsewhere";
-import { PAGE, PageName } from "./farpages";
+import { FarPagesCtx, linkSaid, PAGE, PageName } from "./farpages";
 import { math } from "./math";
 import { core, inTauri } from "./tazuna";
 import { wide } from "./wide";
@@ -24,6 +25,11 @@ import { wide } from "./wide";
 export const MarkdownPeekCtx = createContext(false);
 
 const open = (url: string) => (inTauri ? core.openLink(url) : window.open(url, "_blank", "noopener"));
+/** A web link. In a conversation on another computer it opens in the Browser tab, where "localhost" is that computer. */
+function WebLink({ url, children }: { url: string; children: ReactNode }) {
+  const far = useContext(FarPagesCtx);
+  return <a href={url} title={far ? linkSaid(url, far.name) : url} onClick={(e) => { e.preventDefault(); if (far) far.link(url, e.metaKey || e.ctrlKey); else open(url); }}>{children}</a>;
+}
 
 // TeX in a line, by pandoc's rule: $$…$$ first (taken as $…$ it left a "$" on each side, design review 12), then $…$ whose
 // opening $ has no space after it and whose closing $ has none before it and no letter, digit or _ after it: "$O(k)$" and
@@ -173,14 +179,14 @@ function inline(text: string, canPeek: boolean | null = false): ReactNode[] {
     // linked. Nothing loads from the network
     if (p.startsWith("![")) {
       const m = /^!\[([^\]\n]*)\]\(([^]*)\)$/.exec(p)!, at = picture(p)?.target ?? m[2], said = m[1] || at;
-      return canPeek !== null && /^https?:/i.test(at) ? <a key={i} href={at} title={at} onClick={(e) => { e.preventDefault(); open(at); }}>{said}</a> : <span key={i} className="text-muted">{said}</span>;
+      return canPeek !== null && /^https?:/i.test(at) ? <WebLink key={i} url={at}>{said}</WebLink> : <span key={i} className="text-muted">{said}</span>;
     }
     const badge = /^\[!\[([^\]\n]*)\]\(([^()\s]+)\)\]\((.+)\)$/.exec(p);
     if (canPeek === null) return badge ? badge[1] || badge[3] : p;
     const md = badge ? [p, badge[1] || badge[3], badge[3]] : p.match(/^\[([^\]]+)\]\((.+)\)$/);
     const url = md ? md[2] : p;
     // pass the link's text through inline() so [`file.ts`](url) renders as code inside the link
-    if (/^https?:\/\/./.test(url)) return <a key={i} href={url} title={url} onClick={(e) => { e.preventDefault(); open(url); }}>{md ? inline(md[1], null) : p}</a>;
+    if (/^https?:\/\/./.test(url)) return <WebLink key={i} url={url}>{md ? inline(md[1], null) : p}</WebLink>;
     const file = md && localTarget(url);
     if (!md || !file) return p;
     const label = inline(md[1], null);

@@ -4,6 +4,7 @@
 // Here is how such a page is called (by its name there, not by its address here), and where one can be opened from.
 import { createContext, useContext, type ReactNode } from "react";
 import type { ViewBlock } from "./tazuna";
+import { keysOf } from "./types";
 
 /** The computer the conversation in front runs on, as the two tabs need it. */
 export type Pc = { id: string; /** short, as beside the conversation */ name: string; full: string; windows: boolean; off: boolean;
@@ -35,12 +36,15 @@ export function farSaid(url: string): FarSaid | null {
 export const PAGE = /\.(?:html?|xhtml|svg|pdf)$/i;
 /** What was typed or clicked, if it is something of the other computer's: a port or an address of its own there, or a file. */
 export function thereOf(typed: string): { server: string; path: string } | { file: string } | null {
-  const t = typed.trim(), port = /^\d{2,5}$/.exec(t), m = /^(?:https?:\/\/)?(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(:\d+)?(\/.*)?$/i.exec(t);
+  const t = typed.trim(), port = /^\d{2,5}$/.exec(t), m = /^(?:https?:\/\/)?(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(:\d+)?([/?#].*)?$/i.exec(t);
   if (port) return { server: `localhost:${t}`, path: "/" };
-  if (m) return { server: `localhost${m[2] ?? ":80"}`, path: m[3] ?? "/" };
+  if (m) return { server: `localhost${m[2] ?? ":80"}`, path: (m[3] ?? "/").replace(/^(?=[?#])/, "/") };
   if (/^[a-z][a-z0-9+.-]+:\/\//i.test(t)) return null;
   return PAGE.test(t.replace(/[?#].*$/, "")) ? { file: t } : null;
 }
+
+/** An address of this computer's own in a conversation on another one: a page there led to it, and meant its own "localhost". */
+export const strays = (url: string) => { const what = farPage(url) ? null : thereOf(url); return what && "server" in what ? what : null; };
 
 const last = (path: string) => path.split(/[\\/]/).pop() ?? path;
 /** The pages this conversation wrote, the newest first, each once. */
@@ -56,8 +60,11 @@ export function pagesMade(blocks: ViewBlock[] | undefined): string[] {
   return out;
 }
 
-/** In a conversation on another computer: what opens a file of its as a page. Null: the conversation is on this one. */
-export const FarPagesCtx = createContext<{ name: string; made: string[]; open: (path: string) => void } | null>(null);
+/** In a conversation on another computer: what opens a file of its as a page, and what opens a link (`outside`: in the user's
+ * own browser). Null: the conversation is on this one. */
+export const FarPagesCtx = createContext<{ name: string; made: string[]; open: (path: string) => void; link: (url: string, outside: boolean) => void } | null>(null);
+/** Where a link of that computer's leads, said at the pointer: its "localhost" is not this computer's. */
+export const linkSaid = (url: string, name: string) => `${url}\n${thereOf(url) ? `Opens in the Browser tab, live from ${name}` : "Opens in the Browser tab"}. ${keysOf("⌘") === "⌘" ? "⌘-click" : "Ctrl+click"}: in your own browser`;
 /** The file a name in an answer means: a path as it stands, or the page of that name this conversation made. */
 const meant = (path: string, made: string[]) => (!PAGE.test(path) ? null : made.find((p) => p === path || p.replaceAll("\\", "/").endsWith(`/${path.replaceAll("\\", "/").replace(/^\.\//, "")}`)) ?? (/[\\/]/.test(path) ? path : null));
 
@@ -83,8 +90,9 @@ export function demo() {
   is([f.before, f.name, f.after, f.typed, f.whole], ["docs/", "my report.html", "?x=1", "docs/my report.html?x=1", "C:\\Users\\s\\shop\\docs\\my report.html"]);
   is([s.before, s.name, s.after, s.typed, s.whole], ["", "localhost:5173", "/cart", "localhost:5173/cart", "http://localhost:5173/cart"]);
   is(farSaid("https://example.com/"), null);
-  is(["5173", "localhost:3000/a?b=1", "http://127.0.0.1:8080", "docs/report.html", "report.pdf#page=2", "example.com", "https://x.org/a.html", "how to centre a div"].map(thereOf),
-    [{ server: "localhost:5173", path: "/" }, { server: "localhost:3000", path: "/a?b=1" }, { server: "localhost:8080", path: "/" }, { file: "docs/report.html" }, { file: "report.pdf#page=2" }, null, null, null]);
+  is(["5173", "localhost:3000/a?b=1", "http://127.0.0.1:8080", "docs/report.html", "report.pdf#page=2", "example.com", "https://x.org/a.html", "how to centre a div", "http://localhost:3000?a=1", "http://[::1]:4000/#x", "https://localhost.example.com/"].map(thereOf),
+    [{ server: "localhost:5173", path: "/" }, { server: "localhost:3000", path: "/a?b=1" }, { server: "localhost:8080", path: "/" }, { file: "docs/report.html" }, { file: "report.pdf#page=2" }, null, null, null, { server: "localhost:3000", path: "/?a=1" }, { server: "localhost:4000", path: "/#x" }, null]);
+  is(["http://localhost:5173/x", "http://localhost:4000/a", "https://example.com/a.html", ""].map(strays), [null, { server: "localhost:4000", path: "/a" }, null, null]);
   const w = (name: string, file_path: string, more = {}) => ({ kind: "tool", id: file_path, name, input: { file_path }, error: false, running: false, ...more }) as ViewBlock;
   is(pagesMade([w("Write", "C:\\a\\one.html"), w("Write", "C:\\a\\two.svg"), w("Edit", "C:\\a\\one.html"), w("Write", "C:\\a\\b.ts"), w("Write", "C:\\a\\no.html", { error: true }), w("Read", "C:\\a\\r.html")]), ["C:\\a\\one.html", "C:\\a\\two.svg"]);
   is(["one.html", "./one.html", "a/one.html", "ne.html", "x/new.html", "b.ts"].map((p) => meant(p, ["C:\\a\\one.html"])), ["C:\\a\\one.html", "C:\\a\\one.html", "C:\\a\\one.html", null, "x/new.html", null]);

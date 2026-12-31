@@ -26,6 +26,8 @@ const SAYS = {
   page: [
     [null, { tool: "write", path: "report.html", content: '<!doctype html><title>Sales</title><link rel=stylesheet href=look/a.css><h1>Week 52</h1><script type=module src=look/a.js></script>' }],
     ["The week is in `report.html`.", null]],
+  // (this shop's own address, and one of its pages in a second link)
+  links: [["The shop runs at http://localhost:4871/ and [signs in here](http://127.0.0.1:4871/login.html).", null]],
   redo: [[null, { tool: "edit", path: "report.html", old: "Week 52", new: "Week 53" }], ["Done: `report.html` has the new week.", null]],
   save: [[null, { for: "save the sound", do: [{ do: "open", on: "localhost:4871" }, { do: "design" }, { do: "save", files: ["/a.mp3"], text: "assets" }] }], ["Saved it.", null]],
 };

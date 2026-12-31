@@ -58,7 +58,7 @@ import { choiceKey, dearer, nextFree, priceOf } from "./lib/routes";
 import { Leave, type Going } from "./components/Leave";
 import { ModelServers } from "./components/ModelServers";
 import { MarkdownPeekCtx } from "./lib/markdown";
-import { farPage, FarPagesCtx, farSaid, pagesMade, thereOf, type Pc } from "./lib/farpages";
+import { farPage, FarPagesCtx, farSaid, pagesMade, strays, thereOf, type Pc } from "./lib/farpages";
 import { PicturesCtx, type Source as PictureSource } from "./components/Pictures";
 import { share, useShared } from "./lib/picture";
 import { dismiss, dismissKey, toast } from "./lib/toast";
@@ -828,7 +828,7 @@ export default function App() {
   // a page, PDF or picture a link in an answer names, in its app (open_local checks it is one; a relative path is the project's)
   const dirs = useRef({ folder, extra: view?.add_dirs ?? [] });
   /** The same for a file of the other computer that this conversation runs on: here, in the Browser tab (set where it is known). */
-  const openThere = useRef((_path: string) => {});
+  const openThere = useRef((_path: string) => {}), linkThere = useRef((_url: string, _outside: boolean) => {});
   dirs.current = { folder, extra: view?.add_dirs ?? [] };
   // the folder if it is on this computer; `far`: the conversation runs on another one, and what only works beside its files is not offered
   const far = farOf(folder), folderHere = far ? null : folder;
@@ -1709,9 +1709,18 @@ export default function App() {
     if (at) openAt(at.page.server ? { server: at.page.server, path: u.pathname + u.search + u.hash } : { file: at.whole + at.after }, outside);
   };
   openThere.current = (file) => { browse.current(); openAt({ file }); };
+  // a link its agent wrote, or a program in its terminal: what is on that computer comes from there, the rest is the web's
+  linkThere.current = (url, outside) => {
+    const what = thereOf(url);
+    if (!outside) browse.current();
+    if (what) openAt(what, outside); else if (outside) void core.openLink(url).catch(() => {}); else void browser.go(active, url);
+  };
+  // the same for one followed on a page of its: "localhost" there is that computer too, not this one
+  const strayed = onPc ? strays(webPage.url) : null;
+  useEffect(() => { if (strayed) openAt(strayed); }, [active, strayed && webPage.url]);
   const termAsk = useMemo(() => ({ onAsk: () => void core.computers({ do: "term", id: far! }).catch(() => {}), onLeave: () => void core.computers({ do: "term_leave", id: far! }).catch(() => {}) }), [far]);
   const pcPanel = onPc && { far: { pc: onPc, made, open: openPc, again: againPc }, term: termAsk };
-  const farPages = useMemo(() => (onPc ? { name: onPc.name, made, open: (path: string) => openThere.current(path) } : null), [onPc?.name, made]);
+  const farPages = useMemo(() => (onPc ? { name: onPc.name, made, open: (path: string) => openThere.current(path), link: (url: string, outside: boolean) => linkThere.current(url, outside) } : null), [onPc?.name, made]);
   // a page of its shown here follows what changes there: once a step that may have written a file is done, and when the computer
   // is back in reach
   const wrote = onPc ? view?.blocks.filter((b) => b.kind === "tool" && !b.running && !isBrowser(b.name)).length ?? 0 : 0, wroteWas = useRef({ tid: "", n: 0, off: false });

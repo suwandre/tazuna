@@ -11,9 +11,9 @@ import { Terminal as XTerm, type ITheme } from "@xterm/xterm";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ChevronDown, ChevronUp, ClipboardPaste, Copy, LoaderCircle, Monitor, PanelBottom, PanelRight, Plus, Search, SquareTerminal, SquareX, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { bare } from "../lib/computers";
-import type { Pc } from "../lib/farpages";
+import { FarPagesCtx, type Pc } from "../lib/farpages";
 import { core } from "../lib/tazuna";
 import { endSaid, keyOf, label, takeAsk, terms, useAsk, useElsewhere, useTerms } from "../lib/terms";
 import { toast } from "../lib/toast";
@@ -104,7 +104,11 @@ const PLAIN_URL = /https?:\/\/[^\s<>'"()[\]{}]+/g;
 /** Rows of one line looked at for a link under the pointer, each way. */
 const LINK_ROWS = 24;
 
-/** Registers a zero-dependency clickable plain-URL provider on `term` (opens via core.openLink). A link longer than the
+/** Where a link in a terminal leads: the user's own browser, or, in another computer's terminal, what TerminalPane says. */
+let far: ((url: string, outside: boolean) => void) | null = null;
+const followLink = (e: MouseEvent, url: string) => { if (far) far(url, e.metaKey || e.ctrlKey); else core.openLink(url).catch(() => {}); };
+
+/** Registers a zero-dependency clickable plain-URL provider on `term` (opens via `followLink`). A link longer than the
  * panel is wide is one link over its rows: the first row's part of it opened another page. */
 function wireWebLinks(term: XTerm) {
   term.registerLinkProvider({
@@ -114,7 +118,7 @@ function wireWebLinks(term: XTerm) {
       while (top > 0 && y - top < LINK_ROWS && buf.getLine(top)?.isWrapped) top--;
       const { text, rows } = lineFrom(buf, top, 2 * LINK_ROWS);
       const cell = cells(buf, top, rows, cols, text);
-      const links: { range: { start: { x: number; y: number }; end: { x: number; y: number } }; text: string; activate: () => void }[] = [];
+      const links: { range: { start: { x: number; y: number }; end: { x: number; y: number } }; text: string; activate: (e: MouseEvent) => void }[] = [];
       for (const m of text.matchAll(PLAIN_URL)) {
         const clean = m[0].replace(/[.,;:!?]+$/, "");
         if (!clean) continue;
@@ -123,7 +127,7 @@ function wireWebLinks(term: XTerm) {
         links.push({
           range: { start: { x: (from % cols) + 1, y: row(from) }, end: { x: (to % cols) + 1, y: row(to) } },
           text: clean,
-          activate: () => { core.openLink(clean).catch(() => {}); },
+          activate: (e) => followLink(e, clean),
         });
       }
       cb(links.length ? links : undefined);
@@ -228,7 +232,7 @@ function start(folder: string | null, box: HTMLElement | null): Promise<void> {
       minimumContrastRatio: 4.5, scrollback: SCROLLBACK,
       cursorBlink: !matchMedia("(prefers-reduced-motion: reduce)").matches,
       // a link a program marks (OSC 8) opens in the browser, http and https only (main.rs open_link)
-      linkHandler: { activate: (_e, uri) => { core.openLink(uri).catch(() => {}); } } });
+      linkHandler: { activate: followLink } });
     wireWebLinks(term);
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -286,6 +290,8 @@ export default function TerminalPane({ folder, pc, onAsk, onLeave, at = "side", 
   // (a console on Windows does not say what runs in it: there every close asks, and Stop is always there)
   const foot = at === "bottom", allowed = !pc || pc.term === "yes", blind = pc ? pc.windows : windows, home = pc ? `Home folder on ${pc.name}` : "Home folder";
   const key = keyOf(folder), t = useTerms(key), asks = useAsk(), box = useRef<HTMLDivElement>(null);
+  const links = useContext(FarPagesCtx)?.link ?? null;
+  useLayoutEffect(() => { far = links; return () => { far = null; }; }, [links]);
   const on = t.list.find((s) => s.id === t.on), elsewhere = useElsewhere(key);
   // a session running a command is closed on a second ask (×, Delete or ⌘W again within a few seconds): the first one says
   // what it would end. On Windows, whose console does not say what runs, every close asks

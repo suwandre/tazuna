@@ -1,6 +1,6 @@
 // In the window: where the page lies, its corners, a menu over it, whose it is, the keyboard, closing
 import { mkdtempSync } from "node:fs";
-import { act, win, js, raw, page, events, later, ok, end, out } from "./app.mjs";
+import { act, win, js, raw, page, events, later, ok, end, out, until } from "./app.mjs";
 const U = "http://localhost:4871/";
 const box = (o = {}) => ({ box: { x: 820, y: 96, w: 560, h: 700, r: 9, zoom: 1, covered: false, ...o } }), size = async () => (await raw("return [innerWidth, innerHeight, document.visibilityState, document.hasFocus()]")).ok;
 await js(`localStorage.setItem("tazuna.setup", "1"); window.__old = true; setTimeout(() => location.reload(), 50); return 1`); for (let i = 0; i < 60 && !(await js(`return !window.__old && document.querySelector("#root")?.childElementCount > 0`, 900)); i++) await later(150); await later(900);
@@ -9,6 +9,16 @@ await win("place", box({ w: 300, h: 585, zoom: 300 / 390 })); await later(150); 
 events.length = 0; let t = Date.now(); await win("place", box({ covered: true })); const still = events.find((e) => e.event === "tazuna-browser-still"); ok(`under a menu a picture stands for it (${Date.now() - t} ms)`, /^data:image.jpeg/.test(still?.is.src), still); await win("place", box());
 // (the window's message and the command's answer come by ways of their own: a slow machine had the answer first, 2026-12-30)
 const gone = () => events.filter((e) => e.event === "tazuna-browser-still").at(-1)?.is.src === null; for (let i = 0; i < 40 && !gone(); i++) await later(50); ok("and goes again", gone());
+// a window that is resized while something lies over the page says its place many times over, and the agent may look at the page
+// just then: it is as large as its frame after that, and drawn as large as it is (it stayed twice as large on Windows)
+await raw(`document.body.insertAdjacentHTML("beforeend", "<i id=half style='position:fixed;left:0;top:0;width:50%;height:60px;background:#f00;z-index:9999'></i>"); return 1`);
+const half = async (o) => { events.length = 0; await win("place", box({ ...o, covered: true })); const src = events.filter((e) => e.event === "tazuna-browser-still" && e.is.src).at(-1)?.is.src; await js(`window.__red = null; const i = new Image(); i.onload = () => { const c = document.createElement("canvas"); [c.width, c.height] = [i.width, 20]; const x = c.getContext("2d"); x.drawImage(i, 0, 0); const d = x.getImageData(0, 10, i.width, 1).data; let n = 0; for (let k = 0; k < i.width; k++) if (d[k * 4] > 180 && d[k * 4 + 1] < 90) n++; window.__red = [n / i.width, i.width]; }; i.src = ${JSON.stringify(src ?? "")}; return 1`); const r = await until(`return window.__red`, 4000); await win("place", box({ ...o })); await later(150); return r; };
+for (const [what, looks] of [["resized under something", false], ["resized while the agent looks", true]]) {
+  const o = { w: 340, h: 620 }, all = looks ? [act("look"), act("look")] : []; for (let i = 0; i < 24; i++) { all.push(win("place", box({ w: 760 - i * 17, h: 700 - i * 3, covered: !looks }))); await later(i % 4 * 6); }
+  await Promise.all(all); await win("place", box(o)); await later(300); s = await size(); ok(`${what}: as large as its frame`, s?.[0] === 340 && s[1] === 620, s); const r = await half(o); const wants = (await raw("return document.documentElement.clientWidth / 2 / innerWidth")).ok; ok("and drawn as large as it is", r && Math.abs(r[0] - wants) <= 0.01, [r, wants]); if (looks) await act("end");
+}
+await win("place", { ...box({ w: 500, h: 640 }), n: 50 }); await win("place", { ...box({ w: 700 }), n: 49 }); await later(200); s = await size(); ok("a place that was overtaken is none", s?.[0] === 500 && s[1] === 640, s);
+await raw(`document.querySelector("#half").remove(); return 1`); await win("place", box()); await later(150);
 await js(`const e = document.querySelector("textarea[aria-label=Message]"); e.focus(); window.lost = 0; e.addEventListener("blur", () => window.lost++); return 1`);
 let r = await act("read"), num = (w) => +(r.ok.lines.join("\n").match(new RegExp(`\\[(\\d+) [a-z ]+ "${w}`))?.[1] ?? 0); ok("the agent has it", page().holder === "agent"); t = Date.now(); await act("click", { on: num("Add to cart") }); const c1 = Date.now() - t; await act("type", { on: num("Name"), text: "typed by the agent" }); const name = await raw("return document.getElementById('name').value"); ok(`click (${c1} ms with its pointer) and type in the panel`, name.ok === "typed by the agent", name);
 ok("the keyboard stays with the user", (await js(`return document.activeElement?.ariaLabel === "Message" && window.lost === 0`)) === true, await js(`return [document.activeElement?.tagName, window.lost]`));

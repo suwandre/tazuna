@@ -7,7 +7,7 @@
 //! on its stdout) and gets a `browsed` op back; what may be done without asking the user first is the core's to decide.
 //! Views live on the main thread (`VIEWS`); every request runs in a thread of its own and hands its work over there.
 use serde_json::{json, Value};
-use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, sync::{mpsc, Mutex, OnceLock}, time::{Duration, Instant}};
+use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, sync::{mpsc, Arc, Mutex, OnceLock}, time::{Duration, Instant}};
 use tauri::{AppHandle, Emitter, Manager};
 use wry::{dpi::{LogicalPosition, LogicalSize}, PageLoadEvent, Rect, WebView};
 
@@ -50,6 +50,7 @@ struct Tab {
     url: String, title: String, loading: bool, back: bool, forward: bool, failed: String,
     /** "" (you), agent, taken, login, asks (lib/browser.ts, Holder) */ holder: &'static str, doing: String,
     size: String, picking: bool, picks: Vec<Value>, place: Option<Place>, still: bool,
+    /** a picture to stand for the page is on its way (`place`) */ drawing: bool, /** one picture of it at a time (`picture`) */ one: Arc<Mutex<()>>, /** how often it was laid out (`lay`) */ laid: u64, /** the last the window said of its place, by its number */ said: u64,
     /** pages begun, so that a load that never began one is told as failed */ pages: u64, /** the one of them that came to nothing (`lost`) */ lost: u64, /** the agent's turns on it */ run: u64,
     used: Option<Instant>, view: usize, /** the page's own question answered during a press, and whether to say yes */ asked: Option<Value>, yes: bool, saved: Option<String>, servers: Vec<Value>,
     /** what page/sound.js is called on its pages ("": never listened to), whether each new page has it from its start, and what was heard last; `signed`: the user signed in meanwhile */
@@ -248,10 +249,11 @@ fn hold(app: &AppHandle, tid: &str, holder: &'static str, doing: &str) {
 /// works on it and the window does not show it (another conversation in front, the window minimized); asleep otherwise, or
 /// under a picture of itself.
 fn lay(app: &AppHandle, tid: &str) {
-    let (place, still, busy, size, muted) = app.state::<Web>().tab(tid, |t| (t.place, t.still, matches!(t.holder, "agent" | "asks" | "login"), t.size.clone(), t.muted));
-    let a = app.clone();
+    let (a, t) = (app.clone(), tid.to_string());
     let _ = with(app, tid, move |w| {
         let Some(main) = a.get_webview_window("main") else { return };
+        // (as it is by now: of two that lay it out at the same time, the one with the older place may come last)
+        let (place, still, busy, size, muted) = a.state::<Web>().tab(&t, |t| { t.laid += 1; (t.place, t.still, matches!(t.holder, "agent" | "asks" | "login"), t.size.clone(), t.muted) });
         let away = busy && (main.is_minimized().unwrap_or(false) || !main.is_visible().unwrap_or(true));
         let (at, wide, high, zoom) = match place {
             Some(p) => (Some((p.x, p.y)), p.w, p.h, p.zoom),
@@ -570,7 +572,12 @@ pub fn from_window(app: &AppHandle, tid: &str, m: &Value) -> Result<(), String> 
                 tell(app, tid);
             }
         }
-        "place" => return place(app, tid, &m["box"]),
+        // (each comes on a thread of its own: one that was overtaken is no news)
+        "place" => {
+            let n = m["n"].as_u64().unwrap_or(0);
+            if n > 0 && web.tab(tid, |t| if n < t.said { true } else { t.said = n; false }) { return Ok(()) }
+            return place(app, tid, &m["box"]);
+        }
         "go" => { web_url(&text("url")).ok_or(NO_PAGE)?; mine(); let _ = load(app, tid, &text("url")); }
         "reload" => {
             mine();
@@ -633,18 +640,18 @@ fn place(app: &AppHandle, tid: &str, b: &Value) -> Result<(), String> {
         return load(app, tid, &url);
     }
     if !has_view(app, tid) { return Ok(()) }
+    let mut said = Ok(());
     match new {
         Some(p) if p.covered && !still => {
             // (as it lies now: the picture is of the page in its frame)
             if was.is_none_or(|w| (w.w, w.h) != (p.w, p.h)) { lay(app, tid); }
-            let shot = picture(app, tid, None, 2., true)?;
-            if web.tab(tid, |t| t.place.is_some_and(|p| p.covered)) {
-                let _ = app.emit_to("main", "tazuna-browser-still", json!({"tid": tid, "src": format!("data:image/jpeg;base64,{}", super::base64(&shot.bytes))}));
-                std::thread::sleep(Duration::from_millis(50));
-                // (free again meanwhile: who said so found no picture to take away)
-                if !web.tab(tid, |t| { t.still = t.place.is_some_and(|p| p.covered); t.still }) {
-                    let _ = app.emit_to("main", "tazuna-browser-still", json!({"tid": tid, "src": null}));
-                }
+            // (a window that is resized says it many times over: one picture is on its way, and looks at the size itself)
+            if !web.tab(tid, |t| std::mem::replace(&mut t.drawing, true)) {
+                // (and again where it was free and covered anew just now, by who saw one on its way)
+                while {
+                    said = cover(app, tid);
+                    web.tab(tid, |t| { t.drawing = said.is_ok() && !t.still && t.place.is_some_and(|p| p.covered); t.drawing })
+                } {}
             }
         }
         Some(p) if p.covered => {}
@@ -657,10 +664,44 @@ fn place(app: &AppHandle, tid: &str, b: &Value) -> Result<(), String> {
         _ => {}
     }
     lay(app, tid);
+    said
+}
+
+/// A picture of the page into its frame, and the page away from under what covers it.
+fn cover(app: &AppHandle, tid: &str) -> Result<(), String> {
+    let web = app.state::<Web>();
+    let size = || web.tab(tid, |t| t.place.filter(|p| p.covered).map(|p| (p.w, p.h)));
+    let Some(mut now) = size() else { return Ok(()) };
+    let mut shot = picture(app, tid, None, 2., true)?;
+    // (its frame got another size meanwhile: once more, and what a drag still changes after that is not run after)
+    for _ in 0..2 {
+        let Some(s) = size().filter(|s| *s != now) else { break };
+        now = s;
+        shot = picture(app, tid, None, 2., true)?;
+    }
+    if size().is_none() { return Ok(()) }
+    let _ = app.emit_to("main", "tazuna-browser-still", json!({"tid": tid, "src": format!("data:image/jpeg;base64,{}", super::base64(&shot.bytes))}));
+    std::thread::sleep(Duration::from_millis(50));
+    // (free again meanwhile: who said so found no picture to take away)
+    if !web.tab(tid, |t| { t.still = t.place.is_some_and(|p| p.covered); t.still }) {
+        let _ = app.emit_to("main", "tazuna-browser-still", json!({"tid": tid, "src": null}));
+    }
     Ok(())
 }
 
+/// One at a time: of two at once Edge puts back after the second what the first had changed for itself, and the page stayed
+/// twice as large, cut off on its right (a user's window on Windows, 2026-12-31).
 fn picture(app: &AppHandle, tid: &str, part: Option<[f64; 4]>, scale: f64, light: bool) -> Result<Shot, String> {
+    let one = app.state::<Web>().tab(tid, |t| t.one.clone());
+    let _one = one.lock().unwrap_or_else(|e| e.into_inner());
+    let laid = || app.state::<Web>().tab(tid, |t| t.laid);
+    let before = laid();
+    let shot = drawn(app, tid, part, scale, light);
+    if laid() != before { let _ = with(app, tid, os::settle); }
+    shot
+}
+
+fn drawn(app: &AppHandle, tid: &str, part: Option<[f64; 4]>, scale: f64, light: bool) -> Result<Shot, String> {
     let (tx, rx) = mpsc::channel();
     let held = ask(app, tid, "return T.hold(true);", Duration::from_secs(2)).is_ok_and(|n| n != 0);
     with(app, tid, move |w| os::picture(w, part, scale, light, tx))?;

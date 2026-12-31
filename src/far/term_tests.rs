@@ -522,6 +522,7 @@ fn a_page_there_opens_in_the_browser_here() {
         ("/open 5173", json!({"do": "page", "server": "localhost:5173", "path": "/"})),
         ("/open http://127.0.0.1:3000/a?b=1", json!({"do": "page", "server": "localhost:3000", "path": "/a?b=1"})),
         ("/open localhost", json!({"do": "page", "server": "localhost:80", "path": "/"})),
+        ("/open http://localhost:3000?a=1", json!({"do": "page", "server": "localhost:3000", "path": "/?a=1"})),
         ("/open localhosts/x.html", json!({"do": "page", "dir": format!("@{PC}|/work/shop"), "file": "localhosts/x.html", "c": "s1"})),
     ] {
         assert_eq!(g.enter(typed), Did::Yes);
@@ -547,6 +548,15 @@ fn a_page_there_opens_in_the_browser_here() {
     // a changed file that is chosen
     assert_eq!((g.a.file("src/a.rs"), g.a.file("C:\\shop\\report.html")), ("that file is on PC 1".into(), "opening report.html from PC 1".into()));
     assert_eq!(page(&mut g)["file"], "C:\\shop\\report.html");
+    // a link that is clicked: "localhost" is that computer, the web is the same everywhere
+    for (url, at, path) in [("http://localhost:5173/", "localhost:5173", "/"), ("http://0.0.0.0:8000/a#b", "localhost:8000", "/a#b"), ("http://[::1]:4000", "localhost:4000", "/")] {
+        assert_eq!(g.a.link(url), Some(format!("opening {url} from PC 1")));
+        assert_eq!(page(&mut g), json!({"do": "page", "server": at, "path": path}));
+    }
+    for url in ["https://example.com/a", "https://localhost.example.com/", "http://192.168.1.4:5173/"] {
+        assert_eq!(g.a.link(url), None, "{url}");
+        assert!(g.asked().is_empty());
+    }
 }
 
 #[test]

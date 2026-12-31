@@ -316,10 +316,32 @@ pub fn round(w: &wry::WebView, radius: f64) {
     unsafe { SetWindowRgn(w.hwnd(), if r > 0 { Some(CreateRoundRectRgn(0, 0, size.width + 1, size.height + 1, r, r)) } else { None }, true) };
 }
 
+/// After a picture during which the page was laid out: Edge puts back the size the page had when the picture began, and one
+/// that is given again as it is changes nothing. So it goes by way of another.
+pub fn settle(w: &wry::WebView) {
+    let (c, mut r) = (w.controller(), windows::Win32::Foundation::RECT::default());
+    // SAFETY: plain calls on the main thread
+    unsafe {
+        if c.Bounds(&mut r).is_err() || r.bottom - r.top < 2 { return }
+        let _ = c.SetBounds(windows::Win32::Foundation::RECT { bottom: r.bottom - 1, ..r });
+        let _ = c.SetBounds(r);
+    }
+}
+
 /// A picture of the page (`part`: x, y, width, height of it alone), `scale` pixels for each of the page's.
 /// `light`: for the eye alone, a tenth of the size (JPEG); else every pixel as it is (PNG).
 pub fn picture(w: &wry::WebView, part: Option<[f64; 4]>, scale: f64, light: bool, done: Sender<Result<super::Shot, String>>) {
     let (v, (zoom, dense)) = (w.webview(), scales(w));
+    // The page as it is on the screen, to stand for it there: pixel for pixel. (With a scale of its own the page itself is made
+    // larger for a moment, in sight, and is left at a wrong size where the window is resized meanwhile.)
+    if light && part.is_none() {
+        // SAFETY: a plain read on the main thread
+        let size = w.bounds().map(|b| b.size.to_physical::<u32>(dense)).map_or((0, 0), |s| (s.width, s.height));
+        return ask(&v, "Page.captureScreenshot", json!({"format": "jpeg", "quality": 90}), move |r| {
+            let bytes = r.map(|r| super::unbase64(r["data"].as_str().unwrap_or_default())).unwrap_or_default();
+            let _ = done.send(if bytes.is_empty() { Err("the page could not be drawn".into()) } else { Ok(super::Shot { bytes, size }) });
+        });
+    }
     let v2 = v.clone();
     // (a part is told from the page's own top left, wherever it is scrolled to)
     ask(&v, "Page.getLayoutMetrics", json!({}), move |m| {

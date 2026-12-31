@@ -364,6 +364,8 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   where it is named: the answer's own words, Open beside the file. The line under the page says "Live from PC 1. It changes here as it changes there."; out of reach the page stays as it was, its sign dashed, and the line says so. The
   terminal is drawn paler then, and "Offline. What runs there goes on." stands in its row of tabs, not over it: a line more would draw it anew. Before the first one a card in its place says what it is and has one button, Ask PC 1. There the
   question is a dialog with the caution first ("Commands typed on … would run on this PC, as you"), no key says yes to it, and it is one switch in Settings, Sync afterwards. One taken back says who took it, and that what ran has ended.
+- Links of another computer's chat (the user, 2026-12-31: "it shouldnt open in my browser"): all of them open in the Browser tab, in the answer, in that computer's terminal and on its pages, since a `localhost`
+  there leads nowhere here. The pointer's words say so and name the computer ("Opens in the Browser tab, live from PC 1. Ctrl+click: in your own browser"). Links of a chat on this computer still open in the user's own browser.
 - The work panel is as wide as the user drags it (the user, 2026-11-26: the Checks command and long paths were cut): its
   inner edge is a 12 px handle over the desk between it and the sheet (a near miss there moved the window), the resize
   cursor, a hairline in `line-strong` on hover, `faint` while dragged, the focus ring's `accent` (2 px) from the keyboard;

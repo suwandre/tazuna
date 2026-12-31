@@ -49,6 +49,14 @@ const server = createServer((_, r) => { r.writeHead(200, { "content-type": "text
 await go(String(server.address().port)); await must("a port typed is what runs there", await shows((s) => s[2] === "Oat milk", 9000), async () => [await seen(), page(), await text()]);
 ok("by an address of its own here", !(await seen())[0].endsWith(`:${server.address().port}`), await seen());
 
+// links: "localhost" in that chat is the PC, in the answer, on a page of its, and in its terminal (below)
+await say("links please"); await must("an answer with links", await until(`return document.querySelectorAll("[data-msg] a[href*='4871']").length >= 2`, 20000));
+const follow = (n) => js(`[...document.querySelectorAll("[data-msg] a[href*='4871']")].at(${n}).click(); return 1`), there = async (port) => { const o = (await seen())?.[0] ?? ""; return /^http:\/\/localhost:\d+$/.test(o) && !o.endsWith(`:${port}`); };
+await follow(-2); await must("a link opens what runs there", await shows((s) => s[1] === "Test shop", 9000), async () => [await seen(), page(), await text()]); ok("from the PC, not from here", await there(4871), await seen());
+await follow(-1); ok("the second link too, with its path", await shows((s) => s[1] === "Sign in" && /\/login\.html$/.test(page()?.url ?? ""), 9000) && (await there(4871)), [await seen(), page()?.url]);
+await raw(`setTimeout(() => { location.href = "http://127.0.0.1:${server.address().port}/"; }, 30); return 1`, at()); ok("and one on the page itself", await shows((s) => s[2] === "Oat milk", 9000) && (await is(() => there(server.address().port), 6000)), [await seen(), page()?.url]);
+ok("no site is left that was only passed through", !(await js(`return document.querySelector("nav[aria-label='Sites opened here']")?.innerText`))?.includes("127.0.0.1"), await js(`return document.querySelector("nav[aria-label='Sites opened here']")?.innerText`));
+
 // a terminal: asked for once, and the PC's user says yes
 const lines = () => js(`return document.querySelector(".xterm-rows")?.innerText`), types = (t) => js(`const e = document.querySelector(".xterm-helper-textarea"); e.focus(); for (const c of ${JSON.stringify(t)}) e.dispatchEvent(new InputEvent("input", { data: c, inputType: "insertText", bubbles: true })); return 1`);
 await menu("terminal"); await must("the terminal is asked for first", await until(`const b = [...document.querySelectorAll("button")].find((x) => x.innerText.trim() === "Ask PC 1"); if (!b || b.disabled || !/goes further than its chats/.test(document.body.innerText)) return false; b.click(); return true`, 9000));
@@ -57,6 +65,12 @@ w.say({ op: "computers", do: "answer", ask: w.heard.computers.asks.ask, yes: tru
 await must("a shell opens by itself", await is(async () => /\S/.test((await lines()) ?? ""), 12000)); await later(300);
 await types("pwd\r"); ok("in the chat's folder there", await is(async () => /[\\/]shop\s/.test((await lines()) ?? ""), win ? 30000 : 8000), await lines());
 await types("echo $((40+2))\r"); /* (PowerShell's too) */ ok("what is typed runs there", await is(async () => /\b42\b/.test((await lines()) ?? ""), 8000), await lines()); await shot("far-term");
+// (what a dev server says when it starts, clicked)
+await types("echo http://localhost:4871/second.html\r"); await later(600);
+const point = await until(`const r = [...document.querySelectorAll(".xterm-rows > div")].filter((d) => /^\\s*http:..localhost:4871.second/.test(d.innerText)).at(-1)?.getBoundingClientRect(); return r && r.width ? [r.left + 60, r.top + r.height / 2] : null`, 9000);
+await js(`const e = document.querySelector(".xterm-screen"), on = (k, b) => e.dispatchEvent(new MouseEvent(k, { bubbles: true, cancelable: true, view: window, clientX: ${point?.[0]}, clientY: ${point?.[1]}, buttons: b })); on("mousemove", 0); setTimeout(() => { on("mousemove", 0); on("mousedown", 1); on("mouseup", 0); on("click", 0); }, 300); return 1`);
+ok("a link in its terminal opens from there too", await is(async () => /second\.html/.test(page()?.url ?? "") && (await there(4871)), 9000), [point, page()?.url, await lines()]);
+await go(String(server.address().port)); await shows((s) => s[2] === "Oat milk", 9000); await later(300);
 
 // the line breaks: the PC's host answers nothing for a while (as asleep), then goes on
 if (!win) {

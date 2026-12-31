@@ -6028,7 +6028,7 @@ fn links(s: &str) -> Vec<(String, Option<String>)> {
     let flush = |text: &mut String, out: &mut Vec<(String, Option<String>)>| {
         // bare addresses inside plain text
         let mut t = text.as_str();
-        while let Some(at) = t.find("https://").or_else(|| t.find("http://")) {
+        while let Some(at) = [t.find("https://"), t.find("http://")].into_iter().flatten().min() {
             let end = t[at..].find(|c: char| c.is_whitespace() || matches!(c, '<' | '>')).map_or(t.len(), |e| at + e);
             // what ends the sentence is none of it, but a bracket it opened itself is ("…/wiki/Rust_(lang)")
             let mut url = &t[at..end];
@@ -8440,6 +8440,8 @@ mod tests {
         assert_eq!(l.iter().filter(|(_, u)| u.is_some()).map(|(t, u)| (t.as_str(), u.as_deref().unwrap())).collect::<Vec<_>>(),
                    [("1 vCPU runner GA", "https://github.blog/changelog/2026-01-22-x/"), ("preview", "https://github.blog/p"), ("https://example.com/a", "https://example.com/a")]);
         assert_eq!(l.iter().map(|(t, _)| t.as_str()).collect::<String>(), "Sources: 1 vCPU runner GA, preview. See https://example.com/a.");
+        let both: Vec<_> = links("Runs at http://localhost:5173/a. Docs: https://b.dev/c and http://d.dev").into_iter().filter_map(|(_, u)| u).collect();
+        assert_eq!(both, ["http://localhost:5173/a", "https://b.dev/c", "http://d.dev"], "in the order they stand, whichever comes first");
         assert!(links("[x](javascript:alert(1)) [y](https://a.b/\u{1b}]8;;)").iter().all(|(_, u)| u.is_none()), "only plain http(s) addresses");
         let mut s = Session::new("", "medium");
         s.blocks.push(Block::Text { text: "Sources: [GitHub changelog](https://github.blog/c)".into(), live: false });

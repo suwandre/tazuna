@@ -146,7 +146,8 @@ fn server(typed: &str) -> Option<(String, String)> {
         return Some((format!("localhost:{t}"), "/".into()));
     }
     let t = t.strip_prefix("http://").or_else(|| t.strip_prefix("https://")).unwrap_or(t);
-    let (host, path) = t.split_once('/').map_or((t, "/".into()), |(h, p)| (h, format!("/{p}")));
+    let (host, rest) = t.split_at(t.find(['/', '?', '#']).unwrap_or(t.len()));
+    let path = if rest.starts_with('/') { rest.to_string() } else { format!("/{rest}") };
     let port = ["localhost", "127.0.0.1", "0.0.0.0", "[::1]"].iter().find_map(|h| host.strip_prefix(h))?;
     match port.strip_prefix(':') {
         Some(p) if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) => Some((format!("localhost:{p}"), path)),
@@ -295,6 +296,14 @@ impl Away {
             self.say(&format!("{} is open in your browser, live from {n}.", session::shown(&self.page.1.clone(), 100)));
             u.to_string()
         })
+    }
+
+    /// A link that was clicked: an address of that computer's own is opened from there ("localhost" here is this one).
+    /// None: it is the web's.
+    pub fn link(&mut self, url: &str) -> Option<String> {
+        server(url)?;
+        self.open_page(url);
+        Some(format!("opening {url} from {}", self.name()))
     }
 
     /// A changed file that was chosen: a page opens here; anything else is only there.

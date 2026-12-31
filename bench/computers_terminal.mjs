@@ -6,8 +6,9 @@
 //     cargo build && node bench/computers_terminal.mjs [target/debug/tazuna]       SHOTS=folder: how it looks, as pages (THEME=light)
 import { execFile } from "node:child_process";
 import fs from "node:fs";
+import { createServer } from "node:http";
 import path from "node:path";
-import { accountServer, asked, LONG, MODEL, ok, sleep, stage, until as waits, wrong } from "./phone_stage.mjs";
+import { accountServer, asked, LONG, MODEL, ok, PLAY, sleep, stage, until as waits, wrong } from "./phone_stage.mjs";
 
 const until = async (what, f, ms = 8000) => { const v = await waits(what, f, ms); if (!v) throw new Error(`stopped at "${what}"`); return v; };
 const exe = process.argv[2] ?? "target/debug/tazuna", account = await accountServer(), more = { TAZUNA_SYNC: account.url };
@@ -21,6 +22,9 @@ const down = "\x1b[B", tab = "\t", enter = "\r";
 const out = async (t) => { await sleep(60); t.key("\x1b"); await sleep(150); };
 const gone = (t, x) => () => !t.has(x), times = (t, x) => t.flat().split(x).length - 1;
 
+// (what opens a page in the user's browser writes its address down instead)
+const bin = path.join(mac.tmp, "bin"), went = path.join(mac.tmp, "went"); fs.mkdirSync(bin); for (const n of ["open", "xdg-open"]) fs.writeFileSync(path.join(bin, n), `#!/bin/sh\necho "$1" >> '${went}'\n`, { mode: 0o755 });
+
 let p = null, m = null, m2 = null;
 try {
   await tells(pc); await tells(mac);
@@ -28,7 +32,7 @@ try {
   await until("the PC's terminal is up", () => p.has("Stand In"), 20000);
   await p.say("Say hello, on the PC");
   await until("it has its answer", () => p.has("Hello from the stand-in."));
-  m = mac.openTerminal([...ON, "--mode", "auto"]);
+  m = mac.openTerminal([...ON, "--mode", "auto"], 40, 100, { PATH: `${bin}:${process.env.PATH}` });
   await until("the Mac's terminal is up", () => m.has("Stand In"), 20000);
   await m.say("Say hello, on the Mac");
   await until("so has the Mac's", () => m.has("Hello from the stand-in."));
@@ -84,6 +88,14 @@ try {
   await until("its words come here", () => m.has("word399"), 20000);
   await until("and there: one screen is as the other, but for its name on top", () => { const rest = (t) => t.text.split("\n").slice(1).join("\n").trimEnd(); return m.has("✓ Done") && rest(m) === rest(p); });
   ok("asked once, by the PC", asked.slice(n).filter((x) => x.at(-1).content === "LONG one from the Mac").length === 1 && asked.slice(n).every((x) => x.key === "Bearer x"), asked.slice(n).map((x) => x.key));
+  // a link that is clicked: "localhost" is the PC, and its page comes from there; the web's opens as it is
+  const shop = createServer((r1, r2) => r2.end(`<title>Shop</title>${r1.url}`)); await new Promise((r) => shop.listen(0, "127.0.0.1", r));
+  PLAY.LINKS = [[], `It runs at http://localhost:${shop.address().port}/cart?a=1 now.\n\nhttps://example.com/docs says more.`];
+  await m.say("LINKS please"); await until("an answer with links", () => m.has("says more."));
+  const click = async (t) => { const l = m.text.split("\n"), y = l.findLastIndex((x) => x.includes(t)), at = `${l[y].indexOf(t) + 3};${y + 1}`; fs.rmSync(went, { force: true }); m.key(`\x1b[<0;${at}M`); await sleep(60); m.key(`\x1b[<0;${at}m`); return (await until(`${t} opens`, () => fs.existsSync(went) && fs.readFileSync(went, "utf8").trim())); };
+  const its = await click("http://localhost"), at1 = await fetch(its, { redirect: "manual" }), its2 = await (await fetch(new URL(at1.headers.get("location"), its), { headers: { cookie: at1.headers.get("set-cookie").split(";")[0] } })).text();
+  ok("a click opens the PC's page", new URL(its).port !== String(shop.address().port) && its2 === "<title>Shop</title>/cart?a=1", [its, its2]);
+  await until("and says so", () => m.has("is open in your browser, live from PC 1.")); ok("the web's opens as it is", (await click("https://example.com/docs")) === "https://example.com/docs"); shop.close();
   // it asks: answered here
   await m.say("WRITE it");
   await until("it asks here, and says where", () => m.has("echo new > made.txt") && m.has("on PC 1"));

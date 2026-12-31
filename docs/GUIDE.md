@@ -252,7 +252,7 @@ In the terminal a chat from there takes the place of your own, which goes on beh
 | `r`, `d`, `u` | Rename, take off the list, put back |
 | `o` | What that computer may do with the chats here |
 
-**Its pages and its terminal.** The agent on your PC made a `report.html`? Click its name in the chat and it opens in the Browser tab here, with its styles and pictures, and follows as the agent goes on. What runs there opens too: type its port, like `5173`, or choose it from the list the empty tab shows. The terminal (`⌘J`) is one on the PC in a chat from there. Your PC asks you once whether it may be, since it can run any command.
+**Its pages and its terminal.** The agent on your PC made a `report.html`? Click its name in the chat and it opens in the Browser tab here, with its styles and pictures, and follows as the agent goes on. What runs there opens too: type its port, like `5173`, or choose it from the list the empty tab shows. A link in such a chat or its terminal opens there as well: `localhost` means your PC then. With `⌘` (Ctrl) held it opens in your own browser. The terminal (`⌘J`) is one on the PC in a chat from there. Your PC asks you once whether it may be, since it can run any command.
 
 | In the terminal | |
 | --- | --- |

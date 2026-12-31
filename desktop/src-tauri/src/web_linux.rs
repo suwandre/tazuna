@@ -242,6 +242,9 @@ pub fn put(w: &wry::WebView, window: usize, at: Option<(f64, f64)>, size: (f64, 
 /// (a page in a window of this system's goes on whatever lies over it)
 pub fn awake(_: &wry::WebView, _: bool) {}
 
+/// (a picture leaves the page's size alone here)
+pub fn settle(_: &wry::WebView) {}
+
 /// The page's corners as round as its frame in the window.
 pub fn round(w: &wry::WebView, radius: f64) {
     const KEY: &str = "tazuna-corners";

@@ -303,6 +303,9 @@ pub fn hears(w: &wry::WebView, said: impl Fn(bool) + 'static) {
     }
 }
 
+/// (a picture leaves the page's size alone here)
+pub fn settle(_: &wry::WebView) {}
+
 /// The page's corners as round as its frame in the window.
 pub fn round(w: &wry::WebView, radius: f64) {
     let v = view(w);
