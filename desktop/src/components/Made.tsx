@@ -2,16 +2,16 @@
 // recording written down. The card is there from the first moment (sheets that unfold one by one as they come), so a film that
 // takes minutes has its place, and what comes next is always the same three things: put it in the project, have it changed, or
 // have another.
-import { Check, CornerDownLeft, FolderInput, Images, Maximize2, Mic, Music, Pause, Play, Repeat, ScanEye, Video, Volume2, VolumeX, X } from "lucide-react";
+import { Check, CornerDownLeft, FolderInput, Images, Maximize2, Mic, Music, Pause, Play, ScanEye, Video, Volume2, VolumeX, X } from "lucide-react";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { core } from "../lib/tazuna";
-import { about, jobOf, JobsCtx, paidSaid, textOf, type Made, type MadeFile } from "../lib/making";
+import { about, jobOf, JobsCtx, keepVoice, paidSaid, textOf, type Made, type MadeFile } from "../lib/making";
 import { accentButton, plainButton, quietButton, rovingKeys, Segmented } from "./Controls";
 import { useCopy } from "./Copied";
 import { Mark } from "./Mark";
 import { PicturesCtx, Viewer, type Pic } from "./Pictures";
 import { Parts } from "./Sep";
-import { clock, Sound, type Hand } from "./Sound";
+import { clock, Looped, Sound, type Hand } from "./Sound";
 
 const ICON = { picture: Images, video: Video, music: Music, voice: Mic, written: Mic, watched: ScanEye };
 const iconKey = "grid size-6 flex-none place-items-center rounded text-muted hover:bg-hover hover:text-ink disabled:opacity-40";
@@ -19,19 +19,21 @@ const iconKey = "grid size-6 flex-none place-items-center rounded text-muted hov
 export function MadeCard({ id, m }: { id: string; m: Made }) {
   // the newest round on screen, unless an older one was picked since it came
   const [seen, setSeen] = useState<[number, number]>([m.takes.length, m.takes.length - 1]), last = m.takes.length - 1;
-  const at = seen[0] === m.takes.length ? Math.max(0, seen[1]) : last, take = m.takes[at], [one, setOne] = useState<Record<number, number>>({}), sel = one[at] ?? (m.at?.[0] === at ? m.at[1] : 0);
-  const Icon = ICON[m.kind], pick = (n: number) => setOne({ ...one, [at]: n }), making = m.state === "making";
-  const p = { id, m, take: at, files: take?.files ?? [], sel, pick, goTo: (t: number, n: number) => { setSeen([m.takes.length, t]); setOne({ ...one, [t]: n }); } };
+  const at = seen[0] === m.takes.length ? Math.max(0, seen[1]) : last, take = m.takes[at], [one, setOne] = useState<Record<number, string>>({});
+  // (by its file: one that comes later may stand before it)
+  const was = take && one[at] ? take.files.findIndex((f) => f.path === one[at]) : -1, sel = was >= 0 ? was : m.at?.[0] === at ? m.at[1] : 0, choose = (t: number, n: number) => { const f = m.takes[t]?.files[n]; if (f) setOne({ ...one, [t]: f.path }); };
+  const Icon = ICON[m.kind], first = take?.files[0], pick = (n: number) => { choose(at, n); keepVoice(m.maker, take?.files[n]); }, making = m.state === "making";
+  const p = { id, m, take: at, files: take?.files ?? [], sel, pick, goTo: (t: number, n: number) => { setSeen([m.takes.length, t]); choose(t, n); } };
   return (
     <section aria-label={m.title} data-made={m.kind} className="tz-made mb-4 overflow-hidden rounded-xl border border-line bg-card font-sans text-[12.5px] leading-[1.5] text-ink-2">
       <header className="flex min-h-[42px] items-center gap-2 py-1.5 pl-3.5 pr-2">
         <Icon size={15} strokeWidth={1.5} className="flex-none text-muted" aria-hidden="true" />
-        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{m.title}</span>
+        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{/* (its words stand under it, and what you asked for has no other title) */ m.kind === "voice" && m.own ? "Read aloud" : m.title}</span>
         {m.takes.length > 1 && <Segmented label="Which round" value={String(at)} options={m.takes.map((t, i) => [String(i), <span className="inline-block max-w-[17ch] truncate align-bottom" title={t.said}>{t.said}</span>] as const)} onChange={(v) => setSeen([m.takes.length, Number(v)])} />}
       </header>
       {m.state === "asks" ? <div className="pb-2"><Blank shape={7} still>Waits for your yes</Blank></div>
-        : m.kind === "picture" ? <Choice {...p} /> : m.kind === "video" ? (take ? <Film key={take.files[0].path} file={take.files[0]} /> : <Blank shape={m.shape ?? 16 / 9} />)
-        : m.kind === "music" ? (take ? <Tune key={take.files[0].path} file={take.files[0]} title={m.title} /> : <Blank shape={9} />)
+        : m.kind === "picture" ? <Choice {...p} /> : m.kind === "video" ? (first ? <Film key={first.path} file={first} /> : making && <Blank shape={m.shape ?? 16 / 9} />)
+        : m.kind === "music" ? (first ? <Tune key={first.path} file={first} title={m.title} /> : making && <Blank shape={9} />)
         : m.kind === "voice" ? <Voices {...p} /> : m.kind === "written" ? <Written m={m} file={take?.files[0]} /> : <Strip m={m} files={p.files} />}
       {(m.state === "failed" || m.state === "stopped" || (m.state === "done" && m.why)) && <p role={m.state === "failed" ? "alert" : undefined} className="px-3.5 pb-3 pt-1 text-muted">{m.state === "stopped" ? (m.late ? `Stopped. ${m.late === 1 ? "One was" : `${m.late} were`} already on the way: ${m.late === 1 ? "it" : "they"} may still come, and ${m.late === 1 ? "is" : "are"} paid for.` : "Stopped.") : m.why}</p>}
       {m.kind !== "written" && m.state !== "asks" && <Foot {...p} making={making} />}
@@ -47,7 +49,7 @@ const NEXT: Partial<Record<Made["kind"], [more: string, change: string, hint: st
 /** Who made it and what it cost on the left, what to do with it on the right; one line for a change in their place. */
 function Foot({ id, m, take, files, sel, making }: Part & { making: boolean }) {
   const [asks, setAsks] = useState(false), [text, setText] = useState(""), next = NEXT[m.kind], there = !!m.at && m.at[0] === take && m.at[1] === sel, field = useRef<HTMLInputElement>(null);
-  const first = m.takes[0], each = first && !first.unpriced ? first.cost : null, by = <>{m.by}{m.via && ` through ${m.via}`}</>;
+  const first = m.takes[0], each = first && !first.unpriced ? first.cost / Math.max(1, first.files.length) : null, by = <>{m.by}{m.via && ` through ${m.via}`}</>;
   // (one that makes pictures from words alone cannot change one; who made it may be gone from the lists: then the core says)
   const maker = jobOf(useContext(JobsCtx), m.kind as "picture")?.models.find((x) => x.id === m.maker), fixed = maker?.edits === false;
   const change = () => { if (!text.trim()) return; void core.make("change", id, { take, one: sel, text: text.trim() }); setText(""); setAsks(false); };
@@ -64,7 +66,7 @@ function Foot({ id, m, take, files, sel, making }: Part & { making: boolean }) {
       <label className="tz-fade flex h-[30px] min-w-0 flex-1 items-center gap-2 rounded-md border border-line-strong bg-field pl-2.5 pr-1 focus-within:border-accent">
         <input ref={field} autoFocus value={text} onChange={(e) => setText(e.target.value)} aria-label="What should change" placeholder={next?.[2]} className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-faint"
           onKeyDown={(e) => { if (e.nativeEvent.isComposing) return; if (e.key === "Enter") { e.preventDefault(); change(); } if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setAsks(false); } }} />
-        {each != null && <span className="flex-none text-[11.5px] tabular-nums text-faint">{about(m.kind === "picture" ? each / Math.max(1, first.files.length) : each)}</span>}
+        {each != null && <span className="flex-none text-[11.5px] tabular-nums text-faint">{about(each)}</span>}
         <button type="button" disabled={!text.trim()} onClick={change} aria-label="Have it changed" title="Have it changed (Enter)" className={iconKey}><CornerDownLeft size={14} strokeWidth={1.5} /></button>
       </label>
       <button type="button" onClick={() => setAsks(false)} aria-label="Leave it as it is" title="Leave it as it is (Esc)" className={iconKey}><X size={15} strokeWidth={1.5} /></button>
@@ -74,10 +76,10 @@ function Foot({ id, m, take, files, sel, making }: Part & { making: boolean }) {
     <footer className="flex min-h-[46px] flex-wrap items-center gap-x-1.5 gap-y-1 px-2 pb-2 pt-1.5">
       <Parts className="min-w-[120px] flex-1 truncate pl-1.5 text-[11.5px] text-faint" items={[m.kind === "watched" ? `${m.by} looked at ${files.length} of ${m.of} pictures, where something changed` : by, m.kind === "watched" ? m.tokens && `~${m.tokens.toLocaleString("en-US")} tokens` : paidSaid(m) && <span className="tabular-nums">{paidSaid(m)}</span>]} />
       {next && files.length > 0 && <>
-        <button type="button" onClick={() => void core.make("more", id, { take })} className={`${plainButton} text-ink-2`}>{next[0]}</button>
-        <button type="button" disabled={fixed} title={fixed ? `${m.by} makes pictures from words alone. Another model can change one: Settings, Models by job` : undefined} onClick={() => setAsks(true)} className={`${plainButton} text-ink-2`}>{next[1]}</button>
+        <button type="button" onClick={() => void core.make("more", id, { take })} className={`${plainButton} text-ink-2`}>{m.kind === "voice" && !files[0].voice ? "Read it again" : next[0]}</button>
+        <button type="button" disabled={fixed} title={fixed ? (m.kind === "voice" ? `${m.by} takes no directions for how to speak. Another model does: Settings, Models by job` : `${m.by} makes pictures from words alone. Another model can change one: Settings, Models by job`) : undefined} onClick={() => setAsks(true)} className={`${plainButton} text-ink-2`}>{next[1]}</button>
         {m.put && (there ? <span className="tz-fade ml-1 flex min-w-0 items-center gap-1.5 text-ok"><Check size={14} strokeWidth={1.75} className="flex-none" /><span className="min-w-0 truncate" title={m.put}>In <span className="font-mono text-[11.5px]">{m.put}</span></span><button type="button" onClick={() => void core.make("back", id)} className={`${plainButton} text-muted`}>Take out</button></span>
-          : <button type="button" onClick={() => void core.make("use", id, { take, one: sel })} title={`Writes ${m.put}${m.at ? ", in place of the one there" : ""}`} className={`${accentButton} ml-1 flex items-center gap-1.5`}><FolderInput size={13} strokeWidth={1.75} />Put in the project</button>)}
+          : <button type="button" onClick={() => { keepVoice(m.maker, files[sel]); void core.make("use", id, { take, one: sel }); }} title={`Writes ${m.put}${m.at ? ", in place of the one there" : ""}`} className={`${accentButton} ml-1 flex items-center gap-1.5`}><FolderInput size={13} strokeWidth={1.75} />Put in the project</button>)}
       </>}
       {next && !files.length && !m.late && <button type="button" onClick={() => void core.make("more", id, { take: 0 })} className={quietButton}>Try again</button>}
     </footer>
@@ -145,32 +147,35 @@ function Tile({ f, shape, on, used, alone, order, onPick, onLarge }: { f: MadeFi
   );
 }
 
-/** Music: its wave to play and to go through; round and round, as a game has it. */
+/** A sound's bytes, from here or from the computer its conversation is on. */
+function useSounds() {
+  const from = useContext(PicturesCtx);
+  return from?.sound ?? ((path: string) => core.soundData(path));
+}
+
+/** Music: its wave to play and to go through; round and round, as a game has it (a click of a button plays once). */
 function Tune({ file, title }: { file: MadeFile; title: string }) {
-  const [loop, setLoop] = useState(true);
-  return (
-    <div className="flex items-center gap-1 pr-2.5">
-      <div className="min-w-0 flex-1"><Sound small name={title} loop={loop} load={() => core.soundData(file.path)} /></div>
-      <button type="button" aria-pressed={loop} onClick={() => setLoop(!loop)} aria-label="Play it round and round" title={loop ? "It begins again at its end" : "It ends at its end"} className={`grid size-7 flex-none place-items-center rounded-md hover:bg-hover ${loop ? "bg-accent-soft text-accent-ink" : "text-faint"}`}><Repeat size={14} strokeWidth={1.6} /></button>
-    </div>
-  );
+  const sound = useSounds();
+  return <Looped first={(file.secs ?? 0) >= 10} name={title} load={() => sound(file.path)} />;
 }
 
 /** One text in several voices: the words once, a voice a row. Playing one chooses it. */
-function Voices({ m, files, sel, pick }: Part) {
+function Voices({ m, take, files, sel, pick }: Part) {
+  const sound = useSounds(), coming = m.state === "making" && take === Math.max(0, m.takes.length - 1) ? Math.max(0, m.want - files.length) : 0, alone = files.length + coming === 1;
   return (
     <div className="px-2">
-      {m.words && <blockquote className="px-1.5 pb-2.5 pt-0.5 font-prose text-[16px] leading-[1.55] text-ink">{m.words}</blockquote>}
+      {m.words && <blockquote tabIndex={m.words.length > 400 ? 0 : undefined} className="max-h-[156px] overflow-y-auto whitespace-pre-line px-1.5 pb-2.5 pt-0.5 font-prose text-[16px] leading-[1.55] text-ink">{m.words}</blockquote>}
       <div role="radiogroup" aria-label="Which voice" onKeyDown={(e) => { if (e.key.startsWith("Arrow") && !(e.target as HTMLElement).matches("[role=radio]")) return; rovingKeys(e, files.map((_, i) => i), sel, pick); }} className="divide-y divide-line-soft border-t border-line-soft">
-        {files.length ? files.map((f, i) => (
+        {files.map((f, i) => (
           <div key={f.path} className="flex items-center">
-            <button type="button" role="radio" aria-checked={i === sel} tabIndex={i === sel ? 0 : -1} onClick={() => pick(i)} className="flex w-[150px] flex-none items-center gap-2.5 self-stretch rounded-md px-1.5 text-left hover:bg-transparent">
-              <span aria-hidden="true" className={`grid size-4 flex-none place-items-center rounded-full border-[1.5px] ${i === sel ? "border-accent" : "border-control"}`}>{i === sel && <span className="size-2 rounded-full bg-accent" />}</span>
+            <button type="button" role="radio" aria-checked={i === sel} tabIndex={i === sel ? 0 : -1} onClick={() => pick(i)} title={f.note} className="flex w-[172px] flex-none items-center gap-2.5 self-stretch rounded-md px-1.5 text-left hover:bg-transparent">
+              {!alone && <span aria-hidden="true" className={`grid size-4 flex-none place-items-center rounded-full border-[1.5px] ${i === sel ? "border-accent" : "border-control"}`}>{i === sel && <span className="size-2 rounded-full bg-accent" />}</span>}
               <span className="min-w-0"><span className="block truncate text-[13px] text-ink">{f.name}</span><span className="block truncate text-[11.5px] text-faint">{f.note}</span></span>
             </button>
-            <div className="min-w-0 flex-1" onClickCapture={() => i !== sel && pick(i)}><Sound small name={f.name ?? f.path} load={() => core.soundData(f.path)} /></div>
+            <div className="min-w-0 flex-1" onClickCapture={() => i !== sel && pick(i)}><Sound small why name={f.name ?? f.path} load={() => sound(f.path)} /></div>
           </div>
-        )) : Array.from({ length: m.want }, (_, i) => <div key={i} className="py-2.5"><div className="tz-blank h-8 rounded-md" style={{ animationDelay: `${i * -0.4}s` }} /></div>)}
+        ))}
+        {Array.from({ length: coming }, (_, i) => <div key={i} className="py-2.5"><div className="tz-blank h-8 rounded-md" style={{ animationDelay: `${i * -0.4}s` }} /></div>)}
       </div>
     </div>
   );

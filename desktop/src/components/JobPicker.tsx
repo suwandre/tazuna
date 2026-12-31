@@ -5,7 +5,7 @@ import { Check, Plus, Power, Search, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { floatsOn, useDialog } from "../lib/dialog";
-import { costSaid, groupsOf, JOB_NAME, unitOf, type Job, type JobModel } from "../lib/making";
+import { costSaid, groupsOf, JOB_NAME, mixed, unitOf, type Job, type JobModel } from "../lib/making";
 import { ProviderTabs } from "./ModelPicker";
 import { dialogShell } from "./Controls";
 import { Sep } from "./Sep";
@@ -16,10 +16,10 @@ const foot = "flex w-full flex-none items-center gap-2 border-t border-line-soft
 export function JobRow({ m, on, via, unit, onPick }: { m: JobModel; on?: boolean; via?: boolean; /** what one is, where no column head says it */ unit?: boolean; onPick: () => void }) {
   const p = costSaid(m);
   return (
-    <button type="button" data-row aria-current={on || undefined} onClick={onPick} title={[m.id, m.via, m.price ? `${p} ${m.unit}` : p].join(", ")}
-      className={`mx-[5px] flex w-[calc(100%-10px)] items-center gap-2 rounded-md py-[5px] pl-[7px] pr-2 text-left outline-offset-[-2px] hover:bg-hover focus-visible:bg-hover ${on ? "bg-selected" : ""}`}>
+    <button type="button" data-row aria-current={on || undefined} aria-disabled={!!m.off || undefined} onClick={m.off ? undefined : onPick} title={m.off ?? [m.id, m.via, m.price ? `${p} ${m.unit}` : p, m.via === "Antseed" && "from the cheapest seller there, who sees what you send"].filter(Boolean).join(", ")}
+      className={`mx-[5px] flex w-[calc(100%-10px)] items-center gap-2 rounded-md py-[5px] pl-[7px] pr-2 text-left outline-offset-[-2px] hover:bg-hover focus-visible:bg-hover ${on ? "bg-selected" : ""} ${m.off ? "cursor-default opacity-55" : ""}`}>
       <span className="w-3.5 flex-none text-accent">{on && <Check size={14} strokeWidth={1.75} />}</span>
-      <span className="min-w-0 flex-1 truncate text-ink">{m.name}{via && <span className="ml-2 text-[11.5px] text-faint">{m.via}</span>}</span>
+      <span className="min-w-0 flex-1 truncate text-ink">{m.name}{(via || m.says) && <>{" "}<span className="ml-1 text-[11.5px] text-faint">{[via && m.via, m.says].filter(Boolean).join(", ")}</span></>}</span>
       <span className={`flex-none whitespace-nowrap text-right text-[11.5px] tabular-nums ${m.price === 0 ? "text-ok" : "text-muted"}`}>{p}{unit && m.price ? ` ${m.unit}` : ""}</span>
     </button>
   );
@@ -56,7 +56,7 @@ export function JobList({ job, now, inSettings, onPick, onProviders, onOff, quie
         {groups.map(([title, rows]) => (
           <div key={title} role="group" aria-label={title}>
             <div className="px-3 pb-0.5 pt-2.5 text-[13px] font-semibold text-muted">{inSettings && title === "Current" ? "Picked in Settings" : title}{rows[0].via === title && <><Sep /><span className="font-normal">{rows.length}</span></>}</div>
-            {rows.map((m) => <JobRow key={`${m.via}|${m.id}`} m={m} on={m.id === now && !inSettings} via={m.via !== title} onPick={() => onPick(m.id)} />)}
+            {rows.map((m) => <JobRow key={`${m.via}|${m.id}`} m={m} on={m.id === now && !inSettings} via={m.via !== title} unit={mixed(job)} onPick={() => onPick(m.id)} />)}
           </div>
         ))}
       </div>

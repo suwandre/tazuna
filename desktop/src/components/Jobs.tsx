@@ -54,7 +54,7 @@ export function JobSettings({ jobs, unsaved, onPick, onAskFrom, onClear, onProvi
       {all.map((g) => (
         <Section key={g.label} title={JOBS_TAB} label={g.label} note={g.note}>
           {g.rows.map(({ job, name, does }) => <Row key={job.id} title={name} note={does}>
-            {!job.models.length && !SWITCHED.has(job.id) ? <button type="button" onClick={onProviders} title="None of your providers has a model for it. OpenRouter, SubRouter and Mortera do." className={quietButton}>Add a provider</button>
+            {!job.models.length && !SWITCHED.has(job.id) ? <button type="button" onClick={onProviders} title={`None of your providers has a model for it. ${job.id === "music" ? "OpenRouter and SubRouter" : "OpenRouter, SubRouter, Mortera and Antseed"} do.`} className={quietButton}>Add a provider</button>
               : job.models.length ? <Pick job={job} name={name} onPick={(id) => onPick(job.id, id)} onProviders={onProviders} /> : <Switch label={name} on={job.pick != null} onChange={(on) => onPick(job.id, on ? "on" : null)} />}
           </Row>)}
         </Section>
@@ -74,7 +74,7 @@ function Kept({ files, bytes: size, dir, onClear }: { files: number; bytes: numb
   const [sure, setSure] = useState(false), n = `${files} file${files === 1 ? "" : "s"}`;
   return (
     <Section title={JOBS_TAB} label="What was made">
-      <Row title={files ? `${n}, ${bytes(size)}` : "Nothing yet"} note={sure ? <span className="text-warn">Delete {files === 1 ? "it" : `all ${files}`}? The cards in your chats then have no pictures. What you put in a project is a copy and stays.</span>
+      <Row title={files ? `${n}, ${bytes(size)}` : "Nothing yet"} note={sure ? <span className="text-warn">Delete {files === 1 ? "it" : `all ${files}`}? The cards in your chats are empty then. What you put in a project is a copy and stays.</span>
         : <>Kept on this computer, in <span className="font-mono text-[11.5px]">{tilde(dir)}</span>. “Put in the project” copies one to your project.</>}>
         {files > 0 && (sure ? <span className="flex gap-1.5"><button type="button" autoFocus onClick={() => setSure(false)} className={quietButton}>Cancel</button><button type="button" onClick={() => { setSure(false); onClear(); }} className={`${quietButton} text-bad`}>Delete</button></span>
           : <span className="flex gap-1.5"><button type="button" onClick={() => void core.openIn(dir, "files").catch(() => {})} className={quietButton}>Open in {filesApp}</button><button type="button" onClick={() => setSure(true)} className={quietButton}>Delete all…</button></span>)}

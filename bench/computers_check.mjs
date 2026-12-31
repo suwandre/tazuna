@@ -131,6 +131,7 @@ try {
   const large = fs.readFileSync(path.join(pc.repo, "shots", "large.bmp")), got = [];
   for (let at = 0; at < large.length;) { const p = await get("shots/large.bmp", at); if (!p.ok) { ok("the picture comes", false, p.error); break; } got.push(Buffer.from(p.part.data, "base64")); at = p.part.at; }
   ok("the picture is the same", got.length > 1 && Buffer.concat(got).equals(large), got.length);
+  const bell = await get("shots/bell.wav"); ok("a sound it shows comes too", bell.ok && bell.part.type === "audio/wav" && bell.part.of === fs.statSync(path.join(pc.repo, "shots", "bell.wav")).size, bell);
   for (const [p, why] of [["shots/gone.png", /no file/], ["retry.ts", /does not show/]]) { const r = await get(p); ok(`${p} does not come`, r.ok === false && why.test(r.error), r); }
 
   // the search, a name, taken off the list
