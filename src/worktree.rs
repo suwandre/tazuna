@@ -29,13 +29,16 @@ pub fn port(name: &str) -> u16 {
     4100 + (h % 400) as u16 * 10
 }
 
-/// The project's untracked files a worktree needs: ignored `.env*` files anywhere (outside ignored folders), and the
-/// files named in `.worktreeinclude` (one path a line, relative to the project; `#` comments).
+/// The project's untracked files a worktree needs: ignored `.env*` files anywhere (outside ignored folders), the
+/// files named in `.worktreeinclude` (one path a line, relative to the project; `#` comments), and `worktree.include`
+/// in `.tazuna.json`.
 fn local_files(project: &Path) -> Vec<String> {
     let mut out: Vec<String> = git(project, &["ls-files", "--others", "--ignored", "--exclude-standard", "--directory"]).unwrap_or_default()
         .lines().filter(|p| !p.ends_with('/') && p.rsplit('/').next().is_some_and(|n| n.starts_with(".env"))).map(String::from).collect();
-    for l in std::fs::read_to_string(project.join(".worktreeinclude")).unwrap_or_default().lines() {
-        let l = l.trim().trim_start_matches("./");
+    let file_lines = std::fs::read_to_string(project.join(".worktreeinclude")).unwrap_or_default();
+    let json_includes = crate::repo_config::read_raw(project).map(|c| c.worktree.include).unwrap_or_default();
+    for raw in file_lines.lines().chain(json_includes.iter().map(String::as_str)) {
+        let l = raw.trim().trim_start_matches("./");
         // inside the project only: no absolute paths, no climbing out
         if l.is_empty() || l.starts_with('#') || Path::new(l).is_absolute() || l.split(['/', '\\']).any(|c| c == "..") {
             continue;
@@ -210,21 +213,23 @@ mod tests {
         run(&["init", "-q"]);
         run(&["config", "user.email", "t@t"]);
         run(&["config", "user.name", "t"]);
-        std::fs::write(repo.join(".gitignore"), ".env*\nlocal.json\nnode_modules/\n").unwrap();
+        std::fs::write(repo.join(".gitignore"), ".env*\nlocal.json\njson_inc.txt\nnode_modules/\n").unwrap();
         std::fs::write(repo.join("a.txt"), "a\n").unwrap();
         run(&["add", "."]);
         run(&["commit", "-qm", "init"]);
         std::fs::write(repo.join(".env"), "KEY=1\n").unwrap();
         std::fs::write(repo.join("cfg/.env.local"), "X=2\n").unwrap();
         std::fs::write(repo.join("local.json"), "{}\n").unwrap();
+        std::fs::write(repo.join("json_inc.txt"), "ok\n").unwrap();
         std::fs::create_dir_all(repo.join("node_modules/x")).unwrap();
         std::fs::write(repo.join("node_modules/x/.env"), "no\n").unwrap();
         std::fs::write(repo.join(".worktreeinclude"), "# extra\nlocal.json\n../outside\n/etc/passwd\n").unwrap();
+        std::fs::write(repo.join(".tazuna.json"), r#"{"worktree": {"include": ["json_inc.txt", "../escape", "/etc/hosts"]}}"#).unwrap();
         let wt = super::create(&repo, &root, "one").unwrap();
         assert_eq!(wt.branch, "tazuna/one");
         let mut copied = wt.copied.clone();
         copied.sort();
-        assert_eq!(copied, vec![".env", "cfg/.env.local", "local.json"], "local files, not ones inside ignored folders or outside");
+        assert_eq!(copied, vec![".env", "cfg/.env.local", "json_inc.txt", "local.json"], "local files, not ones inside ignored folders or outside");
         assert_eq!(std::fs::read_to_string(wt.path.join(".env")).unwrap(), "KEY=1\n");
         assert!(wt.path.join("a.txt").exists() && (4100..8100).contains(&wt.port));
         assert!(super::create(&repo, &root, "one").is_err(), "the same name twice");

@@ -52,10 +52,19 @@ const PYTEST_FIRST: &str = " -m pytest -q -x";
 
 /// The shell command that tests what changed, or None when nothing testable changed.
 pub fn command(mode: &Mode, cwd: &Path, changed: &[String]) -> Option<String> {
+    command_with_config(mode, cwd, changed, crate::repo_config::read_trusted(cwd).as_ref())
+}
+
+fn command_with_config(mode: &Mode, cwd: &Path, changed: &[String], cfg: Option<&crate::repo_config::Config>) -> Option<String> {
     match mode {
         Mode::Off => None,
         Mode::Command(c) => Some(c.clone()),
-        Mode::Auto => detect(cwd, changed),
+        Mode::Auto => {
+            if let Some(cmd) = cfg.and_then(|c| c.verify.as_ref()) {
+                return (!changed.is_empty()).then(|| cmd.clone());
+            }
+            detect(cwd, changed)
+        }
     }
 }
 
@@ -65,9 +74,18 @@ pub fn would(mode: &Mode, cwd: &Path, changed: Option<&[String]>) -> Option<Stri
     if !matches!(mode, Mode::Auto) {
         return None;
     }
+    let cfg = crate::repo_config::read_trusted(cwd);
     let has = |f: &str, ext: &str| changed.map_or_else(|| cwd.join(f).exists(), |c| c.iter().any(|c| c.ends_with(ext)));
     let mut all = vec![];
-    if changed.is_none_or(touches_types) { all.extend(typecheck_command(mode, cwd).map(|c| c.replace(" --silent", ""))) }
+    if changed.is_none_or(|c| touches_typecheck_with_config(cfg.as_ref(), c)) {
+        all.extend(typecheck_command_with_config(mode, cwd, cfg.as_ref()).map(|c| c.replace(" --silent", "")));
+    }
+    if let Some(cmd) = cfg.as_ref().and_then(|c| c.verify.as_ref()) {
+        if changed.is_none_or(|c| !c.is_empty()) {
+            all.push(cmd.clone());
+        }
+        return (!all.is_empty()).then(|| all.join(", "));
+    }
     if has("go.mod", ".go") || changed.is_none() && cwd.join("go.work").exists() { all.push("go test".into()) }
     if has("Cargo.toml", ".rs") && cwd.join("Cargo.toml").exists() { all.push("cargo test".into()) }
     if changed.is_none_or(|c| c.iter().any(|f| f.ends_with(".py"))) && has_python_tests(cwd) { all.push("pytest".into()) }
@@ -296,10 +314,18 @@ fn npm_script(dir: &Path, name: &str) -> Option<String> {
     serde_json::from_str::<serde_json::Value>(&pkg).ok()?["scripts"][name].as_str().map(String::from)
 }
 
-/// The repo's own type check (its `typecheck` script). Tests alone miss type errors: runners like tsx strip types.
+/// The repo's own type check (trusted `.tazuna.json` `typecheck`, or its `typecheck` npm script). Tests alone miss
+/// type errors: runners like tsx strip types.
 pub fn typecheck_command(mode: &Mode, cwd: &Path) -> Option<String> {
+    typecheck_command_with_config(mode, cwd, crate::repo_config::read_trusted(cwd).as_ref())
+}
+
+fn typecheck_command_with_config(mode: &Mode, cwd: &Path, cfg: Option<&crate::repo_config::Config>) -> Option<String> {
     if !matches!(mode, Mode::Auto) {
         return None;
+    }
+    if let Some(cmd) = cfg.and_then(|c| c.typecheck.as_ref()) {
+        return Some(cmd.clone());
     }
     ["typecheck", "type-check"].into_iter().find(|s| npm_script(cwd, s).is_some()).map(|s| format!("npm run {s} --silent"))
 }
@@ -309,21 +335,65 @@ pub fn touches_types(changed: &[String]) -> bool {
     changed.iter().any(|f| JS.iter().any(|e| f.ends_with(e)) || f.ends_with("tsconfig.json") || f.ends_with("package.json"))
 }
 
+/// Whether a change should trigger the repo's type check: honours trusted `.tazuna.json` `typecheck_extensions`
+/// (empty list means any changed file when `typecheck` is configured), otherwise falls back to `touches_types`.
+pub fn touches_typecheck(cwd: &Path, changed: &[String]) -> bool {
+    touches_typecheck_with_config(crate::repo_config::read_trusted(cwd).as_ref(), changed)
+}
+
+fn touches_typecheck_with_config(cfg: Option<&crate::repo_config::Config>, changed: &[String]) -> bool {
+    if let Some(c) = cfg.filter(|c| c.typecheck.is_some()) {
+        if c.typecheck_extensions.is_empty() {
+            return !changed.is_empty();
+        }
+        return changed.iter().any(|f| c.typecheck_extensions.iter().any(|e| f.ends_with(e)));
+    }
+    touches_types(changed)
+}
+
+/// Normalizes a compiler or typechecker error line into `<path>: <error message>` without line/column numbers.
+/// Supports TypeScript (`path(line,col): error TS...`), colon-delimited (`path:line[:col]: error[:|[| ]...`, e.g.
+/// rustc `--message-format=short`, mypy, clang/gcc), and dash-delimited (`path:line[:col] - error[:| ]...`, e.g.
+/// pyright, tsc --pretty).
+fn diagnostic_key(l: &str) -> Option<String> {
+    if let Some(i) = l.find("): error TS") {
+        let path = &l[..l[..i].rfind('(')?];
+        return Some(format!("{path}: {}", &l[i + 3..]));
+    }
+    for (sep, msg_off) in [(" - error", 3usize), (": error", 2usize)] {
+        if let Some(i) = l.find(sep) {
+            let after = l.get(i + sep.len()..).unwrap_or_default();
+            if !(after.starts_with(':') || after.starts_with('[') || after.starts_with(' ')) {
+                continue;
+            }
+            let loc = l[..i].trim();
+            let (rest, tail) = loc.rsplit_once(':')?;
+            if tail.is_empty() || !tail.bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            // optional second trailing number is the column (path:line:col); otherwise path:line
+            let path = match rest.rsplit_once(':') {
+                Some((p, mid)) if !p.is_empty() && !mid.is_empty() && mid.bytes().all(|b| b.is_ascii_digit()) => p,
+                _ => rest,
+            };
+            if !path.is_empty() && !path.contains(char::is_whitespace) {
+                return Some(format!("{path}: {}", &l[i + msg_off..]));
+            }
+        }
+    }
+    None
+}
+
 /// Type errors in `after` that `before` did not have. Errors are compared without their line and column, so code that
 /// only moved is not new; many repos carry known errors, so a failing type check alone means nothing.
 pub fn new_type_errors(before: &str, after: &str) -> Vec<String> {
-    let key = |l: &str| {
-        let i = l.find("): error TS")?;
-        let path = &l[..l[..i].rfind('(')?];
-        Some(format!("{path}: {}", &l[i + 3..]))
-    };
     let mut known: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    for k in before.lines().filter_map(key) {
+    for k in before.lines().filter_map(diagnostic_key) {
         *known.entry(k).or_default() += 1;
     }
     after
         .lines()
-        .filter(|l| match key(l) {
+        .filter(|l| match diagnostic_key(l) {
             Some(k) => match known.get_mut(&k) {
                 Some(n) if *n > 0 => {
                     *n -= 1;
@@ -496,10 +566,17 @@ pub fn check(cwd: &Path, tests: Option<String>, types: Option<(String, String)>,
 /// tests, a package.json test script at the root or in a package up to three folders down). Test scope tells claude that
 /// tazuna runs the tests at the end; without a test command that would not happen.
 pub fn covers(mode: &Mode, cwd: &Path) -> bool {
+    covers_with_config(mode, cwd, crate::repo_config::read_trusted(cwd).as_ref())
+}
+
+fn covers_with_config(mode: &Mode, cwd: &Path, cfg: Option<&crate::repo_config::Config>) -> bool {
     match mode {
         Mode::Off => false,
         Mode::Command(_) => true,
-        Mode::Auto => ["go.mod", "go.work", "Cargo.toml"].iter().any(|f| cwd.join(f).exists()) || has_python_tests(cwd) || (!js_workspace(cwd) && js_tests(cwd, 3)),
+        Mode::Auto => cfg.is_some_and(|c| c.verify.is_some())
+            || ["go.mod", "go.work", "Cargo.toml"].iter().any(|f| cwd.join(f).exists())
+            || has_python_tests(cwd)
+            || (!js_workspace(cwd) && js_tests(cwd, 3)),
     }
 }
 
@@ -2253,5 +2330,57 @@ mod tests {
         // the tests fail: their failure stands
         let o = check(&dir, Some("exit 1".into()), Some(("tazuna-no-such-tsc --noEmit".into(), String::new())), &Checks::default());
         assert!(!o.cannot_run && !o.ok && o.code == Some(1));
+    }
+
+    #[test]
+    fn repo_config_overrides_auto_verify_and_typecheck() {
+        let dir = std::env::temp_dir().join(format!("tazuna-verify-rc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = crate::repo_config::Config {
+            verify: Some("just test".into()),
+            typecheck: Some("mypy src".into()),
+            typecheck_extensions: vec![".py".into(), "pyproject.toml".into()],
+            worktree: Default::default(),
+        };
+        assert!(covers_with_config(&Mode::Auto, &dir, Some(&cfg)));
+        assert!(!covers_with_config(&Mode::Off, &dir, Some(&cfg)));
+        assert_eq!(command_with_config(&Mode::Auto, &dir, &["app.py".into()], Some(&cfg)).as_deref(), Some("just test"));
+        assert_eq!(command_with_config(&Mode::Auto, &dir, &[], Some(&cfg)), None, "no changed files: nothing to run");
+        assert_eq!(command_with_config(&Mode::Command("cli test".into()), &dir, &[], Some(&cfg)).as_deref(), Some("cli test"), "CLI --verify wins");
+        assert_eq!(command_with_config(&Mode::Off, &dir, &["app.py".into()], Some(&cfg)), None, "CLI --no-verify wins");
+        assert_eq!(typecheck_command_with_config(&Mode::Auto, &dir, Some(&cfg)).as_deref(), Some("mypy src"));
+        assert_eq!(typecheck_command_with_config(&Mode::Off, &dir, Some(&cfg)), None);
+        assert!(touches_typecheck_with_config(Some(&cfg), &["app.py".into()]));
+        assert!(touches_typecheck_with_config(Some(&cfg), &["pyproject.toml".into()]));
+        assert!(!touches_typecheck_with_config(Some(&cfg), &["README.md".into()]));
+        let any_ext = crate::repo_config::Config { typecheck: Some("make check".into()), ..Default::default() };
+        assert!(touches_typecheck_with_config(Some(&any_ext), &["README.md".into()]));
+        assert!(!touches_typecheck_with_config(Some(&any_ext), &[]));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn diffs_diagnostics_across_rustc_mypy_and_pyright() {
+        let before = "\
+src/lib.rs:10:5: error[E0308]: mismatched types
+app/a.py:3: error: Incompatible return value type
+app/b.py:8:2 - error: Type \"str\" is not assignable to \"int\"
+warning: unused variable
+";
+        let after = "\
+src/lib.rs:25:5: error[E0308]: mismatched types
+src/lib.rs:30:9: error[E0425]: cannot find value `x`
+app/a.py:12: error: Incompatible return value type
+app/b.py:9:2 - error: Type \"str\" is not assignable to \"int\"
+app/c.py:4:1 - error: Cannot access attribute \"foo\"
+";
+        assert_eq!(
+            new_type_errors(before, after),
+            vec![
+                "src/lib.rs:30:9: error[E0425]: cannot find value `x`",
+                "app/c.py:4:1 - error: Cannot access attribute \"foo\"",
+            ]
+        );
     }
 }
