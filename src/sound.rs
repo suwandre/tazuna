@@ -90,6 +90,13 @@ fn told_of(v: &Value) -> Option<Voice> {
     Some(Voice { words: format!("{id} {name} {note} {} {} {}", about.unwrap_or_default(), lang.map_or("", |l| l.1), who.unwrap_or_default()).to_lowercase(), id: id.into(), name, note, lang: lang.map_or("", |l| l.0), sex })
 }
 
+/// Mistral's for `model`, which say what they are like in other words: "Paul - Sad", ["en_us"], male.
+fn of_mistral(list: &Value, model: &str) -> Vec<Voice> {
+    list["voices"].as_array().into_iter().flatten().filter(|v| v["compatible_tts_models"].as_array().is_none_or(|a| a.iter().any(|m| m == model))).filter_map(|v| {
+        told_of(&serde_json::json!({"id": v["slug"].as_str().or(v["id"].as_str())?, "name": v["name"], "gender": v["gender"], "language": v["languages"][0], "description": v["description"]}))
+    }).collect()
+}
+
 /// The language a text is in, by its letters and its small words; "" where that is not clear.
 fn language(t: &str) -> &'static str {
     let has = |a: u32, b: u32| t.chars().any(|c| (a..=b).contains(&(c as u32)));
@@ -160,6 +167,10 @@ pub fn voices(via: &str, model: &str, url: &str, key: &str) -> Vec<Voice> {
     #[cfg(test)]
     if via == "X" { let _ = (url, key); return HAS.with_borrow(Clone::clone) }
     let Ok(dir) = crate::labels::dir() else { return vec![] };
+    if via == "Mistral" {
+        let list: Value = std::fs::read_to_string(dir.join(models::MISTRAL_VOICES)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        return of_mistral(&list, model);
+    }
     if via != "Mortera" {
         let list = std::fs::read_to_string(dir.join(if via == "Antseed" { models::ANTSEED_MAKERS } else { models::OPENROUTER_VOICES })).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).unwrap_or_default();
         return entry(&list, model).and_then(|m| m["voices"].as_array()).into_iter().flatten().filter_map(Value::as_str).filter(|v| *v != "default").map(by_id).collect();

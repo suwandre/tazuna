@@ -54,7 +54,7 @@ export function JobSettings({ jobs, unsaved, onPick, onAskFrom, onClear, onProvi
       {all.map((g) => (
         <Section key={g.label} title={JOBS_TAB} label={g.label} note={g.note}>
           {g.rows.map(({ job, name, does }) => <Row key={job.id} title={name} note={does}>
-            {!job.models.length && !SWITCHED.has(job.id) ? <button type="button" onClick={onProviders} title={`None of your providers has a model for it. ${job.id === "music" ? "OpenRouter and SubRouter" : "OpenRouter, SubRouter, Mortera and Antseed"} do.`} className={quietButton}>Add a provider</button>
+            {!job.models.length && !SWITCHED.has(job.id) ? <button type="button" onClick={onProviders} title={`None of your providers has a model for it. ${job.id === "music" ? "OpenRouter, SubRouter and Cheaper Inference" : "OpenRouter, SubRouter, Mortera, Antseed and Cheaper Inference"} do.`} className={quietButton}>Add a provider</button>
               : job.models.length ? <Pick job={job} name={name} onPick={(id) => onPick(job.id, id)} onProviders={onProviders} /> : <Switch label={name} on={job.pick != null} onChange={(on) => onPick(job.id, on ? "on" : null)} />}
           </Row>)}
         </Section>

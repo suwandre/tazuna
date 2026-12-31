@@ -1750,6 +1750,19 @@ pub fn refresh_images() {
 /// OpenRouter's models that read aloud, with their voices: neither list above has them.
 pub const OPENROUTER_VOICES: &str = "openrouter-voices.json";
 
+/// Mistral's models that read aloud, and the voices they have.
+pub const MISTRAL_VOICES: &str = "mistral-voices.json";
+
+/// That list again, both parts of it with the key.
+pub fn refresh_mistral_voices() {
+    const URL: &str = "https://api.mistral.ai/v1";
+    let Some(k) = key("MISTRAL_API_KEY") else { return };
+    let get = |what: &str| list_body(&format!("{URL}/{what}"), Some(&k), 10 << 20).ok().and_then(|b| serde_json::from_str::<Value>(&b).ok());
+    let (Some(models), Some(voices)) = (get("models"), get("audio/voices?limit=100")) else { return };
+    let v = serde_json::json!({"data": models["data"].as_array().into_iter().flatten().filter(|m| m["capabilities"]["audio_speech"] == true).collect::<Vec<_>>(), "voices": voices["items"]});
+    let _ = keep_list(MISTRAL_VOICES, &v.to_string(), v["data"].as_array().is_some_and(|d| !d.is_empty()), host_of(URL));
+}
+
 /// Whether `file` in the data folder is not there, or was fetched over a day ago.
 pub fn day_old(file: &str) -> bool {
     older(file, 86_400)
@@ -1760,9 +1773,9 @@ pub fn older(file: &str, secs: u64) -> bool {
     !crate::labels::dir().and_then(|d| Ok(std::fs::metadata(d.join(file))?.modified()?)).is_ok_and(|t| t.elapsed().is_ok_and(|e| e.as_secs() < secs))
 }
 
-/// Whether that list is due: it is of use at SubRouter too, which sells the same voices and does not name them.
+/// Whether that list is due: it is of use at SubRouter and Cheaper Inference too, which sell the same voices and do not name them.
 pub fn voices_wanted() -> bool {
-    (key("OPENROUTER_API_KEY").is_some() || key("SUBROUTER_API_KEY").is_some()) && day_old(OPENROUTER_VOICES)
+    ["OPENROUTER_API_KEY", "SUBROUTER_API_KEY", "CHEAPER_INFERENCE_API_KEY"].iter().any(|k| key(k).is_some()) && day_old(OPENROUTER_VOICES)
 }
 
 /// That list again: the prices are in one of OpenRouter's lists, what a model takes in another.

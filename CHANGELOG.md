@@ -16,6 +16,20 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Not released yet: every provider's pictures, voices and music
+
+What changes for you:
+
+- **Four providers were missing under Models by job, and nothing said so.** 0.37.0 said every model of your providers is listed; that held for OpenRouter, SubRouter, Mortera and Antseed alone. With a key for them these stand there too now:
+  - **Cheaper Inference**: 114 for pictures, 37 voices, and ElevenLabs' music and sound effects. Music gets as long as you write ("20 seconds", "1:30"), half a minute if you write nothing, so its price is known before.
+  - **Qwen Cloud's Token Plan**: 3 for pictures and a voice, paid by the plan.
+  - **Mistral**: 3 voice models with 73 voices.
+  - **OmniRoute**: the 167 picture models it lists.
+- **"There is not enough credit at …"** instead of "no credit left": Cheaper Inference holds back more than a thing costs until it is made, so a few cents left can be too little.
+- Not yet: TokenRouter's 18 for pictures.
+
+Tried with real calls: a picture ($0.012) and a free voice at Cheaper Inference. Its music, Mistral's voices and Qwen's plan were refused for lack of credit, so of those only the requests are checked, against the providers' own guides; OmniRoute was not running. A test counts the lists against what the providers' own have (`TAZUNA_LISTS`).
+
 ## 0.37.1 (2027-01-01): Claude's cost goes on after a change of effort
 
 What changes for you:

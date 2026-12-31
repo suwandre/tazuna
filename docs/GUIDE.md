@@ -168,7 +168,7 @@ Pick an image model once, and your agent can have pictures made while it works: 
 | Desktop | **Settings → Models by job → Pictures**, then ask in the chat, type `/image a paper fox`, or pick a picture model at the message box and just describe it |
 | Terminal | `/image` shows the models, `/image 1` picks the first, `/image find muse` searches, `/image a paper fox` makes one, `/image off` ends it |
 
-It is **off until you pick a model**, since what a picture should show then goes to that model's provider. OpenRouter, SubRouter, Mortera and Antseed have such models. **All of them are listed**, uncensored ones too, each with its price where its provider names one, and what is special about one stands beside it.
+It is **off until you pick a model**, since what a picture should show then goes to that model's provider. OpenRouter, SubRouter, Mortera, Antseed, Cheaper Inference, Qwen Cloud's Token Plan and OmniRoute have such models. **All of them are listed**, uncensored ones too, each with its price where its provider names one, and what is special about one stands beside it.
 
 - In the desktop app the pictures come on a card: pick one, **Change it…** ("taller ears"), **More like these**, or **Put in the project**. The agent sees them small, and can choose too.
 - **From a picture of yours**: attach it, then write what should change, or what it should be like. Some models only change pictures; the list says so, and the box asks you to attach one.
@@ -194,8 +194,8 @@ The same for sound: a line for your game or video, a theme that loops, the click
 - Some models name no voices. They go by your description, and the box says "three times" instead of "three voices".
 - **Music**: one track at a time. **Change it…** ("slower, with a flute") makes a new one, and the old one stays on the card.
 - The agent cannot hear what came out. It says what it asked for and leaves the choice to you.
-- **What it costs** stands in the box before you send: a voice by its letters, music by the track. A few make sounds by the second, and how long one gets is theirs to decide, 2 minutes at most: there the price of a second is shown, and what it cost afterwards.
-- OpenRouter, SubRouter, Mortera and Antseed have voices, some free. OpenRouter and SubRouter have music. All else is as with pictures: off until you pick a model, asked first from $0.10 on, kept in tazuna's own folder, never over a file of yours.
+- **What it costs** stands in the box before you send: a voice by its letters, music by the track. A few make sounds by the second, and how long one gets is mostly theirs to decide, 2 minutes at most: there the price of a second is shown, and what it cost afterwards. ElevenLabs' music at Cheaper Inference gets as long as you write ("20 seconds", "1:30"), half a minute if you write nothing.
+- OpenRouter, SubRouter, Mortera, Antseed, Cheaper Inference, Mistral and Qwen Cloud's Token Plan have voices, some free. OpenRouter, SubRouter and Cheaper Inference have music. What a plan pays for says "on your plan" where the others have a price. All else is as with pictures: off until you pick a model, asked first from $0.10 on, kept in tazuna's own folder, never over a file of yours.
 - `tazuna make "Good night." 2 voice "a calm older man" "softly"` does the same by hand, `tazuna make "a slow theme, harp" music` for music.
 
 ### A model without a music setting can make sounds too
