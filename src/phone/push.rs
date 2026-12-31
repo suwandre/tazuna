@@ -254,7 +254,7 @@ impl News {
             }
             if !who.is_empty() {
                 let a = &b["asking"];
-                let v = json!({"k": "ask", "tool": a["tool"], "q": a["questions"][0]["question"].as_str().map(|q| short(q, 300)), "plan": a["plan"].is_string(), "page": a["page"]["kind"].as_str().map(|k| json!({"kind": k, "host": a["page"]["host"], "hosts": a["page"]["hosts"].as_array().map(|h| h.iter().take(12).collect::<Vec<_>>()), "why": a["page"]["why"]})), "what": short(a["what"].as_str().unwrap_or_default(), 300),
+                let v = json!({"k": "ask", "tool": a["tool"], "q": a["questions"][0]["question"].as_str().or(a["notice"]["title"].as_str()).map(|q| short(q, 300)), "plan": a["plan"].is_string(), "page": a["page"]["kind"].as_str().map(|k| json!({"kind": k, "host": a["page"]["host"], "hosts": a["page"]["hosts"].as_array().map(|h| h.iter().take(12).collect::<Vec<_>>()), "why": a["page"]["why"]})), "what": short(a["what"].as_str().unwrap_or_default(), 300),
                     "t": short(title, 120), "c": name_of(b), "d": b["dir"], "n": asks.len(), "pc": pc});
                 out.push((who, Note { v, about: format!("talk {}", name_of(b)), secs: 43_200, soon: true }));
             }

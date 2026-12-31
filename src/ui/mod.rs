@@ -3788,11 +3788,13 @@ pub fn run_key(t: &Tool, cwd: &str) -> String {
 pub fn fetch_label(t: &Tool) -> String {
     let url = t.input["url"].as_str().unwrap_or_default();
     let title = t.result.as_deref().and_then(|r| r.lines().next()).and_then(|l| l.split_once(" titled \"").or_else(|| l.split_once(" · \""))).and_then(|(_, r)| r.split_once("\", HTTP")).map(|(t, _)| t.to_string());
+    // (who read it, where that was not tazuna: its address went there, firecrawl.rs)
+    let by = if t.result.as_deref().and_then(|r| r.lines().next()).is_some_and(|l| l.starts_with("[fetched ") && l.contains(", HTTP 200 through Firecrawl, as ")) { " (through Firecrawl)" } else { "" };
     title.unwrap_or_else(|| {
         let bare = url.split_once("://").map_or(url, |(_, r)| r);
         let bare = bare.split(['?', '#']).next().unwrap_or(bare).trim_end_matches('/');
         bare.chars().take(80).collect()
-    })
+    }) + by
 }
 
 /// A recording that was listened to: its file, or that it is the page's, the part, and how long it is (src/hear.rs says it).
@@ -4200,7 +4202,8 @@ pub fn transcript(s: &Session, v: &View, th: &Theme, o: &Opts, width: usize) -> 
 fn asked_elsewhere(s: &Session, v: &View) -> Option<Tool> {
     let (name, input) = s.asked.front().filter(|_| v.asking.is_some())?;
     let here = s.asked_call().is_some_and(|i| matches!(&s.blocks[i], Block::Tool(x) if x.name == *name && x.input == *input));
-    (!here && !matches!(name.as_str(), "ExitPlanMode" | "AskUserQuestion")).then(|| Tool {
+    // (Firecrawl's notice is about the page or the search that is at work, no call of its own)
+    (!here && !matches!(name.as_str(), "ExitPlanMode" | "AskUserQuestion" | crate::firecrawl::TOOL)).then(|| Tool {
         id: String::new(), name: name.clone(), input: input.clone(), result: None, error: false, started_ms: v.clock_ms, done_ms: None, sub: None, at: None, tests: None, word: None, lines: None,
     })
 }
@@ -4335,7 +4338,7 @@ pub const PLAN_ROW: usize = TASK_ROW - 1;
 /// A `plan` call in a few words: "6 steps", "2 done, at 3".
 fn plan_said(i: &serde_json::Value) -> String {
     let n = |k: &str| i[k].as_array().map_or(usize::from(!i[k].is_null()), Vec::len);
-    let list = |k: &str| i[k].as_array().into_iter().flatten().map(|x| x.to_string().trim_matches('"').to_string()).collect::<Vec<_>>().join(", ");
+    let list = |k: &str| i[k].as_array().map_or(std::slice::from_ref(&i[k]), |a| &a[..]).iter().map(|x| x.to_string().trim_matches('"').to_string()).collect::<Vec<_>>().join(", ");
     let steps = |n: usize| format!("{n} step{}", if n == 1 { "" } else { "s" });
     let mut out: Vec<String> = vec![];
     if n("steps") > 0 { out.push(steps(n("steps"))) }
@@ -6777,14 +6780,17 @@ fn asking_rows(q: &str, th: &Theme, width: u16, confirm: bool, typed: bool, (wai
     // beside it read as tazuna's internals (design review 14). The own loop names its tool with the reason ("edit (outside
     // the project)", engine.rs), which the row under it says already.
     let name = tool.split_once(" (").filter(|(_, r)| r.ends_with(')')).map_or(tool.as_str(), |(t, _)| t);
+    // no permission but something to know (firecrawl.rs `told`): its own words and answers
+    let notice = [crate::firecrawl::PAGE_TITLE, crate::firecrawl::SEARCH_TITLE].contains(&tool.as_str());
     let ask = match name {
+        t if notice => t.to_string(),
         "Bash" | "bash" | "PowerShell" => "Allow this command?".to_string(),
         "Edit" | "Write" | "MultiEdit" | "NotebookEdit" | "edit" | "write" => "Allow this edit?".to_string(),
         t => format!("Allow {t}?"),
     };
     // (a chat on another computer: "on PC 1")
     let on = by.strip_prefix("on ");
-    let (ask, by) = match on { Some(name) => (format!("{} on {name}?", ask.trim_end_matches('?')), ""), None => (ask, by) };
+    let (ask, by) = match on { Some(name) => (format!("{} on {name}{}", ask.trim_end_matches('?'), if notice { "" } else { "?" }), ""), None => (ask, by) };
     let mut out = vec![Line::from(vec![Span::styled(" ? ", st(th.warn).add_modifier(Modifier::BOLD)), Span::styled(ask, st(th.warn).add_modifier(Modifier::BOLD))])];
     if waiting > 0 {
         let room = (width as usize).saturating_sub(out[0].width());
@@ -6807,12 +6813,12 @@ fn asking_rows(q: &str, th: &Theme, width: u16, confirm: bool, typed: bool, (wai
         if confirm {
             keys.extend([Span::styled("allow", picked(th)), Span::styled("  enter", st(th.accent).add_modifier(Modifier::BOLD)), word(" confirms   ")]);
         } else {
-            keys.extend([key("y"), word(" allow   ")]);
+            keys.extend([key("y"), word(if notice { " ok   " } else { " allow   " })]);
         }
         if !q.contains("  (once only") {
             keys.extend([key("a"), word(all)]);
         }
-        keys.extend([key("n"), word(" decline")]);
+        keys.extend([key("n"), word(if notice { " turn off" } else { " decline" })]);
         // (all of them at once: the run stops, and each gets a no)
         if waiting > 0 && !typed {
             keys.extend([Span::raw("   "), key("ctrl-c"), word(" stops all")]);
@@ -9056,9 +9062,20 @@ mod tests {
         v.clock_ms = 175_000.0;
         assert!(render(&s, &v).contains("trying again now, failing for"));
         assert_eq!((wait_str(59.2), wait_str(3599.0), wait_str(7500.0)), ("1 min 00 s".into(), "59 min 59 s".into(), "2 h 05 min".into()));
+        // Firecrawl's notice in the middle of a page: one step waits, the page's own (it stood there twice)
+        let (mut f, mut fv) = (Session::new("", "medium"), View { asking: Some(format!("{}: https://a.dev/x  (once only: {})", crate::firecrawl::PAGE_TITLE, crate::firecrawl::TEXT)), ..live_view() });
+        f.apply(&serde_json::json!({"type": "harness_user", "text": "look"}), 0.0);
+        f.apply(&serde_json::json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "fetch", "input": {"url": "https://a.dev/x"}}]}}), 10.0);
+        f.apply(&serde_json::json!({"type": "harness_permission", "tool": crate::firecrawl::TOOL, "input": {"url": "https://a.dev/x"}}), 20.0);
+        fv.clock_ms = 30.0;
+        let screen = render(&f, &fv);
+        assert!(screen.matches("waits for your answer").count() == 1 && screen.contains("so Firecrawl will") && !screen.contains("use  "), "{screen}");
         // a question of an agent's, with more behind it
         let q = "Bash: go test  (always = this command)";
         let text = |width, more, by: &str| asking_rows(q, v.design.theme(), width, false, false, (more, by)).iter().map(|l| l.to_string()).collect::<Vec<_>>();
+        let told = asking_rows(&format!("{}: https://a.dev/x  (once only: {})", crate::firecrawl::PAGE_TITLE, crate::firecrawl::TEXT), v.design.theme(), 80, false, false, (0, "")).iter().map(|l| l.to_string()).collect::<Vec<_>>();
+        assert_eq!((told[0].as_str(), told.last().unwrap().trim_end()), (" ? tazuna can't read this page, so Firecrawl will", "   y ok   n turn off"), "{told:?}");
+        assert!(told.iter().any(|l| l.contains("https://a.dev/x")) && told.join(" ").contains("outside service") && told.iter().all(|l| l.width() <= 80), "{told:?}");
         assert_eq!(text(98, 3, "the agent “check the tests”"), [" ? Allow this command?   3 more waiting", "   asked by the agent “check the tests”", "   go test", "   y allow   a allow for this session   n decline   ctrl-c stops all"]);
         assert_eq!(text(98, 0, ""), [" ? Allow this command?", "   go test", "   y allow   a allow for this session   n decline"]);
         assert!(text(36, 3, "").iter().all(|l| l.width() <= 36), "{:?}", text(36, 3, ""));
@@ -9319,6 +9336,8 @@ mod tests {
         let tool = |result: &str, url: &str| Tool { id: "f".into(), name: "fetch".into(), input: serde_json::json!({"url": url}), result: Some(result.into()), error: false, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None, tests: None, word: None, lines: None };
         assert_eq!(fetch_label(&tool("[fetched https://x.com/a titled \"Crypto prices today\", HTTP 200: web content]\nbody", "https://x.com/a")), "Crypto prices today");
         assert_eq!(fetch_label(&tool("[fetched https://x.com/a · \"Crypto prices today\", HTTP 200: web content]\nbody", "https://x.com/a")), "Crypto prices today", "a recording from before 0.3.7");
+        assert_eq!(fetch_label(&tool("[fetched https://x.com/a titled \"Prices\", HTTP 200 through Firecrawl, as the page is a PDF: web content]\nbody", "https://x.com/a")), "Prices (through Firecrawl)");
+        assert_eq!(fetch_label(&tool("[fetched https://x.com/a, HTTP 200 through Firecrawl, as the page is a PDF: web content]\nbody", "https://x.com/a")), "x.com/a (through Firecrawl)");
         assert_eq!(fetch_label(&tool("[fetched https://api.coingecko.com/api/v3/global, HTTP 200: web content]\n{}", "https://api.coingecko.com/api/v3/global?x=1")), "api.coingecko.com/api/v3/global");
         let mut p = ListPanel { title: "fetch".into(), head: "  #   took     what".into(), rows: vec![(format!("{:>3}  {:>7}  {}  {}", 1, "0.5s", "✓", "Crypto prices today"), Tone::Plain)], scroll: 0,
             links: vec![Some("https://x.com/a".into())], link_from: 17, hscroll: 0, details: vec![None], open: Default::default(), pending: false };

@@ -141,7 +141,9 @@ export type View = {
   asking?: { id?: string; tool: string; what: string; note: string; once: boolean; queued: number; reviewing?: boolean; risky?: boolean; risky_why?: string; /** the agent that asks: "the agent “check the tests”" */ by?: string;
     /** Claude's own questions, answered with a choice for each (`answerWith`), and a plan to be read before it is approved */ questions?: Question[]; plan?: string;
     /** in the browser: whether the agent may use a site at all, or press something there that sends, buys or deletes (`shot`: a
-     * picture of that place on the page) */ page?: Asked } | null;
+     * picture of that place on the page) */ page?: Asked;
+    /** no permission but something to know, with its own two answers: Firecrawl is about to be asked for the first time */
+    notice?: { title: string; text: string; yes: string; no: string } } | null;
   /** the turns that changed files: where their card goes (`at_block`, a done block) and what they changed */
   changes?: { turn: number; at_block: number; undone: boolean; can_undo: boolean; can_redo?: boolean; files: { path: string; added: number | null; removed: number | null; status: string; /** another conversation in the folder may have written it: Undo leaves it alone (newer cores) */ shared?: boolean; /** over 10 MB and not in git: no copy of it, `shared` too */ big?: boolean }[] }[];
   /** the messages "edit from here" can go back to: checkpoint and the message's block */
@@ -250,6 +252,8 @@ export type Settings = { providers: Provider[]; data_any: boolean; route: boolea
   ears?: Ears | null;
   /** whether a paused Claude conversation's cache is kept warm (absent: a core before it) */
   keep_warm?: boolean;
+  /** whether Firecrawl reads the pages tazuna cannot (absent: a core before it) */
+  firecrawl?: boolean;
   /** whether Claude's conversations pause at 99% of the plan and go on after the reset (absent: a core before it) */
   pause_at_limit?: boolean;
   /** the helpers of a big job: whether every conversation has them, and which model does which part (absent: a core before it) */
@@ -564,6 +568,8 @@ export const core = {
   setAutocompact: (value: number | null) => to("op", { msg: { op: "autocompact", value } }),
   /** a paused Claude conversation's cache kept warm: every open conversation follows it */
   setKeepWarm: (on: boolean) => to("op", { msg: { op: "keep_warm", on } }),
+  /** Firecrawl for the pages tazuna cannot read: taken at the next page */
+  setFirecrawl: (on: boolean) => to("op", { msg: { op: "firecrawl", on } }),
   /** Pause Claude at 99% of the plan, and the paused conversation on screen going on now all the same (until that window ends) */
   /** One change of the helpers' settings (SubagentSettings.tsx `TeamChange`). */
   setTeam: (change: object) => to("op", { msg: { op: "team", ...change } }),

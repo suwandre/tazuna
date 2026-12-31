@@ -16,6 +16,38 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.33.0 (2026-12-31): web pages, read properly
+
+What changes for you, with any model but Claude, which has its own way to the web:
+
+- **Pages that turned tazuna away can be read.** Stack Overflow, npm, X and others block programs, some pages are empty without a browser, and PDFs could not be read at all. tazuna now asks [Firecrawl](https://www.firecrawl.dev) for such a page, and the step says "(through Firecrawl)".
+- **Code on a page arrives as it was written.** It used to lose its indentation and gain spaces: `print ( 'x' )`. Headings, numbered steps, tables and formulas keep their form too, and menus are left out.
+- **Long pages no longer end at 20,000 characters.** The agent still gets that much at once; the whole page is in a file it can search.
+- **More pages come without any help:** those that have moved, those over 5 MB, old ones in another encoding, and large ones that took too long (they are now sent compressed). OpenAI's price page came with 500 characters of 17,500, because the rest is delivered out of order.
+- **Web search goes on when Exa's free limit is reached**, through Firecrawl too.
+- **Firecrawl gets the page's address or the search's words, nothing else**, and no address that looks private: with a login, a token, a key or an e-mail address in it, a long random ID, on Jira, Slack, SharePoint or Google Docs, or on your own network. Behind a proxy it is never asked.
+- **tazuna tells you before the first page goes there, and waits:** **OK** or **Turn off**, once. Nothing goes to Firecrawl before your OK, not in full mode either; an automation, which nobody watches, does without it until then.
+- Free up to a daily limit, no account needed. To change it later: desktop **Settings → Privacy & spend → Read blocked pages through Firecrawl**, terminal `/firecrawl off` or `on`. [More](docs/GUIDE.md#pages-that-block-tazuna)
+- A page that stays unread now says why, where an empty one looked like a page with nothing on it.
+
+599 addresses on 2026-12-30 and 31: 297 that had come up in our own chats and 302 common ones for developers. 26 of them no longer exist. Of the other 573:
+
+| | 0.30.6 | now, alone | now, with Firecrawl |
+|---|---:|---:|---:|
+| Pages whose text came | 496 | 511 | 564 |
+| of the 275 from our own chats | 251 | 257 | 273 |
+
+Indented code samples that came exactly as Firecrawl has them: 0 of 3,539 before, 2,840 now. A page through Firecrawl took 7 seconds (median). A few large sites still can't be read. Three more only met the limit of ten pages a minute of the account we tested with.
+
+Fifty questions with a known official site, for the choice of the search: Exa had it first in 40 of the 46 it answered, Firecrawl in 37 of 50. So Exa stays the first to be asked. Asked three at a time, it refused 16 of the 50 at its free limit, Firecrawl none.
+
+| | 0.32.0 | with this |
+|---|---:|---:|
+| binary, both built here without the phone's page | 12,023,664 bytes | 12,106,336 bytes |
+| memory in the terminal, 12 s after a start in an empty home folder (median of 12) | 17.4 MB | 17.5 MB |
+
+The memory is the same within noise (17.0 to 18.2 MB and 16.6 to 18.4 MB; one start of each came out at half of that). What is sent to the models for a normal run is unchanged.
+
 ## 0.32.0 (2026-12-31): Claude can pause at 99% of your plan
 
 What changes for you:

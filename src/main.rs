@@ -29,7 +29,9 @@ mod pause;
 mod editor;
 mod engine;
 mod far;
+mod firecrawl;
 mod hooks;
+mod html;
 mod labels;
 mod lessons;
 mod live;
@@ -2088,8 +2090,8 @@ impl std::io::Write for Answer<'_> {
 }
 
 /// What a window may ask of its tazuna, by name; anything else is left out.
-const OPS: [&str; 83] = ["phone", "sync", "computers", "pic", "alone", "allow_checks", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "seller_costs", "seller_facts", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "chats", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
-    "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "git", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall", "keep_warm", "pause_at_limit", "go_on", "ears", "team",
+const OPS: [&str; 84] = ["phone", "sync", "computers", "pic", "alone", "allow_checks", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "seller_costs", "seller_facts", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "chats", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
+    "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "git", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall", "keep_warm", "firecrawl", "pause_at_limit", "go_on", "ears", "team",
     "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_restore", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
 
 /// `tazuna app-server [flags]` (2026-11-15): tazuna's core behind the desktop app (docs/DESKTOP.md). Commands come as JSON
@@ -3128,7 +3130,7 @@ fn app_server(a: &Args) -> Result<()> {
                             let _ = writeln!(o, "{}", json!({"type": "settings", "providers": providers, "data_any": live.data_any, "route": route_on(),
                                 "unsaved": unsaved.take(), "keys_error": models::keys_unreadable(), "model_blocked": untrusted_in_use(&live).is_some(),
                                 "version": env!("CARGO_PKG_VERSION"), "spend_cap": live::spend_cap(), "spent_24h": live::paid_since(&labels::dir()?.join("runs.jsonl"), now.saturating_sub(86_400)),
-                                "autocompact": live::autocompact(), "recall": recall::enabled(), "keep_warm": live::keeps_warm(), "pause_at_limit": pause::wanted(), "team": team::Settings::read().view(), "ears": hear::view(|| app_catalog().unwrap_or_default()), "reasoning_as_text": match live::reasoning_as_text() { Some(true) => "on", Some(false) => "off", None => "auto" }}));
+                                "autocompact": live::autocompact(), "recall": recall::enabled(), "keep_warm": live::keeps_warm(), "pause_at_limit": pause::wanted(), "team": team::Settings::read().view(), "firecrawl": firecrawl::on(), "ears": hear::view(|| app_catalog().unwrap_or_default()), "reasoning_as_text": match live::reasoning_as_text() { Some(true) => "on", Some(false) => "off", None => "auto" }}));
                             let _ = o.flush();
                         }
                         // a provider's key from the settings page: saved and its host trusted, as /login does
@@ -3284,6 +3286,10 @@ fn app_server(a: &Args) -> Result<()> {
                         // whether a paused Claude conversation's cache is kept warm: every open conversation follows it
                         Some("keep_warm") => {
                             unsaved = keep_setting(live::keep_warm_file(), (cmd["on"] != true).then_some("off")).err().map(|e| format!("{e:#}"));
+                        }
+                        // whether Firecrawl reads the pages tazuna cannot: taken at the next page
+                        Some("firecrawl") => {
+                            unsaved = keep_setting(firecrawl::file(), Some(if cmd["on"] == true { "on" } else { "off" })).err().map(|e| format!("{e:#}"));
                         }
                         // whether Claude's conversations pause at 99% of the plan (pause.rs): the open ones follow it, a run at
                         // work too; and one of them goes on now
@@ -4593,7 +4599,13 @@ fn question(req: &serde_json::Value) -> String {
 fn question_in(req: &serde_json::Value, cwd: &str) -> String {
     let (tool, what, note) = question_parts(req);
     let what = if matches!(tool.as_str(), "Bash" | "bash") { ui::strip_cd(&what, cwd).to_string() } else { what };
+    let tool = notice_title(req).map_or(tool, String::from);
     format!("{tool}: {what}  ({note})")
+}
+
+/// What the question that tells of Firecrawl says first: a page or a search it is about to get.
+fn notice_title(req: &serde_json::Value) -> Option<&'static str> {
+    req["request"]["notice"].as_str().map(|t| if t == "search" { firecrawl::SEARCH_TITLE } else { firecrawl::PAGE_TITLE })
 }
 
 /// The agent a permission question comes from: "the agent “check the tests”"; empty for the conversation's own.
@@ -4631,6 +4643,10 @@ fn asking_view(req: &serde_json::Value) -> serde_json::Value {
         let text = |k: &str| p[k].as_str().map(|t| session::shown(t, 300));
         a["page"] = json!({"kind": kind, "host": text("host"), "why": text("why"), "shot": p["shot"].as_str().filter(|s| s.starts_with("data:image/"))});
     }
+    // no permission but something to know, with its own two answers
+    if let Some(title) = notice_title(req) {
+        a["notice"] = json!({"title": title, "text": firecrawl::TEXT, "yes": firecrawl::YES, "no": firecrawl::NO});
+    }
     // the plan itself, to be read before it is approved
     if tool_is(req, "ExitPlanMode") && let Some(plan) = req["request"]["input"]["plan"].as_str() {
         a["plan"] = json!(plan.lines().map(|l| session::shown(l, 20_000)).collect::<Vec<_>>().join("\n"));
@@ -4650,7 +4666,7 @@ fn question_parts(req: &serde_json::Value) -> (String, String, String) {
     let name = r["tool_name"].as_str().unwrap_or_default();
     let tool = session::shown(session::own_name(name), 60);
     let i = &r["input"];
-    let what = match ["command", "file_path", "path", "pattern", "url"].iter().find_map(|k| i[*k].as_str()) {
+    let what = match ["command", "file_path", "path", "pattern", "url", "query"].iter().filter(|k| **k != "query" || r["notice"].is_string()).find_map(|k| i[*k].as_str()) {
         _ if tool == "ExitPlanMode" => "approve this plan and start editing".to_string(),
         // (its questions, not their JSON: a notification says them)
         _ if tool == "AskUserQuestion" => session::shown(&i["questions"].as_array().into_iter().flatten().filter_map(|q| q["question"].as_str()).collect::<Vec<_>>().join("  "), 2000),
@@ -4659,7 +4675,9 @@ fn question_parts(req: &serde_json::Value) -> (String, String, String) {
         None => session::shown(&i.to_string(), 20_000),
     };
     // a call the model wrote as text, an edits-mode write outside the project, or one in a turn a chat handed over, gets no "always": a or y both allow it once (live.rs)
-    let note = if r["from_text"] == true {
+    let note = if r["notice"].is_string() {
+        format!("once only: {}", firecrawl::TEXT)
+    } else if r["from_text"] == true {
         "once only: the model wrote this call as text".to_string()
     } else if r["outside"] == true {
         "once only: outside the project".to_string()
@@ -8625,6 +8643,20 @@ fn run_live(
                     }}), at);
                     continue;
                 }
+                // /firecrawl on|off: whether Firecrawl reads the pages tazuna cannot. Kept, as in the app's Settings
+                if text == "/firecrawl" || text.starts_with("/firecrawl ") {
+                    let at = live.elapsed_ms();
+                    let saved = match text["/firecrawl".len()..].trim() {
+                        "on" => keep_setting(firecrawl::file(), Some("on")),
+                        "off" => keep_setting(firecrawl::file(), Some("off")),
+                        _ => Ok(()),
+                    };
+                    s.apply(&json!({"type": "harness_info", "text": match saved {
+                        Ok(()) => format!("firecrawl: {}, a page that blocks tazuna, needs a browser or is a PDF is read by Firecrawl, which gets its address and nothing else. It also searches when Exa's free limit is reached. Free up to a daily limit (/firecrawl on, /firecrawl off)", if firecrawl::on() { "on" } else { "off" }),
+                        Err(e) => format!("firecrawl: not saved: {e:#}"),
+                    }}), at);
+                    continue;
+                }
                 // /pause-at-limit on|off|skip: whether Claude pauses at 99% of the plan (pause.rs); skip: this one goes on now
                 if text == "/pause-at-limit" || text.starts_with("/pause-at-limit ") {
                     let at = live.elapsed_ms();
@@ -8685,9 +8717,11 @@ fn run_live(
                 if text == "/data" || text.starts_with("/data ") {
                     let at = live.elapsed_ms();
                     let info = match text["/data".len()..].trim() {
-                        // where else data goes: a hand-off turn's web search (engine.rs `tool_list`) sends its query alone
+                        // where else data goes: a hand-off turn's web search (engine.rs `tool_list`) sends its query alone, a page
+                        // tazuna cannot read its address (firecrawl.rs)
                         "" => format!("data: {}, /data trusted (only providers on the trusted list) or /data any; a web search in a turn handed \
-                            to the agent sends its query to Exa (own loop) or Anthropic (Claude); {}", if live.data_any { "any" } else { "trusted" }, kept_keys(live)),
+                            to the agent sends its query to Exa (own loop) or Anthropic (Claude){}; {}", if live.data_any { "any" } else { "trusted" },
+                            if firecrawl::on() { "; Firecrawl gets the address of a page tazuna cannot read itself, and the query when Exa does not answer (/firecrawl off)" } else { "" }, kept_keys(live)),
                         "trusted" => {
                             live.data_any = false;
                             let untrusted = live.provider.as_ref().is_some_and(|p| check_data(&p.0, false).is_err());
@@ -13694,6 +13728,13 @@ not json"#;
         let q = super::asking_view(&json!({"request": {"tool_name": crate::browse::TOOL, "input": {"url": "Delete"}, "page": {"kind": "press", "host": "a.example", "what": "Delete", "why": "It deletes something on the site.", "shot": "data:image/png;base64,aGk="}}}));
         assert_eq!((q["tool"].as_str(), q["what"].as_str(), q["page"]["kind"].as_str(), q["page"]["host"].as_str(), q["page"]["shot"].as_str()), (Some("browser"), Some("Delete"), Some("press"), Some("a.example"), Some("data:image/png;base64,aGk=")));
         assert!(super::asking_view(&json!({"request": {"tool_name": "x", "input": {}, "page": {"kind": "press", "shot": "https://a.example/x.png"}}}))["page"]["shot"].is_null());
+        // Firecrawl's notice: its own words and answers, everywhere, and no "always"
+        let tell = |tool: &str, input: serde_json::Value| json!({"request_id": "n", "request": {"subtype": "can_use_tool", "tool_name": "firecrawl", "input": input, "notice": tool, "handoff": true}});
+        let q = super::asking_view(&tell("fetch", json!({"url": "https://a.dev/x"})));
+        assert_eq!((q["tool"].as_str(), q["what"].as_str(), q["once"].as_bool(), q["notice"]["title"].as_str(), q["notice"]["yes"].as_str(), q["notice"]["no"].as_str()),
+            (Some("firecrawl"), Some("https://a.dev/x"), Some(true), Some(super::firecrawl::PAGE_TITLE), Some("OK"), Some("Turn off")));
+        assert!(q["notice"]["text"].as_str().unwrap().contains("never your code") && super::asking_view(&json!({"request": {"tool_name": "firecrawl", "input": {}}}))["notice"].is_null(), "only the engine says it is one");
+        assert_eq!(super::question(&tell("search", json!({"query": "rust 2027"}))), format!("{}: rust 2027  (once only: {})", super::firecrawl::SEARCH_TITLE, super::firecrawl::TEXT));
         assert_eq!(super::asking_view(&json!({"request": {"tool_name": "ExitPlanMode", "input": {"plan": "## Plan\n\n1. a"}}}))["plan"], "## Plan\n\n1. a");
         // auto runs claude as acceptEdits: claude's report of that leaves the mode's name as it is
         let mut s = Session::new("", "high");

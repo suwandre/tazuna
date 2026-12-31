@@ -1230,7 +1230,7 @@ const WARM_TIMES: u32 = 2;
 const WARM_LIMIT: f64 = 90.0;
 const WARM_SAID: &str = "Claude's cache kept warm while you were away";
 
-pub const OWN_COMMANDS: [&str; 45] = ["add-dir", "agent", "automations", "good", "bad", "boss", "build", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "exit", "explorer", "hook", "id", "jira", "keep-warm", "keys", "listen", "login", "loop", "mcp", "mode", "model", "new", "pause-at-limit", "phone", "preset", "profile", "project", "recall", "resume", "review", "route", "verify", "rewind", "subagents", "sync", "usage", "update", "vim"];
+pub const OWN_COMMANDS: [&str; 46] = ["add-dir", "agent", "automations", "good", "bad", "boss", "build", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "exit", "explorer", "firecrawl", "hook", "id", "jira", "keep-warm", "keys", "listen", "login", "loop", "mcp", "mode", "model", "new", "pause-at-limit", "phone", "preset", "profile", "project", "recall", "resume", "review", "route", "verify", "rewind", "subagents", "sync", "usage", "update", "vim"];
 
 impl Session {
     pub fn new(prompt: &str, effort: &str) -> Self {
@@ -1629,10 +1629,11 @@ impl Session {
     /// A page's question (browse.rs) comes in the middle of its step, which has done something before it: the wait for the
     /// user is taken out of the step's time, not all that went before. Whether `tool` is that one.
     fn page_waited(&mut self, tool: &str, at_ms: f64) -> bool {
-        if tool != crate::browse::TOOL {
+        let web = tool == crate::firecrawl::TOOL;
+        if tool != crate::browse::TOOL && !web {
             return false;
         }
-        if let (Some(since), Some(Block::Tool(t))) = (self.asking_since, self.blocks.newest_mut(|b| matches!(b, Block::Tool(x) if x.open() && own_name(&x.name) == own_name(tool)))) {
+        if let (Some(since), Some(Block::Tool(t))) = (self.asking_since, self.blocks.newest_mut(|b| matches!(b, Block::Tool(x) if x.open() && (own_name(&x.name) == own_name(tool) || web && matches!(x.name.as_str(), "fetch" | "search"))))) {
             t.started_ms += (at_ms - since.max(t.started_ms)).max(0.0);
         }
         true
@@ -3047,6 +3048,11 @@ impl Session {
                 // the lean tools by their own names ("allowed bash"), and what it was: with four questions in a row "allowed
                 // bash" four times said nothing (review 43)
                 let tool = s(&e["tool"]);
+                if tool == crate::firecrawl::TOOL {
+                    let text = if e["allow"] == true { "Firecrawl reads what tazuna can't (/firecrawl off ends it)" } else { "Firecrawl is off (/firecrawl on brings it back)" };
+                    let text = e["unsaved"].as_str().map_or(text.to_string(), |why| format!("{text}, but only for now: not saved, {why}"));
+                    return self.push(Block::Notice { text, error: false, ended: false });
+                }
                 let more = if also.is_empty() { String::new() } else { format!(" ({} more that waited with it)", also.len()) };
                 let what = about.map(|(_, i)| asked_what(&tool, &i, &self.cwd)).unwrap_or_default();
                 self.push(Block::Notice { text: format!("{verb} {}{what}{more}", crate::ui::short_name(&tool)), error: false, ended: false });

@@ -2838,6 +2838,8 @@ impl Loop {
                     }
                 }
                 let cmd = (name == "bash").then(|| input.as_ref().and_then(|i| i["command"].as_str()).map(String::from)).flatten();
+                let web = input.clone().filter(|_| matches!(name.as_str(), "fetch" | "search"));
+                crate::firecrawl::take_wanted();
                 let (text, is_error) = if let Some(done) = by_agents.remove(&k) { done } else { match input {
                     None => ("the arguments were not valid JSON; call the tool again with a JSON object".to_string(), true),
                     Some(input) => match self.permit(&name, &input, rx, from_text) {
@@ -2875,6 +2877,24 @@ impl Loop {
                         }
                     },
                 } };
+                // it would have gone to Firecrawl, of which the user knows nothing yet: they are told, and after a yes it goes
+                let (text, is_error) = match web.filter(|_| crate::firecrawl::take_wanted()) {
+                    None => (text, is_error),
+                    Some(input) => match self.tell_firecrawl(&name, &input, rx) {
+                        Some(false) => (text, is_error),
+                        // ponytail: tazuna's own try runs once more (30 s for a site that does not answer), once ever
+                        Some(true) if name == "search" => crate::mcpc::web_search(input["query"].as_str().unwrap_or_default()),
+                        Some(true) => match self.server.fetched(input["url"].as_str().unwrap_or_default()) {
+                            Ok(t) => (t, false),
+                            Err(e) => (e, true),
+                        },
+                        None => {
+                            self.not_run(&parsed[k..], results);
+                            worked.set(true);
+                            return end(self, "error_during_execution", "[interrupted]".into(), turns, usage);
+                        }
+                    },
+                };
                 let base = (!baseline_told && cmd.as_deref().is_some_and(|c| c.contains("go test")))
                     .then(|| baseline.as_ref().and_then(|r| r.try_recv().ok())).flatten();
                 baseline_told |= base.is_some();
@@ -3758,6 +3778,20 @@ impl Loop {
             Some(r) if r["behavior"] == "allow" => Permit::Allow(if r["updatedInput"].is_object() { r["updatedInput"].clone() } else { input.clone() }),
             Some(r) => Permit::Deny(r["message"].as_str().unwrap_or("The user declined this.").to_string()),
         }
+    }
+
+    /// Tells the user, once ever, that Firecrawl is about to get a page's address or a search's words (firecrawl.rs `told`):
+    /// whether they said yes. tazuna's process keeps the answer, and says no by itself where nobody is there. None: the user
+    /// stops.
+    fn tell_firecrawl(&mut self, tool: &str, input: &Value, rx: &Receiver<Value>) -> Option<bool> {
+        self.asked += 1;
+        let id = format!("perm-{}", self.asked);
+        let request = json!({"subtype": "can_use_tool", "tool_name": crate::firecrawl::TOOL, "input": input, "notice": tool});
+        let yes = self.answer_to(&id, request, rx)?["behavior"] == "allow";
+        if yes {
+            crate::firecrawl::said_yes();
+        }
+        Some(yes)
     }
 
     /// A call to what tazuna's own process has, the page in the window (browse.rs) and the listener (hear.rs), sent as claude
@@ -8437,6 +8471,25 @@ session: "s".into(),
         let (tx, rx) = std::sync::mpsc::channel();
         tx.send(json!({"type": "control_request", "request_id": "interrupt-1", "request": {"subtype": "interrupt"}})).unwrap();
         assert!(asking_loop("auto", &std::env::temp_dir(), Rc::new(RefCell::new(vec![])), None).in_tazuna("browser", &input, &rx).is_none(), "a stop ends it");
+    }
+
+    #[test]
+    fn the_user_is_told_of_firecrawl_and_only_a_yes_is_one() {
+        let dir = std::env::temp_dir();
+        let input = json!({"url": "https://a.dev/x"});
+        for (said, want) in [(json!({"behavior": "deny"}), Some(false)), (json!({}), Some(false)), (json!({"behavior": "allow", "updatedInput": input}), Some(true))] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let events = Rc::new(RefCell::new(vec![]));
+            // (in full too: the mode has no say in it)
+            let mut l = asking_loop("bypassPermissions", &dir, events.clone(), Some((tx, json!({"type": "control_response", "response": {"request_id": "perm-1", "response": said}}))));
+            assert_eq!(l.tell_firecrawl("fetch", &input, &rx), want);
+            let r = &events.borrow()[0]["request"];
+            assert_eq!((r["tool_name"].as_str(), r["notice"].as_str(), &r["input"]), (Some("firecrawl"), Some("fetch"), &input));
+        }
+        // stopped meanwhile: neither
+        let (tx, rx) = std::sync::mpsc::channel();
+        let stop = json!({"type": "control_request", "request_id": "interrupt-1", "request": {"subtype": "interrupt"}});
+        assert_eq!(asking_loop("auto", &dir, Default::default(), Some((tx, stop))).tell_firecrawl("search", &json!({"query": "q"}), &rx), None);
     }
 
     #[test]

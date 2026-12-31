@@ -95,9 +95,9 @@ const dollars = (typed: string) => typed.trim().replace(/^\$\s*/, "").replace(/^
 const amountText = (n: number) => n.toLocaleString("en-US", { useGrouping: false, maximumFractionDigits: 20 });
 
 /** The settings the core keeps, each as one word: what was asked and what came back are compared by it. */
-type Kept = "route" | "data" | "compact" | "reasoning" | "recall" | "warm" | "pause" | "cap";
+type Kept = "route" | "data" | "compact" | "reasoning" | "recall" | "warm" | "pause" | "firecrawl" | "cap";
 const keptNow = (x: Settings): Record<Kept, string> => ({ route: x.route ? "on" : "off", data: x.data_any ? "any" : "trusted", compact: x.autocompact == null ? "default" : String(x.autocompact),
-  reasoning: x.reasoning_as_text === "off" ? "off" : "auto", recall: x.recall === false ? "off" : "on", warm: x.keep_warm === false ? "off" : "on", pause: x.pause_at_limit ? "on" : "off", cap: x.spend_cap == null ? "none" : String(x.spend_cap) });
+  reasoning: x.reasoning_as_text === "off" ? "off" : "auto", recall: x.recall === false ? "off" : "on", warm: x.keep_warm === false ? "off" : "on", pause: x.pause_at_limit ? "on" : "off", firecrawl: x.firecrawl === false ? "off" : "on", cap: x.spend_cap == null ? "none" : String(x.spend_cap) });
 
 /** What was typed and not saved when Settings closed: there again when it opens (a key never is). */
 const left: { cap?: string; hook?: { cwd: string; text: string }; server?: { name: string; target: string } } = {};
@@ -676,6 +676,12 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
               )}
             </Section>
 
+            {st.firecrawl !== undefined && <Section title="Privacy & spend" label="Web pages">
+              <Row title="Read blocked pages through Firecrawl" note={<>When a page blocks tazuna, needs a browser or is a PDF, Firecrawl reads it. It gets the page's address, never your code. It also searches when Exa's free limit is reached. Claude has its own way to the web.{notSaved("firecrawl")}</>}>
+                {saving("firecrawl")}
+                <Switch label="Read blocked pages through Firecrawl" on={(waiting.firecrawl ?? keptNow(st).firecrawl) === "on"} onChange={(on) => keep("firecrawl", on ? "on" : "off", () => core.setFirecrawl(on))} />
+              </Row>
+            </Section>}
             <Section title="Privacy & spend" label="Paid API spend" note="Models on a provider's API cost money; Claude on your plan does not.">
               <Row title="Cap per 24 hours" note={<>tazuna sends nothing to paid APIs once the last 24 hours reach it. Last 24 hours: <span className="font-medium tabular-nums text-ink">{usd(st.spent_24h ?? 0)}</span>. Empty: no cap.
                 {st.spend_cap != null && (st.spent_24h ?? 0) >= st.spend_cap && <span role="status" className="block text-warn">{st.spend_cap === 0 ? "At $0 no paid model runs." : "The cap is reached: paid models wait until older spending is 24 hours old, or you raise it."}</span>}{notSaved("cap")}</>}>

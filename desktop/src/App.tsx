@@ -1924,6 +1924,7 @@ export default function App() {
     route: ["Whether general questions may go to a chat", () => settingsAt("General")],
     recall: ["Whether the agent may look up earlier conversations", () => settingsAt("General")],
     "keep-warm": ["Whether Claude's cache is kept while you are away", () => settingsAt("General")],
+    firecrawl: ["Whether Firecrawl reads pages that block tazuna", () => settingsAt("Privacy & spend")],
     "pause-at-limit": ["Whether Claude pauses at 99% of the plan and goes on after the reset", () => settingsAt("General")],
     subagents: ["Which models help with a big job, and when", () => settingsAt("Subagents")],
     phone: ["Your conversations on your phone", () => settingsAt("Phone")],
