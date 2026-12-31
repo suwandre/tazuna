@@ -163,7 +163,7 @@ fn named(t: &Tool, s: &Session) -> String {
         },
         "WebSearch" | "search" if !tool_arg(t, "query").is_empty() => quoted("query"),
         "Skill" => format!("the {} skill", tool_summary(t, s)),
-        "agent" | "helper" => tool_arg(t, "description").to_string(),
+        "agent" | "helper" => crate::team::plain(tool_arg(t, "description")).to_string(),
         "bash" | "fetch" | "WebFetch" | "earlier" | "browser" | "hear" | "Agent" | "Task" => tool_summary(t, s),
         // an MCP server's tool: the server's name and its own
         n => n.strip_prefix("mcp__").unwrap_or(n).replacen("__", " ", 1),
@@ -414,6 +414,10 @@ fn head(d: &Did<'_>, s: &Session, th: &Theme, width: usize, open: bool, shown: b
             row(if t.error { bad } else { good }, "asked", what, said, fold, th)
         }
         Kind::Planned => {
+            // `/build`'s own plan (team.rs): what this call changed of it; the list itself stands under the conversation
+            if t.input["todos"].is_null() {
+                return row(quiet, "planned", text(ellipsis(&plain(&super::plan_said(&t.input)), room(&[]))), vec![], fold, th);
+            }
             let all = t.input["todos"].as_array().map_or(0, Vec::len);
             let done = t.input["todos"].as_array().into_iter().flatten().filter(|x| x["status"] == "completed").count();
             row(quiet, "planned", text(steps_n(all)), vec![Span::styled(format!("  {done} done"), st(th.dim))], fold, th)

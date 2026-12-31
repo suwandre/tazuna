@@ -3647,7 +3647,7 @@ impl Live {
                             };
                             // whose call it is, where an agent asks: the own loop says its task (engine.rs `agents`), claude its id
                             if e["request"]["agent"].is_null() && let Some(id) = e["request"]["agent_id"].as_str() {
-                                e["request"]["agent"] = json!(self.bg.iter().find(|t| t.id == id).map_or("", |t| t.description.as_str()));
+                                e["request"]["agent"] = json!(self.bg.iter().find(|t| t.id == id).map_or("", |t| crate::team::plain(&t.description)));
                             }
                             out.push(self.record(json!({"type": "harness_permission", "tool": tool, "input": e["request"]["input"], "scope": scope})));
                             e["asked"] = json!(format!("{}-{:x}", e["request_id"].as_str().unwrap_or_default(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
@@ -6252,7 +6252,7 @@ mod tests {
         let (mut out, mut s) = (vec![], crate::session::Session::new("", "high"));
         assert!(until(&mut live, &mut out, |l, _| l.asks_now().is_some()), "its question comes here: {out:?}");
         let q = live.asks_now().unwrap().clone();
-        assert_eq!((&q["request"]["agent"], &q["request"]["input"]["command"]), (&json!("2: part one"), &json!("make part")));
+        assert_eq!((&q["request"]["agent"], &q["request"]["input"]["command"]), (&json!("part one"), &json!("make part")));
         assert!(out.iter().any(|e| e["type"] == "harness_plan" && e["steps"][1]["status"] == "doing"), "its step is at work");
         let h = stub::started(&dir);
         let off = stub::flag(&h, "--disallowedTools").unwrap_or_default();

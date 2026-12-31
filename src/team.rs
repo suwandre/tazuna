@@ -691,7 +691,7 @@ impl Work {
                 if let Some((id, mut q)) = now {
                     let id = json!(format!("{}/{}", self.id, id.as_str().unwrap_or_default()));
                     q["request_id"] = id.clone();
-                    (q["request"]["helper"], q["request"]["agent"]) = (json!(self.id), json!(title));
+                    (q["request"]["helper"], q["request"]["agent"]) = (json!(self.id), json!(plain(title)));
                     self.sent = Some(id);
                     say(json!({"ask": q}));
                 }
@@ -707,7 +707,8 @@ impl Work {
         if cost > 0.0 { say(json!({"helped": {"cost": cost, "plan": plan, "model": who.model, "via": live.paid_to(), "id": self.id}})) }
         let r = live.last_result.clone().unwrap_or_default();
         let text = r["result"].as_str().unwrap_or_default().trim().to_string();
-        if stopped { return Ok((text, true)) }
+        // (a loop's own word for a stop is no last word of the helper's)
+        if stopped { return Ok((if text == "[interrupted]" { String::new() } else { text }, true)) }
         if r["subtype"] != "success" || r["is_error"] == true { return Err(if text.is_empty() { "it ended without a report".into() } else { text }) }
         Ok((if text.is_empty() { "It ended without a word: look at what it changed.".into() } else { text }, false))
     }

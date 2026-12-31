@@ -3734,7 +3734,7 @@ pub fn tool_summary(t: &Tool, s: &Session) -> String {
         "Grep" | "Glob" => format!("{} {}", arg("pattern"), rel(s, arg("path"))).trim().to_string(),
         // a subagent: who and what for; its prompt shows when the call is opened
         "agent" => i["description"].as_str().unwrap_or_default().to_string(),
-        "helper" => format!("{}: {}", i["role"].as_str().or(i["to"].as_str()).unwrap_or("helper"), crate::team::plain(i["description"].as_str().unwrap_or_default())),
+        "helper" => format!("{}: {}", i["role"].as_str().or(i["to"].as_str()).unwrap_or("worker"), crate::team::plain(i["description"].as_str().unwrap_or_default())),
         // what changed of the plan, in its own words where it is short
         "plan" => plan_said(i),
         "Agent" | "Task" => format!("{}: {}", i["subagent_type"].as_str().unwrap_or("agent"), crate::team::plain(i["description"].as_str().unwrap_or_default())),
@@ -4353,7 +4353,7 @@ fn plan_lines(s: &Session, v: &View, th: &Theme, width: usize) -> Vec<(Line<'sta
         return vec![];
     }
     let (open, whole) = (v.open.contains(&PLAN_ROW), over == all);
-    let at: Vec<&str> = s.plan.iter().filter(|p| p.status == "doing").map(|p| p.text.as_str()).collect();
+    let at: Vec<String> = s.plan.iter().filter(|p| p.status == "doing").map(|p| plain(&p.text)).collect();
     let live = !matches!(s.activity, Activity::Ready | Activity::Done);
     let (mark, ink) = if whole { ("☑", th.ok) } else if live { ("◐", th.accent) } else { ("◐", th.dim) };
     let head = if whole { format!("All {all} done") } else { format!("{over} of {all}") };
@@ -4377,7 +4377,7 @@ fn plan_lines(s: &Session, v: &View, th: &Theme, width: usize) -> Vec<(Line<'sta
                 "dropped" => ("–", th.faint, th.faint),
                 _ => ("☐", th.faint, th.ink2),
             };
-            let text = ellipsis(&p.text, width.saturating_sub(end.width() + 9));
+            let text = ellipsis(&plain(&p.text), width.saturating_sub(end.width() + 9));
             let gap = width.saturating_sub(5 + text.width() + end.width()).max(1);
             out.push((Line::from(vec![Span::raw("   "), Span::styled(format!("{mark} "), st(mark_ink)), Span::styled(text, st(ink)), Span::raw(" ".repeat(gap)), Span::styled(end, st(th.faint))]), Some(PLAN_ROW)));
         }
@@ -9224,6 +9224,64 @@ mod tests {
         assert_eq!(doing(&s), None, "its row says it");
         let zen = |s: &Session| { let v = crate::view(Design::Zen, true, 1.0); transcript(s, &v, Design::Zen.theme(), &zen::OPTS, 90).0.iter().map(|l| l.to_string().trim_end().to_string()).collect::<Vec<_>>().join("\n") };
         assert!(zen(&s).contains("recalling refund"), "{}", zen(&s));
+    }
+
+    /// `/build` in the terminal: the plan is one row under the conversation, ctrl-p opens its steps with who is at them, a
+    /// call to it says what it changed, a helper's step has no number twice, and the receipt says what the helpers cost.
+    #[test]
+    fn a_plan_stands_under_the_conversation() {
+        use serde_json::json;
+        let mut s = Session::new("claude-opus-5-6", "high");
+        let step = |t: &str, st: &str| json!({"text": t, "status": st});
+        let call = |id: &str, name: &str, input: serde_json::Value| json!({"type": "assistant", "message": {"id": id, "role": "assistant", "content": [{"type": "tool_use", "id": id, "name": format!("mcp__tazuna_window__{name}"), "input": input}]}});
+        let back = |id: &str| json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": "ok"}]}});
+        let text = |s: &Session, v: &View| rows_of(&frame(s, v, 100, 40).0).join("\n");
+        let mut v = live_view();
+        for (n, e) in [
+            json!({"type": "harness_user", "text": "/build a parser"}),
+            json!({"type": "system", "subtype": "init", "model": "claude-opus-5-6"}),
+        ].iter().enumerate() {
+            apply(&mut s, e.clone(), n as f64 * 1000.0);
+        }
+        assert!(!text(&s, &v).contains("ctrl-p"), "no plan, no row");
+        for (n, e) in [
+            call("p1", "plan", json!({"steps": ["the \u{1b}[31mbase", "tests", "docs"]})),
+            json!({"type": "harness_plan", "steps": [step("the \u{1b}[31mbase", "todo"), step("tests", "todo"), step("docs", "todo")]}),
+            back("p1"),
+            json!({"type": "harness_plan", "steps": [step("the \u{1b}[31mbase", "done"), step("tests", "doing"), step("docs", "todo")]}),
+            call("h1", "helper", json!({"description": "2: write the tests", "prompt": "…"})),
+            json!({"type": "system", "subtype": "task_started", "task_type": "local_agent", "task_id": "h1", "tool_use_id": "h1", "description": "2: write the tests", "subagent_type": "worker"}),
+        ].iter().enumerate() {
+            apply(&mut s, e.clone(), 2000.0 + n as f64 * 1000.0);
+        }
+        let t = text(&s, &v);
+        assert!(t.contains("plan   3 steps") && t.contains("worker: write the tests"), "{t}");
+        let zen = text(&s, &View { design: Design::Zen, ..live_view() });
+        assert!(zen.contains("planned  3 steps") && !zen.contains("0 done"), "{zen}");
+        assert!(t.contains("◐ 1 of 3  tests") && t.contains("ctrl-p: the plan") && !t.contains("☐ docs"), "{t}");
+        assert!(t.contains("write the tests") && !t.contains("2: write the tests"), "{t}");
+        v.open.insert(PLAN_ROW);
+        let t = text(&s, &v);
+        for want in ["◐ 1 of 3", "ctrl-p: close", "☑ the", "◐ tests", "☐ docs"] {
+            assert!(t.contains(want), "{want}\n{t}");
+        }
+        assert!(!t.contains('\u{1b}'), "no control characters of the model's");
+        assert!(t.lines().any(|l| l.contains("◐ tests") && l.trim_end_matches([' ', '│']).ends_with("worker")), "who is at it: {t}");
+        for e in [
+            json!({"type": "harness_helped", "cost": 0.02, "plan": false, "model": "m", "via": "Mortera", "id": "h1"}),
+            back("h1"),
+            json!({"type": "harness_plan", "steps": [step("the base", "done"), step("tests", "done"), step("docs", "dropped")]}),
+            json!({"type": "result", "subtype": "success", "duration_ms": 9_000, "total_cost_usd": 0.5}),
+        ] {
+            apply(&mut s, e, 9000.0);
+        }
+        let t = text(&s, &v);
+        assert!(t.contains("☑ All 3 done") && t.contains("– docs"), "{t}");
+        let t = text(&s, &View { expand_all: true, ..live_view() });
+        assert!(t.contains("$0.02 of it by subagents, paid to Mortera"), "{t}");
+        // what a call to the plan says, in few words
+        let said = |i: serde_json::Value| plan_said(&i);
+        assert_eq!([said(json!({"done": [1, 2], "doing": 3})), said(json!({"add": ["x"]})), said(json!({"dropped": [4]})), said(json!({}))], ["1, 2 done, at 3", "1 step more", "4 left out", "looked at the plan"]);
     }
 
     /// A recording that was listened to reads as its file and its length, never as raw JSON.

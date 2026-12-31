@@ -8373,6 +8373,7 @@ fn run_live(
                     ed.clear();
                     ed.insert(&pick);
                     v.menu.clear();
+                    v.input.clear(); // a command put back in the box (it could not run) gets its menu again
                 }
                 let mut text = ed.take().trim().to_string();
                 let typed_as = text.clone(); // for a message that does not go: back in the box as it was typed
