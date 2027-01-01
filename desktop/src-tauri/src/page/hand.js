@@ -107,6 +107,13 @@ const T = globalThis.__tz ??= (() => {
   T.round = (r, c) => css(T.ring, { transform: `translate(${r.x - 5}px,${r.y - 5}px)`, width: `${r.w + 10}px`, height: `${r.h + 10}px`, border: `2px solid ${rgb(c)}`, background: rgb(c, 0.11), "box-shadow": c === WARN ? `0 0 0 4px ${rgb(WARN, 0.22)}` : "none", opacity: "1" });
   /** The pointer glides to a point, its target ringed; ends when it is there. `quick`: more follows in the same go. */
   T.go = async (r, quick) => { T.hand(); css(T.tip, { opacity: "1" }); const ms = calm ? 0 : Math.min(quick ? 170 : 280, 90 + Math.hypot(r.px - T.x, r.py - T.y) * 0.35), a = T.tip.animate([{ transform: `translate(${T.x}px,${T.y}px)` }, { transform: `translate(${r.px}px,${r.py}px)` }], { duration: ms, easing: "cubic-bezier(.3,.1,.1,1)" }); T.x = r.px; T.y = r.py; css(T.tip, { transform: `translate(${T.x}px,${T.y}px)` }); if (r.w) T.round(r, LIVE); await wait(ms + 20); a.cancel(); };
+  /** Armed on `e` before it is pressed: `T.landed` is there once the page has the press, and says whether it leads to another
+   * page or a file. (A press goes its own way to the page. What came of it was waited for from when it was sent, and on a slow
+   * computer that was over before it came.) */
+  T.arm = (e) => { const w = e?.ownerDocument.defaultView; T.landed = !w || /^(iframe|frame|object|embed)$/.test(e.localName) ? Promise.resolve(false) : new Promise((r) => {
+    let z = 0; const end = (v) => { clearTimeout(z); w.removeEventListener("pointerdown", down, true); w.removeEventListener("click", on, true); r(v); }, down = () => { clearTimeout(z); z = setTimeout(end, 150, false); };
+    const on = (x) => { const a = x.composedPath().find((n) => n.localName === "a" && n.href), to = a && /^(https?|blob|data):/.test(a.href) && !/^_(blank|new)$/.test(a.target) && a.href.split("#")[0] !== a.ownerDocument.location.href.split("#")[0]; setTimeout(() => end(!!to && !x.defaultPrevented)); };
+    z = setTimeout(end, 800, false); w.addEventListener("pointerdown", down, true); w.addEventListener("click", on, true); }); };
   T.press = () => { T.wave?.animate([{ transform: "scale(.25)", opacity: 0.5 }, { transform: "scale(1.25)", opacity: 0 }], { duration: 420, easing: "ease-out" }); if (T.ring) setTimeout(() => { if (!T.on) css(T.ring, { opacity: "0" }); }, 160); };
   const spot = (r) => (T.to ? { x: r.x + T.to[0] - 14, y: r.y + T.to[1] - 14, w: 28, h: 28 } : r);
   const again = () => { const e = T.on?.deref(); if (e?.isConnected) { const r = spot(T.box(e)); T.round(r, WARN); css(T.tip, { transform: `translate(${(T.x = r.x + r.w / 2)}px,${(T.y = r.y + r.h / 2)}px)` }); } };
