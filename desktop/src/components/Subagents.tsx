@@ -1,8 +1,9 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
 import { Bot, Check, ChevronLeft, ChevronRight, ChevronUp, FileText, FolderSearch, Globe, LoaderCircle, Pencil, ScrollText, Search, Square, SquareTerminal, X } from "lucide-react";
 import { Markdown } from "../lib/markdown";
+import { groundNow } from "../lib/chrome";
 import { shortPath } from "../lib/steps";
-import { SubOpen } from "../lib/subs";
+import { meetSubs, placeOfSub, SubOpen } from "../lib/subs";
 import type { Sub, SubFull, SubStep as Step } from "../lib/tazuna";
 import { modelLabel, pct1, pctText, type Message, type ToolStep } from "../lib/types";
 import { quietButton } from "./Controls";
@@ -52,12 +53,39 @@ function useNow(on: boolean) {
  * (failed), a square (stopped). */
 export function Avatar({ s, size = 20, z }: { s: Sub; size?: number; z?: number }) {
   const run = s.status === "running";
+  if (groundNow() !== "sheet") return <Face s={s} size={size} z={z} />;
   return (
     <span role="img" aria-label={`${s.title}: ${said(s)}`} title={`${s.title}: ${said(s)}`} className={`tz-av ${s.status} ${run ? "tz-mark-write" : ""}`} style={{ ["--s" as string]: `${size}px`, zIndex: z }}>
       <svg viewBox="1.5 1.5 13 13" fill="currentColor" aria-hidden="true"><g transform="translate(0.5 0)">{run && <g className="tz-mark-guide">{strokes}</g>}<g className="tz-mark-strokes">{strokes}</g></g></svg>
       {!run && <i aria-hidden="true" className={`tz-av-badge ${s.status}`}>{s.status === "done" ? <Check strokeWidth={3.2} /> : s.status === "failed" ? <X strokeWidth={3.2} /> : <i className="tz-av-sq" />}</i>}
     </span>
   );
+}
+// a face of its own for each subagent, so one is known again in the card, in the transcript and in its tab: half of a
+// 7 by 7 figure, mirrored, in one of six colours that mean nothing else (no green, red or amber)
+const FACES = ["0010 0111 1101 1111 0111 0101 1000", "0001 0011 0111 1101 1111 0010 0101", "1000 0111 1101 1111 1111 0101 0100", "0110 1111 1101 1111 0111 0010 0110", "0011 0111 1101 1111 1011 0011 0110", "1001 1011 1111 1101 1111 0111 0010", "0001 0111 0101 0111 1111 1010 0010", "0100 0010 0111 1101 1111 1011 0010"]
+  .map((f) => f.split(" ").flatMap((r, y) => [...r, ...[...r].slice(0, 3).reverse()].flatMap((c, x) => (c === "1" ? `M${x} ${y}h1v1h-1z` : []))).join(""));
+function Face({ s, size = 20, z }: { s: Sub; size?: number; z?: number }) {
+  const n = placeOfSub(s.id), run = s.status === "running";
+  return (
+    <span role="img" aria-label={`${s.title}: ${said(s)}`} title={`${s.title}: ${said(s)}`} className={`tz-av tz-face f${n % 6} ${s.status}`} style={{ ["--s" as string]: `${size}px`, zIndex: z }}>
+      <svg viewBox="-1.5 -1.5 10 10" fill="currentColor" shapeRendering="crispEdges" aria-hidden="true"><path d={FACES[n % FACES.length]} /></svg>
+      {!run && s.status !== "done" && <i aria-hidden="true" className={`tz-av-badge ${s.status}`}>{s.status === "failed" ? <X strokeWidth={3.2} /> : <i className="tz-av-sq" />}</i>}
+    </span>
+  );
+}
+/** The subagents in the quiet window's card: running first, four at most, the rest a click away. */
+export function SubFloat({ subs, onOpen, onStop }: { subs: Sub[]; onOpen: (id: string | null) => void; onStop: (id: string) => void }) {
+  const list = ordered(subs), run = subs.filter((s) => s.status === "running").length, bad = subs.filter((s) => s.status === "failed").length, now = useNow(run > 0);
+  // one that failed is never among "the rest"
+  const top = [...list.slice(0, 4)], lost = list.find((s) => s.status === "failed"); if (lost && !top.includes(lost)) top[3] = lost;
+  return <>
+    <button onClick={() => onOpen(null)} className="tz-qhead" title="All subagents"><span>Subagents</span><span className="tabular-nums">{run ? `${run} running` : bad ? `${list.length - bad} done, ${bad} failed` : `${list.length} done`}</span><ChevronRight size={13} strokeWidth={1.5} /></button>
+    {top.map((s) => <div key={s.id} className="tz-qsub"><button onClick={() => onOpen(s.id)}><Face s={s} size={24} />
+      <span className="min-w-0 flex-1"><span className="flex items-baseline gap-2"><span className="min-w-0 truncate text-ink">{s.title}</span><span className="ml-auto flex-none text-[11.5px] tabular-nums text-faint">{dur(secsOf(s, now))}</span></span>
+        <span className="block truncate text-[12px] text-muted"><LineOf s={s} /></span></span></button>{s.status === "running" && <span className="tz-qstop"><StopButton s={s} onStop={onStop} /></span>}</div>)}
+    {list.length > top.length && <button onClick={() => onOpen(null)} className="tz-qmore">{list.length - top.length} more</button>}
+  </>;
 }
 /** Up to three avatars, the first on top, each cut out of the one under it. */
 const Stack = ({ subs, size = 20 }: { subs: Sub[]; size?: number }) => <span className="tz-stack">{subs.slice(0, 3).map((s, i) => <Avatar key={s.id} s={s} size={size} z={3 - i} />)}</span>;
@@ -378,7 +406,7 @@ export function SubCard({ message: m }: { message: Message }) {
   return <div className="my-3 rounded-lg border border-line bg-card [--ring:var(--card)]">{m.subs.map((s) => <SubRow key={s.id} s={s} card />)}</div>;
 }
 
-const parts = { SubPill, SubsTab, SubStep, SubCard };
+const parts = { SubPill, SubsTab, SubStep, SubCard, SubFloat };
 /** One of the parts by its name (`lib/subs.ts` SubPart: one lazy component for all). */
 export function Part<K extends keyof typeof parts>({ part, ...props }: { part: K } & ComponentProps<(typeof parts)[K]>) {
   const C = parts[part] as ComponentType<object>;
@@ -411,8 +439,15 @@ export async function demo() {
   const text = t.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");
   must(text.includes("|Read 2 files|package.json, playwright.config.ts|0:03|") && text.includes("|Ran 2 commands|Start the dev server, Wait for it|0:11|"), `the groups: ${text}`);
   must(text.includes("|Read|test-results/|trace.txt|1:32|") && /tz-live[^>]*>Searching</.test(t) && t.indexOf("Searching") > t.indexOf("trace.txt"), `the live step: ${text}`);
-  // the avatar: writing while it runs, a badge once it ended; its words in the label (no colour alone)
-  must(html(<Avatar s={a} />).includes("tz-mark-write") && !html(<Avatar s={a} />).includes("tz-av-badge"), "a running avatar");
+  // the avatar: a figure of its own, the same wherever it stands, whichever was drawn first; on the sheet the mark, writing
+  // while it runs; a badge once it failed or was stopped; its words in the label (no colour alone)
+  meetSubs([b, a]);
+  const face = (s: Sub) => html(<Avatar s={s} />).match(/tz-face f\d/)?.[0], before = [b, a].map(face).join();
+  must(before === "tz-face f1,tz-face f0" && [a, b].map(face).reverse().join() === before && !html(<Avatar s={a} />).includes("tz-av-badge"), `a figure of its own: ${before}`);
+  const real = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: () => "sheet" } });
+  const mark = html(<Avatar s={a} />); real ? Object.defineProperty(globalThis, "localStorage", real) : delete (globalThis as { localStorage?: unknown }).localStorage;
+  must(mark.includes("tz-mark-write") && !mark.includes("tz-av-badge") && !mark.includes("tz-face"), "a running avatar on the sheet");
   must(html(<Avatar s={sub({ status: "failed" })} />).includes("tz-av-badge failed") && html(<Avatar s={sub({ status: "stopped", by_you: true })} />).includes("stopped by you"), "an ended avatar");
   // a line: failed says so in the result colour; stopped by you; done its result's first line; the tab's paths from the folder
   const line = (s: Sub, cwd?: string) => html(<LineOf s={s} full={!!cwd} cwd={cwd} />).replace(/<[^>]+>/g, "");

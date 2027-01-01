@@ -27,7 +27,7 @@ export function AutomationsButton() {
   if (!onNewChat || far) return null;
   return (
     <button onClick={open} aria-current={shown ? "page" : undefined} className={`group flex w-full items-center gap-2 rounded-md px-[9px] py-[7px] text-left text-ink transition-colors ${shown ? "bg-selected" : "hover:bg-hover"}`}>
-      <CalendarClock size={16} strokeWidth={1.5} className="flex-none text-muted" /><span className="flex-1">Automations</span>
+      <CalendarClock size={16} strokeWidth={1.5} className="flex-none text-muted" />{(running || !!unread) && <b aria-hidden="true" className={`tz-qbadge ${running ? "running" : ""}`} />}<span className="flex-1">Automations</span>
       {running ? <span title="One is running" className="size-1.5 rounded-full bg-live" /> : unread ? <span title={`${unread} new result${unread === 1 ? "" : "s"}`} className="text-[11.5px] tabular-nums text-live-ink">{unread} new</span> : null}
     </button>
   );

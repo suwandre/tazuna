@@ -918,7 +918,7 @@ export function MessageMeta({ message: m, index }: { message: Message; index?: n
           ]} />
         </button>
         <span className="flex-1" />
-        {text && <span className="inline-flex gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+        {text && <span className="tz-acts inline-flex gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
           {/* a plain chat's answer: the agent can take its question (it has a shell and the web) */}
           {m.chat && m.ask && onSendToAgent && <button disabled={busy} onClick={() => onSendToAgent(m.ask!)} title="Ask the agent instead: it can run commands and read the web"
             className="inline-flex items-center gap-1 rounded px-1 hover:bg-hover hover:text-ink disabled:opacity-50"><SquareTerminal size={12} strokeWidth={1.5} />Send to agent</button>}

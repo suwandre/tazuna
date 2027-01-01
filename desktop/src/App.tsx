@@ -31,7 +31,7 @@ import { checksOf as prChecks, kept, prChip, type Pr } from "./lib/pr";
 import { checkUpdate, setCommands, setReplying, watchUpdates } from "./lib/update";
 import { routeLine } from "./lib/route";
 import { lastDays, today as todayOf, type Row } from "./lib/usage";
-import { PANEL, capital, filesApp, generated, tilde, unDot, usd, type ChangedFile, type Message, escFor, keysOf, panelState, sideSize, termSize } from "./lib/types";
+import { PANEL, capital, filesApp, generated, tilde, unDot, usd, type ChangedFile, type Message, dockState, escFor, keysOf, panelState, sideSize, termSize } from "./lib/types";
 import { askTerminal, atWork, keyOf, useAllTerms, useTerms } from "./lib/terms";
 import { BROWSE, browser, onFirstPage, pageInFront, usePage } from "./lib/browser";
 import { isBrowser, withPicks } from "./lib/onpage";
@@ -39,7 +39,8 @@ import { Sep } from "./components/Sep";
 import type { Turn } from "./components/Receipt";
 import { PanelEdge, Rail, UserPanel, WorkCtx, openUsage, type Work } from "./components/Rail";
 import { Guard, Slot, slots } from "./lib/slots";
-import { SubOpen, SubPart } from "./lib/subs";
+import { meetSubs, SubOpen, SubPart } from "./lib/subs";
+import { QuietCard, QuietDots, type RailChat } from "./components/Quiet";
 import { PlanComing, PlanPill } from "./components/Plan";
 import { FOCUSABLE } from "./lib/dialog";
 import { copyId, Sidebar, age, copyPath, macOverlay, standing, stopsOf, type Open as SidebarOpen, type Spot } from "./components/Sidebar";
@@ -80,7 +81,7 @@ const MENUS = ".tz-pop:not([data-panel]):not(.tz-out), [role=menu], [role=listbo
 const PANEL_W = "tazuna.panel-width", PANEL_OPEN = "tazuna.panel-open", PAGE_W = "tazuna.browser-width";
 // the sidebar's width and whether it shows, where the terminal is ("bottom", under the conversation, or "side", in the work
 // panel) and its height there
-const SIDE_W = "tazuna.sidebar-width", SIDE_OPEN = "tazuna.sidebar-open", TERM_AT = "tazuna.terminal-at", TERM_H = "tazuna.terminal-height";
+const SIDE_W = "tazuna.sidebar-width", SIDE_OPEN = "tazuna.sidebar-open", TERM_AT = "tazuna.terminal-at", TERM_H = "tazuna.terminal-height", TERM_W = "tazuna.terminal-wide";
 const onWindows = typeof navigator !== "undefined" && navigator.userAgent.includes("Windows");
 // the editor last picked in "Open in": a file's preview opens there too (it was the first one found on the machine)
 const EDITOR = "tazuna.editor";
@@ -90,7 +91,7 @@ const editorOf = (apps: string[]) => { const all = apps.filter((a) => a !== "fil
 // plan running low, Claude signed out, a model not restored
 const ROUTE_LINE = typeof localStorage !== "undefined" && localStorage.getItem("tazuna.route-line") === "on";
 const NO_USAGE: Usage = { contextPct: 0, contextUsed: "0", contextMax: "", plan5h: null, plan5hReset: "", planWeek: null, threadCost: 0, threadTurns: 0, cachedPct: 0, saved: 0, today: 0, todayTurns: 0, todaySeries: [], balance: null };
-import { ACCENT, ACCENTS, NUMBERS, THEME, accentNow, applyLooks, darkNow, look, stepZoom, useLook } from "./lib/chrome";
+import { ACCENT, ACCENTS, GROUND, NUMBERS, THEME, groundNow, SIDEBAR, GROUND_AS, GROUND_AT, accentNow, applyLooks, darkNow, groundAs, groundAt, sidebarNow, look, stepZoom, useLook } from "./lib/chrome";
 import { HOTKEY, composed, core, defaultHotkey, inTauri, menuKeys, mergeAgent, mergeSub, type SubFull, type Accounts, type ClaudeSetup, type Diff, type ModelChoice, type Models, type SendDraft, type SessionRow, type Sessions, type UsageSource, type View } from "./lib/tazuna";
 import { keepPick, savedPick, startPick, type StartPick, withEffort, withModel } from "./lib/startPick";
 import { once } from "./lib/once";
@@ -815,7 +816,7 @@ export default function App() {
   }, [editing]);
   type ReviewTarget = { scope: string; turn?: number; path?: string };
   const [reviewTarget, setReviewTarget] = useState<{ tid: string; target: ReviewTarget } | null>(null);
-  const { pcs, setPcs, farDirs, pc, pcAt, setPcAt, newHere, view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads, active, show, close, restart, reopen, goOn, deliver, firstPicks, picksDone, waiting, creator, draftKey, restoreDraft, resuming, side, openSide, closeSide, forget, held, flying, busyStart, hold, unhold, removeHeld, sendHeldNow, swapIn, noSwap, listedId, refusedIn, nameOf, sinceOf, going: goingIn, news, up, comingRow } = useCore((draft) => setDraft({ ...draft, n: Date.now() + Math.random() }));
+  const { pcs, setPcs, farDirs, pc, pcAt, setPcAt, newHere, view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads, active, show, close, restart, reopen, goOn, deliver, firstPicks, picksDone, waiting, creator, draftKey, restoreDraft, resuming, side: sideChat, openSide, closeSide, forget, held, flying, busyStart, hold, unhold, removeHeld, sendHeldNow, swapIn, noSwap, listedId, refusedIn, nameOf, sinceOf, going: goingIn, news, up, comingRow } = useCore((draft) => setDraft({ ...draft, n: Date.now() + Math.random() }));
   // Never show the previous thread's diff (or its Send button) in a different conversation.
   const reviewing = reviewTarget?.tid === active ? reviewTarget.target : null;
   const setReviewing = (target: ReviewTarget | null) => { if (target) setAuto(null); setReviewTarget(target && { tid: active, target }); };
@@ -823,6 +824,12 @@ export default function App() {
   const toCommit = (scope: "uncommitted" | "branch" = "uncommitted") => { setDesk(active, { open: true }); setReviewing({ scope }); };
   const sideCloseRequest = useRef<(() => void) | null>(null);
   const discardSide = () => closeSide(active);
+  // a side chat put aside for what stands at the right instead (the panel's button, its own): it goes on behind its button in the
+  // header, which brings it back. Only its × ends it. (Until 2027-01-01 it held the column, and the panel's button was away.)
+  const [asides, setAsides] = useState<Record<string, true>>({});
+  const side = sideChat && !asides[sideChat.tid] ? sideChat : undefined;
+  const showSide = () => { if (sideChat) setAsides(({ [sideChat.tid]: _, ...rest }) => rest); };
+  const putAside = () => { if (sideChat) setAsides((a) => ({ ...a, [sideChat.tid]: true })); };
   // Quick File Peek sheet (review 24, S1): listens for clickable PathLabel & inline file:line spans
   const [peek, setPeek] = useState<PeekRequest | null>(null);
   useEffect(() => {
@@ -1169,14 +1176,23 @@ export default function App() {
   // 430 px and the composer's pills wrapped; design review, 2026-11-18)
   const [width, height] = useSize();
   const narrow = width < 1000;
+  // on one ground (lib/chrome.ts GROUND) everything keeps one distance from the window's edge: the pieces' edges on the line of
+  // the Mac's traffic lights (20 px), their words 10 px further in. The sidebar's pieces stand 10 px into it and the panel's 7,
+  // so the grid keeps the rest free (styles.css `--rim`), and the widths are worked out from what is left
+  useLook(GROUND); useLook(GROUND_AS); useLook(GROUND_AT); useLook(SIDEBAR);
+  const ground = groundNow(), quiet = ground !== "sheet", rim = quiet && !narrow ? 20 : 0, free = { l: rim && rim - 10, r: rim && rim - 7 }, room = width - free.l - free.r;
+  // the sidebar there: slim (a rail of icons that lies over the conversation with its words, its whole list opens in it), or a
+  // column of its own as on the sheet (Settings, Appearance: Sidebar)
+  const slim = quiet && !narrow && sidebarNow() === "slim", [listOn, setListOn] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const navDialog = useRef<HTMLDialogElement>(null);
   // the sidebar's width, dragged by its edge, and whether it shows (⌘B): the window's, kept like the panel's (review 55: 248
   // px for good, titles cut on a 2560 px screen too). Under 1000 px it is the sheet over the conversation, whatever was chosen
-  const [sideOn, setSideOn] = useState(() => localStorage.getItem(SIDE_OPEN) !== "0"), [sideKept, setSideKept] = useState(() => Number(localStorage.getItem(SIDE_W)) || 0);
-  const bar = sideSize(sideKept, width), noSide = narrow || !sideOn;
+  const [sideWas, setSideOn] = useState(() => localStorage.getItem(SIDE_OPEN) !== "0"), sideOn = sideWas && !slim, [sideKept, setSideKept] = useState(() => Number(localStorage.getItem(SIDE_W)) || 0);
+  const bar = sideSize(sideKept, room), noSide = narrow || !sideOn;
   const foldSide = (on = !sideOn) => {
     if (narrow) { setNavOpen((o) => !o); return; }
+    if (slim) { setListOn((o) => !o); return; }
     const had = !!document.activeElement?.closest("aside[aria-label=Conversations]");
     setSideOn(on); localStorage.setItem(SIDE_OPEN, on ? "1" : "0");
     // the keyboard goes on from what brings it back, not from the page
@@ -1201,7 +1217,11 @@ export default function App() {
   const [pageW, setPageW] = useState(() => Number(localStorage.getItem(PAGE_W)) || 720);
   const sizePanel = (w: number) => { if (panelTab === "web") { setPageW(w); localStorage.setItem(PAGE_W, String(w)); } else { setPanelW(w); localStorage.setItem(PANEL_W, String(w)); } };
   // where scrollbars always show the transcript's takes its width from the text (lib/chrome.ts measures it)
-  const col = panelState({ project: !!folder, width, side: sideOn ? bar.w : 0, choice: panelOn || undefined, panel: panelTab === "web" ? pageW : panelW, sbw: parseFloat(document.documentElement.style.getPropertyValue("--tz-sbw")) || 0 });
+  // on one ground it floats at the right and takes no column (lib/types.ts `dockState`): the sheet's own width there, and what
+  // the rail keeps of it
+  const sbw = parseFloat(document.documentElement.style.getPropertyValue("--tz-sbw")) || 0, sheetW = width - (sideOn ? free.l + bar.w : free.l + 8) - free.r - 8, dockOf = (want: number) => dockState({ width: sheetW, left: slim ? 56 : 28, rim: -1, want, bar: sbw });
+  const dock = quiet && !narrow ? dockOf(panelTab === "web" ? pageW : panelW) : null;
+  const col = { ...panelState({ project: !!folder, width: room, side: sideOn ? bar.w : 0, choice: panelOn || undefined, panel: panelTab === "web" ? pageW : panelW, sbw }), ...(dock && (dock.over ? { over: true } : { over: false, w: dock.w, max: dock.max })) };
   useLayoutEffect(() => { document.documentElement.style.setProperty("--tz-panel", `${col.w}px`); }, [col.w]);
   const panelOpen = col.open && (!col.over || panelAsked);
   // the control pressed (the tab, the header's button), where focus goes back when the panel over the conversation shuts:
@@ -1210,8 +1230,12 @@ export default function App() {
   const togglePanel = (e?: { currentTarget: EventTarget | null }, tab: PanelTab = "work") => {
     opener.current = (e?.currentTarget as HTMLElement | undefined) ?? (document.activeElement as HTMLElement | null);
     if (!panelOpen) setPanelTab(tab);
-    setPanel(!panelOpen);
+    if (panelOpen && !side && !agentHere) setPanel(false); else { clearRight(); setPanel(true); }
   };
+  /** What holds the right side gives it to the panel: a subagent's sheet shuts, a side chat goes behind its button. */
+  const clearRight = () => { setAgent(null); putAside(); };
+  /** The panel on this tab, whatever stood there (`asked` false: nobody did, so a side chat stays in front of it). */
+  const showPanel = (tab: PanelTab, asked = true) => { if (asked) clearRight(); else setAgent(null); if (panelOpen) { setPanelTab(tab); setPanelAsked(true); } else { opener.current = document.activeElement as HTMLElement | null; setPanelTab(tab); setPanel(true); } };
   /** The panel's tabs pressed: Terminal (while it is there) asks for a terminal in this folder (one starts there if it has none; nothing else
    * starts one). */
   const chooseTab = (t: PanelTab, byKey?: boolean) => { if (t === "term") askTerminal(keyOf(folder), !byKey); setPanelTab(t); };
@@ -1219,24 +1243,24 @@ export default function App() {
   // Shut when the window starts, wherever it is (one kept open started a shell at every launch)
   const [termAt, setTermAt] = useState<"side" | "bottom">(() => (localStorage.getItem(TERM_AT) === "side" ? "side" : "bottom"));
   const [termOn, setTermOn] = useState(false), [termSeen, setTermSeen] = useState(false), [termKept, setTermKept] = useState(() => Number(localStorage.getItem(TERM_H)) || 0);
+  const [termWide, setTermWide] = useState(() => localStorage.getItem(TERM_W) === "1");
   const term = termSize(termKept, height), termOpen = termAt === "bottom" ? termOn : panelOpen && panelTab === "term";
   useLayoutEffect(() => { document.documentElement.style.setProperty("--tz-term-h", `${term.h}px`); }, [term.h]);
   const toBox = () => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus({ preventScroll: true });
-  /** The terminal in this conversation's folder ("Open terminal here", ⌘J, the header's button). In the panel, a subagent's
-   * sheet gives the column back; a side chat keeps it (the item is not offered then: closing it would end it). */
+  /** The terminal in this conversation's folder ("Open terminal here", ⌘J, the header's button). In the panel, what
+   * stands at the right gives it the place (`clearRight`). */
   const openTerminal = () => {
     askTerminal(keyOf(folder));
     if (termAt === "bottom") { setTermSeen(true); setTermOn(true); return; }
-    setAgent(null);
-    if (panelOpen) setPanelTab("term"); else togglePanel(undefined, "term");
+    showPanel("term");
   };
   /** The Browser tab: the panel opens on it where it is shut. */
-  const openBrowser = () => { setAgent(null); if (panelOpen) setPanelTab("web"); else togglePanel(undefined, "web"); };
+  const openBrowser = (asked = true) => showPanel("web", asked);
   const browse = useRef(openBrowser); browse.current = openBrowser;
   // the agent's first page in a conversation opens the tab by itself, once that conversation is in front. Where the panel would
   // float over the conversation it stays shut: the step says "Watch"
   const firstPage = useRef(new Set<string>()), showFirst = useRef((_: string) => {});
-  showFirst.current = (tid) => { if (tid !== active) firstPage.current.add(tid); else if (!col.over && !(panelOpen && panelTab === "term")) openBrowser(); };
+  showFirst.current = (tid) => { if (tid !== active) firstPage.current.add(tid); else if (!col.over && !(panelOpen && panelTab === "term")) openBrowser(false); };
   useEffect(() => onFirstPage((tid) => showFirst.current(tid)), []);
   useEffect(() => { if (firstPage.current.delete(active)) showFirst.current(active); }, [active]);
   useEffect(() => { const open = () => browse.current(); window.addEventListener(BROWSE, open); return () => window.removeEventListener(BROWSE, open); }, []);
@@ -1250,16 +1274,14 @@ export default function App() {
   const moveTerminal = (to: "side" | "bottom") => {
     setTermAt(to); localStorage.setItem(TERM_AT, to);
     setTermOn(to === "bottom"); setTermSeen(to === "bottom");
-    if (to === "side") { setAgent(null); setPanel(true); }
+    if (to === "side") { clearRight(); setPanel(true); }
     setPanelTab(to === "side" ? "term" : "work");
   };
-  /** The Subagents tab, on one's detail or the list (`id` null): the panel opens on it where it is shut, and a subagent's
-   * sheet gives the column back; the keyboard goes to the detail's Back (a click asked for it, `focus`). Not while a side
-   * chat holds the column (closing it would end it): nothing offers it then. */
+  /** The Subagents tab, on one's detail or the list (`id` null): the panel opens on it where it is shut; the keyboard
+   * goes to the detail's Back (a click asked for it, `focus`). */
   const openSubs = (id: string | null) => {
     setSubOpen({ tid: active, id, focus: true });
-    setAgent(null);
-    if (panelOpen) setPanelTab("subs"); else togglePanel(undefined, "subs");
+    showPanel("subs");
   };
   const dismissNow = useRef(dismissSheet);
   dismissNow.current = dismissSheet;
@@ -1275,12 +1297,12 @@ export default function App() {
     dockedOpen.current = false;
   }, [active, col.over]);
   // a click on one of the composer's numbers: the panel open at Stats over its scope (Stats.tsx `openStats`), the number
-  // the focus goes back to; nothing while a side chat or a subagent has the column (it opened by itself when they shut)
+  // the focus goes back to
   const [statsAsk, setStatsAsk] = useState<{ scope: "turn" | "all"; n: number }>({ scope: "all", n: 0 });
   useEffect(() => {
     const open = (e: Event) => {
       const { scope, from } = (e as CustomEvent<{ scope: "turn" | "all"; from: HTMLElement }>).detail;
-      if (paneOwns.current) return;
+      clearing.current();
       opener.current = from;
       setPanel(true);
       setPanelTab("work");
@@ -1289,8 +1311,8 @@ export default function App() {
     window.addEventListener("tazuna-stats", open);
     return () => window.removeEventListener("tazuna-stats", open);
   }, [active]);
-  // a side chat or a subagent's sheet has the column: the panel's key does nothing then (it flipped the hidden panel)
-  const paneOwns = useRef(false);
+  const clearing = useRef(clearRight);
+  clearing.current = clearRight;
   /** A message of yours from anywhere but the box (review comments, the work panel, the pull request, "send to agent"): to
    * the agent, and during a reply it waits in the window's queue as the box's do (it jumped ahead of them, and Stop did not
    * bring it back) */
@@ -1339,7 +1361,7 @@ export default function App() {
     openPr: inTauri && folderHere ? () => setShowPr(true) : undefined,
     commit: inTauri && folderHere ? () => toCommit() : undefined, newPr: inTauri && folderHere ? () => toCommit("branch") : undefined,
     ask: inTauri ? (text) => say(text) : undefined,
-    view, active, statsAsk, openSub: side ? undefined : (id) => openSubs(id),
+    view, active, statsAsk, openSub: (id) => openSubs(id),
   };
   // the tab's count, live: the files the finished turns changed and those the running reply has edited so far (it said
   // "Changes 0" while the fold said "Edited main.rs": a turn's changes come from git when it ends)
@@ -1456,6 +1478,14 @@ export default function App() {
     return () => window.removeEventListener("tazuna-agent", open);
   }, [active]);
   const tasks = view?.tasks ?? [], subs = view?.subagents ?? [];
+  meetSubs(subs);
+  /** The header's side chat button: a new one, the one put aside back, or the one in front aside (one with nothing in it shuts). */
+  const pressSide = () => {
+    if (!sideChat) openSide(active);
+    else if (!side || agentHere) { setAgent(null); showSide(); }
+    else if (sideChat.draft?.text.trim() || busyView(sideChat.view) || (sideChat.view && viewMessages(sideChat.view).length)) putAside();
+    else sideCloseRequest.current?.();
+  };
   const agentHere = agent?.tid === active ? agent : null, agentTask = agentHere ? tasks.find((t) => t.calls.includes(agentHere.call)) : undefined;
   const agentSub = agentHere ? subs.find((s) => s.calls.includes(agentHere.call)) : undefined;
   // a subagent's detail in the Subagents tab (design review 15: in the tab, with Back), per conversation: opened from the
@@ -1518,7 +1548,6 @@ export default function App() {
       if (before?.isConnected && (!now || now === document.body || pop?.contains(now))) before.focus({ preventScroll: true });
     };
   }, [floating]);
-  paneOwns.current = !!side || !!agentHere;
   // a subagent with no task of its own (one that ran inside the reply) runs as long as its step does
   const agentStep = agentHere && (view?.blocks.find((b) => b.kind === "tool" && b.id === agentHere.call) as { running?: boolean; input?: Record<string, unknown> | null } | undefined);
   const agentRunning = agentSub ? agentSub.status === "running" : agentTask ? agentTask.running : !!agentStep?.running;
@@ -1805,7 +1834,7 @@ export default function App() {
         run: tryModels });
     if (lanes) a.push({ id: "lanes", group: "This project", label: "Compare the lanes", hint: `${lanes.lanes.length} models`, keywords: "best of n lanes", run: () => setShowLanes(true) });
     if (inWorktree) a.push({ id: "worktree-remove", group: "This project", label: "Remove this worktree", hint: "its branch stays", run: () => setWt({ remove: { path: folder! } }) });
-    if (view?.session_id && !side && !far) a.push({ id: "side", group: "This conversation", label: "Side chat", hint: "ask about it; nothing goes back", keywords: "btw aside question fork", run: () => openSide(active) });
+    if (view?.session_id && !side && !far) a.push({ id: "side", group: "This conversation", label: sideChat ? "Show the side chat" : "Side chat", hint: "ask about it; nothing goes back", keywords: "btw aside question fork", run: () => pressSide() });
     if (idHere) a.push({ id: "copy-id", group: "This conversation", label: "Copy this chat's ID", hint: "to name it in another chat", keywords: "reference link share id", run: copyIdHere });
     if (side) a.push({ id: "side-close", group: "This conversation", label: "Close the side chat", run: () => sideCloseRequest.current?.() });
     if (view && folder) a.push(
@@ -1828,7 +1857,7 @@ export default function App() {
     a.push(...userWidgets.map((w) => ({ id: `edit-panel:${w.id}`, group: "Creator mode", label: `Change the panel "${w.title}"`, keywords: "widget edit", run: () => editPanel(w.id) })));
     void paletteTick;
     a.push(...pluginActions().map((p) => ({ id: p.id, group: "Plugins", label: p.label, hint: p.hint, run: p.run })));
-    a.push({ id: "sidebar", group: "Window", label: noSide ? "Show the sidebar" : "Hide the sidebar", keys: "⌘B", keywords: "conversations list left column", run: () => foldSide() },
+    a.push({ id: "sidebar", group: "Window", label: slim ? (listOn ? "Hide all conversations" : "Show all conversations") : noSide ? "Show the sidebar" : "Hide the sidebar", keys: "⌘B", keywords: "conversations list left column", run: () => foldSide() },
       ...([{ id: "terminal", group: "Window", label: termOpen ? "Hide the terminal" : "Open the terminal", keys: "⌘J", hint: onPc ? `on ${onPc.name}` : undefined, keywords: "shell console command line", run: () => act("terminal") },
       { id: "terminal-at", group: "Window", label: termAt === "bottom" ? "Terminal in the work panel" : "Terminal under the conversation", keywords: "shell console move dock side bottom", run: () => { askTerminal(keyOf(folder)); moveTerminal(termAt === "bottom" ? "side" : "bottom"); } },
       { id: "browser", group: "Window", label: "Open the browser", keys: "⌘⇧B", keywords: "web page site localhost internet url address", run: openBrowser }]),
@@ -1906,6 +1935,31 @@ export default function App() {
   }, [fresh, view?.model, models, claude, active]);
   // the subagents: the pill's batch (since your last message) and the tab's body (every one of the conversation)
   const batch = batchOf(view, refused);
+  // one ground for the whole window; the rail where the sidebar is folded, the card where there is room for it beside the column
+  const over = !!reviewing || !!auto;
+  // what stands at the right on one ground, and how far the conversation gives way to it (`--shift-l`, `--shift-r`)
+  const piece = !dock || over || col.over ? null : agentHere ? dockOf(440) : side ? dockOf(380) : panelOpen ? dock : null;
+  const giveWay = (d: { l: number; r: number } | null) => { for (const [k, v] of [["--shift-l", d?.l], ["--shift-r", d?.r]] as const) document.documentElement.style.setProperty(k, `${v ?? 0}px`); };
+  useLayoutEffect(() => giveWay(piece), [piece?.l, piece?.r]);
+  // the rail's list lies over the conversation's words: it shuts on a click beside it, on Esc, and as a conversation is
+  // chosen. Where it lies beside them it stays until it is shut
+  const textAt = Math.max((piece?.l ?? 0) + 28, ((piece?.l ?? 0) + sheetW - (piece?.r ?? 0)) / 2 - 350) + free.l + 8, listOver = slim && listOn && (over || textAt < 332);
+  useEffect(() => { if (listOver) setListOn(false); }, [active, !!auto]);
+  useEffect(() => {
+    if (!listOver) return;
+    const away = (e: MouseEvent) => { if (!(e.target as Element).closest?.("[data-slim], [role=menu], [role=dialog], dialog")) setListOn(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key !== "Escape" || document.querySelector(`${MENUS}, .tz-dragging`) || (e.target as Element).closest?.("[data-slim] input")) return; e.stopPropagation(); e.preventDefault(); setListOn(false); };
+    window.addEventListener("mousedown", away, true); window.addEventListener("keydown", esc, true);
+    return () => { window.removeEventListener("mousedown", away, true); window.removeEventListener("keydown", esc, true); };
+  }, [listOver]);
+  // (a terminal as wide as the window ends what floats over it)
+  const footWide = (termOpen && termAt === "bottom" && termWide) || undefined;
+  // what stands at the right is not said at the message box too: the figures while Work shows them in its Stats, the subagents'
+  // pill while the card or their own tab lists them
+  const atRight = piece && !side && !agentHere ? panelTab : null, statsSeen = atRight === "work" && !!(view?.calls?.length || busy);
+  const quietCard = quiet && batch.length > 0 && !narrow && !fresh && !failed && !!view && !panelOpen && !side && !agentHere && !over && width - (sideOn ? bar.w + free.l : 0) - 2 * sbw >= 1300;
+  /** The subagents' pill over the message box: not while the right side lists them (on one ground folded, so that it can glide). */
+  const pillAway = quietCard || atRight === "subs", pilled = batch.length > 0 && (quiet || !pillAway);
   // on the Claude plan, as the last turn that says so ran: a subagent's slip says "not billed" under its price
   const paidBy = [...(view?.blocks ?? [])].reverse().find((b) => b.kind === "done" && b.plan != null);
   const planned = paidBy?.kind === "done" && paidBy.plan === true;
@@ -1990,6 +2044,7 @@ export default function App() {
   /** Compact (the strip's or the status bar's): /compact to the core as it is, never through the box's ways (an
    * edit's rewind, a refusal put back in the draft); none while an earlier message is being edited */
   const compact = inTauri && !modelRestore && !editing ? () => core.send("/compact") : undefined;
+  work.compact = compact;
   // the project's earlier conversations for the box's `@` (a summary of the one picked goes with the message, core recap.rs),
   // not the one on screen
   const here = new Set([view?.session_id, ...(view?.earlier_sessions ?? [])].filter(Boolean));
@@ -2090,10 +2145,10 @@ export default function App() {
       case "find": window.dispatchEvent(new Event(FIND)); break;
       case "close": closeTop(); break;
       case "sidebar": foldSide(); break;
-      case "panel": if (!paneOwns.current) togglePanel(); break;
-      case "browser": if (panelOpen && panelTab === "web") togglePanel(); else openBrowser(); break;
+      case "panel": togglePanel(); break;
+      case "browser": if (panelOpen && panelTab === "web" && !side && !agentHere) togglePanel(); else openBrowser(); break;
       case "close-page": if (panelOpen) togglePanel(); break;
-      case "terminal": if (termOpen) hideTerminal(); else if (termAt === "bottom" || !side) openTerminal(); break;
+      case "terminal": if (termOpen) hideTerminal(); else openTerminal(); break;
       case "review":
         if (reviewing) setReviewing(null);
         else if (folder && view) setReviewing({ scope: "uncommitted" });
@@ -2165,7 +2220,7 @@ export default function App() {
               </div>
             )}
             draft={draft} numbersTop={numbersAt === "above"}
-            numbers={!fresh && view && (numbersAt === "under" || numbersAt === "above") ? <ConvNumbers view={view} choice={choice} busy={busy} turns={turnsOf(messages)} top={numbersAt === "above"}
+            numbers={!fresh && view && (numbersAt === "under" || numbersAt === "above") ? <ConvNumbers view={view} choice={choice} busy={busy} turns={turnsOf(messages)} top={numbersAt === "above"} away={statsSeen}
               onCompact={compact} /> : resuming && !view && (numbersAt === "under" || numbersAt === "above") ? <NumbersSoon top={numbersAt === "above"} /> : null}
             above={paidAsk?.tid === active ? (
               <div className="mx-auto mb-2 flex max-w-[700px] items-center gap-3 rounded-lg border border-line-strong bg-card px-3.5 py-2 text-[12.5px] text-ink-2">
@@ -2287,6 +2342,13 @@ export default function App() {
       ...farLive.filter((c) => farOf(c.dir) === pcAt || c.state === "asking").map((c): SidebarOpen => ({ tid: `far:${c.id}`, id: c.id, pc: pcName(c.dir), title: c.title, place: placeName(c.dir), state: c.state }))].sort((a, b) => Number(!!a.pc) - Number(!!b.pc)) : [],
     activeTid: active,
   };
+  // a chat keeps its place in the rail for as long as it is open
+  const railOrder = useRef<string[]>([]), placeIn = (tid: string) => { const at = railOrder.current.indexOf(tid); return at >= 0 ? at : railOrder.current.push(tid) - 1; };
+  // the rail's: what runs, waits or ended unread, the one on screen, and the three used before it (the way back)
+  const lastUsed = threads.filter((t) => t.tid !== active).sort((a, b) => b.used - a.used).slice(0, 3).map((t) => t.tid);
+  const railChats: RailChat[] = (sideRows.open ?? []).filter((o) => !o.blank && (o.state !== "idle" || o.tid === active || news[o.tid] || lastUsed.includes(o.tid))).slice(0, 8)
+    .sort((a, b) => placeIn(a.tid) - placeIn(b.tid))
+    .map((o) => ({ key: o.tid, title: o.title, place: o.place ?? "Chat", state: o.state === "idle" && news[o.tid] && o.tid !== active ? "news" : o.state as RailChat["state"], active: o.tid === active, go: () => { setAuto(null); show(o.tid); } }));
   const sidebar = <AutomationsCtx.Provider value={{ open: inTauri ? () => openAuto() : undefined, shown: !!auto, unread: autos?.list.flatMap((a) => a.runs).filter((r) => r.unread).length, running: autos?.list.some((a) => a.runs[0]?.how === "running") }}><Part name="The sidebar"><Sidebar home={home} active={auto ? "" : inTauri ? listedId(threads.find((t) => t.tid === active)) ?? folder ?? "" : "t1"}
     computers={pcs && pcs.list.length > 1 ? { list: pcs.list, at: pcAt, now: nowAt, onPick: setPcAt, onAsk: () => void core.computers({ do: "ask", id: pcAt! }).catch(() => {}), onLeave: () => void core.computers({ do: "leave", id: pcAt! }).catch(() => {}) } : undefined}
     chats={sideRows.chats} chatGroups={inTauri && home && !pc ? groups[home] ?? [] : []}
@@ -2299,7 +2361,7 @@ export default function App() {
     onPin={inTauri && !pc ? (t, on) => { core.pin(t.id, t.project ?? home ?? "", on).then(() => { refreshSessions(); toast(on ? `Pinned “${cut(t.title)}”` : `Unpinned “${cut(t.title)}”`, { kind: "ok", key: "moved" }); }).catch(couldNot(on ? "pin it" : "unpin it")); } : undefined}
     onForget={inTauri && !pc ? (path) => { const i = projects.indexOf(path); forget(path); toast(`Took “${cut(placeName(path))}” off the list`, { key: "moved", action: { label: "Undo", run: () => unforget(path, i) } }); } : undefined}
     onNewChat={inTauri && (!pc || (!away(pc) && pc.may === "write")) ? () => { setAuto(null); newHere.current(); } : undefined} onOpenFolder={inTauri ? pick : undefined} onOpenProject={inTauri ? (p) => { if (p.path) { setAuto(null); open(p.path); } } : undefined}
-    onOpenThread={inTauri ? (t) => { setAuto(null); open(t.project ?? null, t.id); } : undefined} onSearch={() => setOverlay("palette")} onSettings={inTauri ? () => (pc && !opens(pc) ? settingsAt("Sync") : setOverlay("settings")) : undefined} onFold={narrow ? undefined : () => foldSide(false)}
+    onOpenThread={inTauri ? (t) => { setAuto(null); open(t.project ?? null, t.id); } : undefined} onSearch={() => setOverlay("palette")} onSettings={inTauri ? () => (pc && !opens(pc) ? settingsAt("Sync") : setOverlay("settings")) : undefined} onFold={narrow ? undefined : () => foldSide(false)} slim={slim ? { open: listOn, toggle: () => foldSide(), chats: railChats } : undefined}
     open={sideRows.open}
     activeTid={auto ? "" : active} onSwitch={(tid) => { setAuto(null); const f = farLive.find((c) => tid === `far:${c.id}`); if (f) open(f.dir, f.id); else show(tid); }}
     // the one on screen closed: the open one used before it takes its place (review 18: a blank "New conversation" did, and
@@ -2341,12 +2403,13 @@ export default function App() {
     <JobsCtx.Provider value={jobs}><ChatsCtx.Provider value={chats}><FarPagesCtx.Provider value={farPages}><PicturesCtx.Provider value={pictures}><OnCtx.Provider value={pcHere ? shortName(pcHere.name) : null}>
     {/* paper on the desk (design review 10; subtle tactile desk fiber grain since review 24, S4): the window is the desk;
         the conversation (and a side chat or subagent beside it) is a smooth sheet on it */}
-    <div className="tz-desk-grain tz-frame flex h-screen flex-col bg-desk">
+    <div data-quiet={quiet ? ground : undefined} data-near={(slim && textAt < 118) || undefined} data-still={reviewing ? "review" : auto ? "auto" : undefined} style={quiet ? { "--rim": `${rim}px`, "--free-l": `${free.l}px`, "--free-r": `${free.r}px`, "--top-r": rim ? "3px" : "16px", "--sb": sbw ? `${sbw + 6}px` : "0px" } as CSSProperties : undefined} className="tz-desk-grain tz-frame flex h-screen flex-col bg-desk">
+    {(ground === "dots" || ground === "own") && <QuietDots left={sideOn && !narrow ? bar.w + free.l : 0} own={ground === "own" ? { as: groundAs(), at: groundAt() } : undefined} />}
     {/* no level of its own: a dialog in it has to lie over the status bar too */}
     <div data-tauri-drag-region className="tz-frame relative grid min-h-0 flex-1"
       // the right column is always a track (0 px when shut), so it slides: a track that came and went was a jump cut
-      // SideChat and AgentPanel float over <main> when col.over (<1372 px with sidebar) so the reading column isn't crushed
-      style={{ gridTemplateColumns: [narrow ? null : sideOn ? "var(--tz-side)" : "0px", "minmax(0, 1fr)", reviewing || auto || col.over ? "0px" : agentHere ? "440px" : side ? "380px" : panelOpen ? "var(--tz-panel)" : "0px"].filter(Boolean).join(" "), transition: "grid-template-columns .18s cubic-bezier(.2, 0, 0, 1)" }}>
+      // SideChat and AgentPanel float over <main> when col.over (<1372 px with sidebar, 1395 on one ground) so the reading column isn't crushed
+      style={{ gridTemplateColumns: [narrow ? null : sideOn ? "var(--tz-side)" : "0px", "minmax(0, 1fr)", dock || reviewing || auto || col.over ? "0px" : agentHere ? "440px" : side ? "380px" : panelOpen ? "var(--tz-panel)" : "0px"].filter(Boolean).join(" "), transition: "grid-template-columns .18s cubic-bezier(.2, 0, 0, 1)" }}>
       {narrow ? <dialog ref={navDialog} id="conversation-drawer" aria-label="Conversations"
         onCancel={(e) => { e.preventDefault(); setNavOpen(false); }}
         onClick={(e) => { if (e.target === e.currentTarget) setNavOpen(false); }}
@@ -2355,23 +2418,25 @@ export default function App() {
       </dialog> : /* its ground lies under the sheet's shadow, what is on it over it (z-[1]): with that shadow drawn over its
         list the Mac kept the sheet, and every level over it, as pictures of their own once the list scrolled: 113 MB for the
         start page, 76 this way (review 55) */
-      <div inert={!sideOn} className="tz-frame relative flex min-h-0 min-w-0 justify-end bg-desk"><div className="relative z-[1] flex w-[var(--tz-side)] flex-none">{sidebar}</div>
+      slim ? <div className="min-w-0">{sidebar}</div> : <div inert={!sideOn} className="tz-frame relative flex min-h-0 min-w-0 justify-end bg-desk"><div className="relative z-[1] flex w-[var(--tz-side)] flex-none">{sidebar}</div>
         {sideOn && <PanelEdge of="side" w={bar.w} max={bar.max} onSize={(w) => { setSideKept(w); localStorage.setItem(SIDE_W, String(w)); }} className="right-0 w-2 before:right-0" />}</div>}
       {/* relative: the review is a pane over the conversation (header and box too), not a dialog over the window. tz-keep: the
           reading column centred in the sheet, gliding with the work panel's slide, its text on the box's edges where
           scrollbars always show (design review 14; styles.css .tz-col); a side chat or a subagent's sheet beside it centres
           it in what is left, as before. --tz-lights: where the Mac's traffic lights end on its top row, with no sidebar beside it */}
-      <div className="flex min-h-0 min-w-0 flex-col" style={{ "--tz-lights": noSide && macOverlay ? "calc(92 * var(--tz-pt) - 8px)" : "0px" } as CSSProperties}>
-      <main className={`tz-frame relative mr-2 mt-[calc(8*var(--tz-pt))] flex min-h-0 min-w-0 flex-1 flex-col rounded-xl bg-main shadow-sheet transition-[margin] duration-[.18s] ease-calm ${noSide ? "ml-2" : ""} ${side || agentHere ? "" : "tz-keep"}`}>
+      {quietCard && <QuietCard files={work.files} onReview={work.review ? () => work.review!() : undefined}
+        subs={subs.length > 0 && <Suspense fallback={null}><SubPart part="SubFloat" subs={subs} onOpen={openSubs} onStop={(id) => { core.taskStopIn(active, id).catch(() => {}); }} /></Suspense>} />}
+      <div className="flex min-h-0 min-w-0 flex-col" style={{ "--tz-lights": noSide && macOverlay ? "calc(92 * var(--tz-pt) - 8px - var(--free-l, 0px))" : "0px" } as CSSProperties}>
+      <main className={`tz-frame relative mr-2 mt-[calc(8*var(--tz-pt))] flex min-h-0 min-w-0 flex-1 flex-col rounded-xl bg-main shadow-sheet transition-[margin] duration-[.18s] ease-calm ${noSide ? "ml-2" : ""} ${(side || agentHere) && !dock ? "" : "tz-keep"}`}>
         {/* the window's top row (design review 12, A2): 40 points, centred on the traffic lights' line whatever the text size
             (`--tz-pt`, styles.css); with no sidebar on a Mac the lights sit on it, so it starts after them. A drag region,
             its title too */}
         <header data-tauri-drag-region="deep" className="flex h-[calc(40*var(--tz-pt)+1px)] flex-none items-center justify-between gap-3 border-b border-line-soft pl-[max(28px,var(--tz-lights))] pr-4 transition-[padding] duration-[.18s] ease-calm">
           <div className="flex min-w-0 flex-1 items-center gap-2 font-medium">
-            {noSide && <button data-side-show onClick={(e) => { e.currentTarget.focus(); if (narrow) setNavOpen(true); else foldSide(true); }} aria-label={needYou ? `Conversations, ${needYou}` : "Conversations"} {...(narrow ? { "aria-haspopup": "dialog", "aria-controls": "conversation-drawer" } as const : {})}
+            {noSide && !slim && <button data-side-show onClick={(e) => { e.currentTarget.focus(); if (narrow) setNavOpen(true); else foldSide(true); }} aria-label={needYou ? `Conversations, ${needYou}` : "Conversations"} {...(narrow ? { "aria-haspopup": "dialog", "aria-controls": "conversation-drawer" } as const : {})}
               title={`${needYou ? `Conversations: ${needYou}` : narrow ? "Conversations" : "Show the sidebar"} (${keysOf("⌘B")})`} className={`${macOverlay ? "" : "-ml-3"} relative grid size-7 flex-none place-items-center rounded-md text-muted hover:text-ink`}><PanelLeft size={16} strokeWidth={1.5} />{needYou && <span aria-hidden="true" className="absolute right-0.5 top-0.5 size-[7px] rounded-full bg-warn shadow-[0_0_0_2px_var(--main)]" />}</button>}
             {pcHere && <OnComputer name={pcHere.name} off={away(pcHere)} icon />}
-            {inTauri && folder && !pcHere ? <FolderPlace path={folder} name={placeName(folder)} branch={branch} branches={fresh ? undefined : branches} apps={openApps} home={home} title={title} context={view ? { profile: view.profile, untrusted: view.untrusted, info: ctxBy[active] ?? null, onSettings: settingsAt } : undefined} onTerminal={side && termAt === "side" ? undefined : openTerminal}
+            {inTauri && folder && !pcHere ? <FolderPlace path={folder} name={placeName(folder)} branch={branch} branches={fresh ? undefined : branches} apps={openApps} home={home} title={title} context={view ? { profile: view.profile, untrusted: view.untrusted, info: ctxBy[active] ?? null, onSettings: settingsAt } : undefined} onTerminal={openTerminal}
               onOpenCli={() => toTerminal(folder)}
               dirs={view?.add_dirs ?? []} onAddDir={side ? undefined : addFolder} onRemoveDir={side ? undefined : removeFolder} />
               : <span className="flex-none text-muted">{place}</span>}
@@ -2384,9 +2449,9 @@ export default function App() {
             {lanes && <LanesChip lanes={lanes} views={Object.fromEntries(threads.map((t) => [t.tid, t.view]))} activeTid={active} onSwitch={show} onCompare={() => setShowLanes(true)} />}
             <HeaderCtx.Provider value={{ modelLabel: modelLabel(models?.choices.find((c) => c.current)?.model ?? session.model), effort: session.effort,
               branch: session.branch, changed: session.changed, review: inTauri && folder ? () => setReviewing({ scope: "uncommitted" }) : undefined,
-              side: inTauri && view?.session_id && !far ? () => (side ? sideCloseRequest.current?.() : openSide(active)) : undefined, sideOpen: !!side,
-              terminal: inTauri && view && (termAt === "bottom" || !side) ? () => (termOpen ? hideTerminal() : openTerminal()) : undefined, terminalOpen: termOpen, terminalBusy: !termOpen && (allTerms[keyOf(folder)]?.list ?? []).some((x) => x.running),
-              pr: pr ? prChip(pr) : null, openPr: () => setShowPr(true), cost: usage.threadCost, panelOpen: panelOpen && !side && !agentHere, togglePanel: side || agentHere ? undefined : togglePanel,
+              side: inTauri && view?.session_id && !far ? pressSide : undefined, sideOpen: !!side && !agentHere, sideKept: !sideChat || (side && !agentHere) ? undefined : sideChat.view?.asking ? "asks" : busyView(sideChat.view) ? "works" : "waits",
+              terminal: inTauri && view ? () => (termOpen ? hideTerminal() : openTerminal()) : undefined, terminalOpen: termOpen, terminalBusy: !termOpen && (allTerms[keyOf(folder)]?.list ?? []).some((x) => x.running),
+              pr: pr ? prChip(pr) : null, openPr: () => setShowPr(true), cost: usage.threadCost, panelOpen: panelOpen && !side && !agentHere, togglePanel,
               files: changes }}>
               <Slot name="header.actions" props={{ data, folder }} />
             </HeaderCtx.Provider>
@@ -2409,7 +2474,7 @@ export default function App() {
         : resuming && !view ? <Coming sent={held} />
         // keyed by the conversation, not its session: a change of model goes on in a new session with the same messages (core
         // C5), and the transcript stays where it was
-        : <MarkdownPeekCtx.Provider value={inTauri && !!folderHere}><SubOpen.Provider value={side ? undefined : openSubs}><Part key={active} name="This conversation" note="It is saved as it was.">{unread ? <Unread error={unread} /> : <Transcript key={active} place={side ? undefined : draftKey} onTop={(on) => setTopSeen(on ? active : null)} messages={messages} editFrom={editing?.cp} onSendNow={inTauri ? sendHeldHere : undefined}
+        : <MarkdownPeekCtx.Provider value={inTauri && !!folderHere}><SubOpen.Provider value={openSubs}><Part key={active} name="This conversation" note="It is saved as it was.">{unread ? <Unread error={unread} /> : <Transcript key={active} place={side ? undefined : draftKey} onTop={(on) => setTopSeen(on ? active : null)} messages={messages} editFrom={editing?.cp} onSendNow={inTauri ? sendHeldHere : undefined}
           onEditHeld={inTauri ? (text) => { removeHeld(active, text); setDraft({ text, append: true, n: Date.now() }); } : undefined}
           onRemoveHeld={inTauri ? (text) => removeHeld(active, text) : undefined}
           onFork={inTauri && view?.session_id && !far ? forkFrom : undefined}
@@ -2525,11 +2590,13 @@ export default function App() {
           )}
           {/* the subagents since your last message (S1 a of mockups/v15.html): centred over the box, in the flow; it stays
               until the next message goes */}
-          {(batch.length > 0 || !!view?.plan?.length || !!view?.planning) && !fresh && !failed && <div className="mx-auto mb-2 flex w-[calc(100%-56px)] max-w-[700px] justify-center gap-2">
+          {/* (on one ground its row folds as the figures in the box do, in the same time: at once, it threw the conversation 40 px
+              up and the figures let it down again) */}
+          {(pilled || !!view?.plan?.length || !!view?.planning) && !fresh && !failed && <div data-away={(pillAway && !view?.plan?.length && !view?.planning) || undefined} className={`mx-auto mb-2 flex w-[calc(100%-56px)] max-w-[700px] justify-center gap-2 ${quiet ? "tz-pillrow" : ""}`}>
             {view?.planning && busy && <PlanComing />}
-            {!!view?.plan?.length && <PlanPill plan={view.plan} subs={subs} live={busy} onSub={side ? undefined : openSubs} />}
-            {batch.length > 0 && <Guard id="window: subagents" source="tazuna"><Suspense fallback={null}><SubPart part="SubPill" subs={batch} all={subs.length} onOpen={side ? undefined : openSubs} onAll={side ? undefined : () => openSubs(null)}
-            onStop={(id) => { core.taskStopIn(active, id).catch(() => {}); }} /></Suspense></Guard>}
+            {!!view?.plan?.length && <PlanPill plan={view.plan} subs={subs} live={busy} onSub={openSubs} />}
+            {pilled && <div inert={pillAway} className={quiet ? "tz-pillfold flex min-w-0" : "contents"} data-away={pillAway || undefined}><Guard id="window: subagents" source="tazuna"><Suspense fallback={null}><SubPart part="SubPill" subs={batch} all={subs.length} onOpen={openSubs} onAll={() => openSubs(null)}
+            onStop={(id) => { core.taskStopIn(active, id).catch(() => {}); }} /></Suspense></Guard></div>}
           </div>}
           {view?.asking?.make && !reviewing && !pcShut && <Part name="The question" note="tazuna waits for your answer."><MakeAsk key={view.asking.make.id} ask={view.asking.make} from={jobs?.ask_from ?? 0} onLimit={() => settingsAt(`${JOBS_TAB}/${COST}`)} onAnswer={(yes, how) => { void core.make("answer", view.asking!.make!.id, { yes, ...how }); }} /></Part>}
           {view?.asking && !view.asking.make && !reviewing && !pcShut && <Part name="The question" note="tazuna waits for your answer."><Approval tid={active} on={pcHere ? shortName(pcHere.name) : undefined} asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always, view.asking?.id)} onChoices={(answers) => core.answerWith(answers, view.asking?.id)}
@@ -2542,22 +2609,22 @@ export default function App() {
       {/* the terminal, a sheet of its own under the conversation's (its button moves it to the work panel): it comes up from
           the window's foot at its whole height, so its lines do not break anew as it slides. Kept once opened: put away, what
           runs in it goes on. Shown at once as it opens: what is still hidden does not take the keyboard */}
-      {inTauri && termAt === "bottom" && termSeen && <div data-term inert={!termOpen} style={{ height: termOpen ? "calc(var(--tz-term-h) + 8px)" : "0px" }}
+      {inTauri && termAt === "bottom" && termSeen && <div data-term={termWide ? "wide" : ""} inert={!termOpen} style={{ height: termOpen ? "calc(var(--tz-term-h) + var(--term-gap, 8px))" : "0px", "--in-l": noSide ? "8px" : "0px" } as CSSProperties}
         className={`relative flex-none duration-[.18s] ease-calm ${termOpen ? "transition-[height]" : "invisible transition-[height,visibility]"}`}>
         <section aria-label="Terminal" className={`absolute inset-x-0 top-2 mr-2 tz-frame flex h-[var(--tz-term-h)] flex-col rounded-t-xl bg-term shadow-sheet transition-[margin] duration-[.18s] ease-calm ${noSide ? "ml-2" : ""}`}>
-          <Part name="The terminal"><Suspense fallback={null}><TerminalPane folder={folder} pc={onPc} {...termAsk} at="bottom" onMove={moveTerminal} onHide={hideTerminal} /></Suspense></Part></section>
+          <Part name="The terminal"><Suspense fallback={null}><TerminalPane folder={folder} pc={onPc} {...termAsk} at="bottom" onMove={moveTerminal} onHide={hideTerminal} wide={termWide} onWide={dock ? () => setTermWide((w) => { localStorage.setItem(TERM_W, w ? "0" : "1"); return !w; }) : undefined} /></Suspense></Part></section>
         {termOn && <PanelEdge of="term" w={term.h} max={term.max} onSize={(h) => { setTermKept(h); localStorage.setItem(TERM_H, String(h)); }} className="top-0 h-3 before:top-[3.5px]" />}
       </div>}
       </div>
-      {agentHere && !col.over ? <div data-fades="under" className="tz-frame flex min-h-0 min-w-0 justify-end"><Part name="The subagent’s panel" onClose={() => setAgent(null)}><AgentPanel key={agentHere.call} view={agentViews[agentHere.call] ?? null} task={agentTask} sub={agentSub} running={agentRunning}
+      {agentHere && !col.over ? <div data-fades={dock ? "" : "under"} data-foot={footWide} style={piece ? { width: piece.w } : undefined} className={dock ? "tz-dock" : "tz-frame flex min-h-0 min-w-0 justify-end"}><Part name="The subagent’s panel" onClose={() => setAgent(null)}><AgentPanel key={agentHere.call} view={agentViews[agentHere.call] ?? null} task={agentTask} sub={agentSub} running={agentRunning}
           title={agentSub?.title || agentTask?.description || String(agentStep?.input?.description ?? "")} onClose={() => setAgent(null)}
           onStop={agentSub || agentTask ? () => { core.taskStopIn(agentHere.tid, (agentSub ?? agentTask)!.id).catch(() => {}); } : undefined} /></Part></div>
-        : side && !col.over ? <div data-fades="under" className="tz-frame flex min-h-0 min-w-0 justify-end"><Part name="The side chat"><SideChat key={side.tid} view={side.view} draft={side.draft!} closeRequest={sideCloseRequest} onClose={discardSide} onStop={() => core.interruptIn(side.tid)}
+        : side && !col.over ? <div data-fades={dock ? "" : "under"} data-foot={footWide} style={piece ? { width: piece.w } : undefined} className={dock ? "tz-dock" : "tz-frame flex min-h-0 min-w-0 justify-end"}><Part name="The side chat"><SideChat key={side.tid} view={side.view} draft={side.draft!} closeRequest={sideCloseRequest} onClose={discardSide} onStop={() => core.interruptIn(side.tid)}
           onSend={(text) => core.sendIn(side.tid, text)} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always, id: side.view?.asking?.id })} onChoices={(answers) => core.opIn(side.tid, { op: "answer", answers, id: side.view?.asking?.id })} /></Part></div>
-        : panelOpen && !col.over && <div data-fades="under" className="relative flex min-h-0"><div className="tz-frame flex min-h-0 min-w-0 flex-1 justify-end"><WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} tid={active} pc={pcPanel} onAsk={(text) => setDraft({ text, n: Date.now() })} subs={subsTab} narrow={col.w < 300} onMoveTerm={termAt === "side" ? moveTerminal : undefined}>
+        : panelOpen && !col.over && <div data-fades={dock ? "" : "under"} data-foot={footWide} data-tall={panelTab === "web" || panelTab === "term" || undefined} className={dock ? "tz-dock" : "relative flex min-h-0"}><div className={dock ? "flex min-h-0 flex-col" : "tz-frame flex min-h-0 min-w-0 flex-1 justify-end"}><WorkPanel onShut={dock ? () => togglePanel() : undefined} tab={panelTab} onTab={chooseTab} folder={folder} tid={active} pc={pcPanel} onAsk={(text) => setDraft({ text, n: Date.now() })} subs={subsTab} narrow={col.w < 300} onMoveTerm={termAt === "side" ? moveTerminal : undefined}>
             <WorkCtx.Provider value={work}><Part name="The work panel"><Rail usage={usage} data={data} messages={messages} /></Part></WorkCtx.Provider></WorkPanel></div>
           {/* its edge over the desk between it and the sheet (a near miss there moved the window) */}
-          {!reviewing && !auto && <PanelEdge w={col.w} max={col.max} onSize={sizePanel} className="-left-2 w-3 before:left-[3.5px]" />}</div>}
+          {!reviewing && !auto && <PanelEdge w={col.w} max={col.max} onSize={sizePanel} live={dock ? (w) => giveWay(dockOf(w)) : undefined} className="-left-2 w-3 before:left-[3.5px]" />}</div>}
       {/* narrow windows: SideChat and AgentPanel float as lifted sheets over the conversation too */}
       {agentHere && col.over && !reviewing && !auto && <Part name="The subagent’s panel" onClose={() => setAgent(null)}><AgentPanel over key={agentHere.call} view={agentViews[agentHere.call] ?? null} task={agentTask} sub={agentSub} running={agentRunning}
           title={agentSub?.title || agentTask?.description || String(agentStep?.input?.description ?? "")} onClose={() => setAgent(null)}
@@ -2666,7 +2733,7 @@ const rowsOf = (rows?: SessionRow[], place = "chat", project?: string) => (rows 
 const titleOf = (first?: string) => shortTitle(first) || "New conversation";
 
 /** The header's built-in chips read this (and a plugin replacing one can too). */
-export const HeaderCtx = createContext<{ modelLabel: string; effort: string; branch: string; changed: number; review?: () => void; side?: () => void; sideOpen?: boolean;
+export const HeaderCtx = createContext<{ modelLabel: string; effort: string; branch: string; changed: number; review?: () => void; side?: () => void; sideOpen?: boolean; /** a side chat put aside: it writes, asks, or only waits */ sideKept?: "works" | "asks" | "waits";
   /** the terminal's button: whether it shows, and whether a command runs in it out of sight */
   terminal?: () => void; terminalOpen?: boolean; terminalBusy?: boolean;
   pr?: string | null; openPr?: () => void; cost?: number; panelOpen?: boolean; togglePanel?: (e?: { currentTarget: EventTarget | null }) => void;
@@ -2686,10 +2753,11 @@ function ReviewChip() {
   return h.review ? <button onClick={h.review} className="rounded-full border border-line px-2.5 py-1 text-[12px] text-ink-2 hover:bg-hover">Review</button> : null;
 }
 function SideChip() {
-  const h = useContext(HeaderCtx);
-  // an icon like the panel's button beside it (it was the header's one text pill)
-  return h.side ? <button onClick={h.side} aria-pressed={h.sideOpen} aria-label="Side chat" title="Side chat: ask about this conversation; nothing in it goes back"
-    className={`grid size-7 place-items-center rounded-md ${h.sideOpen ? "bg-field text-ink hover:bg-hover" : "text-muted hover:text-ink"}`}><MessagesSquare size={16} strokeWidth={1.5} /></button> : null;
+  const h = useContext(HeaderCtx), kept = h.sideKept && { works: "it is answering", asks: "it asks you something", waits: "still open" }[h.sideKept];
+  // an icon like the panel's button beside it (it was the header's one text pill); one put aside has a dot, and comes back whole
+  return h.side ? <button onClick={h.side} aria-pressed={!!h.sideOpen} aria-label={kept ? `Side chat: ${kept}` : "Side chat"} title={h.sideOpen ? "Put the side chat aside: it stays open behind this button" : kept ? `Show the side chat: ${kept}` : "Side chat: ask about this conversation; nothing in it goes back"}
+    className={`relative grid size-7 place-items-center rounded-md ${h.sideOpen ? "bg-field text-ink hover:bg-hover" : "text-muted hover:text-ink"}`}><MessagesSquare size={16} strokeWidth={1.5} />
+    {h.sideKept && <span aria-hidden="true" className={`absolute right-0.5 top-0.5 size-[7px] rounded-full ${h.sideKept === "asks" ? "bg-warn" : h.sideKept === "works" ? "bg-live" : "bg-muted"} shadow-[0_0_0_2px_var(--main)]`} />}</button> : null;
 }
 slots.register({ id: "header.side", slot: "header.actions", order: 40, source: "tazuna", render: SideChip });
 function TerminalChip() {
@@ -2824,24 +2892,26 @@ type PanelTab = "work" | "term" | "web" | "subs";
  * dot on Terminal while a command runs there out of sight and on Subagents while one works out of sight, a speaker for the
  * globe while a page plays out of sight; one width for every
  * tab (under 300 px the tabs drop their icons). A new tab is one more option and one more body here. */
-function WorkPanel({ tab: asked, onTab, folder, tid, onAsk, over, subs, narrow, onMoveTerm, pc, children }: { tab: PanelTab; onTab: (t: PanelTab, byKey?: boolean) => void; folder: string | null;
+function WorkPanel({ tab: asked, onTab, folder, tid, onAsk, over, subs, narrow, onMoveTerm, pc, onShut, children }: { tab: PanelTab; onTab: (t: PanelTab, byKey?: boolean) => void; folder: string | null;
   /** the other computer the conversation runs on, for the two tabs */ pc?: { far: Far; term: { onAsk: () => void; onLeave: () => void } };
-  /** the conversation whose page the Browser tab shows, and words for its message box */ tid: string; onAsk: (text: string) => void; over?: boolean; narrow?: boolean; onMoveTerm?: (to: "side" | "bottom") => void;
+  /** the conversation whose page the Browser tab shows, and words for its message box */ tid: string; onAsk: (text: string) => void; over?: boolean; narrow?: boolean; /** it floats on one ground: its own way to shut it, and only the tab shown says its name */ onShut?: () => void; onMoveTerm?: (to: "side" | "bottom") => void;
   /** the Subagents tab's body, and whether one works */
   subs: { body: ReactNode; busy: boolean }; children: ReactNode }) {
   const busy = useTerms(keyOf(folder)).list.some((s) => s.running), tab = asked === "term" && !onMoveTerm ? "work" : asked;
   const pad = over ? "px-4" : "pl-2.5 pr-4", { holder, sound } = usePage(tid);
   const icon = (I: typeof Bot) => <I size={14} strokeWidth={1.5} className="flex-none [.tz-narrow_&]:hidden" />;
+  const tip = (w: string) => (onShut ? w : undefined), word = (w: string) => <span className="tz-tabword">{w}</span>;
   const dot = (title: string, waits?: boolean) => <span role="img" aria-label={title} title={title} className={`size-1.5 flex-none rounded-full ${waits ? "bg-warn" : "bg-live shadow-[0_0_0_3px_var(--live-soft)]"}`} />;
   return (
     <div className={`flex min-h-0 flex-col ${narrow ? "tz-narrow" : ""} ${over ? "h-full w-full" : "w-[var(--tz-panel,300px)] flex-none"}`}>
-      <div className={`flex h-7 flex-none items-center ${pad} ${over ? "mt-3.5" : "mt-[calc(28*var(--tz-pt)-14px)]"}`}>
+      <div className={`tz-dockhead flex h-7 flex-none items-center ${pad} ${over ? "mt-3.5" : "mt-[calc(28*var(--tz-pt)-14px)]"}`}>
         <Segmented value={tab} onChange={onTab} label="The work panel shows" tabs="tz-panel" options={[
-          ["work", <span className="flex items-center gap-1.5">{icon(PanelRight)}Work</span>],
-          ...(onMoveTerm ? [["term", <span className="flex items-center gap-1.5">{icon(SquareTerminal)}Terminal{busy && tab !== "term" && dot("A command is running")}</span>] as const] : []),
-          ...([["web", <span className="flex items-center gap-1.5">{tab !== "web" && sound === "on" ? <span role="img" aria-label="The page plays a sound" title="The page plays a sound" className="flex-none"><Volume2 size={14} strokeWidth={1.5} /></span> : icon(Globe)}Browser{tab !== "web" && (holder === "agent" ? dot("tazuna works on a page") : holder === "login" || holder === "taken" ? dot("The page waits for you", true) : null)}</span>] as const]),
-          ["subs", <span className="flex items-center gap-1.5">{icon(Bot)}Subagents{subs.busy && tab !== "subs" && dot("A subagent is working")}</span>],
+          ["work", <span title={tip("Work")} className="flex items-center gap-1.5">{icon(PanelRight)}{word("Work")}</span>],
+          ...(onMoveTerm ? [["term", <span title={tip("Terminal")} className="flex items-center gap-1.5">{icon(SquareTerminal)}{word("Terminal")}{busy && tab !== "term" && dot("A command is running")}</span>] as const] : []),
+          ...([["web", <span title={tip("Browser")} className="flex items-center gap-1.5">{tab !== "web" && sound === "on" ? <span role="img" aria-label="The page plays a sound" title="The page plays a sound" className="flex-none"><Volume2 size={14} strokeWidth={1.5} /></span> : icon(Globe)}{word("Browser")}{tab !== "web" && (holder === "agent" ? dot("tazuna works on a page") : holder === "login" || holder === "taken" ? dot("The page waits for you", true) : null)}</span>] as const]),
+          ["subs", <span title={tip("Subagents")} className="flex items-center gap-1.5">{icon(Bot)}{word("Subagents")}{subs.busy && tab !== "subs" && dot("A subagent is working")}</span>],
         ]} />
+        {onShut && <button onClick={onShut} title={`Close (${keysOf("⌘\\")})`} aria-label="Close the work panel" className="ml-auto grid size-7 flex-none place-items-center rounded-md text-faint hover:bg-hover hover:text-ink"><X size={15} strokeWidth={1.5} /></button>}
       </div>
       <div role="tabpanel" id={`tz-panel-${tab}`} aria-labelledby={`tz-panel-tab-${tab}`} className={`flex min-h-0 flex-1 flex-col ${tab === "term" || tab === "web" ? `${tab === "web" ? "pt-2.5" : "pt-3.5"} ${pad}` : ""}`}>
         {tab === "work" ? children : tab === "subs" ? <div className={`@container tz-tiles min-h-0 flex-1 overflow-y-auto pt-3.5 ${over ? "px-2.5 [--ring:var(--pop)]" : "pl-1 pr-2.5 [--ring:var(--desk)]"} [scrollbar-width:none]`}>{subs.body}</div>

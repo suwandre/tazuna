@@ -27,7 +27,7 @@ module.exports = () => {
     if (!vis(e)) continue;
     const s = getComputedStyle(e);
     const own = [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
-    if (own && e.scrollWidth > e.clientWidth + 1 && s.overflowX !== "visible" && s.textOverflow !== "ellipsis" && !/auto|scroll/.test(s.overflowX))
+    if (own && s.clipPath !== "inset(50%)" && e.scrollWidth > e.clientWidth + 1 && s.overflowX !== "visible" && s.textOverflow !== "ellipsis" && !/auto|scroll/.test(s.overflowX))
       out.clipped.push(`${e.tagName.toLowerCase()} "${e.textContent.trim().slice(0, 50)}"`);
     // cut to "…" and no way to read it whole: no title on it or its parents, no aria-label (design review 6: the usage
     // page's OmniRoute accounts were cut and the user could not read them)

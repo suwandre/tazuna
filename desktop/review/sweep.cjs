@@ -23,9 +23,10 @@ const LIGHTS = `;addEventListener("DOMContentLoaded", () => { const d = document
   d.innerHTML = ["#ff5f57", "#febc2e", "#28c840"].map((c) => \`<i style="width:13px;height:13px;border-radius:50%;background:\${c};box-shadow:inset 0 0 0 .5px #0003"></i>\`).join(""); document.body.append(d); });`;
 fs.mkdirSync(OUT, { recursive: true });
 const log = [];
+const SHEET = process.env.GROUND === "sheet";
 (async () => {
   const browser = require("./tiles.cjs")(await chromium.launch(), (name, _, what) => log.push(`FAIL ${name}: ${what}`));
-  const ctxOf = async ({ theme = "dark", w = 1280, h = 800, setup = true, extra = "", mac = false, win = false, scale = 1, motion = "no-preference" } = {}) => {
+  const ctxOf = async ({ theme = "dark", w = 1280, h = 800, setup = true, extra = "", mac = false, win = false, scale = 1, motion = "no-preference", sheet = SHEET } = {}) => {
     // a Linux agent: on a Mac one the app leaves its shortcuts to the native menus, which a browser does not have. `mac`:
     // a Mac's agent all the same, for the title bar's row (the overlay's traffic lights drawn where the real window has them).
     // `scale` 2: a Retina screen's device pixels; `motion` "reduce": reduced motion
@@ -35,6 +36,11 @@ const log = [];
       : win ? MOCK.replace("X11; Linux x86_64", "Windows NT 10.0; Win64; x64") : MOCK);
     // the terminal as a tab of the work panel (its place under the conversation: around.cjs)
     await ctx.addInitScript('if (window === window.top) localStorage.getItem("tazuna.terminal-at") ?? localStorage.setItem("tazuna.terminal-at", "side")');
+    // (the rows by name, in the sidebar that always shows them; the slim one and what floats at the right have checks of their own)
+    await ctx.addInitScript('if (window === window.top) localStorage.getItem("tazuna.sidebar") ?? localStorage.setItem("tazuna.sidebar", "full")');
+    // GROUND=sheet: the look until 0.40, which stays as a choice (`sheet`: for checks that read the strip at the message box beside
+    // an open work panel: on one ground the panel has the figures then)
+    if (sheet) await ctx.addInitScript('if (window === window.top) localStorage.getItem("tazuna.ground") ?? localStorage.setItem("tazuna.ground", "sheet")');
     if (extra) await ctx.addInitScript(extra);
     // (what a step looks for and is not there costs it seconds, not half a minute)
     const p = await ctx.newPage(); p.errs = []; p.setDefaultTimeout(6000);
@@ -59,8 +65,8 @@ const log = [];
   const esc = async (p) => { await p.keyboard.press("Escape"); await p.waitForTimeout(250); };
   // the work panel open, whether it was (it stays open from one conversation to another, and over a reload)
   const panelUp = async (p) => { const b = p.getByTitle(/^Open the work panel/); if (await b.count()) await b.click(); };
-  // the side chat closed from the header: with something said in it, it asks first
-  const sideShut = async (p) => { await p.locator("main > header button[aria-label='Side chat']").click(); await p.waitForTimeout(200);
+  // the side chat ended by its × (the header's button only puts it aside): with something said in it, it asks first
+  const sideShut = async (p) => { await p.getByRole("button", { name: "Close the side chat" }).click(); await p.waitForTimeout(200);
     const yes = p.locator("aside[aria-label='Side chat']").getByRole("button", { name: "Close", exact: true }); if (await yes.count()) await yes.click(); await p.waitForTimeout(500); };
   // the conversation's numbers in the status bar (Settings › Appearance; they are the composer's strip by default): its
   // "this chat" opens the conversation's receipt
@@ -139,7 +145,7 @@ const log = [];
       const cut = [...s.querySelectorAll(".truncate")].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent);
       const sub = [...s.querySelectorAll("div")].find((d) => d.textContent === "Cost" && d.className.includes("text-faint"))?.nextElementSibling?.nextElementSibling?.textContent ?? null;
       return { under: [...(s.closest("aside")?.querySelectorAll("section, [role=region]") ?? [])].indexOf(s), in: tile("In"), out: tile("Out"), cost: tile("Cost"), costSub: sub, calls: tile("Calls"), text: s.innerText.replace(/\s+/g, " "),
-        strokes: [...s.querySelectorAll("path")].map((e) => getComputedStyle(e).stroke), live, wide: s.scrollWidth - s.clientWidth, cut,
+        strokes: (() => { const dots = [...s.querySelectorAll("path.fill-live")]; return dots.length ? dots.map((e) => getComputedStyle(e).fill) : [...s.querySelectorAll("path")].map((e) => getComputedStyle(e).stroke); })(), live, wide: s.scrollWidth - s.clientWidth, cut,
         tip: s.querySelector(".tz-float")?.textContent ?? null }; });
     for (const theme of ["dark", "light"]) {
       const [ctx, p] = await ctxOf({ theme, w: 1440, h: 900 }), T = `${theme[0]}-stats`;
@@ -174,21 +180,21 @@ const log = [];
         await p.getByTitle(/^The receipt:/).first().click(); await p.waitForTimeout(400); // open again for what follows
       });
       // the Stats beside the conversation (1440): this turn, then the conversation
-      await step(p, `${T}-turn`, async () => { await p.getByTitle(/^Open the work panel/).click(); await p.waitForTimeout(700);
+      await step(p, `${T}-turn`, async () => { await panelUp(p); await p.waitForTimeout(700);
         const s = await stats(p); log.push(`${T} turn: ${JSON.stringify(s)}`);
         must(s && s.calls === "3" && s.in === "469.9k" && s.out === "910" && s.text.includes("at API prices, not billed") && s.text.includes("t/s") && !/tok\/s|\d \/s/.test(s.text), `this turn: ${JSON.stringify(s)}`);
-        must(s.wide <= 0 && !s.cut.length && s.strokes.length === 3 && s.strokes.every((c) => c === s.live), `fit and colour: ${JSON.stringify(s)}`); });
+        must(s.wide <= 0 && !s.cut.length && s.strokes.length === (SHEET ? 3 : 7) && s.strokes.every((c) => c === s.live), `fit and colour: ${JSON.stringify(s)}`); });
       await step(p, `${T}-conversation`, async () => { await p.getByRole("radio", { name: "Conversation" }).click(); await p.waitForTimeout(300);
         const s = await stats(p); must(s.calls === "11" && s.in === "1.7M", `the conversation: ${JSON.stringify(s)}`);
         // two shares of the cache that differ: of all the tokens (In), and call by call; each says which it is
-        must(/% from cache overall/.test(s.text) && /Cached per call [\d.]+% median [\d.]+%/.test(s.text) && s.wide <= 0 && !s.cut.length, `the cache's two shares: ${s.text}`); });
+        must(/% (from cache|cached) overall/.test(s.text) && /Cached per call [\d.]+% median [\d.]+%/.test(s.text) && s.wide <= 0 && !s.cut.length, `the cache's two shares: ${s.text}`); });
       // the pointer over the speed line: a crosshair and "call N: 219 t/s"; the keyboard on the first line: the arrows
       await step(p, `${T}-hover`, async () => { const g = p.locator("[role=group][aria-label^='Writing speed']"), b = await g.boundingBox();
         await p.mouse.move(b.x + b.width * 0.42, b.y + b.height / 2); await p.waitForTimeout(150);
         const s = await stats(p); log.push(`${T} tip: ${s.tip}`); must(/^call \d+: \d+ t\/s$/.test(s.tip ?? ""), `the speed's tip: ${s.tip}`); });
       await step(p, `${T}-keys`, async () => { await p.mouse.move(700, 450); await p.locator("[role=group][aria-label^='Time to first token']").focus(); await p.keyboard.press("ArrowLeft");
         const label = await p.evaluate(() => document.activeElement.getAttribute("aria-label")), s = await stats(p);
-        must(label === "Time to first token: call 10, 0.8 s" && s.tip === "call 10: 0.8 s", `keys: ${label} | ${s.tip}`); });
+        must(label.replace("10, ", "10: ") === "Time to first token: call 10: 0.8 s" && s.tip === "call 10: 0.8 s", `keys: ${label} | ${s.tip}`); });
       await p.keyboard.press("Tab");
       // every accent: the lines stay live, never the accent
       for (const accent of ["indigo", "jade", "amber", "rose", "graphite"]) await step(p, `${T}-accent-${accent}`, async () => {
@@ -259,8 +265,8 @@ const log = [];
       await esc(p);
       log.push(`${T} page errors: ${JSON.stringify(p.errs.slice(0, 5))}`);
       await ctx.close();
-      // over the conversation (1280), and the receipt narrow: speed goes first, then the time to first token
-      const [c3, r] = await ctxOf({ theme, w: 1280, h: 800 });
+      // over the conversation (1280; on one ground it stands beside it down to 1210), and the receipt narrow: speed goes first, then the time to first token
+      const [c3, r] = await ctxOf({ theme, w: SHEET ? 1280 : 1200, h: 800 });
       await open(r, VIBE);
       await step(r, `${T}-over`, async () => { await r.getByTitle(/^Open the work panel/).click(); await r.waitForTimeout(700);
         const s = await stats(r); must(await r.locator("div[data-panel] section[aria-label=Stats]").count() === 1 && s.wide <= 0 && !s.cut.length, `over: ${JSON.stringify(s)}`); });
@@ -290,6 +296,9 @@ const log = [];
   // and paths put in); both themes
   if (!process.env.ONLY || process.env.ONLY === "resize") {
     const must = (c, what) => { if (!c) throw new Error(what); };
+    // the most at 1440 and at 1600, and the text left beside it then. On one ground the panel floats and the conversation gives
+    // way by what its text is missing (lib/types.ts `dockState`): in the column it stands 24 px clear of it, centred or not
+    const [MOST, LEAST] = SHEET ? [{ 1440: 548, 1600: 708 }, 580] : [{ 1440: 550, 1600: 710 }, 560];
     const SEP = "[role=separator][aria-label='Width of the work panel']", RAIL = "aside[aria-label='The work']";
     const AGAIN = `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T); T.emit = (e, p) => { if (p?.msg?.type === "view") window.__lastView = p; return emit(e, p); };
       window.__again = (f) => { const { tid, msg } = window.__lastView; T.view(tid, f({ ...msg, from: 0 })); };
@@ -300,7 +309,7 @@ const log = [];
       return { panel: a ? Math.round((over ? a.closest("div[data-panel]") : a).getBoundingClientRect().width) : 0, over, now: sep && +sep.getAttribute("aria-valuenow"), max: sep && +sep.getAttribute("aria-valuemax"), min: sep && +sep.getAttribute("aria-valuemin"),
         left: t && Math.round(t.left + 28 - m.left), right: t && Math.round(m.right - (t.right - 28)), text: t && Math.round(t.width - 56), boxLeft: c && Math.round(c.left - m.left), boxRight: c && Math.round(m.right - c.right),
         kept: localStorage.getItem("tazuna.panel-width") }; }, [SEP, RAIL]);
-    const even = (g) => Math.abs(g.left - g.right) <= 1 && Math.abs(g.boxLeft - g.boxRight) <= 1;
+    const even = (g) => SHEET || g.over ? Math.abs(g.left - g.right) <= 1 && Math.abs(g.boxLeft - g.boxRight) <= 1 : Math.abs(g.left - g.boxLeft) <= 1 && Math.abs(g.right - g.boxRight) <= 1 && g.left >= 28 && g.right >= g.panel + 22;
     // the pointer on the edge, pressed, moved by dx in steps, let go
     const drag = async (p, dx, hold) => { const h = await p.locator(SEP).boundingBox(), x = h.x + h.width / 2, y = h.y + h.height / 2;
       await p.mouse.move(x, y); await p.mouse.down(); for (let i = 1; i <= 8; i++) await p.mouse.move(x + (dx * i) / 8, y);
@@ -342,14 +351,14 @@ const log = [];
           log.push(`${T} ${w} mid-drag: ${JSON.stringify(mid)} ${on}`); must(mid.panel === 360 && even(mid) && on[0] && on[1] === "0s", `mid-drag: ${JSON.stringify(mid)} ${on}`); });
         await step(p, `${T}-${w}-420`, async () => { await drag(p, -60); const g = await geo(p); log.push(`${T} ${w} at 420: ${JSON.stringify(g)}`);
           must(g.panel === 420 && g.now === 420 && g.kept === "420" && even(g), `at 420: ${JSON.stringify(g)}`); });
-        await step(p, `${T}-${w}-most`, async () => { await drag(p, -600); const g = await geo(p), want = w === 1440 ? 548 : 708; log.push(`${T} ${w} at the most: ${JSON.stringify(g)}`);
-          must(g.panel === want && g.max === want && even(g) && g.text === 580, `at the most (${want}): ${JSON.stringify(g)}`); });
+        await step(p, `${T}-${w}-most`, async () => { await drag(p, -600); const g = await geo(p), want = MOST[w]; log.push(`${T} ${w} at the most: ${JSON.stringify(g)}`);
+          must(g.panel === want && g.max === want && even(g) && g.text === LEAST, `at the most (${want}): ${JSON.stringify(g)}`); });
       }
       // the keyboard: the separator focused (the page's own focus(): WebKit takes Tab to links and buttons only by its setting)
       await step(p, `${T}-keys`, async () => { await p.locator(SEP).focus(); const got = [];
         for (const k of ["Enter", "ArrowLeft", "Shift+ArrowLeft", "ArrowRight", "Shift+ArrowRight", "Home", "End", "Enter"]) { await p.keyboard.press(k); await p.waitForTimeout(260); const g = await geo(p); got.push(`${k} ${g.now}/${g.panel}`); }
         log.push(`${T} keys at 1600: ${got.join(", ")}`);
-        must(got.join(",") === "Enter 300/300,ArrowLeft 316/316,Shift+ArrowLeft 380/380,ArrowRight 364/364,Shift+ArrowRight 300/300,Home 260/260,End 708/708,Enter 300/300", `keys: ${got}`);
+        must(got.join(",") === `Enter 300/300,ArrowLeft 316/316,Shift+ArrowLeft 380/380,ArrowRight 364/364,Shift+ArrowRight 300/300,Home 260/260,End ${MOST[1600]}/${MOST[1600]},Enter 300/300`, `keys: ${got}`);
         await p.keyboard.press("Shift+ArrowLeft"); await p.waitForTimeout(260);
         await p.screenshot({ path: `${OUT}/${T}-keys-focus.png` }); });
       await step(p, `${T}-dblclick`, async () => { await drag(p, -200); const before = (await geo(p)).panel; await p.locator(SEP).dblclick(); await p.waitForTimeout(350); const g = await geo(p);
@@ -360,7 +369,7 @@ const log = [];
         must(g.panel === 260 && even(g) && s.wide <= 0 && !s.past.length && !s.cut.length, `260: ${JSON.stringify([g, s])}`);
         await p.locator(RAIL).screenshot({ path: `${OUT}/${T}-260-panel.png` }); });
       await step(p, `${T}-420-panel`, async () => { await p.keyboard.press("End"); await p.waitForTimeout(300); await p.locator(RAIL).screenshot({ path: `${OUT}/${T}-548-panel.png` });
-        await drag(p, 128); const g = await geo(p), s = await spill(p); log.push(`${T} 420 panel: ${JSON.stringify(g)}; spill ${JSON.stringify(s)}`); must(g.panel === 420 && !s.past.length, `420: ${JSON.stringify([g, s])}`); });
+        await drag(p, MOST[1440] - 420); const g = await geo(p), s = await spill(p); log.push(`${T} 420 panel: ${JSON.stringify(g)}; spill ${JSON.stringify(s)}`); must(g.panel === 420 && !s.past.length, `420: ${JSON.stringify([g, s])}`); });
       // kept over a reload (one width for the window: another conversation has it too)
       await step(p, `${T}-reload`, async () => { await p.reload(); await p.waitForTimeout(1100); await open(p, "Why is the CI build"); await openPanel(p); const g = await geo(p);
         log.push(`${T} after a reload: ${JSON.stringify(g)}`); must(g.panel === 420 && g.kept === "420" && even(g), `after a reload: ${JSON.stringify(g)}`); });
@@ -368,7 +377,7 @@ const log = [];
       await step(p, `${T}-approval-420`, async () => { await open(p, "Bump the TLS library"); await openPanel(p); await p.getByText("Allow a shell command?").waitFor({ timeout: 4000 });
         const a = await p.evaluate(() => { const m = document.querySelector("main").getBoundingClientRect(), c = document.querySelector("[data-composer]").getBoundingClientRect(), card = [...document.querySelectorAll("main *")].find((e) => e.textContent?.startsWith("Allow a shell command?") && e.getBoundingClientRect().width > 300 && e.getBoundingClientRect().width <= c.width + 1)?.getBoundingClientRect();
           return { card: card && [Math.round(card.left - m.left), Math.round(m.right - card.right)], box: [Math.round(c.left - m.left), Math.round(m.right - c.right)] }; });
-        log.push(`${T} approval at 420: ${JSON.stringify(a)}`); must(a.card && Math.abs(a.card[0] - a.card[1]) <= 1 && Math.abs(a.box[0] - a.box[1]) <= 1, `approval: ${JSON.stringify(a)}`); });
+        log.push(`${T} approval at 420: ${JSON.stringify(a)}`); must(a.card && (SHEET ? Math.abs(a.card[0] - a.card[1]) <= 1 && Math.abs(a.box[0] - a.box[1]) <= 1 : Math.abs(a.card[0] - a.box[0]) <= 1 && Math.abs(a.card[1] - a.box[1]) <= 1), `approval: ${JSON.stringify(a)}`); });
       await step(p, `${T}-down-420`, async () => { await p.setViewportSize({ width: 1440, height: 560 }); await open(p, "Why is the CI build"); await openPanel(p); await p.locator(".tz-scroller").first().evaluate((e) => { e.scrollTop = 0; e.dispatchEvent(new Event("scroll")); }); await p.waitForTimeout(400);
         const d = await p.evaluate(() => { const m = document.querySelector("main").getBoundingClientRect(), b = document.querySelector("button[aria-label='Jump to the latest']")?.getBoundingClientRect(), t = document.querySelector("[data-msg]").getBoundingClientRect();
           return b ? { button: Math.round(b.left + b.width / 2 - m.left), text: Math.round(t.left + t.width / 2 - m.left) } : null; });
@@ -410,12 +419,13 @@ const log = [];
         log.push(`${T} 260 Stats switch idle ${idle}, live ${live}`); must(idle[0] === live[0] && idle[1] === live[1] && idle[2] === "hidden" && live[2] === "visible", `260 Stats: idle ${idle}, live ${live}`); });
       // a smaller window holds the width (the kept one stays, a wider window gives it back)
       await step(p, `${T}-1372-held`, async () => { await drag(p, -600); await p.setViewportSize({ width: 1372, height: 900 }); await p.waitForTimeout(400); const g = await geo(p);
-        log.push(`${T} 1372 with ${g.kept} kept: ${JSON.stringify(g)}`); must(g.panel === 480 && g.max === 480 && g.kept === "548" && even(g), `1372: ${JSON.stringify(g)}`); });
-      // over the conversation at 1280: as wide as kept, to 45% of the window; its own edge resizes it
-      await step(p, `${T}-1280-over`, async () => { await p.setViewportSize({ width: 1280, height: 860 }); await p.waitForTimeout(400); await openFix(p); await long(p); await p.waitForTimeout(300); await openPanel(p);
-        const g = await geo(p); log.push(`${T} 1280 over: ${JSON.stringify(g)}`); must(g.over && g.panel === 548 && g.max === 576, `1280 over: ${JSON.stringify(g)}`); });
+        log.push(`${T} 1372 with ${g.kept} kept: ${JSON.stringify(g)}`); must(g.panel === (SHEET ? 480 : 482) && g.max === g.panel && g.kept === String(MOST[1440]) && even(g), `1372: ${JSON.stringify(g)}`); });
+      // over the conversation at 1280 (on one ground at 1200: it stands beside it at 1280): as wide as kept, to 45% of the window; its
+      // own edge resizes it
+      await step(p, `${T}-1280-over`, async () => { await p.setViewportSize({ width: SHEET ? 1280 : 1200, height: 860 }); await p.waitForTimeout(400); await openFix(p); await long(p); await p.waitForTimeout(300); await openPanel(p);
+        const g = await geo(p); log.push(`${T} 1280 over: ${JSON.stringify(g)}`); must(g.over && g.panel === (SHEET ? 548 : 529) && g.max === (SHEET ? 576 : 529), `1280 over: ${JSON.stringify(g)}`); });
       await step(p, `${T}-1280-over-drag`, async () => { await drag(p, 200); const g = await geo(p), s = await spill(p); log.push(`${T} 1280 over, dragged: ${JSON.stringify(g)}; spill ${JSON.stringify(s)}`);
-        must(g.over && g.panel === 348 && g.kept === "348" && !s.past.length, `1280 over, dragged: ${JSON.stringify([g, s])}`); });
+        must(g.over && g.panel === (SHEET ? 348 : 329) && g.kept === String(g.panel) && !s.past.length, `1280 over, dragged: ${JSON.stringify([g, s])}`); });
       await step(p, `${T}-1280-over-260`, async () => { await p.locator(SEP).focus(); await p.keyboard.press("Home"); await p.waitForTimeout(300); const g = await geo(p), s = await spill(p);
         log.push(`${T} 1280 over at 260: ${JSON.stringify(g)}; spill ${JSON.stringify(s)}`); must(g.over && g.panel === 260 && s.wide <= 0 && !s.past.length && !s.cut.length, `1280 over 260: ${JSON.stringify([g, s])}`); });
       log.push(`${T} page errors: ${JSON.stringify(p.errs.slice(0, 5))}`);
@@ -426,7 +436,7 @@ const log = [];
     { const [ctx, p] = await ctxOf({ theme: "dark", w: 1440, h: 900, extra: AGAIN + ';new MutationObserver((_, o) => { if (document.documentElement) { document.documentElement.style.setProperty("--tz-sbw", "15px"); o.disconnect(); } }).observe(document, { childList: true });' });
       await step(p, "resize-scrollbars", async () => { await openFix(p); await openPanel(p); await p.locator(SEP).focus(); await p.keyboard.press("End"); await p.waitForTimeout(300);
         const g = await geo(p), box = await p.evaluate(() => Math.round(document.querySelector("[data-composer]").getBoundingClientRect().width));
-        log.push(`resize scrollbars of 15 px at the most: ${JSON.stringify(g)}, box ${box}`); must(g.max === 533 && g.panel === 533 && box === 580, `scrollbars: ${JSON.stringify(g)} box ${box}`); });
+        log.push(`resize scrollbars of 15 px at the most: ${JSON.stringify(g)}, box ${box}`); must(g.panel === g.max && (SHEET ? g.max === 533 && box === 580 : box >= 556 && g.right >= g.panel + 22), `scrollbars: ${JSON.stringify(g)} box ${box}`); });
       await ctx.close(); }
     if (process.env.ONLY === "resize") { fs.writeFileSync(`${OUT}/log.txt`, log.join("\n")); console.log(log.filter((l) => !l.startsWith("ok")).join("\n")); await browser.close(); if (log.some((l) => l.startsWith("FAIL"))) process.exitCode = 1; return; }
   }
@@ -459,8 +469,8 @@ const log = [];
       await ctx.close(); }
     for (const theme of ["dark", "light"]) for (const layout of ["tiles", "rows"]) for (const mode of ["on", "off"]) {
       const T = `${theme[0]}-live-${layout}-${mode}`;
-      const [ctx, p] = await ctxOf({ theme, w: 1440, h: 900, extra: `localStorage.setItem("tazuna.live-stats", "${mode}"); localStorage.setItem("tazuna.stats", "${layout}");` });
-      await open(p, VIBE); await p.getByTitle(/^Open the work panel/).click(); await p.waitForTimeout(700); await p.mouse.move(700, 450);
+      const [ctx, p] = await ctxOf({ theme, w: 1440, h: 900, sheet: true, extra: `localStorage.setItem("tazuna.live-stats", "${mode}"); localStorage.setItem("tazuna.stats", "${layout}");` });
+      await open(p, VIBE); await panelUp(p); await p.waitForTimeout(700); await p.mouse.move(700, 450);
       await p.evaluate(() => { window.__PLAY__.start(); window.__PLAY__.next(); }); await p.waitForTimeout(800);
       // the call starts: the context moves by its input eased (158.3k, the last call's input and output, to 158.9k), never a jump
       await p.evaluate(() => { window.__PLAY__.stream(200); });
@@ -595,7 +605,7 @@ const log = [];
       window.__again = (f) => { const { tid, msg } = window.__lastView; T.view(tid, f({ ...msg, from: 0 })); }; })();`;
     const rowsOf = (p) => p.evaluate(() => { const s = document.querySelector("section[aria-label=Stats]"); if (!s) return null;
       const rs = [...s.querySelectorAll(".grid.min-h-\\[29px\\]")];
-      return { rows: rs.map((r) => r.innerText.replace(/\s+/g, " ").trim()), lines: s.querySelectorAll(".grid svg path").length, tiles: s.querySelectorAll(".rounded-\\[10px\\]").length,
+      return { rows: rs.map((r) => r.innerText.replace(/\s+/g, " ").trim()), lines: s.querySelectorAll(".grid svg path").length, tiles: s.querySelectorAll(".rounded-\\[10px\\], [data-figure]").length,
         dot: /live/.test(s.querySelector("div").innerText), wide: s.scrollWidth - s.clientWidth, quiet: rs.filter((r) => r.lastElementChild.className.includes("text-faint")).map((r) => r.firstElementChild.textContent) }; });
     const gaps = (p) => p.evaluate(() => { const m = document.querySelector("main").getBoundingClientRect(), t = document.querySelector("[data-msg]").getBoundingClientRect(), c = document.querySelector("[data-composer]").getBoundingClientRect();
       return { left: Math.round(t.left + 28 - m.left), right: Math.round(m.right - (t.right - 28)), text: Math.round(t.width - 56), boxLeft: Math.round(c.left - m.left), boxRight: Math.round(m.right - c.right) }; });
@@ -643,12 +653,12 @@ const log = [];
         const a = await p.evaluate(AUDIT); log.push(`${T} Ai audit, conversation: ${JSON.stringify({ contrast: a.contrast, clipped: a.clipped, overflowX: a.overflowX })}`);
       });
       // the Stats: tiles by default; rows from Settings, kept over a reload, no live dot, lines from 8 calls
-      await step(p, `${T}-stats-tiles`, async () => { await open(p, VIBE); await p.getByTitle(/^Open the work panel/).click(); await p.waitForTimeout(700);
+      await step(p, `${T}-stats-tiles`, async () => { await open(p, VIBE); await panelUp(p); await p.waitForTimeout(700);
         const r = await rowsOf(p); ok(r.tiles >= 4 && !r.rows.length, `tiles by default: ${JSON.stringify(r)}`); });
       await step(p, `${T}-settings-stats`, async () => { await p.keyboard.press("Control+,"); await p.waitForTimeout(300);
         await p.getByRole("button", { name: "Appearance", exact: true }).click(); await p.waitForTimeout(200);
         const text = await p.getByRole("dialog", { name: "Settings" }).innerText();
-        ok(!/System follows|Buttons, focus|larger or smaller|The type an answer/.test(text) && /Stats\s*Tiles\s*Rows/.test(text), `Appearance: ${text}`);
+        ok(!/System follows|Buttons, focus|larger or smaller|The type an answer/.test(text) && /Stats\s*(Tiles|Charts)\s*Rows/.test(text), `Appearance: ${text}`);
         await p.getByRole("radiogroup", { name: "Stats" }).getByRole("radio", { name: "Rows" }).click(); await p.waitForTimeout(200);
         ok(await p.evaluate(() => localStorage.getItem("tazuna.stats")) === "rows", "Rows was not kept"); });
       await esc(p);
@@ -665,7 +675,7 @@ const log = [];
       // the tiles' empty states: back to tiles, a reply with one call so far: no sparkline box, quiet zeros, never an empty "–" box
       await step(p, `${T}-stats-tiles-empty`, async () => { await p.evaluate(() => { localStorage.setItem("tazuna.stats", "tiles"); window.dispatchEvent(new Event("tz-looks")); });
         await p.evaluate(() => window.__MOCK__.emit("p6", (v) => ({ ...v, activity: "Thinking", blocks: [...v.blocks, { kind: "prompt", text: "And the README" }] }))); await p.waitForTimeout(500);
-        const t = await p.evaluate(() => { const s = document.querySelector("section[aria-label=Stats]"); return { text: s.innerText.replace(/\s+/g, " "), sparks: s.querySelectorAll("[role=group]").length, quiet: [...s.querySelectorAll(".text-faint.leading-\\[25px\\]")].map((e) => e.textContent) }; });
+        const t = await p.evaluate(() => { const s = document.querySelector("section[aria-label=Stats]"); return { text: s.innerText.replace(/\s+/g, " "), sparks: s.querySelectorAll("[role=group]").length, quiet: [...s.querySelectorAll(".text-faint.leading-\\[25px\\], [data-figure] > .text-faint.tabular-nums")].map((e) => e.textContent) }; });
         log.push(`${T} tiles, no call yet: ${JSON.stringify(t)}`);
         await p.screenshot({ path: `${OUT}/${T}-stats-tiles-no-call.png` });
         ok(!t.sparks && !/Time to first token|Writing speed|Cache hit rate/.test(t.text) && t.quiet.includes("0"), `the tiles' empty state: ${JSON.stringify(t)}`);
@@ -684,10 +694,10 @@ const log = [];
         const steps = frames.slice(1).map((f, i) => f[1] - frames[i][1]), most = Math.max(...steps.map(Math.abs)), travel = Math.abs(frames.at(-1)[1] - frames[0][1]);
         log.push(`${T} ${w}: shut ${JSON.stringify(shut)}; open ${JSON.stringify(open_)}; glide ${frames.map((f) => `${f[0]}ms:${f[1]}`).join(" ")} (largest step ${most} px of ${travel})`);
         await p.screenshot({ path: `${OUT}/${T}-centred-${w}-open.png` });
-        ok(Math.abs(open_.left - open_.right) <= 1 && Math.abs(shut.left - shut.right) <= 1 && open_.text === 700 && Math.abs(open_.boxLeft - open_.boxRight) <= 1, `not centred at ${w}: ${JSON.stringify([shut, open_])}`);
+        ok(Math.abs(shut.left - shut.right) <= 1 && open_.text === 700 && (SHEET ? Math.abs(open_.left - open_.right) <= 1 && Math.abs(open_.boxLeft - open_.boxRight) <= 1 : Math.abs(open_.left - open_.boxLeft) <= 1 && Math.abs(open_.right - open_.boxRight) <= 1 && open_.right >= 322), `not centred at ${w}: ${JSON.stringify([shut, open_])}`);
         // a glide: frames between the two ends, one way only, never the whole way in one frame (a headless sample at ~30 fps
         // of the ease-out: a slow frame took 113 of 148 px, a jump would take it all)
-        ok(frames.filter((f) => f[1] !== frames[0][1] && f[1] !== frames.at(-1)[1]).length >= 2 && (steps.every((d) => d <= 0) || steps.every((d) => d >= 0)) && most < travel * 0.9, `no glide at ${w}: largest step ${most} of ${travel}`);
+        ok((frames.filter((f) => f[1] !== frames[0][1] && f[1] !== frames.at(-1)[1]).length >= 2 || (!SHEET && travel < 20)) && (steps.every((d) => d <= 0) || steps.every((d) => d >= 0)) && (most < travel * 0.9 || (!SHEET && travel < 20)), `no glide at ${w}: largest step ${most} of ${travel}`);
         await panelKey(); await p.waitForTimeout(400);
         const back = await gaps(p); ok(JSON.stringify(back) === JSON.stringify(shut), `closing did not come back: ${JSON.stringify([shut, back])}`);
       });
@@ -699,7 +709,7 @@ const log = [];
         await p.waitForTimeout(400); await panelKey(); await p.waitForTimeout(400); });
       // the window under every accent (rows and the panel open, a selected row, the composer)
       await p.evaluate(() => { localStorage.setItem("tazuna.stats", "rows"); window.dispatchEvent(new Event("tz-looks")); });
-      await open(p, VIBE); await p.getByTitle(/^Open the work panel/).click(); await p.waitForTimeout(600);
+      await open(p, VIBE); await panelUp(p); await p.waitForTimeout(600);
       for (const accent of ["ai", "indigo", "jade", "amber", "rose", "graphite"]) await step(p, `${T}-window-${accent}`, async () => {
         await p.evaluate((a) => { if (a === "ai") delete document.documentElement.dataset.accent; else document.documentElement.dataset.accent = a; }, accent); await p.waitForTimeout(150);
         const a = await p.evaluate(AUDIT); log.push(`${T} ${accent} audit: ${JSON.stringify({ contrast: a.contrast, clipped: a.clipped })}`); });
@@ -779,7 +789,7 @@ const log = [];
         const s = await strip(p); log.push(`${T} free: ${JSON.stringify(s)}`); ok(/free on this machine/.test(s.text) && !/cached|%/.test(s.text), `a local model: ${JSON.stringify(s)}`); await box("free");
         // its Cost tile: "$0" quiet, not a big number
         await p.locator(".tz-nums button").first().click(); await p.waitForTimeout(500);
-        const q = await p.evaluate(() => [...document.querySelectorAll("section[aria-label=Stats] .leading-\\[25px\\]")].map((e) => e.textContent));
+        const q = await p.evaluate(() => [...document.querySelectorAll("section[aria-label=Stats] .leading-\\[25px\\], section[aria-label=Stats] [data-figure] > .tabular-nums")].map((e) => e.textContent));
         await p.evaluate(() => document.querySelector("main > header button[data-panel=true]")?.click()); await p.waitForTimeout(300);
         ok(q.includes("$0"), `the free model's Cost tile: ${JSON.stringify(q)}`); });
       await p.evaluate(() => { window.__free = false; window.__TAURI_INTERNALS__.invoke("op", { tid: window.__lastView.tid, msg: { op: "models" } }); }); await p.waitForTimeout(300);
@@ -824,15 +834,15 @@ const log = [];
         await p.locator(".tz-nums button").last().click(); await p.waitForTimeout(600);
         ok(await p.getByRole("radio", { name: "This turn" }).getAttribute("aria-checked") === "true", "the speed did not open Stats at this turn");
         await p.evaluate(() => document.querySelector("main > header button[data-panel=true]")?.click()); await p.evaluate(() => window.__MOCK__.emit("p6", (v) => v)); await p.waitForTimeout(400); });
-      // a side chat has the column: a number opens nothing, nor later by itself, and a Stats opened by hand is not flipped
-      await step(p, `${T}-side-chat-owns`, async () => { await open(p, VIBE); await p.getByRole("button", { name: "Side chat", exact: true }).click(); await p.waitForTimeout(500);
-        await p.locator(".tz-nums button").first().click(); await p.waitForTimeout(300);
-        await sideShut(p);
-        const opened = await p.locator("section[aria-label=Stats]").count();
-        await p.evaluate(() => document.querySelector("main > header button[data-panel=true]").click()); await p.waitForTimeout(600);
-        const scope = await p.getByRole("radio", { name: "This turn" }).getAttribute("aria-checked");
-        ok(!opened && scope === "true", `with a side chat: opened by itself ${opened}, This turn ${scope}`);
-        await p.evaluate(() => document.querySelector("main > header button[data-panel=true]").click()); await p.waitForTimeout(400); });
+      // a side chat at the right: a number puts it aside and opens Stats over the conversation; the side chat comes back from
+      // its button, and Stats shut and opened by hand afterwards are at this turn
+      await step(p, `${T}-side-chat-owns`, async () => { const press = async (t) => { await p.evaluate((t) => document.querySelector(`main > header button${t}`).click(), t); await p.waitForTimeout(600); }, chat = () => p.locator("aside[aria-label='Side chat']").count(), scope = () => p.getByRole("radio", { name: "This turn" }).getAttribute("aria-checked");
+        await open(p, VIBE); await press("[aria-label^='Side chat']"); await p.getByRole("textbox", { name: "Side message" }).fill("And this?"); await p.locator(".tz-nums button").first().click(); await p.waitForTimeout(600);
+        const first = [await chat(), await p.locator("section[aria-label=Stats]").count(), await scope()];
+        await press("[aria-label^='Side chat']"); const back = [await chat(), await p.locator("section[aria-label=Stats]").count()];
+        await sideShut(p); await press("[data-panel=true]"); await press("[data-panel=true]"); const again = await scope();
+        ok(first.join() === "0,1,false" && back.join() === "1,0" && again === "true", `a number with a side chat: ${JSON.stringify([first, back, again])}`);
+        await press("[data-panel=true]"); });
       // the palette's efforts and the picker's effort keys in sentence case; the providers' line on one line
       await step(p, `${T}-providers-one-line`, async () => { await p.keyboard.press("Control+,"); await p.waitForTimeout(300); await p.getByRole("button", { name: "Providers" }).click(); await p.waitForTimeout(300);
         const h = await p.getByText("Claude runs on your subscription; other providers take a key or a sign-in.").evaluate((e) => Math.round(e.getBoundingClientRect().height)); ok(h <= 22, `the providers' line is ${h} px high`); });
@@ -1107,7 +1117,7 @@ const log = [];
       await step(p, `${T}-panel-work`, async () => {
         await p.locator("main > header button[data-panel=true]").click(); await p.waitForTimeout(500);
         const tabs = await ptab(p).allInnerTexts();
-        ok(tabs.join(",") === "Work,Terminal,Subagents", `the panel's tabs: ${tabs}`);
+        ok(tabs.join(",") === "Work,Terminal,Browser,Subagents", `the panel's tabs: ${tabs}`);
         ok(await p.locator(`#${await ptab(p, "Work").getAttribute("aria-controls")}[role=tabpanel]`).count() === 1, "the Work tab controls no panel");
         ok(!(await sent(p, "pty_open")).length, "a shell started before the Terminal tab opened");
         await audit(p, `${T}-panel-work`);
@@ -1323,7 +1333,7 @@ const log = [];
         await open(p, "Fix the flaky retry test");
         await p.locator("main > header button[data-panel=true]").click(); await p.waitForTimeout(600);
         const chip = p.locator("main > header button[aria-haspopup=menu] span.rounded-full"), name = p.locator("main > header button[aria-haspopup=menu] > span.truncate");
-        ok(await chip.count() === 1 && !(await chip.isVisible()), "the branch stayed in a short header");
+        ok(await chip.count() === 1 && (await chip.isVisible()) === !SHEET, "the branch stayed in a short header (on one ground it is as wide as the window: it has room)");
         ok(await name.evaluate((e) => e.scrollWidth <= e.clientWidth), "the folder's name is cut");
         await p.screenshot({ path: `${OUT}/${T}-head-narrow-panel.png` });
         await p.locator("main > header button[data-panel=true]").click(); await p.waitForTimeout(600);
@@ -1368,20 +1378,22 @@ const log = [];
       await step(p, `${T}-none-loaded`, async () => {
         await open(p, "Fix the flaky retry test");
         await p.locator("main > header button[data-panel=true]").click(); await p.waitForTimeout(500);
-        ok((await ptab(p).allInnerTexts()).join(",") === "Work,Terminal,Subagents", `the panel's tabs: ${await ptab(p).allInnerTexts()}`);
+        ok((await ptab(p).allInnerTexts()).join(",") === "Work,Terminal,Browser,Subagents", `the panel's tabs: ${await ptab(p).allInnerTexts()}`);
         ok(!asked.length, `the subagents' code loaded with no subagent: ${asked}`);
         if (w === 1100) await p.locator("main > header button[data-panel=true]").click(); else await p.locator("main > header button[data-panel=true]").click();
         await p.waitForTimeout(300);
       });
       await step(p, `${T}-moment-bg`, async () => {
         await open(p, "The upload e2e test fails"); await moment(p, "bg");
-        // a side chat holds the column: nothing offers the tab (closing the side chat would end it)
+        // with a side chat in front the subagents are offered all the same: it is put aside, not ended, and comes back
         if (w === 1440) {
           await p.locator("main > header button[aria-label='Side chat']").click(); await p.waitForTimeout(500);
-          ok(!(await p.locator("main [data-msg] button").filter({ hasText: /^(Watch|Open)$/ }).count()), "Watch or Open with a side chat open");
-          await pill(p).click(); await p.waitForTimeout(250);
-          ok(!(await p.getByRole("button", { name: /All subagents/ }).count()), "All subagents with a side chat open");
-          await esc(p); await sideShut(p);
+          ok(await p.locator("main [data-msg] button").filter({ hasText: /^(Watch|Open)$/ }).count(), "no Watch or Open with a side chat open");
+          await pill(p).click(); await p.waitForTimeout(250); await p.getByRole("button", { name: /All subagents/ }).click(); await p.waitForTimeout(500);
+          ok(await panel(p).count() === 1 && !(await p.locator("aside[aria-label='Side chat']").count()), "All subagents did not take the side chat's place");
+          await p.locator("main > header button[aria-label^='Side chat']").click(); await p.waitForTimeout(500);
+          ok(await p.locator("aside[aria-label='Side chat']").count() === 1, "the side chat did not come back");
+          await sideShut(p); await p.locator("main > header button[data-panel=true]").click(); await p.waitForTimeout(400);
         }
         ok(asked.length > 0, "the subagents' code did not load with them");
         const t = await pill(p).innerText();
@@ -1392,6 +1404,15 @@ const log = [];
         ok(await card.count() === 1 && /Watch/.test(await card.innerText()), "the background card under the answer");
         await audit(p, `${T}-moment-bg`);
       });
+      // on one ground, wide: Work opens, the figures fold into it and the subagents' pill takes the card's place, in one glide
+      // (the pill came at once: the conversation went 40 px up and down again, 2027-01-01)
+      if (!SHEET && w === 1440) await step(p, `${T}-fold`, async () => { const bad = []; await p.setViewportSize({ width: 1720, height: 900 }); await p.waitForTimeout(500);
+        for (const way of ["open", "shut"]) { const at = await p.evaluate(async () => { const m = [...document.querySelectorAll("[data-msg]")].pop(), out = [], t0 = performance.now(), read = () => out.push(Math.round(m.getBoundingClientRect().top * 10) / 10);
+            read(); document.querySelector("main > header button[data-panel=true]").click(); while (performance.now() - t0 < 420) { await new Promise((r) => requestAnimationFrame(r)); read(); } return out; });
+          // (no figures at this conversation's box: the pill's row alone, 40 px)
+          const d = at.slice(1).map((y, i) => y - at[i]), way1 = Math.sign(at.at(-1) - at[0]), most = Math.max(...d.map(Math.abs)); log.push(`${T} fold, ${way}: ${at[0]} to ${at.at(-1)}, largest step ${most}`);
+          if (Math.abs(at.at(-1) - at[0]) > 41 || d.some((x) => x * way1 < -1) || most > 32) bad.push(`${way}: ${at.join(" ")}`); }
+        await p.setViewportSize({ width: w, height: 900 }); await p.waitForTimeout(400); ok(!bad.length, `the conversation jumps as Work goes ${bad.join("; ")}`); });
       await step(p, `${T}-pop`, async () => {
         await pill(p).click(); await p.waitForTimeout(300);
         const pop = p.getByRole("dialog", { name: "Subagents since your last message" });
@@ -1471,7 +1492,8 @@ const log = [];
         await p.locator("aside[aria-label=Subagent] button[aria-label=Close]").click(); await p.waitForTimeout(400);
       });
       await step(p, `${T}-moment-done`, async () => {
-        if (w === 1100) await esc(p);
+        // (on one ground the pill is away while the list itself stands at the right)
+        if (w === 1100) await esc(p); else if (!SHEET) { await p.locator("main > header button[data-panel=true]").click(); await p.waitForTimeout(400); }
         const div = p.locator("[data-msg]").filter({ hasText: /^2 subagents ended$/ });
         ok(await div.count() === 1, "no \"2 subagents ended\" divider");
         const t = await pill(p).innerText();
@@ -1523,9 +1545,8 @@ const log = [];
       const [ctx, p] = await ctxOf({ theme: "light", w: 1440, h: 900, mac: true, motion: "reduce", extra: `localStorage.setItem("tazuna.panel-width", "440");` });
       await step(p, "v15-reduced-motion", async () => {
         await open(p, "The upload e2e test fails"); await moment(p, "bg");
-        const anim = await p.locator(".tz-av.running .tz-mark-strokes > path").first().evaluate((e) => getComputedStyle(e).animationName);
-        const guide = await p.locator(".tz-av.running .tz-mark-guide").first().evaluate((e) => getComputedStyle(e).display);
-        ok(anim === "none" && guide === "none", `a running avatar moves under reduced motion: ${anim}, guide ${guide}`);
+        const anim = await p.locator(".tz-av.running > svg").first().evaluate((e) => getComputedStyle(e).animationName);
+        ok(anim === "none", `a running avatar moves under reduced motion: ${anim}`);
       });
       await ctx.close();
     }
@@ -1983,7 +2004,7 @@ const log = [];
       await step(p, `${T}-stats-context`, async () => {
         await at(p, 940_000, 59.5 * M, 3_600_000); await p.waitForTimeout(300);
         await p.locator(".tz-nums button").first().click(); await p.waitForTimeout(700);
-        const sec = p.locator("section[aria-label=Stats]"), bar = await sec.locator(".bg-warn").count();
+        const sec = p.locator("section[aria-label=Stats]"), bar = await sec.locator(".bg-warn, .fill-warn").count();
         ok(bar === 1, `Stats' Context bar in the warning colour: ${bar}`);
         await sec.screenshot({ path: `${OUT}/${T}-stats-context-tiles.png` });
         await p.evaluate(() => { localStorage.setItem("tazuna.stats", "rows"); window.dispatchEvent(new Event("tz-looks")); }); await p.waitForTimeout(300);
@@ -2012,8 +2033,9 @@ const log = [];
         const group = p.getByRole("radiogroup", { name: "Auto-compact" }), dialog = p.locator("[role=dialog][aria-label=Settings]");
         ok(await group.getByRole("radio", { name: "Default" }).getAttribute("aria-checked") === "true", "the default is not chosen at first");
         await dialog.screenshot({ path: `${OUT}/${T}-settings-default.png` });
-        await group.getByRole("radio", { name: "80%" }).click(); await p.waitForTimeout(200);
-        ok(await group.getByRole("radio", { name: "80%" }).getAttribute("aria-checked") === "true" && await dialog.locator("[aria-label=Saving]").count() === 1, "no pending state on 80%");
+        // (read in the page: the spinner stands 0.6 s, and a slow machine looked too late)
+        const soon = await p.evaluate(async () => { const d = document.querySelector("[role=dialog][aria-label=Settings]"), x = () => [...d.querySelectorAll("[role=radiogroup][aria-label=Auto-compact] [role=radio]")].find((e) => e.innerText === "80%"); x().click(); await new Promise((r) => setTimeout(r, 200)); return [x().getAttribute("aria-checked"), d.querySelectorAll("[aria-label=Saving]").length]; });
+        ok(soon.join() === "true,1", `no pending state on 80%: ${soon}`);
         await dialog.screenshot({ path: `${OUT}/${T}-settings-pending.png` });
         await p.waitForTimeout(1700);
         ok(await p.evaluate(() => window.__AUTOCOMPACT__) === 80 && await dialog.locator("[aria-label=Saving]").count() === 0 && await group.getByRole("radio", { name: "80%" }).getAttribute("aria-checked") === "true", "80% not saved");
@@ -2084,7 +2106,7 @@ const log = [];
       const top = await p.evaluate(() => { const m = [...document.querySelectorAll("[data-msg]")].slice(-4); return m.length ? m[0].getBoundingClientRect().top : 0; });
       const y = Math.max(0, Math.floor(top) - 16); await p.screenshot({ path: `${OUT}/${name}.png`, clip: { x: b.x - 20, y, width: b.width + 40, height: b.y + b.height + 10 - y } }); };
     for (const theme of ["dark", "light"]) {
-      const T = `cmp-${theme[0]}`, [ctx, p] = await ctxOf({ theme, extra: LC, scale: 2 });
+      const T = `cmp-${theme[0]}`, [ctx, p] = await ctxOf({ theme, extra: LC, scale: 2, sheet: true });
       const warn = await colour(p, "var(--warn)");
       await open(p, "Names for a grey cat");
       await step(p, `${T}-84`, async () => {
@@ -2211,6 +2233,21 @@ const log = [];
       });
       if (p.errs.length) log.push(`FAIL ${T} page errors: ${p.errs.join(" | ")}`);
       await ctx.close();
+      // on one ground, Work open: its Stats say all the message box said, the warmth and, nearly full, Compact, and the box
+      // says nothing then (the offer was lost with Work open for a day, 2027-01-01); shut, the figures are back at the box
+      const [c2, q] = await ctxOf({ theme, w: 1440, h: 900, extra: LC, sheet: false });
+      const at = () => q.evaluate(() => { const g = document.querySelector("[data-composer] .tz-nums"), s = document.querySelector(".tz-dock section[aria-label=Stats]"), h = (t) => [...document.querySelectorAll("main > header button")].find((b) => t.test(b.getAttribute("aria-label") ?? ""));
+        return { box: !!g && g.getBoundingClientRect().height > 0 && getComputedStyle(g).visibility === "visible", stats: s?.innerText.replace(/\s+/g, " ").trim() ?? null, side: !!document.querySelector("aside[aria-label='Side chat']"), panel: h(/work panel/)?.getAttribute("aria-pressed") ?? null, chat: h(/^Side chat/)?.getAttribute("aria-label") ?? null }; });
+      await step(q, `${T}-work-stats`, async () => { await open(q, "Names for a grey cat"); await own(q, 300_000); const rest = await at(); await panelUp(q); await q.waitForTimeout(500);
+        const calm = await at(); await own(q, 940_000); await q.waitForTimeout(300); const near = await at();
+        await own(q, 300_000, { cache: { ttl_ms: 3_600_000, warm_until: Date.now() + 2_400_000, rebuild: 300_000, rebuild_usd: null, plan: false } }); await q.waitForTimeout(300); const warm = await at(); log.push(`${T} Work's Stats: ${JSON.stringify([rest, calm, near, warm])}`);
+        ok(rest.box && !calm.box && /30% used/.test(calm.stats) && !/Compact|warm/.test(calm.stats) && !near.box && /94% used Compact/.test(near.stats) && /cache warm \d+m/.test(warm.stats), `Work's Stats: ${JSON.stringify([rest, calm, near, warm])}`); });
+      // a side chat leaves the panel's button where it is; the button puts it aside, its own brings it back with its words
+      await step(q, `${T}-side-aside`, async () => { const press = async (t) => { await q.locator(`main > header button[aria-label${t}]`).click(); await q.waitForTimeout(500); };
+        await press("*='work panel'"); const shut = await at(); await press("^='Side chat'"); const open2 = await at();
+        await q.getByRole("textbox", { name: "Side message" }).fill("And shorter ones"); await press("*='work panel'"); const aside = await at(); await press("^='Side chat'"); const back = await at(), words = await q.getByRole("textbox", { name: "Side message" }).inputValue();
+        ok(shut.box && !shut.stats && open2.side && open2.box && open2.panel === "false" && !aside.side && aside.stats && /still open/.test(aside.chat) && back.side && !back.stats && words === "And shorter ones", `aside: ${JSON.stringify([shut, open2, aside, back, words])}`); });
+      await c2.close();
     }
     if (process.env.ONLY === "cmp") { fs.writeFileSync(`${OUT}/log.txt`, log.join("\n")); console.log(log.filter((l) => !l.startsWith("ok")).join("\n") || "every step ok"); await browser.close(); if (log.some((l) => l.startsWith("FAIL"))) process.exitCode = 1; return; }
   }
@@ -2397,14 +2434,14 @@ const log = [];
       if (w >= 1000) Object.assign(pts, { brand: [125, 28], search: [100, 74] });
       return Object.entries(pts).map(([k, [x, y]]) => `${k} ${drags(document.elementFromPoint(x, y)) ? "yes" : "no"}`).join(", ");
     }, w)}`);
-    await step(p, `${N}-open`, async () => { await p.getByTitle(/^Open the work panel/).click(); await p.waitForTimeout(600); });
+    await step(p, `${N}-open`, async () => { await panelUp(p); await p.waitForTimeout(600); });
     rows.push(`${N} open: ${await at(p)}`);
     // over the conversation: Esc shuts it; beside: its button
     if (await p.locator("div[data-panel]").count()) { await esc(p); rows.push(`${N} after Esc: ${await at(p)}`); }
     else await p.getByTitle(/^Close the work panel/).click();
     await p.waitForTimeout(300);
     await step(p, `${N}-long`, async () => { await nav(); await open(p, "Question 1"); await p.mouse.move(w / 2, h / 2); await p.mouse.wheel(0, -900); });
-    await step(p, `${N}-long-open`, async () => { await p.getByTitle(/^Open the work panel/).click(); await p.waitForTimeout(600); });
+    await step(p, `${N}-long-open`, async () => { await panelUp(p); await p.waitForTimeout(600); });
     rows.push(`${N} long, open: ${await at(p)}`);
     if (await p.locator("div[data-panel]").count()) { await p.mouse.click(w / 3, h / 2); await p.waitForTimeout(300); rows.push(`${N} after a click outside: ${await at(p)}`); }
     else await p.getByTitle(/^Close the work panel/).click();
@@ -2424,12 +2461,12 @@ const log = [];
       return b ? `the way down ${Math.round(b.left + b.width / 2 - (c.left + c.width / 2))} px off the box's centre` : "no way down"; });
     await open(p, "Question 1");
     const g0 = await gap();
-    await step(p, "fix-follow-open", async () => { await p.getByTitle(/^Open the work panel/).click(); await p.waitForTimeout(600); });
+    await step(p, "fix-follow-open", async () => { await panelUp(p); await p.waitForTimeout(600); });
     rows.push(`follow: ${g0} px from the end, then the panel beside: ${await gap()} px, ${await jump()} (0, 0, no way down wanted)`);
     await p.getByTitle(/^Close the work panel/).click(); await p.waitForTimeout(400);
     await p.mouse.move(700, 400); await p.mouse.wheel(0, -700); await p.waitForTimeout(400);
     const g1 = await gap();
-    await step(p, "fix-away-open", async () => { await p.getByTitle(/^Open the work panel/).click(); await p.waitForTimeout(600); });
+    await step(p, "fix-away-open", async () => { await panelUp(p); await p.waitForTimeout(600); });
     rows.push(`scrolled up ${g1} px, then the panel beside: ${await gap()} px, ${await jump()} (more, 0 off wanted)`);
     await ctx.close(); }
   {
@@ -2437,7 +2474,7 @@ const log = [];
     const state = () => p.evaluate(() => { const a = document.activeElement;
       return `panel ${document.querySelector("div[data-panel].tz-pop") ? "open" : "shut"}, menu ${document.querySelector("#tz-complete") ? "open" : "shut"}, focus ${a?.closest("div[data-panel]") ? "in the panel" : a?.matches("textarea") ? "in the box" : a?.matches("main > header button[aria-pressed]") ? "on its button" : a?.tagName}, ${window.__SENT__.filter(([c]) => c === "interrupt").length} stops`; });
     await open(p, "Fix the flaky retry test");
-    await p.getByTitle(/^Open the work panel/).click(); await p.waitForTimeout(400);
+    await panelUp(p); await p.waitForTimeout(400);
     rows.push(`esc: opened by its button: ${await state()} (open, in the panel)`);
     await esc(p); rows.push(`esc: Esc: ${await state()} (shut, on its button, 0 stops)`);
     await p.locator("textarea[aria-label=Message]").fill("/"); await p.waitForTimeout(300);
@@ -2449,7 +2486,7 @@ const log = [];
     await esc(p); rows.push(`esc: Esc: ${await state()} (shut, shut, in the box, 0 stops)`);
     await esc(p); rows.push(`esc: Esc: ${await state()} (1 stop: the reply's Stop)`);
     for (const [what, x, y] of [["the header's title", 420, 28], ["the brand", 125, 28], ["the desk over the sheet", 700, 3]]) {
-      await p.getByTitle(/^Open the work panel/).click(); await p.waitForTimeout(300);
+      await panelUp(p); await p.waitForTimeout(300);
       await p.mouse.click(x, y); await p.waitForTimeout(300);
       rows.push(`a press on ${what} (a drag region): ${await state()} (shut)`);
     }
@@ -2467,7 +2504,7 @@ const log = [];
       return `text ${Math.round(m.left + 28)}..${Math.round(m.right - 28)}, box ${Math.round(c.left)}..${Math.round(c.right)}`; });
     await open(p, "Why is the CI build");
     const shut = await widths();
-    await step(p, `fix-scrollbars-${w}`, async () => { await p.getByTitle(/^Open the work panel/).click(); await p.waitForTimeout(600); });
+    await step(p, `fix-scrollbars-${w}`, async () => { await panelUp(p); await p.waitForTimeout(600); });
     rows.push(`scrollbars of 15 px, ${w}: shut ${shut}; open ${await widths()} (the same edges wanted)`);
     rows.push(`fixes page errors: ${JSON.stringify(p.errs.slice(0, 5))}`);
     await ctx.close(); }
@@ -2489,7 +2526,7 @@ const log = [];
     await step(p, `${T}-answer-hover`, async () => { await p.getByText("The test waits a fixed 100 ms").hover(); });
     await step(p, `${T}-review`, async () => { await p.getByTitle(/Go through this turn/).click(); await p.waitForTimeout(500); }); await esc(p);
     await step(p, `${T}-side-chat`, async () => { await p.getByRole("button", { name: "Side chat", exact: true }).click(); await p.waitForTimeout(500); });
-    await p.getByRole("button", { name: "Side chat", exact: true }).click().catch(() => {});
+    await sideShut(p).catch(() => {});
     await step(p, `${T}-asks`, async () => { await open(p, "Bump the TLS library"); });
     await step(p, `${T}-failed`, async () => { await side(p).locator('a[title="test"]').first().click(); await p.waitForTimeout(800); });
     await step(p, `${T}-long`, async () => { await open(p, "Question 1"); await p.mouse.move(640, 400); await p.mouse.wheel(0, -900); });
@@ -2539,7 +2576,7 @@ const log = [];
     await step(p, `${T}-receipt-mixed`, async () => { await p.getByTitle(/^The receipt:/).nth(1).click(); await p.waitForTimeout(500); await p.mouse.move(640, 400); await p.mouse.wheel(0, 9000); });
     await step(p, `${T}-receipt-chat`, async () => { await toBar(p); await p.getByTitle(/^This conversation's receipt/).click(); }); await esc(p);
     await step(p, `${T}-panel-tab`, async () => { await p.mouse.move(640, 400); await p.mouse.wheel(0, -9000); });
-    await step(p, `${T}-panel-open`, async () => { await p.getByTitle(/^Open the work panel/).click(); await p.waitForTimeout(500); });
+    await step(p, `${T}-panel-open`, async () => { await panelUp(p); await p.waitForTimeout(500); });
     const col = () => p.evaluate(() => `${document.querySelector('[style*="grid-template-columns"]').style.gridTemplateColumns.split(" ").pop()} column, ${document.querySelectorAll('button[aria-label*="the work panel"]').length} switch`);
     log.push(`${theme} panel opened by its tab: ${await col()} (0px, 1 tab wanted: at 1280 it opens over the conversation, design review 12)`);
     await step(p, `${T}-receipt-paid`, async () => { await open(p, "Speed up the CI build"); await p.waitForTimeout(300); await p.getByTitle(/^The receipt:/).first().click(); await p.waitForTimeout(500); });
@@ -2596,6 +2633,7 @@ const log = [];
   // a core that answers late, and a project opened before it did: the lists were never fetched (desktop 0.1.76)
   block(async () => { const slow = `(() => { const go = () => { const T = window.__TAURI_INTERNALS__; if (!T) return setTimeout(go, 0); const v = T.view.bind(T); T.view = (tid, m) => setTimeout(() => v(tid, m), 700); }; go(); })();`;
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: "dark", userAgent: "Mozilla/5.0 (X11; Linux x86_64) Chrome/140" });
+    await ctx.addInitScript(`localStorage.setItem("tazuna.sidebar", "full")${SHEET ? '; localStorage.setItem("tazuna.ground", "sheet")' : ""}`);
     await ctx.addInitScript(MOCK); await ctx.addInitScript(slow);
     const p = await ctx.newPage();
     await p.goto(BASE); await p.evaluate(() => localStorage.setItem("tazuna.setup", "1")); await p.reload(); await p.waitForTimeout(150);
@@ -3250,7 +3288,7 @@ const log = [];
       const [ctx, p] = await ctxOf({ theme }), T = theme[0];
       await open(p, "Why is the CI build"); await p.getByRole("textbox", { name: "Message" }).fill("Make the cache key include the lockfile");
       for (const [n, [l, d]] of Object.entries(ACC)) { await step(p, `${T}-d2-accent-${n.toLowerCase()}`, async () => {
-        await p.keyboard.press("Control+,"); await p.getByRole("radio", { name: n }).click(); await p.waitForTimeout(200);
+        await p.keyboard.press("Control+,"); await p.getByRole("radio", { name: n, exact: true }).click(); await p.waitForTimeout(200);
         const got = await p.evaluate(() => ({ accent: getComputedStyle(document.documentElement).getPropertyValue("--accent").trim(), kept: localStorage.getItem("tazuna.accent") }));
         must(got.accent === (theme === "dark" ? d : l) && got.kept === n, `${n}: ${JSON.stringify(got)}`);
         const c = await contrast(p);
@@ -3310,7 +3348,7 @@ const log = [];
       must((await now()) === "#6cc3a0 jade", `the plugin gone: ${await now()}`);
       await p.keyboard.press("Control+,"); await p.getByRole("radio", { name: "Indigo" }).click(); await p.waitForTimeout(200);
       must((await now()) === "#8f9bf0 indigo", `Indigo: ${await now()}`);
-      await p.getByRole("radio", { name: "Ai" }).click(); await p.waitForTimeout(200);
+      await p.getByRole("radio", { name: "Ai", exact: true }).click(); await p.waitForTimeout(200);
       must((await now()) === "#86b9db -", `Ai: ${await now()}`);
     });
     await esc(p); await ctx.close(); });

@@ -71,7 +71,9 @@ export function Toaster() {
       // the start page has its box in the middle: at the window's foot, off the "Today" line over the box (review 36)
       // (a menu open under it, its branches or its models: over the box then, off the menu's rows and its switch, 2026-12-31)
       const menu = r && box?.querySelector(".tz-pop")?.getBoundingClientRect(), below = !!menu && menu.top >= r.bottom - 1 && r.top > 120;
-      const up = !r || r.top <= 0 || r.top >= innerHeight ? 112 : below ? Math.round(innerHeight - r.top + 12) : r.bottom < innerHeight - 140 ? Math.max(44, over ? Math.round(innerHeight - over.top + 12) : 0)
+      // (a terminal open at the foot is the floor then, not the window's edge: one lay on its lines)
+      const floor = innerHeight - (document.querySelector<HTMLElement>("[data-term]")?.offsetHeight ?? 0);
+      const up = !r || r.top <= 0 || r.top >= innerHeight ? 112 : below ? Math.round(innerHeight - r.top + 12) : r.bottom < floor - 140 ? Math.max(innerHeight - floor + 44, over ? Math.round(innerHeight - over.top + 12) : 0)
         : Math.max(16, Math.round(innerHeight - (over && over.bottom <= r.top + 1 ? Math.max(64, over.top) : r.top) + 12));
       // a page over it all that reaches down there: under its foot, or at the window's edge (one snackbar is some 42 px;
       // "Removed… Undo" sat on Settings' rows, review 36)

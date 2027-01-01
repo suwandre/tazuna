@@ -1,4 +1,4 @@
-import { ArchiveRestore, ChevronRight, Copy, Ellipsis, FolderInput, FolderOpen, Layers, LoaderCircle, MessageSquare, MessageSquarePlus, PanelLeft, Pause, Pencil, Pin, PinOff, Plus, Search, Settings, SquareTerminal, Trash2, X, Hash } from "lucide-react";
+import { ArchiveRestore, ChevronRight, Copy, Ellipsis, FolderInput, FolderOpen, Layers, LoaderCircle, List, MessageSquare, MessageSquarePlus, Monitor, PanelLeft, Pause, Pencil, Pin, PinOff, Plus, Search, Settings, SquareTerminal, Trash2, X, Hash } from "lucide-react";
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Slot } from "../lib/slots";
@@ -8,6 +8,7 @@ import { idText } from "../lib/chats";
 import { toClipboard } from "./Copied";
 import { AwayNote, ComputerSwitch, NotShared, OnComputer } from "./Computers";
 import { Mark } from "./Mark";
+import { RailChats, type RailChat } from "./Quiet";
 import { Parts } from "./Sep";
 import { clock } from "../lib/clock";
 import { floatsOn } from "../lib/dialog";
@@ -344,6 +345,7 @@ type Props = {
    * whole history. */
   totals?: Record<string, Record<string, number>>;
   onMore?: (dir: string) => void;
+  /** on one ground: a rail of icons, its list open or not, and what runs or waits (Quiet.tsx `RailChats`) */ slim?: { open: boolean; toggle: () => void; chats: RailChat[] };
   /** the user's computers (this one first) once another one is linked, whose list this is (null: this one's), and what goes on
    * at each */
   computers?: { list: Computer[]; at: string | null; now: (id: string | null) => { working: number; asking: number }; onPick: (id: string | null) => void; onAsk?: () => void; onLeave?: () => void };
@@ -410,7 +412,7 @@ const FOLDS = "tazuna.folds";
 /** How near an end of the list a drag scrolls it (px), and how long it rests on a folded folder before that opens (ms). */
 const EDGE = 36, REST = 600;
 
-export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, onOpenFolder, onOpenProject, onOpenThread, onSearch, onSettings, onFold, onRename, onHide, onContinue, onOpenCli, pinned = [], onPin, onForget, onReveal, open = [], activeTid, onSwitch, onClose, onDismiss, removed = [], removedTotal = 0, onMoreRemoved, onRestore, chatGroups = [], onMove, onGroup, onNewChatIn, totals = {}, onMore, computers }: Props) {
+export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, onOpenFolder, onOpenProject, onOpenThread, onSearch, onSettings, onFold, onRename, onHide, onContinue, onOpenCli, pinned = [], onPin, onForget, onReveal, open = [], activeTid, onSwitch, onClose, onDismiss, removed = [], removedTotal = 0, onMoreRemoved, onRestore, chatGroups = [], onMove, onGroup, onNewChatIn, totals = {}, onMore, slim, computers }: Props) {
   // a project row's menu: which project, and where
   const [projectMenu, setProjectMenu] = useState<{ p: Project; at: At } | null>(null);
   // the chevron folds and unfolds a project's conversations by itself (until 0.1.57 "open" was only "the active project":
@@ -550,7 +552,7 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
     const box = listRef.current, rows = [...(box?.querySelectorAll("[aria-current=page]") ?? [])], r = box?.getBoundingClientRect();
     const seen = (e: Element) => { const q = e.getBoundingClientRect(); return q.bottom > r!.top && q.top < r!.bottom; };
     if (r?.height && rows.length && !rows.some(seen)) rows[0].scrollIntoView({ block: "nearest" });
-  }, [active, activeTid]);
+  }, [active, activeTid, slim?.open]);
   // what can be done with a conversation, the same in every list (under its folder it had no Open in CLI, and at work no menu)
   const actsOf = (t: Thread, o?: Open): Acts => {
     const known = saved.has(t.id), id = known || !!o?.id;
@@ -604,30 +606,11 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
       </div>
     );
   };
-  return (
-    // the column's whole width, whatever its rows: with a short list it shrank to them and left a strip of the window's
-    // background between it and the conversation (desktop 0.1.75)
-    <aside aria-label="Conversations" className="flex min-w-0 flex-1 flex-col gap-0.5 overflow-hidden px-2.5 pb-3.5">
-      {/* the window's one top row (design review 12, A2 of mockups/v9.html): the traffic lights, then the brand on their line,
-          the sheet's header centred on it too (y 28); a drag region, its words too ("deep": Tauri's drag ignores children) */}
-      <div data-tauri-drag-region="deep" className={`-mx-2.5 mb-1.5 flex h-[calc(48*var(--tz-pt))] flex-none items-center gap-2 pt-[calc(8*var(--tz-pt))] font-semibold tracking-[-0.01em] ${macOverlay ? "pl-[calc(92*var(--tz-pt))]" : "pl-[18px]"}`}>
-        {/* at work while any open conversation's reply runs (design review 13, D1) */}
-        <Mark motion={working.length > 0 ? "pulse" : "still"} />
-        <span>tazuna</span>
-        {onFold && <button type="button" onClick={onFold} aria-label="Hide the sidebar" title={`Hide the sidebar (${keysOf("⌘B")})`} className="ml-auto mr-2 grid size-7 place-items-center rounded-md text-faint hover:bg-hover hover:text-ink"><PanelLeft {...icon} /></button>}
-        {onDismiss && <button type="button" onClick={onDismiss} aria-label="Close conversations" title="Close conversations" className="ml-auto mr-2.5 grid size-7 place-items-center rounded-md text-muted hover:bg-hover hover:text-ink"><X {...icon} /></button>}
-      </div>
-      <button onClick={onSearch} className="tz-search mb-1 flex items-center gap-2 rounded-md border border-line px-[9px] py-[7px] text-left text-muted hover:bg-hover">
-        <Search {...icon} /><span>Search</span><Kbd always>⌘K</Kbd>
-      </button>
-      {/* Search looks through every computer; from here on the column is the chosen one's, New chat too */}
-      {computers && <ComputerSwitch list={computers.list} at={computers.at} now={computers.now} onPick={computers.onPick} />}
-      <SidebarCtx.Provider value={{ onNewChat, onOpenFolder, onSettings, planLeft, far: !!pcNow }}>
-      <Slot name="sidebar.top" props={{}} />
-      {/* rows keep their height and the list scrolls (*:shrink-0): a row's truncate hides its overflow, so in a full list the
-          flex column squeezed every row to fit and they overlapped (desktop 0.1.64, with many saved conversations) */}
-      {/* relative: the rows' offsetTop for the sliding; tz-edges fades the list at its ends, so a row cut by the scroll reads
-          as more to come, not as a sliced heading (design review 10) */}
+  // rows keep their height and the list scrolls (*:shrink-0): a row's truncate hides its overflow, so in a full list the
+  // flex column squeezed every row to fit and they overlapped (desktop 0.1.64, with many saved conversations)
+  // relative: the rows' offsetTop for the sliding; tz-edges fades the list at its ends, so a row cut by the scroll reads
+  // as more to come, not as a sliced heading (design review 10)
+  const list = (
       <div key={computers?.at ?? "here"} ref={listRef} onKeyDown={arrows} onFocus={(e) => { const el = navOf(e); if (el) stopAt(wasOn.current = el); }} className={`tz-edges tz-tiles relative flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pb-[18px] *:shrink-0 ${computers ? "tz-fade" : ""} ${drag ? "tz-dragging" : ""}`}>
       {pcNow && away(pcNow) && opensIt && <AwayNote c={pcNow} />}
       {pcNow && !opensIt && <NotShared c={pcNow} onAsk={computers?.onAsk} onLeave={computers?.onLeave} />}
@@ -718,12 +701,53 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
       </PopMenu>}
       {removed.length > 0 && <RemovedGroup rows={removed} total={removedTotal} onMore={onMoreRemoved} onRestore={onRestore} />}
       </div>
-      <div className="mt-auto"><Slot name="sidebar.footer" props={{ planLeft }} /></div>
-      {/* what is dragged, and where it goes when let go (over the whole window: the sidebar is a level of its own) */}
-      {drag && createPortal(<div className="pointer-events-none fixed z-50 flex max-w-[280px] items-center gap-1.5 rounded-md px-2.5 py-1 text-[12.5px] text-ink" style={{ left: drag.x + 14, top: drag.y + 10, background: "var(--pop)", boxShadow: "var(--shadow-pop)" }}>
+  );
+  // what is dragged, and where it goes when let go (over the whole window: the sidebar is a level of its own)
+  const dragged = drag && createPortal(<div className="pointer-events-none fixed z-50 flex max-w-[280px] items-center gap-1.5 rounded-md px-2.5 py-1 text-[12.5px] text-ink" style={{ left: drag.x + 14, top: drag.y + 10, background: "var(--pop)", boxShadow: "var(--shadow-pop)" }}>
         <span className="truncate">{drag.item.kind === "chat" ? drag.item.t.title : drag.item.name}</span>
         {drag.over && <span className="flex-none text-accent-ink">→ {spotName(spotOf(drag.over))}</span>}
-      </div>, floatsOn())}
+      </div>, floatsOn());
+  const ctx = { onNewChat, onOpenFolder, onSettings, planLeft, far: !!pcNow };
+  // slim (lib/chrome.ts SIDEBAR): the same parts in a rail of icons. Its words come with the pointer or the keyboard, and the
+  // whole list opens in it, under Search, where what runs and waits stood; nothing beside it moves
+  if (slim) return (
+    <aside aria-label="Conversations" data-slim="" data-open={slim.open || undefined} className="tz-quiet-rail">
+      <SidebarCtx.Provider value={ctx}>
+      <div className="tz-qpart"><Slot name="sidebar.top" props={{}} /></div>
+      <div className="tz-qpart">
+        {pcNow && !slim.open && <button className="tz-qrow" onClick={slim.toggle} aria-label={`Conversations of ${pcNow.name}`}><i><Monitor {...icon} className="text-live-ink" /></i><span className="tz-qword">{pcNow.name}</span></button>}
+        <button className="tz-qrow tz-qsearch" onClick={onSearch} aria-label="Search"><i><Search {...icon} /></i><span className="tz-qword">Search<kbd>{keysOf("⌘K")}</kbd></span></button>
+        <button data-side-show className="tz-qrow" onClick={slim.toggle} aria-expanded={slim.open} aria-label="All conversations"><i><List {...icon} /></i><span className="tz-qword">All conversations<kbd>{keysOf("⌘B")}</kbd><ChevronRight size={13} strokeWidth={1.75} aria-hidden="true" className={`self-center text-faint transition-transform duration-150 ${slim.open ? "rotate-90" : ""}`} /></span></button>
+      </div>
+      {slim.open ? <>{computers && <div className="px-1 pt-1"><ComputerSwitch list={computers.list} at={computers.at} now={computers.now} onPick={computers.onPick} /></div>}{list}</> : <RailChats chats={slim.chats} />}
+      <div className="tz-qpart"><Slot name="sidebar.footer" props={{ planLeft }} /></div>
+      {dragged}
+      </SidebarCtx.Provider>
+    </aside>
+  );
+  return (
+    // the column's whole width, whatever its rows: with a short list it shrank to them and left a strip of the window's
+    // background between it and the conversation (desktop 0.1.75)
+    <aside aria-label="Conversations" className="flex min-w-0 flex-1 flex-col gap-0.5 overflow-hidden px-2.5 pb-3.5">
+      {/* the window's one top row (design review 12, A2 of mockups/v9.html): the traffic lights, then the brand on their line,
+          the sheet's header centred on it too (y 28); a drag region, its words too ("deep": Tauri's drag ignores children) */}
+      <div data-tauri-drag-region="deep" className={`-mx-2.5 mb-1.5 flex h-[calc(48*var(--tz-pt))] flex-none items-center gap-2 pt-[calc(8*var(--tz-pt))] font-semibold tracking-[-0.01em] ${macOverlay ? "pl-[calc(92*var(--tz-pt)-var(--free-l,0px))]" : "pl-[18px]"}`}>
+        {/* at work while any open conversation's reply runs (design review 13, D1) */}
+        <Mark motion={working.length > 0 ? "pulse" : "still"} />
+        <span>tazuna</span>
+        {onFold && <button type="button" onClick={onFold} aria-label="Hide the sidebar" title={`Hide the sidebar (${keysOf("⌘B")})`} className="ml-auto mr-2 grid size-7 place-items-center rounded-md text-faint hover:bg-hover hover:text-ink"><PanelLeft {...icon} /></button>}
+        {onDismiss && <button type="button" onClick={onDismiss} aria-label="Close conversations" title="Close conversations" className="ml-auto mr-2.5 grid size-7 place-items-center rounded-md text-muted hover:bg-hover hover:text-ink"><X {...icon} /></button>}
+      </div>
+      <button onClick={onSearch} className="tz-search mb-1 flex items-center gap-2 rounded-md border border-line px-[9px] py-[7px] text-left text-muted hover:bg-hover">
+        <Search {...icon} /><span>Search</span><Kbd always>⌘K</Kbd>
+      </button>
+      {/* Search looks through every computer; from here on the column is the chosen one's, New chat too */}
+      {computers && <ComputerSwitch list={computers.list} at={computers.at} now={computers.now} onPick={computers.onPick} />}
+      <SidebarCtx.Provider value={ctx}>
+      <Slot name="sidebar.top" props={{}} />
+      {list}
+      <div className="mt-auto"><Slot name="sidebar.footer" props={{ planLeft }} /></div>
+      {dragged}
       </SidebarCtx.Provider>
     </aside>
   );

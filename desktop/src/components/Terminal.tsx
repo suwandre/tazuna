@@ -10,7 +10,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal as XTerm, type ITheme } from "@xterm/xterm";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { ChevronDown, ChevronUp, ClipboardPaste, Copy, LoaderCircle, Monitor, PanelBottom, PanelRight, Plus, Search, SquareTerminal, SquareX, X } from "lucide-react";
+import { FoldHorizontal, UnfoldHorizontal, ChevronDown, ChevronUp, ClipboardPaste, Copy, LoaderCircle, Monitor, PanelBottom, PanelRight, Plus, Search, SquareTerminal, SquareX, X } from "lucide-react";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { bare } from "../lib/computers";
 import { FarPagesCtx, type Pc } from "../lib/farpages";
@@ -32,7 +32,8 @@ terms.subscribe(() => {
 });
 
 const mac = navigator.userAgent.includes("Mac"), windows = navigator.userAgent.includes("Windows");
-const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+// (the window's own ground, where it has one: lib/chrome.ts GROUND)
+const css = (name: string) => getComputedStyle(document.querySelector("[data-quiet]") ?? document.documentElement).getPropertyValue(name).trim();
 /** The ANSI colours from the app's palette, each 4.5:1 or more on the terminal's ground in both themes (the lowest: faint,
  * 5.8:1 on paper), but black in dark: a step over the ground, as dark terminals draw it (mostly a background there). White
  * is a text level, so it does not vanish on paper. A program's own colours (256, 24 bits, words on a coloured ground) are
@@ -51,9 +52,10 @@ function theme(): ITheme {
     white: dark ? css("--ink-2") : css("--muted"), brightWhite: dark ? ink : css("--ink-2"),
   };
 }
-// light and dark (or the accent) change: every terminal follows
-new MutationObserver(() => { const t = theme(); for (const l of live.values()) l.term.options.theme = t; })
-  .observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-accent"] });
+// light and dark, the accent or the background change: every terminal follows
+const follow = () => { const t = theme(); for (const l of live.values()) l.term.options.theme = t; };
+new MutationObserver(follow).observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-accent"] });
+addEventListener("tz-looks", () => { setTimeout(follow); });
 
 // the shells' news: what runs in front of each (Unix), and one that ended by itself (exit, ctrl-d, a kill)
 type End = { id: number; code: number; signal: string | null; why?: string };
@@ -282,11 +284,11 @@ const cannot = (why: string, pc?: Pc) => { if (pc && why === "off") return <>{pc
 const name = (folder: string | null) => (folder ? bare(folder).split(/[\\/]/).filter(Boolean).pop() ?? folder : "~");
 
 /** `pc`: the conversation runs on another computer, and so do its shells, once that computer allowed it (`onAsk`). */
-export default function TerminalPane({ folder, pc, onAsk, onLeave, at = "side", onMove, onHide }: { folder: string | null; pc?: Pc; onAsk?: () => void; onLeave?: () => void;
+export default function TerminalPane({ folder, pc, onAsk, onLeave, at = "side", onMove, onHide, wide, onWide }: { folder: string | null; pc?: Pc; onAsk?: () => void; onLeave?: () => void;
   /** at the conversation's foot, on a ground of its own, or in the work panel; its button moves it to the other */
   at?: "side" | "bottom"; onMove?: (to: "side" | "bottom") => void;
   /** put away (what runs in it goes on) */
-  onHide?: () => void }) {
+  onHide?: () => void; /** under the conversation: as wide as the window, or as the message box */ wide?: boolean; onWide?: () => void }) {
   // (a console on Windows does not say what runs in it: there every close asks, and Stop is always there)
   const foot = at === "bottom", allowed = !pc || pc.term === "yes", blind = pc ? pc.windows : windows, home = pc ? `Home folder on ${pc.name}` : "Home folder";
   const key = keyOf(folder), t = useTerms(key), asks = useAsk(), box = useRef<HTMLDivElement>(null);
@@ -451,6 +453,8 @@ export default function TerminalPane({ folder, pc, onAsk, onLeave, at = "side", 
         {/* while something runs (Windows' console does not say, so there always) */}
         {on && !on.ended && !off && (on.running || blind) && <button onClick={() => interrupt(on.id)} title={stop === "stuck" ? `${on.running} did not stop. This ends it at once: what it has not saved is lost` : "Stop (Ctrl+C)"}
           className={`${quietButton} flex flex-none items-center gap-1.5 whitespace-nowrap py-0.5 text-[12px] ${stop === "stuck" ? "!text-bad" : ""}`}><span aria-hidden="true" className="size-[9px] rounded-[1.5px] bg-current" />{stop === "stuck" ? "Force stop" : "Stop"}</button>}
+        {onWide && <button onClick={onWide} aria-pressed={wide} aria-label="As wide as the window" title={wide ? "As wide as the message box" : "As wide as the window"}
+          className="grid size-[26px] flex-none place-items-center rounded-md text-faint hover:text-ink">{wide ? <FoldHorizontal size={14} strokeWidth={1.5} /> : <UnfoldHorizontal size={14} strokeWidth={1.5} />}</button>}
         {onMove && <button onClick={() => { handOn = true; onMove(foot ? "side" : "bottom"); }} aria-label={foot ? "Move it to the work panel" : "Move it under the conversation"} title={foot ? "Move it to the work panel" : "Move it under the conversation"}
           className="grid size-[26px] flex-none place-items-center rounded-md text-faint hover:text-ink">{foot ? <PanelRight size={14} strokeWidth={1.5} /> : <PanelBottom size={14} strokeWidth={1.5} />}</button>}
         {onHide && <button onClick={onHide} aria-label="Hide the terminal" title={`Hide the terminal (${keysOf("⌘J")}). What runs in it goes on`}

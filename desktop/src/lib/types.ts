@@ -478,6 +478,18 @@ export function panelState(a: { project: boolean; width: number; choice?: boolea
   if (a.choice) return { open: true, tab: tab && over, over, left, w, max };
   return { open: false, tab, over, left, w, max };
 }
+/** What stands at the right on one ground (lib/chrome.ts GROUND) floats there and takes no column. The conversation gives way by
+ * what its text is missing and no more: not at all in a wide window, then as far to the left as it can go, then it gets
+ * narrower, to 560 px; with less than that the piece lies over it (`over`). `width`: the sheet's; `left`, `rim`: what the text
+ * keeps free at the left and the piece at the right. `l`, `r`: the room the conversation's column leaves at its sides. */
+export function dockState(a: { width: number; left: number; rim: number; want: number; /** a scrollbar that takes room (Windows) */ bar?: number; /** the least its text is left */ least?: number }): { over: boolean; w: number; max: number; l: number; r: number } {
+  // (the conversation's scrollbar stays at the window's edge, the piece beside it; once the conversation gives way its bar comes
+  // with it, and would lie under the piece unless it goes all the way)
+  if (a.bar) { const d = dockState({ ...a, bar: 0, rim: a.rim + a.bar + 6, least: 566 + a.bar }); return d.r ? { ...d, r: Math.max(d.r, d.w + a.rim + a.bar + 8) } : d; }
+  const GAP = 24, fits = Math.floor(Math.min(a.width * 0.6, a.width - a.left - a.rim - GAP - (a.least ?? 560))), over = fits < 320, max = Math.max(PANEL.min, fits);
+  const w = Math.round(over ? a.want : Math.min(max, Math.max(PANEL.min, Number.isFinite(a.want) ? a.want : PANEL.base))), side = w + a.rim + GAP, whole = a.width - a.left - side >= 700;
+  return { over, w, max, l: over || whole ? 0 : Math.max(0, a.left - 28), r: over ? 0 : Math.max(0, whole ? 2 * (side + 350) - a.width : side - 28) };
+}
 /** The choice a click leaves for a conversation: open, or none (shut: its tab, where it has one). */
 export const panelChoice = (open: boolean): boolean | undefined => (open ? undefined : true);
 /** What Esc shuts, the innermost first: an open menu, popover or dialog (each shuts itself), then the work panel over the
@@ -506,6 +518,8 @@ export function demoPanel() {
     ["1440 px, the sidebar dragged to 400: over", st({ project: true, width: 1440, choice: true, side: 400 }), "open+tab+over"],
     ["the sidebar: 248 at first, held between 208 and 400 or a third of the window", [[0, 1440], [100, 1440], [900, 1440], [900, 1020], [NaN, 1440]].map(([k, w]) => sideSize(k, w).w).join(" "), "248 208 400 340 248"],
     ["the terminal at the foot: 280 at first, 300 px of conversation left over it", [[0, 900], [50, 900], [2000, 900], [2000, 400]].map(([k, h]) => termSize(k, h).h).join(" "), "280 120 556 120"],
+    ...([[1560, 300, "300 moves 0"], [1560, 440, "440 moves 66"], [1400, 380, "380 moves 106"], [1240, 300, "300 moves 106"], [1560, 720, "720 moves 626"], [1400, 720, "720 narrower 28+715"], [960, 300, "300 narrower 28+295"], [940, 300, "over"]] as const).map(([width, want, said]): [string, string, string] => {
+      const d = dockState({ width, left: 56, rim: -1, want }); return [`on one ground, a sheet of ${width} px and ${want} at its right`, d.over ? "over" : d.l ? `${d.w} narrower ${d.l}+${d.r}` : `${d.w} moves ${d.r}`, said]; }),
     ["1440 px, shut: centred 214 px in", `${panelState({ project: true, width: 1440 }).left}`, "214"],
     ["1600 px: beside, centred 144 px in", st({ project: true, width: 1600, choice: true }), "open@144"],
     ["1372 px: an 816 px sheet, still beside, centred 30 px in", st({ project: true, width: 1372, choice: true }), "open@30"],

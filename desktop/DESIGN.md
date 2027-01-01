@@ -102,6 +102,50 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
 ## Character
 - Paper and ink: a warm cream canvas, warm near-black text, one accent: Ai, true ai-iro (藍色; tazuna means "reins"),
   unless the user picks another (design review 13; ai-iro, not indigo, since design review 14, S5 of `mockups/v12.html`).
+- One ground for the whole window (2027-01-01, components/Quiet.tsx; Settings › Appearance › Background, `tazuna.ground`): the
+  sidebar, the conversation, the work panel, a side chat and the status bar lie on one colour (`[data-quiet]`: #fbfaf7, #100f0d),
+  with no sheet, no fill and no rule between them; only what is pressed or read as a piece (the message box, a card, a row under
+  the pointer) has a shape. Behind all of it runs one still picture in dots, the reins as folds of cloth. It is clear behind the
+  conversation (a mask, 375 px each side of its middle) and a fifth of itself behind the two sides, so every word keeps 4.5:1
+  over its strongest dot. Automations stands on it as the conversation does; Review goes from edge to edge, so there it is a
+  quarter of itself all over (until 2027-01-01 both had none: they looked like the old window). It is drawn once per size and
+  look, never moves, and is data in the page (the content policy takes no `blob:`).
+  - What one types or clicks into (the message box, a side chat, a subagent's own conversation, a web page, the terminal) has a
+    box; what is only looked at (the sidebar, the card, Work, Subagents) has none, and stands in a haze of the ground's colour.
+  - The sidebar is slim (`Sidebar.tsx` `slim`, the same component and the same parts as the full one, so neither can lack
+    something): 42 px of icons, its words while it is pointed at or has the keyboard, what runs and waits as a dot each, a dot
+    on Automations for what is new. "All conversations" (⌘B) opens the whole list in it, under Search. Nothing beside it moves.
+    Where the list lies over the conversation's words it shuts on a click beside it, on Esc and as one is chosen; where it lies
+    beside them it stays. Settings › Appearance › Sidebar: Full is the column of before.
+  - The conversation's figures stand under the message box and nowhere else (the user, 2027-01-01: alone in a card at the top
+    right they looked empty, and a side chat sent them back to the box anyway). Only while Work stands beside the conversation
+    with its Stats do they fold away, for the Stats say all of them, the cache's warmth and Compact too. They fold in 0.18 s and
+    the row of the subagents' pill over the box with them, so the conversation glides one way and never jumps.
+  - At the right a small card says what the latest message's subagents do, with the files changed over them (from 1300 px beside
+    the sidebar); without subagents there is no card. It grows in its place into Work or Subagents, as tall as what is in it.
+    Only the tab shown says its name. A side chat is a card
+    that grows with the talk; a page and a subagent's conversation take the height. None of them is a column: the conversation
+    gives way by what its text is missing and no more (`dockState` in lib/types.ts: not at all from about 1440 px for Work).
+  - A side chat never takes the panel's button away (in every look). The button puts the side chat aside and opens the panel in
+    its place; the side chat goes on, its button in the header has a dot and brings it back with what was typed. Only its ×
+    ends it, and asks first. Whatever else opens the panel (Changes, a number, All subagents, a terminal) does the same; a page
+    the agent opens by itself does not, the side chat stays in front.
+  - Stats have no boxes and lose nothing (the user: "i definitely still want to keep the full stats data"): Context first, its
+    share, warmth and Compact under it; In, Out, Cost and Calls in two columns, the number largest; then the time to the first
+    token, the speed and the share cached per call, drawn in the ground's own dots: a column of dots is a span of calls, its lit
+    dots go from the span's least to its most, so no spike is lost, and the field under them fades. Pointing at a column or the
+    arrows say its calls and values. Thin lines were tried and looked like the old tiles without their boxes. In "Sheet" they
+    are the tiles of before, and "Rows" (Settings › Appearance › Stats) is the same in both.
+  - The terminal is a card as wide as the message box, under it; a button makes it as wide as the window. A notice stands over
+    the message box then too, not on the terminal's lines.
+  - Everything keeps one distance from the window's edge (`rim` in App.tsx, `--rim`): what has a shape starts 20 px in, on the
+    line of the Mac's traffic lights, words 30 px, the same at the right; the status bar stands 10 px over the window's foot. At
+    28 px the traffic lights stood out to the left of it all. Under 1000 px there is no room for it, nor for the slim sidebar.
+  - "Your picture" (lib/ground.ts) puts one's own behind the window: drawn in the same dots (light parts on dark, dark parts on
+    light), or as it is, in three strengths (16, 26 and 42% of itself), under the same mask. As it is, it rises from the foot of the
+    window and is faint at the top: at 50% all over, the haze round the sidebar and the card stood in it as dark holes. Words keep
+    4.5:1 at the strongest, over a white photo on dark and a black one on light. It stays on this computer, 2560 px at most.
+  "Plain" is the same without the picture; "Sheet" is the look the next point describes, as it was until 0.40.
 - Paper on the desk (design review 10, prototype `mockups/v7.html`): the window is the desk (`desk`); the conversation is one
   sheet on it (`main`, 12 px corners, the `sheet` shadow, 8 px from the window's edges), and so is a side chat or a subagent
   beside it. The sidebar, the work panel and the status bar lie on the desk with no border of their own; the work panel's
@@ -271,7 +315,7 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   gliding there with the panel's slide (its place and the sheet's width move together, the grid's 180 ms; under reduced
   motion it snaps), and back when it shuts: kept at its left edge (design review 12, B3 of `mockups/v9.html`) the text sat
   skewed right, about 340 px of sheet on its left and 40 on its right (design review 14). At 1440 the text keeps its 700 px, 92 px
-  of sheet each side of it at 300. Where the sheet beside a 300 px panel would be under 816 px (a window under 1372 px with
+  of sheet each side of it at 300. Where the sheet beside a 300 px panel would be under 816 px (a window under 1372 px, on one ground 1395, with
   the sidebar, any without it) the panel opens over the conversation instead, on a sheet of its own (the `pop`
   elevation; Esc, a click outside, its button or ⌘\ shut it; focus goes into it and back to what opened it) and
   nothing under it moves (design review 12, B2 of `mockups/v9.html`). Beside or over is the window's choice, never the
@@ -425,7 +469,7 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   the cache's warmth (last: with Compact and a plan's cost words a 700 px row had no room for it at 85%), and never
   wraps. Each is a button (a Tab stop; with the strip above the box, Shift+Tab from the box reaches it): the cost opens the
   conversation's slip from it, the speed the work panel at Stats over this turn, the rest Stats over the conversation
-  (nothing while a side chat or a subagent has the column). The Stats' and the status bar's own
+  (a side chat or a subagent's conversation at the right gives it the place). The Stats' and the status bar's own
   sums, none of its own; none on the start page. Settings › Appearance › Conversation numbers: under the box (the
   default), above it (the same strip along its top), in the status bar (context, cache and "this chat" there, as before
   design review 14), or off; with the strip the status bar has none of them. The work panel's Stats are the one exception
@@ -643,8 +687,8 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   rule the other apps it opens in, the editors installed (VS Code, Cursor, Zed, Windsurf)
   and the system's terminal (the header's own "Open in" until then: one place; the shell's `open_in` command: an existing
   folder, never a macOS package, and an app of its list only, each by its absolute path with a PATH of absolute entries,
-  never a shell; only the terminal starts in the folder); Open terminal here is not offered while a side chat holds the
-  column (closing it would end it). The branch is read again when a command in this folder's terminal ends (a `git switch`
+  never a shell; only the terminal starts in the folder); with a side chat at the right, Open terminal here puts it
+  aside where the terminal stands in the panel. The branch is read again when a command in this folder's terminal ends (a `git switch`
   there; on Windows, whose console does not say, a moment after one is entered). Where Claude keeps the session in a
   worktree (the core's `worktree_isolated`) a chip follows the folder, "Worktree only" with a lock, the branch chip's look;
   its menu says what it means in one line, the worktree's path, and Leave isolation (a message to the agent, "Asks Claude.

@@ -9,7 +9,8 @@ import { asked0, askUsage, cap as capital, usageAnswer, usageExpire, usageState,
 import { andList, matchesWords, onMac, usd } from "../lib/types";
 import { chordSaid } from "../lib/keys";
 import { dryRun, summary, widgets, type UserWidget } from "../lib/widgets";
-import { ACCENT, ACCENTS, LIVE, NUMBERS, PROSE, STATS, TEXT_SIZES, THEME, ZOOM, accentNow, look } from "../lib/chrome";
+import { ACCENT, ACCENTS, GROUND, GROUND_AS, GROUND_AT, SIDEBAR, LIVE, NUMBERS, PROSE, STATS, TEXT_SIZES, THEME, ZOOM, accentNow, groundAs, groundAt, groundNow, look, sidebarNow } from "../lib/chrome";
+import { GROUND_PICTURE, dropGround, groundPicture, keepGround } from "../lib/ground";
 import { Parts } from "./Sep";
 import { PhoneSettings } from "./PhoneSettings";
 import { SyncSettings } from "./SyncSettings";
@@ -135,14 +136,17 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
     const now = box.scrollTop + box.clientHeight >= box.scrollHeight - 2 ? all[all.length - 1] : all.filter((e) => e.getBoundingClientRect().top <= top).pop() ?? all[0]; if (now) setPart(now.dataset.part!); };
   const byHand = () => { chosen.current = false; };
   // how the window looks (lib/chrome.ts keeps and applies it)
-  const readLooks = () => ({ theme: localStorage.getItem(THEME) ?? "system", accent: accentNow(), zoom: localStorage.getItem(ZOOM) ?? "1", prose: localStorage.getItem(PROSE) ?? "serif",
+  const readLooks = () => ({ ground: groundNow(), groundAs: groundAs(), groundAt: groundAt(), sidebar: sidebarNow(), theme: localStorage.getItem(THEME) ?? "system", accent: accentNow(), zoom: localStorage.getItem(ZOOM) ?? "1", prose: localStorage.getItem(PROSE) ?? "serif",
     stats: localStorage.getItem(STATS) === "rows" ? "rows" : "tiles", numbers: localStorage.getItem(NUMBERS) ?? "under", live: localStorage.getItem(LIVE) === "off" ? "off" : "on" });
   const [looks, setLooks] = useState(readLooks);
   // changed here or by the keyboard (the theme, the text size)
   useEffect(() => { const on = () => setLooks(readLooks()); window.addEventListener("tz-looks", on); return () => window.removeEventListener("tz-looks", on); }, []);
-  // seven choices gone on one click: it can be taken back
+  // eight choices gone on one click: it can be taken back
+  const ownPicture = useRef<HTMLInputElement>(null), [picture, setPicture] = useState<string | null | undefined>();
+  useEffect(() => { if (tab !== "Appearance") return; const read = () => void groundPicture().then((p) => setPicture(p ?? null)); read(); window.addEventListener(GROUND_PICTURE, read); return () => window.removeEventListener(GROUND_PICTURE, read); }, [tab]);
+  const choosePicture = async (f?: File) => { if (!f) return; try { await keepGround(f); look(GROUND, "own"); } catch (e) { toast(e instanceof Error ? e.message : String(e), { kind: "error" }); } };
   const resetLooks = () => {
-    const keys = [ACCENT, ZOOM, PROSE, STATS, NUMBERS, LIVE, THEME], before = keys.map((k) => localStorage.getItem(k));
+    const keys = [ACCENT, ZOOM, PROSE, STATS, NUMBERS, LIVE, THEME, GROUND, GROUND_AS, GROUND_AT, SIDEBAR], before = keys.map((k) => localStorage.getItem(k));
     for (const key of keys) localStorage.removeItem(key);
     look(THEME, "system");
     if (before.some((v, i) => v != null && !(keys[i] === THEME && v === "system"))) toast("Appearance is back to the defaults", { key: "looks", action: { label: "Undo", run: () => {
@@ -577,6 +581,28 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
             <Row title="Accent">
               <Swatches label="Accent" value={looks.accent} options={ACCENTS} onChange={(v) => look(ACCENT, v)} />
             </Row>
+            <Row title="Background">
+              <Segmented label="Background" value={looks.ground} options={[["dots", "Dots"], ["own", "Your picture"], ["plain", "Plain"], ["sheet", "Sheet"]]} onChange={(v) => { if (v === "own" && !picture) ownPicture.current?.click(); else look(GROUND, v); }} />
+              <input ref={ownPicture} type="file" accept="image/*" aria-label="A picture for the background" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; void choosePicture(f); }} />
+            </Row>
+            {looks.ground === "own" && <>
+              <Row title="Your picture">
+                <span className="flex items-center gap-2">
+                  {picture && <img src={picture} alt="The picture chosen" className="h-[30px] w-12 flex-none rounded-md object-cover" />}
+                  <button type="button" className={quietButton} onClick={() => ownPicture.current?.click()}>{picture ? "Change…" : "Choose…"}</button>
+                  {picture && <button type="button" className={quietButton} onClick={() => { look(GROUND, "dots"); void dropGround(); }}>Remove</button>}
+                </span>
+              </Row>
+              <Row title="Picture style">
+                <span className="flex items-center gap-2">
+                  <Segmented label="Picture style" value={looks.groundAs} options={[["dots", "In dots"], ["photo", "As it is"]]} onChange={(v) => look(GROUND_AS, v)} />
+                  <Segmented label="Strength" value={looks.groundAt} options={[["soft", "Soft"], ["medium", "Medium"], ["strong", "Strong"]]} onChange={(v) => look(GROUND_AT, v)} />
+                </span>
+              </Row>
+            </>}
+            {looks.ground !== "sheet" && <Row title="Sidebar">
+              <Segmented label="Sidebar" value={looks.sidebar} options={[["slim", "Slim"], ["full", "Full"]]} onChange={(v) => look(SIDEBAR, v)} />
+            </Row>}
             <Row title="Text size">
               <Segmented label="Text size" value={looks.zoom} options={TEXT_SIZES} onChange={(v) => look(ZOOM, v)} />
             </Row>
@@ -585,7 +611,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
             </Row>
             {/* the work panel's Stats: tiles, or rows on the desk (design review 14, S4 of mockups/v12.html) */}
             <Row title="Stats">
-              <Segmented label="Stats" value={looks.stats} options={[["tiles", "Tiles"], ["rows", "Rows"]]} onChange={(v) => look(STATS, v)} />
+              <Segmented label="Stats" value={looks.stats} options={[["tiles", groundNow() === "sheet" ? "Tiles" : "Charts"], ["rows", "Rows"]]} onChange={(v) => look(STATS, v)} />
             </Row>
             {/* the conversation's numbers: the composer's strip, or the status bar, or nowhere (design review 14, mockups/v13.html) */}
             <Row title="Conversation numbers">

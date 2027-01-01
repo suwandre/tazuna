@@ -34,6 +34,7 @@ export type Work = {
   /** a helper's detail in the Subagents tab */ openSub?: (id: string) => void;
   /** the composer's numbers asked for Stats over this scope (`n` counts the asks: each is taken once) */
   statsAsk?: { scope: "turn" | "all"; n: number };
+  /** /compact, where this conversation takes it */ compact?: () => Promise<unknown>;
 };
 export const WorkCtx = createContext<Work>({ files: [], checks: [] });
 
@@ -228,11 +229,11 @@ const EDGES = {
  * and given to `onSize` when the pointer lets go: the transcript does not draw again for each move; `tz-sizing` holds the
  * cursor and takes the transitions off (styles.css), so what is sized follows the pointer and only opening and shutting
  * slide. */
-export function PanelEdge({ of = "panel", w, max, onSize, className }: { of?: keyof typeof EDGES; w: number; max: number; onSize: (w: number) => void; className: string }) {
+export function PanelEdge({ of = "panel", w, max, onSize, live, className }: { of?: keyof typeof EDGES; w: number; max: number; onSize: (w: number) => void; /** each size while it is dragged */ live?: (w: number) => void; className: string }) {
   const { css, min, base, way, up, label } = EDGES[of];
   const me = useRef<HTMLDivElement>(null), drag = useRef<{ x: number; w: number; at: number; frame: number } | null>(null);
   const fit = (v: number) => Math.round(Math.max(min, Math.min(max, v))), at = (e: { clientX: number; clientY: number }) => (up ? e.clientY : e.clientX);
-  const put = (v: number) => { document.documentElement.style.setProperty(css, `${v}px`); me.current?.setAttribute("aria-valuenow", String(v)); };
+  const put = (v: number) => { document.documentElement.style.setProperty(css, `${v}px`); live?.(v); me.current?.setAttribute("aria-valuenow", String(v)); };
   const now = (d: NonNullable<typeof drag.current>) => fit(d.w + way * (d.at - d.x));
   const end = () => {
     const d = drag.current; if (!d) return;
