@@ -10666,11 +10666,19 @@ fn start_choice(base: &Path, probe: bool) -> Option<(models::Choice, String)> {
     Some((c, effort))
 }
 
+/// Whether the conversation's model has been sent something. What the user had made without it (`/image`, `/speak`) asked
+/// only its maker.
+fn has_sent(s: &Session) -> bool {
+    let count = |f: fn(&session::Block) -> bool| s.blocks.iter().filter(|b| f(b)).count();
+    !s.queued.is_empty() || count(|b| matches!(b, session::Block::Prompt(_))) > count(|b| matches!(b, session::Block::Done(d) if d.made))
+}
+
 /// Claude found signed out after the start (that check runs off the start's path, and the start knew nothing yet): a session
 /// that has sent nothing, given no model by the command line or the window, goes on one that can run (design review 14).
+/// Pictures asked for before it was known leave it free to: the chat stayed on a Claude nobody is signed in to (2027-01-01).
 #[inline(never)]
 fn signed_out_start(live: &mut live::Live, s: &Session, a: &Args) -> Option<(f64, serde_json::Value)> {
-    if !may_pick_start(a) || live.provider.is_some() || !s.queued.is_empty() || s.blocks.iter().any(|b| matches!(b, session::Block::Prompt(_))) {
+    if !may_pick_start(a) || live.provider.is_some() || has_sent(s) {
         return None;
     }
     let (c, effort) = start_choice(&labels::dir().ok()?, false)?;
@@ -12919,6 +12927,17 @@ mod tests {
         go.send(true).unwrap();
         assert_eq!(came(), json!({"type": "tazuna_rows", "pcs": [9], "here": false}));
         assert!(reading.try_recv().is_err() && rx.try_recv().is_err(), "nothing was read or said beyond that");
+    }
+
+    #[test]
+    fn pictures_the_user_had_made_are_nothing_sent_to_the_model() {
+        let mut s = super::Session::new("", "");
+        let say = |s: &mut super::Session, e: serde_json::Value| { s.apply(&e, 1.0); super::has_sent(s) };
+        let card = |id: &str| json!({"type": "harness_make", "text": "/image a fox", "made": {"id": id, "kind": "picture", "title": "A fox", "state": "making", "want": 4, "takes": []}});
+        assert!(!super::has_sent(&s) && !say(&mut s, card("made-1")) && !say(&mut s, card("made-2")));
+        assert!(say(&mut s, json!({"type": "harness_user", "text": "Which of them is best?"})), "a message under them is one");
+        assert!(say(&mut s, json!({"type": "result", "subtype": "success"})), "and stays one once it is answered");
+        assert!(say(&mut s, card("made-3")));
     }
 
     #[test]
