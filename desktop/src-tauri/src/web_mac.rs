@@ -265,11 +265,20 @@ pub fn follow(w: &wry::WebView, code: Option<&str>, done: impl FnOnce() + 'stati
 /// The page is not heard, whatever it plays. (WebKit's own switch, as Safari's speaker in a tab uses it; asked for first.)
 pub fn quiet(w: &wry::WebView, on: bool) {
     let v = view(w);
+    // (the checks' window is never heard: probe.rs `unseen`)
+    let on = on || cfg!(feature = "probe");
     // SAFETY: a setter of an option set (1: its sound), called only where the view answers it
     unsafe {
         let has: bool = msg_send![&*v, respondsToSelector: sel!(_setPageMuted:)];
         if has { let _: () = msg_send![&*v, _setPageMuted: isize::from(on)]; }
     }
+}
+
+#[cfg(feature = "probe")]
+pub fn heard_state(w: &wry::WebView) -> isize {
+    let v = view(w);
+    // SAFETY: a getter of an option set, called only where the view answers it
+    unsafe { let has: bool = msg_send![&*v, respondsToSelector: sel!(_mediaMutedState)]; if has { msg_send![&*v, _mediaMutedState] } else { -1 } }
 }
 
 objc2::define_class!(

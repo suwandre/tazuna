@@ -31,9 +31,15 @@ const subscribe = (f: () => void) => { ears.add(f); return () => { ears.delete(f
 export const usePageShown = (tid?: string): boolean => useSyncExternalStore(subscribe, () => !!tid && shown === tid);
 export const pageShown = (tid: string | null) => { if (shown !== tid) { shown = tid; tell(); } };
 /** A picture of the page in its frame, while something of the window's lies over it: the page itself is over all the window
- * draws, so it goes for as long. */
-const stills = new Map<string, string>();
-listen<{ tid: string; src: string | null }>("tazuna-browser-still", ({ payload: { tid, src } }) => { if (src) stills.set(tid, src); else stills.delete(tid); tell(); }).catch(() => {});
+ * draws, so it goes for as long. While the agent works there new ones follow (web.rs `renew`), each shown once it can be drawn:
+ * the frame is never empty between two. */
+const stills = new Map<string, string>(), latest = new Map<string, string | null>();
+listen<{ tid: string; src: string | null }>("tazuna-browser-still", ({ payload: { tid, src } }) => {
+  latest.set(tid, src);
+  const put = () => { if (latest.get(tid) !== src) return; if (src) stills.set(tid, src); else { stills.delete(tid); latest.delete(tid); } tell(); };
+  if (!src || !stills.has(tid)) return put();
+  const next = new Image(); next.src = src; next.decode().then(put, put);
+}).catch(() => {});
 export const useStill = (tid: string): string | undefined => useSyncExternalStore(subscribe, () => stills.get(tid));
 /** A file a page sent, kept in the downloads folder. */
 listen<{ path: string | null; ok: boolean }>("tazuna-browser-saved", ({ payload: { path, ok } }) => { const name = path?.split(/[\\/]/).pop(); toast(ok && name ? `${name} is in your downloads` : "The page's file could not be saved", { kind: ok ? "ok" : "error" }); }).catch(() => {});

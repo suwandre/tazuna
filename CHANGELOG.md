@@ -16,6 +16,16 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.40.1 (2027-01-01): the Browser tab shows what the agent does
+
+What changes for you, in the desktop app:
+
+- **You see what the agent does on a page while it does it.** The steps said "Clicked" and "Took a picture", and the page in the Browser tab stood still: a notice ("tazuna desktop 0.38.0 is out") lay on it, and a picture taken once stood in the page's place until the notice was closed. Notices keep beside the page now, also one you dragged to the right before.
+- **Under a menu or a dialog the page keeps up too.** Its picture there is renewed twice a second while the agent works, and the last one shows the page as the agent left it.
+- **A message you sent to a chat that hangs is not lost when you quit tazuna.** It is back in the box at the next start. Before, it was forgotten after two seconds.
+
+The renewed picture costs about 3% of one processor core on a page that moves all the time, only while something covers the page and the agent works. The terminal app is the same as 0.40.0.
+
 ## 0.40.0 (2027-01-01): one page for every model by job, and a model that looks at pictures
 
 What changes for you:
