@@ -70,10 +70,12 @@ export const BOX = `document.querySelector("[data-composer] textarea:not([aria-h
 // (not while the conversation's model is being set: the button is off until then)
 export const say = async (t) => { await js(`${write(BOX, "HTMLTextAreaElement", t)} return 1`); await later(250); if (!(await until(`const b = document.querySelector("[data-composer] button[aria-label=Send]"); if (!b || b.disabled) return false; b.click(); return true`, 15000))) ok(`"${t}" can be sent`, false, await text()); };
 export const go = (url) => js(`${write(`document.querySelector("[data-address]")`, "HTMLInputElement", url)} b.form.requestSubmit(); return 1`);
+// (these go to a conversation by its row: with the sidebar that always shows them. The others have the slim one, as it comes)
+const ROWS = /[\\/](branches|kept|far)\.mjs$/.test(process.argv[1]) && !process.env.SLIM;
 /** The window with one project, started anew; the project opened in it. */
 export const project = async (dir) => {
   // (on the Mac the window before this one left where its notices were dragged to)
-  await js(`localStorage.removeItem("tazuna.toast-offset"); localStorage.setItem("tazuna.setup", "1"); localStorage.setItem("tazuna.projects", ${JSON.stringify(JSON.stringify([dir]))}); window.__old = true; setTimeout(() => location.reload(), 30); return 1`);
+  await js(`localStorage.removeItem("tazuna.toast-offset"); localStorage.setItem("tazuna.setup", "1"); ${ROWS ? `localStorage.setItem("tazuna.sidebar", "full")` : `localStorage.removeItem("tazuna.sidebar")`}; localStorage.setItem("tazuna.projects", ${JSON.stringify(JSON.stringify([dir]))}); window.__old = true; setTimeout(() => location.reload(), 30); return 1`);
   await until(`return !window.__old && document.querySelector("#root")?.childElementCount > 0`, 15000); await later(1500);
   if (!(await is(() => !!tid(), 15000))) { ok("a conversation", false, await text()); await end(); }
 };

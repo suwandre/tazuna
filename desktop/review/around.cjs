@@ -58,6 +58,8 @@ async function open(browser, { w = 1440, h = 900, theme = 'light', ua = LINUX, r
 }
 const LIVE = 'The retry test fails on CI', ASKS = 'Bump the TLS library';
 
+/** The window is one ground (the look since the dots), not sheets on a desk. */
+const ground = (t) => t.core(() => !!document.querySelector('[data-quiet]'));
 const tests = {
   // the red button, ⌘W and ⌘Q: nothing runs, no word; a reply runs, it asks, and each answer does what it says
   async leave(b) {
@@ -87,7 +89,7 @@ const tests = {
   // the sidebar, the next conversation, the nth, and what ⌘W shuts first
   async keys(b) {
     const t = await open(b, { row: 'Fix the flaky retry test' }), main = () => t.rect('main'), M = 'Control';
-    const x0 = (await main()).x; await t.k.press(`${M}+b`); await t.wait(400); same('the sidebar hides: the sheet has the window', (await main()).x, 8);
+    const x0 = (await main()).x; await t.k.press(`${M}+b`); await t.wait(400); same('the sidebar hides: the sheet has the window', (await main()).x, await ground(t) ? 18 : 8);
     await t.p.locator('[data-side-show]').click(); await t.wait(400); same('its button in the header has it back', (await main()).x, x0);
     const edge = await t.rect("[role=separator][aria-label='Width of the sidebar']"); await t.m.move(edge.x + edge.w - 1, 420); await t.m.down(); await t.m.move(edge.x + 40, 420, { steps: 3 }); await t.m.move(332, 420, { steps: 4 }); await t.wait(60); await t.m.up(); await t.wait(150);
     check('dragged wider', Math.abs((await main()).x - 332) <= 3, await main()); await t.p.reload(); await t.box.waitFor(); await t.wait(500); check('and so after a restart', Math.abs((await main()).x - 332) <= 3, await main());
@@ -105,7 +107,7 @@ const tests = {
   // the terminal along the foot, as wide as the conversation; its button moves it into the work panel and back
   async terminal(b) {
     const t = await open(b, { row: 'Fix the flaky retry test' }), term = t.p.locator('[data-term]'), M = 'Control';
-    await t.k.press(`${M}+j`); await t.wait(900); const m = await t.rect('main'), r = await t.rect('[data-term] section'); check('at the foot, as wide as the sheet', Math.abs(r.w - m.w) <= 1 && r.h === 280 && r.y > m.y + m.h - 1, [r, m]);
+    await t.k.press(`${M}+j`); await t.wait(900); const m = await t.rect('main'), r = await t.rect('[data-term] section'); const wide = await ground(t) ? await t.rect('[data-composer]') : m; check('at the foot, as wide as the sheet (on one ground: as the message box)', Math.abs(r.w - wide.w) <= 1 && Math.abs(r.x - wide.x) <= 1 && r.h === 280 && r.y > m.y + m.h - 1, [r, wide]);
     same('the keyboard is in it', await t.core(() => !!document.activeElement?.closest('.xterm')), true);
     await t.k.press('Control+`'); await t.wait(500); check('put away: the keyboard in the box, the sheet whole', await t.at() === 'Message' && (await t.rect('main')).h > 800, [await t.at(), await t.rect('main')]);
     // what runs in it goes on out of sight, and its end moves nothing (its tab's new name was brought into view, the whole

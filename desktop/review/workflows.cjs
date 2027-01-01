@@ -69,6 +69,8 @@ async function run(browser, theme) {
   await click(p.getByRole('radio', { name: 'Sans', exact: true })); await shot('appearance-custom');
   if (await btn('Reset appearance').count()) await click(btn('Reset appearance'));
   check('reset typography and accent', await p.evaluate(() => !document.documentElement.dataset.accent && !document.documentElement.classList.contains('prose-sans')));
+  // (the default sidebar is the slim one; what follows goes by its rows)
+  await p.evaluate(() => { localStorage.setItem('tazuna.sidebar', 'full'); dispatchEvent(new Event('tz-looks')); });
   if (baseline) { await click(p.getByRole('radio', { name: 'Ai', exact: true })); await click(p.getByRole('radio', { name: 'Serif', exact: true })); }
   await key('Escape');
   await click(p.locator('[title^="Today on this machine"]')); await wait(500);

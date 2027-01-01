@@ -14,7 +14,7 @@ const cores = (given) => {
   const HOME = '/Users/x', APP = '/Users/x/app', WT = '/Users/x/.tazuna/worktrees/app/wt-one';
   // how long each thing takes, a folder whose core cannot start, one that is not trusted, git's answers, messages set for later
   const S = window.__S = { start: 60, read: 40, reply: 300, stop: 60, git: 300, fail: {}, untrusted: {}, unchecked: {}, answer: null, autos: [], choices: null, refuses: null, log: [], cores: {}, ...given };
-  if (!sessionStorage.on) { sessionStorage.on = 1; localStorage.setItem('tazuna.setup', '1'); localStorage.setItem('tazuna.projects', JSON.stringify([APP, WT])); }
+  if (!sessionStorage.on) { sessionStorage.on = 1; localStorage.setItem('tazuna.setup', '1'); localStorage.setItem('tazuna.sidebar', 'full'); localStorage.setItem('tazuna.projects', JSON.stringify([APP, WT])); }
   const sec = () => Math.floor(Date.now() / 1000), u = (i, c, o) => ({ input: i, cache_write: 0, cache_read: c, output: o }), clone = (x) => JSON.parse(JSON.stringify(x));
   const end = (ok, stopped = false) => ({ kind: 'done', ok, secs: 3, turns: 1, cost: 0.01, usage: u(300, 0, 40), stopped }), talk = (q, a) => [{ kind: 'prompt', text: q }, { kind: 'text', text: a, live: false }, end(true)];
   // what is on the disk: the conversations, and the mode each was left in (src/continuity.rs `keep_mode`)
@@ -85,8 +85,8 @@ async function open(browser, given = {}, { w = 1440, h = 900 } = {}) {
   await box.waitFor(); await until(() => p.locator('aside a').count()); await wait(250);
   const row = (s) => p.locator('aside[aria-label=Conversations] a', { hasText: s }).first(), pill = p.locator('button[title^="Permission mode"]').first();
   const t = { p, box, wait, until, row, k: p.keyboard, flat, core: (f, a) => p.evaluate(f, a), text: async () => flat(await p.locator('main').innerText()),
-    // (the start page names the last conversations too: which one is on screen, its header says)
-    title: async () => flat(await p.locator('main > header').innerText()),
+    // (the start page names the last conversations too: which one is on screen, its header says, out of sight under Review too)
+    title: async () => flat(await p.locator('main > header').evaluate((h) => h.innerText || h.textContent)),
     log: (what) => p.evaluate((what) => window.__S.log.filter((x) => x[0] === what).map((x) => x[1]), what), sent: async () => (await t.log('send')).map((m) => m.text),
     // to one of the list, until its messages are there; a message; a mode, and the one the pill says
     to: async (s) => { await row(s).click(); await until(() => p.evaluate((s) => Object.values(window.__S.cores).some((c) => c.blocks.some((b) => b.text === s)), s)); await until(() => pill.count()); await wait(150); }, send: async (s) => { await box.fill(s); await box.press('Enter'); await wait(60); },

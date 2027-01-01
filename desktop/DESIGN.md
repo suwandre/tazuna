@@ -115,8 +115,9 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   - The sidebar is slim (`Sidebar.tsx` `slim`, the same component and the same parts as the full one, so neither can lack
     something): 42 px of icons, its words while it is pointed at or has the keyboard, what runs and waits as a dot each, a dot
     on Automations for what is new. "All conversations" (⌘B) opens the whole list in it, under Search. Nothing beside it moves.
-    Where the list lies over the conversation's words it shuts on a click beside it, on Esc and as one is chosen; where it lies
-    beside them it stays. Settings › Appearance › Sidebar: Full is the column of before.
+    Where the list lies over the conversation's words it is a card, as a menu is (its haze faded their first letters), and shuts
+    on a click beside it, on Esc, as one is chosen and as what opens at the right moves the words under it; where it lies beside
+    them it stays. Settings › Appearance › Sidebar: Full is the column of before.
   - The conversation's figures stand under the message box and nowhere else (the user, 2027-01-01: alone in a card at the top
     right they looked empty, and a side chat sent them back to the box anyway). Only while Work stands beside the conversation
     with its Stats do they fold away, for the Stats say all of them, the cache's warmth and Compact too. They fold in 0.18 s and
@@ -126,6 +127,7 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
     Only the tab shown says its name. A side chat is a card
     that grows with the talk; a page and a subagent's conversation take the height. None of them is a column: the conversation
     gives way by what its text is missing and no more (`dockState` in lib/types.ts: not at all from about 1440 px for Work).
+    Under a whole page, Review or Automations, they are out of sight, for the ground hides nothing, and come back as they were.
   - A side chat never takes the panel's button away (in every look). The button puts the side chat aside and opens the panel in
     its place; the side chat goes on, its button in the header has a dot and brings it back with what was typed. Only its ×
     ends it, and asks first. Whatever else opens the panel (Changes, a number, All subagents, a terminal) does the same; a page

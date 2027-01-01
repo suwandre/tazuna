@@ -690,7 +690,7 @@ body:has(> #root > [data-quiet]) { background: #fbfaf7; } .dark body:has(> #root
 .tz-quiet-dots[data-photo] { image-rendering: auto; background-position: center; opacity: .26; } .tz-quiet-dots[data-photo][data-at=soft] { opacity: .16; } .tz-quiet-dots[data-photo][data-at=strong] { opacity: .42; }
 /* a whole page over the conversation stands on the same ground: Automations in the conversation's own column, so the picture is as
    it was; Review from edge to edge, so there it is a quarter of itself all over */
-[data-quiet][data-still] main > :not(section) { visibility: hidden; }
+[data-quiet][data-still] main > :not(section), [data-quiet][data-still] .tz-dock { visibility: hidden; }
 [data-quiet] main > section.bg-main { background: none; }
 [data-still=review] > .tz-quiet-dots { --m-mid: none; --m-side: none; opacity: .25; } [data-still=review] > .tz-quiet-dots[data-photo] { opacity: .08; }
 /* (words on it keep 4.5:1, over a white photo too; a softer edge, as there is no ground between dots to hide it) */
@@ -708,9 +708,12 @@ body:has(> #root > [data-quiet]) { background: #fbfaf7; } .dark body:has(> #root
 /* what one types or clicks into (the message box, a side chat, a subagent's own conversation, a page, the terminal) has a box;
    what is only looked at (the rail, the card, Work, Subagents) has none */
 /* the conversation gives way to what stands at the right, and its terminal with it */
-[data-quiet] :is(main > :not(header), [data-term]:not([data-term=wide])) { margin-left: var(--shift-l, 0px); margin-right: var(--shift-r, 0px); transition: margin .18s cubic-bezier(.2, 0, 0, 1), height .18s cubic-bezier(.2, 0, 0, 1), visibility .18s; }
+[data-quiet] :is(main > :not(header), [data-term]:not([data-term=wide])) { margin-left: var(--shift-l, 0px); margin-right: var(--shift-r, 0px); transition: margin .18s cubic-bezier(.2, 0, 0, 1), padding .18s cubic-bezier(.2, 0, 0, 1), height .18s cubic-bezier(.2, 0, 0, 1), visibility var(--late, 0s); }
+/* out of sight only once it is away, back in sight at once: what is still hidden does not take the keyboard */
+[data-quiet][data-still] main > :not(section), [data-quiet] [data-term][inert] { --late: .18s; }
 .tz-sizing [data-quiet] :is(main > :not(header), [data-term]), .tz-sizing .tz-quiet-dots { transition: none; }
-/* (its own share of the room is counted from the sheet's width, not from what the margins leave) */
+/* (its own share of the room is counted from the sheet's width, not from what the margins leave, and glides with them: at once at
+   its end it left the message box 30 px for a moment) */
 [data-quiet] .tz-keep > .tz-col { padding-left: max(var(--tz-pad, 0px), calc(50% - 378px - (var(--shift-l, 0px) + var(--shift-r, 0px)) / 2)); padding-right: max(var(--tz-pad, 0px), var(--tz-sbw, 0px), calc(50% - 378px - (var(--shift-l, 0px) + var(--shift-r, 0px)) / 2)); }
 [data-quiet] { --term-gap: 18px; }
 [data-quiet] [data-term] > section { left: var(--in-l, 0px); right: 8px; width: min(700px, calc(100% - var(--in-l, 0px) - 64px)); margin: 0 auto !important; border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: none !important; }
@@ -720,6 +723,8 @@ body:has(> #root > [data-quiet]) { background: #fbfaf7; } .dark body:has(> #root
 [data-quiet] .tz-dock[data-foot] { bottom: calc(var(--tz-term-h) + 24px); }
 .tz-dock > * { pointer-events: auto; } .tz-dock > :first-child { min-height: 0; max-height: 100%; } .tz-dock[data-tall] > :first-child { height: 100%; }
 .tz-dock[data-tall] > :first-child > div { height: 100%; }
+/* (as tall as what is in it, and never taller than its room: then it scrolls. Beside the sheet its width alone may not give way) */
+.tz-dock:not([data-tall]) > :first-child > div { flex: 0 1 auto; }
 .tz-dock aside[data-side] { width: 100%; margin: 0; max-height: 100%; background: var(--card); border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: none !important; --main: var(--card); --color-main: var(--card); }
 .tz-dock aside[data-side] > .border-b { height: 42px; }
 .tz-dock aside[data-side] > .px-3:last-child { padding-bottom: 12px; }
@@ -751,7 +756,7 @@ body:has(> #root > [data-quiet]) { background: #fbfaf7; } .dark body:has(> #root
 /* (with the conversation's words right beside it the picture is clear there anyway, and its haze lay on their first letters) */
 [data-near] .tz-quiet-rail:not(:is(:hover, :has(:focus-visible), [data-open])) { background: none; box-shadow: none; }
 /* where its words would lie on the conversation's it is a card over them, as a menu is */
-@media (max-width: 1299px) { [data-quiet] .tz-quiet-rail:is(:hover, :has(:focus-visible), [data-open]) { background: var(--pop); box-shadow: var(--shadow-pop); } }
+[data-tight] .tz-quiet-rail:is(:hover, :has(:focus-visible), [data-open]) { background: var(--pop); box-shadow: var(--shadow-pop); }
 [data-still=review] .tz-quiet-rail:is(:hover, :has(:focus-visible), [data-open]) { background: var(--pop); box-shadow: var(--shadow-pop); }
 .tz-qpart { display: flex; flex: none; flex-direction: column; gap: 2px; } .tz-qpart:empty { display: none; } .tz-qchats { flex: 0 1 auto; min-height: 0; overflow: hidden auto; scrollbar-width: none; }
 .tz-qpart :is(button, a) { display: flex; flex: none; align-items: center; gap: 0; width: 258px; min-height: 32px; padding: 0; border-radius: 9px; color: var(--muted); font-size: 13px; text-align: left; white-space: nowrap; overflow: hidden; }

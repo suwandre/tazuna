@@ -2247,6 +2247,13 @@ const SHEET = process.env.GROUND === "sheet";
         await press("*='work panel'"); const shut = await at(); await press("^='Side chat'"); const open2 = await at();
         await q.getByRole("textbox", { name: "Side message" }).fill("And shorter ones"); await press("*='work panel'"); const aside = await at(); await press("^='Side chat'"); const back = await at(), words = await q.getByRole("textbox", { name: "Side message" }).inputValue();
         ok(shut.box && !shut.stats && open2.side && open2.box && open2.panel === "false" && !aside.side && aside.stats && /still open/.test(aside.chat) && back.side && !back.stats && words === "And shorter ones", `aside: ${JSON.stringify([shut, open2, aside, back, words])}`); });
+      // a whole page over the conversation: nothing of what stands at the right shows through the ground it stands on, and it is
+      // there as it was afterwards (a side chat lay half under Automations, 758 px wide, and Work under Review, 2027-01-01)
+      await step(q, `${T}-under-page`, async () => { const seen = (l) => q.evaluate((l) => { const e = document.querySelector(`aside[aria-label='${l}']`), r = e?.getBoundingClientRect(); return e ? [getComputedStyle(e).visibility, Math.round(r.width), Math.round(r.left)] : null; }, l), out = [];
+        for (const what of ["Side chat", "The work"]) { if (what === "The work") { await q.locator("main > header button[aria-label*='work panel']").click(); await q.waitForTimeout(500); }
+          const was = await seen(what); await side(q).getByRole("button", { name: /^Automations/ }).first().click(); await q.waitForTimeout(600); const under = await seen(what), page = await q.locator("section[aria-label=Automations]").count();
+          await q.screenshot({ path: `${OUT}/${T}-under-page-${what.replace(/ /g, "-")}.png` }); await esc(q); await q.waitForTimeout(500); out.push([was, under, page, await seen(what)]); }
+        ok(out.every(([was, under, page, back]) => was?.[0] === "visible" && page === 1 && under[0] === "hidden" && under[1] === was[1] && back.join() === was.join()), `under Automations: ${JSON.stringify(out)}`); });
       await c2.close();
     }
     if (process.env.ONLY === "cmp") { fs.writeFileSync(`${OUT}/log.txt`, log.join("\n")); console.log(log.filter((l) => !l.startsWith("ok")).join("\n") || "every step ok"); await browser.close(); if (log.some((l) => l.startsWith("FAIL"))) process.exitCode = 1; return; }

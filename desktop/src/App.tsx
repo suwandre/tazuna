@@ -1938,13 +1938,15 @@ export default function App() {
   // one ground for the whole window; the rail where the sidebar is folded, the card where there is room for it beside the column
   const over = !!reviewing || !!auto;
   // what stands at the right on one ground, and how far the conversation gives way to it (`--shift-l`, `--shift-r`)
-  const piece = !dock || over || col.over ? null : agentHere ? dockOf(440) : side ? dockOf(380) : panelOpen ? dock : null;
+  // (under a whole page, Review or Automations, it is out of sight and as wide as it was: nothing of it is laid out anew)
+  const put = !dock || col.over ? null : agentHere ? dockOf(440) : side ? dockOf(380) : panelOpen ? dock : null, piece = over ? null : put;
   const giveWay = (d: { l: number; r: number } | null) => { for (const [k, v] of [["--shift-l", d?.l], ["--shift-r", d?.r]] as const) document.documentElement.style.setProperty(k, `${v ?? 0}px`); };
   useLayoutEffect(() => giveWay(piece), [piece?.l, piece?.r]);
   // the rail's list lies over the conversation's words: it shuts on a click beside it, on Esc, and as a conversation is
   // chosen. Where it lies beside them it stays until it is shut
-  const textAt = Math.max((piece?.l ?? 0) + 28, ((piece?.l ?? 0) + sheetW - (piece?.r ?? 0)) / 2 - 350) + free.l + 8, listOver = slim && listOn && (over || textAt < 332);
-  useEffect(() => { if (listOver) setListOn(false); }, [active, !!auto]);
+  const textAt = Math.max((piece?.l ?? 0) + 28, ((piece?.l ?? 0) + sheetW - (piece?.r ?? 0)) / 2 - 350) + free.l + 8, tight = slim && textAt < 332, listOver = listOn && slim && (over || tight);
+  // (and as what opens at the right moves the words under it)
+  useEffect(() => { if (listOver) setListOn(false); }, [active, !!auto, !!side, !!agentHere, panelOpen]);
   useEffect(() => {
     if (!listOver) return;
     const away = (e: MouseEvent) => { if (!(e.target as Element).closest?.("[data-slim], [role=menu], [role=dialog], dialog")) setListOn(false); };
@@ -2403,7 +2405,7 @@ export default function App() {
     <JobsCtx.Provider value={jobs}><ChatsCtx.Provider value={chats}><FarPagesCtx.Provider value={farPages}><PicturesCtx.Provider value={pictures}><OnCtx.Provider value={pcHere ? shortName(pcHere.name) : null}>
     {/* paper on the desk (design review 10; subtle tactile desk fiber grain since review 24, S4): the window is the desk;
         the conversation (and a side chat or subagent beside it) is a smooth sheet on it */}
-    <div data-quiet={quiet ? ground : undefined} data-near={(slim && textAt < 118) || undefined} data-still={reviewing ? "review" : auto ? "auto" : undefined} style={quiet ? { "--rim": `${rim}px`, "--free-l": `${free.l}px`, "--free-r": `${free.r}px`, "--top-r": rim ? "3px" : "16px", "--sb": sbw ? `${sbw + 6}px` : "0px" } as CSSProperties : undefined} className="tz-desk-grain tz-frame flex h-screen flex-col bg-desk">
+    <div data-quiet={quiet ? ground : undefined} data-near={(slim && textAt < 118) || undefined} data-tight={tight || undefined} data-still={reviewing ? "review" : auto ? "auto" : undefined} style={quiet ? { "--rim": `${rim}px`, "--free-l": `${free.l}px`, "--free-r": `${free.r}px`, "--top-r": rim ? "3px" : "16px", "--sb": sbw ? `${sbw + 6}px` : "0px" } as CSSProperties : undefined} className="tz-desk-grain tz-frame flex h-screen flex-col bg-desk">
     {(ground === "dots" || ground === "own") && <QuietDots left={sideOn && !narrow ? bar.w + free.l : 0} own={ground === "own" ? { as: groundAs(), at: groundAt() } : undefined} />}
     {/* no level of its own: a dialog in it has to lie over the status bar too */}
     <div data-tauri-drag-region className="tz-frame relative grid min-h-0 flex-1"
@@ -2616,10 +2618,10 @@ export default function App() {
         {termOn && <PanelEdge of="term" w={term.h} max={term.max} onSize={(h) => { setTermKept(h); localStorage.setItem(TERM_H, String(h)); }} className="top-0 h-3 before:top-[3.5px]" />}
       </div>}
       </div>
-      {agentHere && !col.over ? <div data-fades={dock ? "" : "under"} data-foot={footWide} style={piece ? { width: piece.w } : undefined} className={dock ? "tz-dock" : "tz-frame flex min-h-0 min-w-0 justify-end"}><Part name="The subagent’s panel" onClose={() => setAgent(null)}><AgentPanel key={agentHere.call} view={agentViews[agentHere.call] ?? null} task={agentTask} sub={agentSub} running={agentRunning}
+      {agentHere && !col.over ? <div data-fades={dock ? "" : "under"} data-foot={footWide} style={put ? { width: put.w } : undefined} className={dock ? "tz-dock" : "tz-frame flex min-h-0 min-w-0 justify-end"}><Part name="The subagent’s panel" onClose={() => setAgent(null)}><AgentPanel key={agentHere.call} view={agentViews[agentHere.call] ?? null} task={agentTask} sub={agentSub} running={agentRunning}
           title={agentSub?.title || agentTask?.description || String(agentStep?.input?.description ?? "")} onClose={() => setAgent(null)}
           onStop={agentSub || agentTask ? () => { core.taskStopIn(agentHere.tid, (agentSub ?? agentTask)!.id).catch(() => {}); } : undefined} /></Part></div>
-        : side && !col.over ? <div data-fades={dock ? "" : "under"} data-foot={footWide} style={piece ? { width: piece.w } : undefined} className={dock ? "tz-dock" : "tz-frame flex min-h-0 min-w-0 justify-end"}><Part name="The side chat"><SideChat key={side.tid} view={side.view} draft={side.draft!} closeRequest={sideCloseRequest} onClose={discardSide} onStop={() => core.interruptIn(side.tid)}
+        : side && !col.over ? <div data-fades={dock ? "" : "under"} data-foot={footWide} style={put ? { width: put.w } : undefined} className={dock ? "tz-dock" : "tz-frame flex min-h-0 min-w-0 justify-end"}><Part name="The side chat"><SideChat key={side.tid} view={side.view} draft={side.draft!} closeRequest={sideCloseRequest} onClose={discardSide} onStop={() => core.interruptIn(side.tid)}
           onSend={(text) => core.sendIn(side.tid, text)} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always, id: side.view?.asking?.id })} onChoices={(answers) => core.opIn(side.tid, { op: "answer", answers, id: side.view?.asking?.id })} /></Part></div>
         : panelOpen && !col.over && <div data-fades={dock ? "" : "under"} data-foot={footWide} data-tall={panelTab === "web" || panelTab === "term" || undefined} className={dock ? "tz-dock" : "relative flex min-h-0"}><div className={dock ? "flex min-h-0 flex-col" : "tz-frame flex min-h-0 min-w-0 flex-1 justify-end"}><WorkPanel onShut={dock ? () => togglePanel() : undefined} tab={panelTab} onTab={chooseTab} folder={folder} tid={active} pc={pcPanel} onAsk={(text) => setDraft({ text, n: Date.now() })} subs={subsTab} narrow={col.w < 300} onMoveTerm={termAt === "side" ? moveTerminal : undefined}>
             <WorkCtx.Provider value={work}><Part name="The work panel"><Rail usage={usage} data={data} messages={messages} /></Part></WorkCtx.Provider></WorkPanel></div>

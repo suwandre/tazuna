@@ -60,7 +60,7 @@ async function shell(s) {
 }
 const inPage = ([projects, theme]) => {
   Object.defineProperty(navigator, "userAgent", { get: () => "Mozilla/5.0 (X11; Linux x86_64) Chrome/140" });
-  if (!localStorage.getItem("tazuna.setup")) { localStorage.setItem("tazuna.setup", "1"); localStorage.setItem("tazuna.projects", JSON.stringify(projects)); localStorage.setItem("tazuna.theme", theme); }
+  if (!localStorage.getItem("tazuna.setup")) { localStorage.setItem("tazuna.setup", "1"); localStorage.setItem("tazuna.projects", JSON.stringify(projects)); localStorage.setItem("tazuna.theme", theme); localStorage.setItem("tazuna.sidebar", "full"); /* (the chats are found by their rows) */ }
   const h = {}, cbs = {}; let n = 0;
   new EventSource("/events").onmessage = (e) => { const ev = JSON.parse(e.data); for (const id of h[ev.event] || []) cbs[id]({ event: ev.event, id: 1, payload: ev.payload }); };
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };

@@ -140,7 +140,7 @@ const tests = {
     await t.out(`\x1b[2J\x1b[Hsee ${link}. ok\nwide 日本語 https://example.com/x\naaaa bbbb cccc dddd eeee ffff gggg hhhh NEEDLE iiii\n`); await t.wait(200);
     const click = async (s, x) => { const r = await t.line(s).boundingBox(); await t.p.mouse.move(r.x + x, r.y + 8); await t.wait(150); await t.p.mouse.click(r.x + x, r.y + 8); await t.wait(); return t.core(() => window.__core.links.splice(0)); };
     same('a long link whole from its first row', await click('see https', 90), [link]);
-    same('and from its last', await click('#frag', 14), [link]);
+    same('and from its last', await click(/\. ok/, 14), [link]); // (how it breaks is the panel's width)
     same('one after wide letters', await click('日本語', 160), ['https://example.com/x']);
     same('nothing beside them', await click('wide', 8), []);
     await t.core(() => window.dispatchEvent(new Event('tazuna-term-find'))); await t.wait();
@@ -361,7 +361,10 @@ const tests = {
     await t.k.press('Enter'); await t.wait(250); check('back: the same row, where it was', (await top()) === was && /^Check the CI runner/.test(await t.at()), [await top(), was, await t.at()]);
     // one opened from the pill over the box: Back goes to its own row, not to the one before
     await t.core(() => { document.querySelector('#tz-panel-subs .overflow-y-auto').scrollTop = 0; });
-    await t.p.locator('main button[aria-haspopup=dialog]', { hasText: /running/ }).click(); await t.wait(200); await t.p.getByRole('dialog', { name: 'Subagents since your last message' }).getByRole('button', { name: /Run the e2e suite|Review the diff/ }).last().click(); await t.wait(250); const title = await s.locator('h3').innerText();
+    // (on one ground the pill is put away beside an open Subagents tab: there, from the list)
+    const from = await t.core(() => !!document.querySelector('[data-quiet]')) ? s : t.p.getByRole('dialog', { name: 'Subagents since your last message' }), pill = t.p.locator('main button[aria-haspopup=dialog]', { hasText: /running/ });
+    if (from === s) same('no pill beside the tab that says it', await pill.isVisible(), false); else { await pill.click(); await t.wait(200); }
+    await from.getByRole('button', { name: /Run the e2e suite|Review the diff/ }).last().click(); await t.wait(250); const title = await s.locator('h3').innerText();
     await s.getByRole('button', { name: 'Subagents', exact: true }).click(); await t.wait(250); check('back from another: that one\'s row', (await t.at()).startsWith(title.slice(0, 30)) && !title.startsWith('Check the CI'), [title, await t.at()]);
     await t.done();
   },
