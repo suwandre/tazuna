@@ -5,7 +5,6 @@ import type { Computers } from "./computers";
 import { farPageIs, type FarPage } from "./farpages";
 import type { Asked } from "./onpage";
 import type { Automations, Draft } from "./automations";
-import type { Ears } from "./hearing";
 import { savedPick, type StartPick } from "./startPick";
 import type { Question } from "./asking";
 import type { PhoneState } from "./phone";
@@ -272,8 +271,6 @@ export type Settings = { providers: Provider[]; data_any: boolean; route: boolea
   reasoning_as_text?: "auto" | "off" | "on";
   /** whether the agent may look up a project's earlier conversations (core 0.13.0 on) */
   recall?: boolean;
-  /** a model that listens for those that cannot hear (absent: a core before it) */
-  ears?: Ears | null;
   /** the models for single jobs: pictures, voices, finding by meaning (lib/making.ts) */
   jobs?: import("./making").Jobs | null;
   /** whether a paused Claude conversation's cache is kept warm (absent: a core before it) */
@@ -624,8 +621,6 @@ export const core = {
   /** reasoning as text where a provider drops it: auto (the default), off or on; taken as each own-loop engine starts */
   setRecall: (on: boolean) => to("op", { msg: { op: "recall", on } }),
   /** who listens: played a test sound first (the answer is the next settings) */
-  pickEars: (id: string) => to("op", { msg: { op: "ears", pick: id } }),
-  setEars: (on: boolean) => to("op", { msg: { op: "ears", on } }),
   /** what is picked for each job: asked as a conversation opens (`onJobs`), and in each settings answer */
   askJobs: () => to("op", { msg: { op: "jobs", ask: true } }),
   pickJob: (job: string, pick: string | null) => to("op", { msg: { op: "jobs", job, pick } }),

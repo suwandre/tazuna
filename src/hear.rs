@@ -168,13 +168,6 @@ pub fn set_on(on: bool) -> Result<(), String> {
 /// The one a test sound is being played to.
 static TRYING: Mutex<Option<String>> = Mutex::new(None);
 
-/// The setting as the window draws it (desktop/src/lib/hearing.ts, `Ears`). Who could listen is looked up only while it is on.
-pub fn view(all: impl FnOnce() -> Vec<Choice>) -> Value {
-    let v = kept(setting_file());
-    let ears = if v["on"] == true { ears(&all()) } else { vec![] };
-    shown(&v, &few(ears, &v), TRYING.lock().unwrap().as_deref())
-}
-
 /// Not the same model at seven providers: three of each it may still work on, and the ones that did not hear it.
 fn few(ears: Vec<Ear>, v: &Value) -> Vec<Ear> {
     let mut of: std::collections::HashMap<String, u8> = Default::default();
@@ -218,7 +211,7 @@ fn as_job(v: &Value, ears: &[Ear], trying: Option<&str>) -> Value {
     }).collect();
     let mut j = json!({"id": "hear", "pick": pick, "models": models});
     if let Some(t) = trying { j["trying"] = json!(t) }
-    if let Some(l) = v["last"].as_str().and_then(|id| ears.iter().find(|e| e.id == id)) && let Some(why) = no(l) { j["failed"] = json!({"name": l.name, "why": why}) }
+    if let Some(l) = v["last"].as_str().and_then(|id| ears.iter().find(|e| e.id == id)) && let Some(why) = no(l) { j["failed"] = json!({"name": l.name, "via": l.via, "why": why}) }
     j
 }
 
@@ -898,7 +891,7 @@ mod tests {
         // the same as a job: who was tried last and not taken is named, until another is or it is off
         keep(f.clone(), |v| v["last"] = json!(b.id)).unwrap();
         let j = as_job(&kept(f.clone()), &[a.clone(), b.clone()], Some(&a.id));
-        assert_eq!((&j["pick"], &j["trying"], &j["failed"]), (&json!(a.id), &json!(a.id), &json!({"name": b.name, "why": "the test sound never reached it"})), "{j}");
+        assert_eq!((&j["pick"], &j["trying"], &j["failed"]), (&json!(a.id), &json!(a.id), &json!({"name": b.name, "via": b.via, "why": "the test sound never reached it"})), "{j}");
         assert_eq!((&j["models"][0]["says"], &j["models"][1]["says"], &j["models"][0]["unit"]), (&json!("31 of 32 details right in our test"), &json!("the test sound never reached it"), &json!("a recording")));
         keep(f.clone(), |v| { v["on"] = json!(false); v["last"] = Value::Null }).unwrap();
         let j = as_job(&kept(f.clone()), &[a.clone(), b.clone()], None);

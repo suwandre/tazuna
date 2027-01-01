@@ -15,9 +15,7 @@ import { PhoneSettings } from "./PhoneSettings";
 import { SyncSettings } from "./SyncSettings";
 import { CopyMark, useCopy } from "./Copied";
 import { accentButton, Segmented, Swatches, dialogShell, quietButton, Switch } from "./Controls";
-import { EarsRow } from "./Ears";
 import { JOBS_TAB, JobSettings, partsOf } from "./Jobs";
-import { jobOf } from "../lib/making";
 import { SUBAGENTS, type TeamChange } from "./SubagentSettings";
 import { ClaudeButtons, ClaudeNote, useClaude } from "./Setup";
 import { ShortcutKeys } from "./ShortcutKeys";
@@ -613,7 +611,6 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
                 {saving("recall")}
                 <Switch label="Look up earlier conversations" on={(waiting.recall ?? keptNow(st).recall) === "on"} onChange={(on) => keep("recall", on ? "on" : "off", () => core.setRecall(on))} />
               </Row>}
-              {st.ears && !jobOf(st.jobs, "hear") && <EarsRow ears={st.ears} onPick={(id) => void core.pickEars(id)} onOn={(on) => void core.setEars(on)} onProviders={() => setTab("Providers")} />}
               {st.autocompact !== undefined && <Row title="Auto-compact" note={<>Summarise older turns automatically once context reaches this share of the window.{notSaved("compact")}</>}>
                 {saving("compact")}
                 {/* a percent of the user's own, written in its file, is a key of its own: nothing was chosen */}

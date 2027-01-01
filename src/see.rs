@@ -271,7 +271,7 @@ fn shown(v: &Value, mut all: Vec<Eye>, blind: usize, trying: Option<&str>) -> Va
     let mut j = json!({"id": "see", "pick": pick.as_ref().map(|p| &p.id), "models": models, "blind": blind});
     if let Some(t) = trying { j["trying"] = json!(t) }
     // (the last one tried and not taken, until another is)
-    if let Some(l) = v["last"].as_str().and_then(|id| all.iter().find(|e| e.id == id)) && let Some(why) = no(l) { j["failed"] = json!({"name": l.name, "why": why}) }
+    if let Some(l) = v["last"].as_str().and_then(|id| all.iter().find(|e| e.id == id)) && let Some(why) = no(l) { j["failed"] = json!({"name": l.name, "via": l.via, "why": why}) }
     j
 }
 

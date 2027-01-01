@@ -12,7 +12,7 @@ export type JobId = "picture" | "video" | "music" | "voice" | "write" | "see" | 
 export type JobModel = { id: string; name: string; via: string; price: number | null; unit: string; best?: boolean; about?: string; last?: number; edits?: boolean; change?: number | null; needs?: boolean; says?: string; off?: string; /** a voice's model that names no voices: it reads in its own */ unnamed?: boolean };
 /** `trying`: the one a picture or a sound is being tried on before it is taken; `failed`: the last one that did not pass;
  * `blind`: how many of your models cannot do it and are not listed. */
-export type Job = { id: JobId; pick: string | null; models: JobModel[]; trying?: string | null; failed?: { name: string; why: string } | null; blind?: number };
+export type Job = { id: JobId; pick: string | null; models: JobModel[]; trying?: string | null; failed?: { name: string; via?: string; why: string } | null; blind?: number };
 /** `ask_from`: what it asks you before, in dollars (0: always, null: never). `kept`: the files made so far, and their folder. */
 export type Jobs = { ask_from: number | null; list: Job[]; kept?: { files: number; bytes: number; dir: string } };
 

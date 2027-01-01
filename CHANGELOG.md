@@ -16,6 +16,27 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Not released yet: one page for every model by job, and a model that looks at pictures
+
+What changes for you:
+
+- **Settings has one page for who does what: Models by job.** Subagents, who sees and hears, who makes pictures, voices and music, and what it costs, with the parts named on the left. "Listen to recordings" moved there from General; what you had picked stays picked.
+- **A model that sees can look at pictures for one that can't** (GLM 5.3, DeepSeek V4.1 Flash at Mortera). Pick one under What a picture shows, or right under a picture you attach. It has to read a test picture first. Off until you pick one; Claude, GPT and other models that see are never told of it. In the terminal app: `/see`.
+- **You say when a role of a `/build` runs**: when it helps, at the end of every build, or only when you ask. For the reviewer and the roles you add yourself; also `/subagents tester when end`.
+- **A `/build` says what it does before its plan is there**: "Reading the project first, then the plan".
+- **The receipt says what a model was paid for.** On a plan it said "for listening" of a picture that was made.
+- Every model that hears is listed now, not three of each.
+
+Measured (2027-01-01), a small real `/build` (a word counter in two files with tests) with a tester as a role of its own, Claude leading on Opus 5.6 low, one run each:
+
+| When the tester runs | Called | Time | Cost at API prices |
+|---|---|---|---|
+| at the end of every build | once, as the last step; what it found was repaired | 2.8 min | $0.46 |
+| only when asked, not named | never | 1.0 min | $0.18 |
+| only when asked, named in the message | once | 2.9 min | $0.52 |
+
+So a role at the end of every build is a real cost on a small job: two and a half times here. Looking at pictures: a free model at Mortera read the test picture in 7 s and described a slide for GLM 5.3 at no cost. Which model describes best is not tested.
+
 ## Not released yet: speech to text, and every provider's pictures, voices and music
 
 What changes for you:

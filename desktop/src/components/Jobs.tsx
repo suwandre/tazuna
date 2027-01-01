@@ -43,7 +43,7 @@ function Pick({ job, name, onPick, onProviders }: { job: Job; name: string; onPi
     <span className="flex w-[196px] flex-col items-stretch gap-[3px]">
       <button type="button" disabled={!!trying} aria-haspopup="dialog" aria-expanded={open} aria-label={`${name}: ${trying ? "trying " : ""}${m?.name ?? none}`} onClick={(e) => { e.currentTarget.focus(); /* (WebKit gives a clicked button no focus to come back to) */ setOpen(true); }} className={`${quietButton} flex items-center gap-1.5`}>
         <span className={`min-w-0 flex-1 truncate text-left ${m ? "" : "text-muted"}`}>{m?.name ?? none}</span>{trying ? <LoaderCircle size={13} strokeWidth={1.75} className="flex-none animate-spin text-live" /> : <ChevronDown size={13} strokeWidth={1.5} className="flex-none text-faint" />}</button>
-      {trying ? <span role="status" aria-label={trySaid(job, trying)} className="tz-fade px-1 text-right text-[11.5px] text-muted">{job.id === "hear" ? "Playing it a test sound" : "Showing it a test picture"}</span> : m && <span className="tz-fade truncate px-1 text-right text-[11.5px] tabular-nums text-faint" title={`through ${m.via}, ${priceOf(m)}`}>{m.price === 0 ? <span className="text-ok">Free</span> : priceOf(m)}</span>}
+      {trying ? <span role="status" aria-label={trySaid(job, trying)} className="tz-fade px-1 text-right text-[11.5px] text-muted">{job.id === "hear" ? "Playing it a test sound" : "Showing it a test picture"}</span> : m && <span className="tz-fade px-1 text-right text-[11.5px] tabular-nums text-faint">{/* (who gets what you hand over, then what it costs) */}{m.via}, {m.price === 0 ? <span className="text-ok">free</span> : priceOf(m).replace(/^[PU]/, (c) => c.toLowerCase())}</span>}
       {open && <JobDialog job={job} now={job.pick} onPick={onPick} onClose={() => setOpen(false)} onProviders={onProviders} onOff={now && ["Turn off", () => onPick(null)]} />}
     </span>
   );
@@ -59,7 +59,7 @@ export function JobSettings({ jobs, unsaved, team, models, teamBad, onModels, on
       <SubagentSettings title={JOBS_TAB} team={team} models={models} onModels={onModels} onChange={onTeam} refused={teamBad} />
       {all.map((g) => (
         <Section key={g.label} title={JOBS_TAB} part={g.label} label={g.label} note={g.note}>
-          {g.rows.map(({ job, name, does }) => <Row key={job.id} title={name} note={<>{does}{job.failed && !job.trying && <span role="status" className="block text-warn">{job.failed.name}: {job.failed.why}. It was not picked.</span>}</>}>
+          {g.rows.map(({ job, name, does }) => <Row key={job.id} title={name} note={<>{does}{job.failed && !job.trying && <span role="status" className="block text-warn">{job.failed.name}{job.failed.via && ` through ${job.failed.via}`}: {job.failed.why}. It was not picked.</span>}</>}>
             {!job.models.length && !SWITCHED.has(job.id) ? <button type="button" onClick={onProviders} title={`None of your providers has a model for it. ${job.id === "music" ? "OpenRouter, SubRouter and Cheaper Inference" : job.id === "write" ? "OpenRouter, SubRouter, Mortera, Cheaper Inference and Mistral" : "OpenRouter, SubRouter, Mortera, Antseed and Cheaper Inference"} do.`} className={quietButton}>Add a provider</button>
               : job.models.length ? <Pick job={job} name={name} onPick={(id) => onPick(job.id, id)} onProviders={onProviders} /> : <Switch label={name} on={job.pick != null} onChange={(on) => onPick(job.id, on ? "on" : null)} />}
           </Row>)}

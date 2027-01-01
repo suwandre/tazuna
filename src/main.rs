@@ -2137,8 +2137,8 @@ impl std::io::Write for Answer<'_> {
 }
 
 /// What a window may ask of its tazuna, by name; anything else is left out.
-const OPS: [&str; 86] = ["phone", "sync", "computers", "pic", "alone", "allow_checks", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "seller_costs", "seller_facts", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "chats", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
-    "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "git", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall", "keep_warm", "firecrawl", "pause_at_limit", "go_on", "ears", "jobs", "make", "team",
+const OPS: [&str; 85] = ["phone", "sync", "computers", "pic", "alone", "allow_checks", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "seller_costs", "seller_facts", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "chats", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
+    "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "git", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall", "keep_warm", "firecrawl", "pause_at_limit", "go_on", "jobs", "make", "team",
     "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_restore", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
 
 /// `tazuna app-server [flags]` (2026-11-15): tazuna's core behind the desktop app (docs/DESKTOP.md). Commands come as JSON
@@ -3211,7 +3211,7 @@ fn app_server(a: &Args) -> Result<()> {
                             let _ = writeln!(o, "{}", json!({"type": "settings", "providers": providers, "data_any": live.data_any, "route": route_on(),
                                 "unsaved": unsaved.take(), "keys_error": models::keys_unreadable(), "model_blocked": untrusted_in_use(&live).is_some(),
                                 "version": env!("CARGO_PKG_VERSION"), "spend_cap": live::spend_cap(), "spent_24h": live::paid_since(&labels::dir()?.join("runs.jsonl"), now.saturating_sub(86_400)),
-                                "autocompact": live::autocompact(), "recall": recall::enabled(), "keep_warm": live::keeps_warm(), "pause_at_limit": pause::wanted(), "team": team::Settings::read().view(), "firecrawl": firecrawl::on(), "ears": hear::view(|| app_catalog().unwrap_or_default()), "jobs": make::view(), "reasoning_as_text": match live::reasoning_as_text() { Some(true) => "on", Some(false) => "off", None => "auto" }}));
+                                "autocompact": live::autocompact(), "recall": recall::enabled(), "keep_warm": live::keeps_warm(), "pause_at_limit": pause::wanted(), "team": team::Settings::read().view(), "firecrawl": firecrawl::on(), "jobs": make::view(), "reasoning_as_text": match live::reasoning_as_text() { Some(true) => "on", Some(false) => "off", None => "auto" }}));
                             let _ = o.flush();
                             drop(o);
                             let tx = tx.clone();
@@ -3363,22 +3363,6 @@ fn app_server(a: &Args) -> Result<()> {
                         Some("recall") => {
                             unsaved = keep_setting(recall::setting_file(), (cmd["on"] != true).then_some("off")).err().map(|e| format!("{e:#}"));
                         }
-                        // who listens to recordings (hear.rs): {"on": …}, or {"pick": id}, who is played a test sound first. The
-                        // settings go out again as that begins and once it is over
-                        Some("ears") => match cmd["pick"].as_str() {
-                            None => {
-                                unsaved = hear::set_on(cmd["on"] == true).err();
-                                let _ = tx.send(json!({"op": "settings"}));
-                            }
-                            Some(id) => {
-                                let (id, tx) = (id.to_string(), tx.clone());
-                                std::thread::spawn(move || {
-                                    let again = || { let _ = tx.send(json!({"op": "settings"})); };
-                                    let _ = hear::pick(&app_catalog().unwrap_or_default(), &id, again);
-                                    again();
-                                });
-                            }
-                        },
                         // the models for single jobs (make.rs): {"job", "pick": id or null}, {"ask_from": dollars or null}, or
                         // {"clear": true}: the files made so far deleted; {"ask": true}: what is picked, for the message box
                         // (read beside this loop: a provider's list can be a megabyte)
