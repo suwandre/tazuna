@@ -850,11 +850,7 @@ impl Host {
     /// A tazuna for a phone, in `folder`.
     fn start(&mut self, key: &str, folder: &Path, resume: Option<String>, first: Vec<Value>) -> Result<()> {
         ensure!(folder.is_dir(), "that folder is gone: {}", folder.display());
-        let mut cmd = Command::new(std::env::current_exe()?);
-        cmd.args(["app-server", "--allow-non-git"]).current_dir(folder).env("TAZUNA_PHONE", key).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
-        #[cfg(windows)]
-        std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
-        let mut child = cmd.spawn().context("tazuna did not start")?;
+        let mut child = core(key, folder)?.spawn().context("tazuna did not start")?;
         let stdin = child.stdin.take().context("no stdin")?;
         self.mine.insert(key.into(), Mine { child, stdin, resume, first, folder: folder.into(), up: false, used: Instant::now() });
         Ok(())
@@ -1600,6 +1596,16 @@ fn spent(base: &Path, now: u64) -> Value {
     json!({"day": sum(since(1)), "week": sum(since(7)), "month": sum(since(30))})
 }
 
+/// The process of a conversation a phone or another computer started in `folder`. No window reads its stdout, so it has no
+/// browser (browse.rs), also where a window's core started this host.
+fn core(key: &str, folder: &Path) -> Result<Command> {
+    let mut cmd = Command::new(std::env::current_exe()?);
+    cmd.args(["app-server", "--allow-non-git"]).current_dir(folder).env("TAZUNA_PHONE", key).env_remove("TAZUNA_BROWSER").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
+    Ok(cmd)
+}
+
 /// The models one can pick here, a short row each.
 fn models() -> Result<Value> {
     let cs = crate::app_catalog()?;
@@ -1703,6 +1709,14 @@ mod tests {
         h.on(Ev::Got(5, Got::Text(first.clone())));
         assert!(told(&rx).unwrap()["why"].as_str().unwrap().starts_with("Too many tries") && h.pairing.is_none());
         std::fs::remove_dir_all(&h.base).unwrap();
+    }
+
+    /// The host is started by a window's core and had that one's TAZUNA_BROWSER: the agent was given the browser, no window
+    /// read what it asked for, and its reply stood still for 40 minutes (the user, 2027-01-01).
+    #[test]
+    fn a_conversation_without_a_window_has_no_browser() {
+        let cmd = core("s1", Path::new(".")).unwrap();
+        assert!(cmd.get_envs().any(|(k, v)| k == "TAZUNA_BROWSER" && v.is_none()), "taken out of what it is started with");
     }
 
     /// Its process ended, and the host had not noticed when the next message came: it took it and nobody answered (CI, 2026-12-29).
