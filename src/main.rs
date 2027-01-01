@@ -2238,6 +2238,7 @@ fn app_server(a: &Args) -> Result<()> {
     model_lists.refresh(lists, stale, &tx);
     let rows = Rows::new(&tx, || app_catalog().ok());
     let mut rows_came: Vec<serde_json::Value> = vec![];
+    let mut jobs_told: Option<u64> = None; // the newest of `jobs_now` the window has
     // the model servers on this machine, at each start (a refused port answers at once); claude's login, for the pickers
     std::thread::spawn(|| {
         models::refresh_local();
@@ -3202,12 +3203,14 @@ fn app_server(a: &Args) -> Result<()> {
                                 "name": name, "host": "127.0.0.1", "page": "", "place": "", "example": "", "key": "running on this machine",
                                 "trusted": true, "note": "", "warn": false, "local": true,
                             })));
+                            let jobs = jobs_now();
+                            jobs_told = jobs["begun"].as_u64();
                             let mut o = out.lock();
                             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
                             let _ = writeln!(o, "{}", json!({"type": "settings", "providers": providers, "data_any": live.data_any, "route": route_on(),
                                 "unsaved": unsaved.take(), "keys_error": models::keys_unreadable(), "model_blocked": untrusted_in_use(&live).is_some(),
                                 "version": env!("CARGO_PKG_VERSION"), "spend_cap": live::spend_cap(), "spent_24h": live::paid_since(&labels::dir()?.join("runs.jsonl"), now.saturating_sub(86_400)),
-                                "autocompact": live::autocompact(), "recall": recall::enabled(), "keep_warm": live::keeps_warm(), "pause_at_limit": pause::wanted(), "team": team::Settings::read().view(), "firecrawl": firecrawl::on(), "jobs": make::view(), "reasoning_as_text": match live::reasoning_as_text() { Some(true) => "on", Some(false) => "off", None => "auto" }}));
+                                "autocompact": live::autocompact(), "recall": recall::enabled(), "keep_warm": live::keeps_warm(), "pause_at_limit": pause::wanted(), "team": team::Settings::read().view(), "firecrawl": firecrawl::on(), "jobs": jobs["now"], "reasoning_as_text": match live::reasoning_as_text() { Some(true) => "on", Some(false) => "off", None => "auto" }}));
                             let _ = o.flush();
                             drop(o);
                             let tx = tx.clone();
@@ -3365,12 +3368,13 @@ fn app_server(a: &Args) -> Result<()> {
                         Some("jobs") if cmd["ask"] == true => {
                             let tx = tx.clone();
                             std::thread::spawn(move || {
-                                let say = move || drop(tx.send(json!({"op": "jobs", "now": make::view()})));
+                                let say = move || drop(tx.send(jobs_now()));
                                 say();
                                 make::look(say);
                             });
                         }
-                        Some("jobs") if cmd["now"].is_object() => {
+                        Some("jobs") if cmd["now"].is_object() => if cmd["begun"].as_u64() > jobs_told {
+                            jobs_told = cmd["begun"].as_u64();
                             let mut o = out.lock();
                             let _ = writeln!(o, "{}", json!({"type": "jobs", "jobs": cmd["now"]}));
                             let _ = o.flush();
@@ -3380,7 +3384,7 @@ fn app_server(a: &Args) -> Result<()> {
                         Some("jobs") if cmd["job"] == "see" || cmd["job"] == "hear" => {
                             let (id, hears, tx) = (cmd["pick"].as_str().map(String::from), cmd["job"] == "hear", tx.clone());
                             std::thread::spawn(move || {
-                                let again = || { let _ = tx.send(json!({"op": "jobs", "now": make::view()})); };
+                                let again = || { let _ = tx.send(jobs_now()); };
                                 let _ = if hears { hear::pick_job(&app_catalog().unwrap_or_default(), id.as_deref(), again) } else { see::pick(id.as_deref(), again) };
                                 again();
                             });
@@ -10344,6 +10348,15 @@ impl Rows {
     fn ask(&self, pc: Option<serde_json::Value>, here: bool) {
         let _ = self.asks.send((pc, here));
     }
+}
+
+/// The models for single jobs as the window is told of them, numbered as their reading begins. They are read beside the loop,
+/// and where that takes a while an older reading comes in after a newer one: it is left out (a voice just turned off stood
+/// there as on, 2027-01-01).
+fn jobs_now() -> serde_json::Value {
+    static BEGUN: AtomicU64 = AtomicU64::new(0);
+    let begun = BEGUN.fetch_add(1, Ordering::Relaxed);
+    json!({"op": "jobs", "begun": begun, "now": make::view()})
 }
 
 /// The price of the provider's model in use, when its list has another by now: an idle conversation's next calls go by it,

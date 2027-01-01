@@ -51,7 +51,11 @@ fs.writeFileSync(path.join(data, "openrouter-voices.json"), JSON.stringify({ dat
 Object.assign(PLAY, { LINES: [[["make", { kind: "voice", prompt: "Welcome back, little fox.", title: "The greeting", voice: "a calm British man", how: "softly", count: 2, put: "assets/audio/greeting.mp3" }], ["make", { kind: "music", prompt: "a slow theme for a forest at dusk, harp", title: "Forest theme", put: "assets/audio/theme.mp3" }]], "Both are on the cards."],
   DEAR: [[["make", { kind: "voice", prompt: "Once upon a time.", title: "The story", count: 3 }]], "All right, that is that."], "Still there": [[], "Still here."] });
 const first = s.openWindow(); await until("the core", () => first.view); first.say({ op: "model", ...MODEL }); first.say({ op: "mode", mode: "auto" }); first.say({ op: "send", text: "Which sounds suit the start screen?" });
-await until("a chat from before", () => first.blocks.at(-1)?.kind === "done", 20_000); first.p.kill();
+await until("a chat from before", () => first.blocks.at(-1)?.kind === "done", 20_000);
+// (asked for, and changed in the same breath: the answer begun before the change does not take the place of the one after it)
+let told, tellings = 0; for (const t of ["jobs", "settings"]) Object.defineProperty(first.heard, t, { set: (v) => { told = v.jobs.list.find((j) => j.id === "voice").pick; tellings += t === "settings"; } });
+const stood = []; for (let i = 0; i < 4; i++) { const was = tellings; first.say({ op: "jobs", ask: true }); first.say({ op: "jobs", job: "voice", pick: null }); await until("the settings", () => tellings > was, 20_000); await sleep(700); stood.push(told); save({ voice: READER, music: PLAYER }); }
+ok("a voice turned off stays off in the window", stood.every((v) => v === null), stood); first.p.kill();
 const { p, shot, has, box, side, over } = await windowOn(s), voice = () => p.locator("[data-made=voice]").last(), music = () => p.locator("[data-made=music]").last();
 const send = async (t) => { await box.fill(t); await box.press("Enter"); }, rows = (n, c = voice()) => c.getByRole("radio").count().then(async (k) => k - (await c.getByRole("radiogroup", { name: "Which round" }).getByRole("radio").count()) === n);
 const plays = (c, n) => c.getByRole("button", { name: /^(Play|Pause)$/ }).and(p.locator(":enabled")).count().then((k) => k === n), line = async () => (await p.locator("[data-composer]").innerText()).replace(/\s+/g, " "), done = (c, n) => until(`${n} to be heard`, () => plays(c, n), 15_000);
