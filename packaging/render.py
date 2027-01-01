@@ -45,7 +45,6 @@ def render_homebrew(version: str, sums: dict[str, str]) -> str:
 class Tazuna < Formula
   desc "{DESCRIPTION}"
   homepage "{HOMEPAGE}"
-  version "{version}"
   license :cannot_represent
 
   on_macos do
