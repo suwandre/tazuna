@@ -1780,6 +1780,10 @@ impl Session {
                 if let Some(at) = &t.at {
                     v["at"] = json!(at);
                 }
+                // (Unix ms: its time goes on from there wherever it is looked at, and however late; not known before a call)
+                if t.done_ms.is_none() && self.epoch_ms > 0.0 {
+                    v["since"] = json!((self.epoch_ms + t.started_ms).round() as u64);
+                }
                 if let Some((_, m)) = self.made.iter().find(|m| m.0 == t.id) {
                     v["made"] = m.clone();
                 }
@@ -6093,6 +6097,26 @@ mod tests {
         s.apply(&json!({"type": "harness_permission_done", "tool": "Bash", "allow": true, "mode": "default"}), 190_000.0);
         let Some(Block::Tool(t)) = s.blocks.iter().rev().find(|b| matches!(b, Block::Tool(x) if x.id == "t1")) else { panic!() };
         assert_eq!(t.started_ms, 10_000.0);
+    }
+
+    /// The window counted a running step from when it drew it: 40 minutes were 1 s again once the conversation was left and
+    /// opened (the user, 2027-01-01).
+    #[test]
+    fn a_running_step_says_since_when() {
+        let mut s = Session::new("", "high");
+        s.epoch_ms = 1_000_000.0;
+        s.apply(&json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "c1", "name": "bash", "input": {"command": "ls -la"}}]}}), 1000.0);
+        assert_eq!(s.view()["blocks"][0]["since"], 1_001_000);
+        s.apply(&json!({"type": "harness_permission", "tool": "bash", "input": {"command": "ls -la"}}), 1010.0);
+        s.apply(&json!({"type": "harness_permission_done", "tool": "bash", "allow": true, "mode": "default"}), 8000.0);
+        assert_eq!(s.view()["blocks"][0]["since"], 1_008_000, "from the user's answer");
+        // (a terminal that opens it from another computer only now)
+        let mut there = Session::new("", "");
+        there.take_view(&s.view(), &[], &mut Default::default(), 5000.0);
+        let Block::Tool(t) = &there.blocks[0] else { panic!() };
+        assert!((there.epoch_ms + t.started_ms - 1_008_000.0).abs() < 1.0, "{}", t.started_ms);
+        s.apply(&json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "c1", "content": "ok"}]}}), 8700.0);
+        assert!(s.view()["blocks"][0].get("since").is_none(), "done: its `secs`");
     }
 
     #[test]

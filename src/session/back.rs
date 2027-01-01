@@ -181,7 +181,9 @@ impl Session {
             };
         }
         let secs = b["secs"].as_f64().unwrap_or(0.0);
-        let start = started.get(&id).copied().unwrap_or(now_ms - secs * 1000.0);
+        // (an older core does not say since when one runs: from when it was seen here first)
+        let since = b["since"].as_f64().map(|t| (t - self.epoch_ms).min(now_ms));
+        let start = since.or_else(|| started.get(&id).copied()).unwrap_or(now_ms - secs * 1000.0);
         let tests = b["tests"].as_array().and_then(|t| Some((t.first()?.as_u64()?, t.get(1)?.as_u64()?)));
         let mut t = Tool { id, name: text(b, "name"), input: b["input"].clone(), result, error: b["error"] == true || b["declined"] == true, started_ms: start,
             done_ms: (!running).then_some(start + secs * 1000.0), sub: b["sub"].as_object().map(|s| (s["calls"].as_u64().unwrap_or(0) as usize, text(&b["sub"], "last"))), at: serde_json::from_value(b["at"].clone()).ok(), tests, word: None, lines };
@@ -368,7 +370,7 @@ mod tests {
                 for (i, (p, q)) in x.iter().zip(y).enumerate() {
                     for (k, v) in p.as_object().unwrap() {
                         let near = v.as_f64().zip(q[k].as_f64()).is_some_and(|(a, b)| (a - b).abs() < 1.5);
-                        if q[k] != *v && !near && k != "word" {
+                        if q[k] != *v && !near && k != "word" && k != "since" {
                             out.push(format!("block {i} ({}) {k}: {v} {}", p["kind"], q[k]));
                         }
                     }
