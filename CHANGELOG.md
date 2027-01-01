@@ -16,6 +16,26 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.41.0 (2027-01-02): one calm window, and tazuna inside your editor
+
+In the desktop app:
+
+- **The whole window is one ground now, with a still picture in dots behind it.** The sidebar, the conversation and what stands at the right were columns and sheets with edges of their own; now only what you press, type into or read as a piece has a shape. The look of before is one click away: Settings, Appearance, Background, "Sheet".
+- **The background is yours:** dots, a picture of your own (drawn in dots or as it is, in three strengths), or plain. Your picture stays on this computer.
+- **The sidebar is slim.** Icons at rest, their words when you point at them, a dot for each conversation that works or waits for you. "All conversations" (`⌘B`) opens the whole list under Search, and nothing beside it moves. Prefer the column that always shows? Settings, Appearance, Sidebar, "Full".
+- **Work, Subagents, the browser, a side chat and the terminal are cards** that are as large as what is in them, and the conversation moves only as far as it has to. The terminal is as wide as the message box; a button makes it as wide as the window.
+- **Stats say all they said, without the boxes around them**, with the cache's warmth and Compact in the same place. While Work is open beside the conversation, the message box leaves those figures to it.
+- **A side chat can be put aside.** The work panel's button used to vanish while one was open. Now it puts the side chat away and keeps it, draft included, until you bring it back; × ends it.
+- **An automation offers "Only if a small model says yes" only once you picked such a model.** It was there before and led nowhere.
+- **A page of another computer that is refused at once says so**, and is not empty.
+- **The agent's click on a page counts from when the page has it.** On a busy computer the next step could look too early.
+
+In both apps:
+
+- **`tazuna acp`: tazuna as the agent in an editor that speaks the Agent Client Protocol** (Zed, JetBrains, Neovim). Give the editor the command `tazuna` with the argument `acp`. Replies, steps, the plan and questions for your permission show there; your repositories' trust and your data settings hold as ever.
+- **A refused commit to a new branch puts the folder back on its old one**, also when another git command is running at that moment.
+- **A phone you remove is told why**, also when it is sending something just then.
+
 ## 0.40.2 (2027-01-01): what you send does not wait for the model lists
 
 In the desktop app:
