@@ -16,6 +16,18 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.38.0 (2027-01-01): every git branch in the window, and what you typed stays
+
+What changes for you, in the desktop app:
+
+- **All branches of a project, not only the one it is on.** Click the branch under the message box on the start page, or **Branches** in the folder's menu at the top of a conversation. Branches that are only on GitHub are there too, and a search finds one by its name.
+- **Switch your folder to a branch.** What you have not committed stays as it is. Where it is in the way, nothing is switched and you see which files it is about.
+- **Or start from a branch in a folder of its own.** Your first message makes a new branch from it there, and your folder stays as it is: good for a second task while the first one runs.
+- **The agent knows when the branch changed**, also when you switched in a terminal: it is told once, with your next message.
+- **What you typed stays in its box** when you look at another chat. With a second copy of tazuna open on the same Mac, the window could save nothing any more: typed text was gone, and every new chat began with an old message. Now the window goes by what you typed last, and has it again after a restart.
+
+If your window does this now, the update ends it, since tazuna starts anew with it. The list is in the desktop app only, not in the terminal or on the phone. It is not there while a folder is on no branch, for example in the middle of a rebase. [More](docs/GUIDE.md#branches)
+
 ## 0.37.1 (2027-01-01): Claude's cost goes on after a change of effort
 
 What changes for you:
