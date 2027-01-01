@@ -259,7 +259,9 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   const inFlight = (tid: string) => !!flights.current[tid]?.length;
   const fly = (tid: string, list: Flight[]) => { if (list.length) flights.current[tid] = list; else delete flights.current[tid]; saveFlights(tid, list); };
   const settle = (tid: string, v = live.current[tid]?.view ?? null) => {
-    const all = flights.current[tid], left = all?.filter((f) => !landed(v, f, Date.now()));
+    const all = flights.current[tid];
+    if (v && !atRest(v)) for (const f of all ?? []) f.ran = true;
+    const left = all?.filter((f) => !landed(v, f, Date.now()));
     if (left && left.length < all.length) fly(tid, left);
   };
   /** One that did not go (refused, or its core gone): those sent after it have one fewer of yours before them. */
