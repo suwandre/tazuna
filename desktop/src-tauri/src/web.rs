@@ -247,13 +247,13 @@ fn hold(app: &AppHandle, tid: &str, holder: &'static str, doing: &str) {
 
 /// The view where it belongs: over its frame, drawn as large as the window says; in a room of its own, awake, while the agent
 /// works on it and the window does not show it (another conversation in front, the window minimized); asleep otherwise, or
-/// under a picture of itself.
+/// under a picture of itself, once that is the last one (`renew`: a page asleep comes out black on Linux).
 fn lay(app: &AppHandle, tid: &str) {
     let (a, t) = (app.clone(), tid.to_string());
     let _ = with(app, tid, move |w| {
         let Some(main) = a.get_webview_window("main") else { return };
         // (as it is by now: of two that lay it out at the same time, the one with the older place may come last)
-        let (place, still, busy, size, muted) = a.state::<Web>().tab(&t, |t| { t.laid += 1; (t.place, t.still, matches!(t.holder, "agent" | "asks" | "login"), t.size.clone(), t.muted) });
+        let (place, still, busy, size, muted) = a.state::<Web>().tab(&t, |t| { t.laid += 1; (t.place, t.still, t.renews || matches!(t.holder, "agent" | "asks" | "login"), t.size.clone(), t.muted) });
         let away = busy && (main.is_minimized().unwrap_or(false) || !main.is_visible().unwrap_or(true));
         let (at, wide, high, zoom) = match place {
             Some(p) => (Some((p.x, p.y)), p.w, p.h, p.zoom),
@@ -702,7 +702,7 @@ fn renew(app: &AppHandle, tid: &str) {
         let (web, mut last, mut pause) = (app.state::<Web>(), vec![], Duration::from_millis(500));
         loop {
             std::thread::sleep(pause);
-            let (on, still, looks) = web.tab(&tid, |t| { t.renews = works(t); (t.renews, t.still, t.looks) });
+            let (on, still, looks) = web.tab(&tid, |t| (works(t), t.still, t.looks));
             if still && !looks {
                 let from = Instant::now();
                 if let Some(shot) = picture(&app, &tid, None, 2., true).ok().filter(|s| s.bytes != last) {
@@ -713,7 +713,8 @@ fn renew(app: &AppHandle, tid: &str) {
                 }
                 pause = Duration::from_millis(500).max(from.elapsed() * 9);
             }
-            if !on { return }
+            // (the last one is taken: the page may sleep now, `lay`. Unless the agent has begun again meanwhile)
+            if !on && !web.tab(&tid, |t| { t.renews = works(t); t.renews }) { return lay(&app, &tid) }
         }
     });
 }
