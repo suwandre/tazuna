@@ -39,9 +39,11 @@ So a role at the end of every build is a real cost on a small job: two and a hal
 
 ## Not released yet: speech to text, and every provider's pictures, voices and music
 
+## 0.39.0 (2027-01-01): speak your message, recordings as text, and every provider's models
+
 What changes for you:
 
-- **Speak instead of typing.** Pick a model under Settings, Models by job, Speech to text, and a microphone stands at the message box. What you said stands in the box for you to read and send.
+- **Speak instead of typing.** Pick a model under Settings, Models by job, Speech to text, and a microphone stands at the message box. What you said stands in the box for you to read and send. [More](docs/GUIDE.md#speak-your-message-or-have-a-recording-written-down)
 - **A call or a voice note becomes text**: who said what, and when. Attach it and ask about it, and your agent has it written down first; or type `/transcribe call.m4a` and have it for yourself. On its card each line plays from where it was said, speakers can be named, and the text goes in your project as words or as subtitles.
 - **A model picked for a job in the middle of a chat reaches your agent with the next message**, not only in a new chat.
 - **Escape closes Settings right after you picked a model there.** Pressed while the list was still fading out, it did nothing.
@@ -53,9 +55,23 @@ What changes for you:
 - **"There is not enough credit at …"** instead of "no credit left": Cheaper Inference holds back more than a thing costs until it is made, so a few cents left can be too little.
 - Not yet: TokenRouter's 18 for pictures.
 
-Speech to text was tried with three real models and a call of 30 s with two speakers ($0.0008 to $0.0019 each): all three had the words right, one also had both speakers and the times, one the times alone. Which model is best is not tested yet, so none is suggested. Nothing is added to a chat while it is off.
+Speech to text was tried with three real models and a call of 30 s with two speakers ($0.0008 to $0.0019 each): all three had the words right, one also had both speakers and the times, one the times alone. Claude Opus 5.6 low had a recording written down in both chats that were about what was said in it, and not in the one that only renamed it. While a model is picked a chat holds 146 tokens more, none while it is off.
+
+Not tried yet: a real microphone (the checks speak into a browser's false one; if yours does not work, tell us which system), a recording long enough to go in parts with a real model, and which model is best, so none is suggested.
 
 Tried with real calls: a picture ($0.012) and a free voice at Cheaper Inference. Its music, Mistral's voices and Qwen's plan were refused for lack of credit, so of those only the requests are checked, against the providers' own guides; OmniRoute was not running. A test counts the lists against what the providers' own have (`TAZUNA_LISTS`).
+
+## 0.38.0 (2027-01-01): every git branch in the window, and what you typed stays
+
+What changes for you, in the desktop app:
+
+- **All branches of a project, not only the one it is on.** Click the branch under the message box on the start page, or **Branches** in the folder's menu at the top of a conversation. Branches that are only on GitHub are there too, and a search finds one by its name.
+- **Switch your folder to a branch.** What you have not committed stays as it is. Where it is in the way, nothing is switched and you see which files it is about.
+- **Or start from a branch in a folder of its own.** Your first message makes a new branch from it there, and your folder stays as it is: good for a second task while the first one runs.
+- **The agent knows when the branch changed**, also when you switched in a terminal: it is told once, with your next message.
+- **What you typed stays in its box** when you look at another chat. With a second copy of tazuna open on the same Mac, the window could save nothing any more: typed text was gone, and every new chat began with an old message. Now the window goes by what you typed last, and has it again after a restart.
+
+If your window does this now, the update ends it, since tazuna starts anew with it. The list is in the desktop app only, not in the terminal or on the phone. It is not there while a folder is on no branch, for example in the middle of a rebase. [More](docs/GUIDE.md#branches)
 
 ## 0.37.1 (2027-01-01): Claude's cost goes on after a change of effort
 
