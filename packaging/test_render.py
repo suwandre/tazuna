@@ -25,22 +25,42 @@ class RenderTests(unittest.TestCase):
             sums.write_text(SAMPLE_SUMS, encoding="utf-8")
             out = tmp_path / "out"
             res = subprocess.run(
-                [sys.executable, str(RENDER), "--version", "v0.4.5", "--checksums", str(sums), "--out", str(out)],
+                [
+                    sys.executable,
+                    str(RENDER),
+                    "--version",
+                    "v0.4.5",
+                    "--checksums",
+                    str(sums),
+                    "--out",
+                    str(out),
+                    "--release-date",
+                    "2027-01-01",
+                ],
                 capture_output=True,
                 text=True,
             )
             self.assertEqual(res.returncode, 0, res.stderr)
             rb = (out / "homebrew" / "tazuna.rb").read_text(encoding="utf-8")
             self.assertIn('version "0.4.5"', rb)
+            self.assertIn("license :cannot_represent", rb)
+            self.assertIn("on_arm do", rb)
+            self.assertIn("on_intel do", rb)
             self.assertIn('sha256 "1111111111111111111111111111111111111111111111111111111111111111"', rb)
             self.assertIn('sha256 "4444444444444444444444444444444444444444444444444444444444444444"', rb)
             inst = (out / "winget" / "suwandre.tazuna.installer.yaml").read_text(encoding="utf-8")
             self.assertIn("PackageVersion: 0.4.5", inst)
+            self.assertIn("ManifestVersion: 1.28.0", inst)
+            self.assertIn("ReleaseDate: 2027-01-01", inst)
             self.assertIn("InstallerSha256: 5555555555555555555555555555555555555555555555555555555555555555", inst)
-            self.assertTrue((out / "winget" / "suwandre.tazuna.yaml").exists())
-            self.assertTrue((out / "winget" / "suwandre.tazuna.locale.en-US.yaml").exists())
+            ver = (out / "winget" / "suwandre.tazuna.yaml").read_text(encoding="utf-8")
+            self.assertIn("ManifestVersion: 1.28.0", ver)
+            loc = (out / "winget" / "suwandre.tazuna.locale.en-US.yaml").read_text(encoding="utf-8")
+            self.assertIn("License: Proprietary", loc)
+            self.assertIn("LicenseUrl: https://github.com/suwandre/tazuna/blob/main/LICENSE", loc)
+            self.assertIn("ManifestVersion: 1.28.0", loc)
 
-    def test_rejects_bad_version_and_missing_assets(self):
+    def test_rejects_bad_version_date_and_missing_assets(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = pathlib.Path(tmp)
             sums = tmp_path / "SHA256SUMS.txt"
@@ -52,6 +72,24 @@ class RenderTests(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(bad_ver.returncode, 2)
+            bad_date = subprocess.run(
+                [
+                    sys.executable,
+                    str(RENDER),
+                    "--version",
+                    "0.4.5",
+                    "--checksums",
+                    str(sums),
+                    "--out",
+                    str(out),
+                    "--release-date",
+                    "01/01/2027",
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(bad_date.returncode, 2)
+            self.assertIn("invalid release date", bad_date.stderr)
             missing = subprocess.run(
                 [sys.executable, str(RENDER), "--version", "0.4.5", "--checksums", str(sums), "--out", str(out)],
                 capture_output=True,

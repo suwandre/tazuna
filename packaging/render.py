@@ -15,6 +15,7 @@ REPO = "suwandre/tazuna"
 PACKAGE_ID = "suwandre.tazuna"
 HOMEPAGE = f"https://github.com/{REPO}"
 DESCRIPTION = "Lean terminal coding agent for Claude and OpenAI-compatible models"
+WINGET_SCHEMA_VERSION = "1.28.0"
 
 REQUIRED_ASSETS = {
     "macos_arm64": "tazuna-aarch64-apple-darwin.tar.gz",
@@ -45,22 +46,25 @@ class Tazuna < Formula
   desc "{DESCRIPTION}"
   homepage "{HOMEPAGE}"
   version "{version}"
+  license :cannot_represent
 
   on_macos do
-    if Hardware::CPU.arm?
+    on_arm do
       url "{base}/{REQUIRED_ASSETS['macos_arm64']}"
       sha256 "{sums[REQUIRED_ASSETS['macos_arm64']]}"
-    else
+    end
+    on_intel do
       url "{base}/{REQUIRED_ASSETS['macos_x64']}"
       sha256 "{sums[REQUIRED_ASSETS['macos_x64']]}"
     end
   end
 
   on_linux do
-    if Hardware::CPU.arm?
+    on_arm do
       url "{base}/{REQUIRED_ASSETS['linux_arm64']}"
       sha256 "{sums[REQUIRED_ASSETS['linux_arm64']]}"
-    else
+    end
+    on_intel do
       url "{base}/{REQUIRED_ASSETS['linux_x64']}"
       sha256 "{sums[REQUIRED_ASSETS['linux_x64']]}"
     end
@@ -77,21 +81,27 @@ end
 '''
 
 
-def render_winget(version: str, sums: dict[str, str]) -> dict[str, str]:
+def render_winget(
+    version: str, sums: dict[str, str], release_date: str | None = None
+) -> dict[str, str]:
     win_asset = REQUIRED_ASSETS["win_x64"]
     win_url = f"https://github.com/{REPO}/releases/download/v{version}/{win_asset}"
     win_sha = sums[win_asset].upper()
+    release_date_line = f"ReleaseDate: {release_date}\n" if release_date else ""
+    sv = WINGET_SCHEMA_VERSION
     return {
         f"{PACKAGE_ID}.yaml": f'''# Created by packaging/render.py
-# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.6.0.schema.json
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.{sv}.schema.json
+
 PackageIdentifier: {PACKAGE_ID}
 PackageVersion: {version}
 DefaultLocale: en-US
 ManifestType: version
-ManifestVersion: 1.6.0
+ManifestVersion: {sv}
 ''',
         f"{PACKAGE_ID}.installer.yaml": f'''# Created by packaging/render.py
-# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.{sv}.schema.json
+
 PackageIdentifier: {PACKAGE_ID}
 PackageVersion: {version}
 InstallerType: zip
@@ -99,27 +109,42 @@ NestedInstallerType: portable
 NestedInstallerFiles:
   - RelativeFilePath: tazuna.exe
     PortableCommandAlias: tazuna
-Installers:
+Commands:
+  - tazuna
+UpgradeBehavior: uninstallPrevious
+{release_date_line}Installers:
   - Architecture: x64
     InstallerUrl: {win_url}
     InstallerSha256: {win_sha}
 ManifestType: installer
-ManifestVersion: 1.6.0
+ManifestVersion: {sv}
 ''',
         f"{PACKAGE_ID}.locale.en-US.yaml": f'''# Created by packaging/render.py
-# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.{sv}.schema.json
+
 PackageIdentifier: {PACKAGE_ID}
 PackageVersion: {version}
 PackageLocale: en-US
 Publisher: suwandre
 PublisherUrl: {HOMEPAGE}
+PublisherSupportUrl: {HOMEPAGE}/issues
+Author: suwandre
 PackageName: tazuna
 PackageUrl: {HOMEPAGE}
-License: See repository
+License: Proprietary
+LicenseUrl: {HOMEPAGE}/blob/main/LICENSE
+Copyright: Copyright (c) 2026 Suwandre
 ShortDescription: {DESCRIPTION}
+Moniker: tazuna
+Tags:
+  - ai
+  - cli
+  - coding-agent
+  - developer-tools
+  - terminal
 ReleaseNotesUrl: {HOMEPAGE}/releases/tag/v{version}
 ManifestType: defaultLocale
-ManifestVersion: 1.6.0
+ManifestVersion: {sv}
 ''',
     }
 
@@ -129,11 +154,16 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--version", required=True, help="Release version (with or without leading v)")
     p.add_argument("--checksums", required=True, type=pathlib.Path, help="Path to SHA256SUMS.txt")
     p.add_argument("--out", required=True, type=pathlib.Path, help="Output directory")
+    p.add_argument("--release-date", default=None, help="Optional release date in YYYY-MM-DD format")
     args = p.parse_args(argv)
 
     version = args.version.lstrip("v")
     if not re.match(r"^[0-9]+\.[0-9]+\.[0-9]+$", version):
         print(f"invalid semver version: {args.version}", file=sys.stderr)
+        return 2
+
+    if args.release_date is not None and not re.match(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$", args.release_date):
+        print(f"invalid release date (expected YYYY-MM-DD): {args.release_date}", file=sys.stderr)
         return 2
 
     sums = parse_checksums(args.checksums.read_text(encoding="utf-8"))
@@ -148,7 +178,7 @@ def main(argv: list[str] | None = None) -> int:
     wg_dir.mkdir(parents=True, exist_ok=True)
 
     (hb_dir / "tazuna.rb").write_text(render_homebrew(version, sums), encoding="utf-8")
-    for filename, content in render_winget(version, sums).items():
+    for filename, content in render_winget(version, sums, args.release_date).items():
         (wg_dir / filename).write_text(content, encoding="utf-8")
     return 0
 
