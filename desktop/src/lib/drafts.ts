@@ -117,8 +117,9 @@ export const useSaving = (key: string) => useSyncExternalStore(subscribe, () => 
 // ---- sent, not in its conversation yet
 /** A message on its way: `key`, the conversation it was written in; `text`, as sent; `draft`, as the box had it; `prompts`,
  * how many of yours there are before it (null: sent in place of an earlier one, known by its words), and `from`, how many
- * the conversation showed then; `seen`, it stood in sight already, waiting its turn. */
-export type Flight = { key: string; text: string; draft?: SendDraft; at: number; prompts: number | null; from?: number; seen?: boolean };
+ * the conversation showed then; `seen`, it stood in sight already, waiting its turn; `ran`, the conversation was at work
+ * since. */
+export type Flight = { key: string; text: string; draft?: SendDraft; at: number; prompts: number | null; from?: number; seen?: boolean; ran?: boolean };
 export const saveFlights = (tid: string, list: Flight[]) => keep(SENDING + tid, list.length ? JSON.stringify(list) : null);
 
 /** At launch, before the first box: what the last window left goes back where it was written, in order (what was sent,

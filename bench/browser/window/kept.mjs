@@ -1,9 +1,9 @@
 // What is written stays in its box, whatever becomes of the page's storage: another copy of tazuna started beside this one writes
 // to the same file, and the web view then refuses all this window saves, without a word (2026-12-31).
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
-import { again, BOX, dir, end, home, idle, is, js, later, ok, opened, out, say, text, until } from "./chat.mjs";
+import { again, BOX, dir, end, home, idle, is, js, later, ok, opened, os, out, say, text, until } from "./chat.mjs";
 
 const box = () => js(`return ${BOX}?.value`), type = (t) => js(`const b = ${BOX}; b.focus(); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(b, ${JSON.stringify(t)}); b.dispatchEvent(new Event("input", { bubbles: true })); return 1`);
 const go = (re, css = "aside button") => until(`const b = [...document.querySelectorAll(${JSON.stringify(css)})].find((b) => ${re}.test(b.innerText.trim())); b?.click(); return !!b`), boxIs = (t) => until(`return ${BOX}?.value === ${JSON.stringify(t)}`, 5000), fresh = () => until(`return /What are we working on/.test(document.querySelector("main").innerText)`);
@@ -40,4 +40,14 @@ await again(); await fresh(); ok("there after a restart", await boxIs("before I 
 ok("saved again as ever, and the file is gone", await is(async () => (await disk("tazuna.draft.new")) === "before I quit" && !existsSync(file), 9000), [await disk("tazuna.draft.new"), existsSync(file)]);
 ok("(to the other chat)", await go("/^Say hello/", "aside a[data-nav]")); ok("in the other chat too", await boxIs("for the other chat"), [await box(), await text()]);
 await type(""); await go("/^New chat/"); await fresh(); await type(""); await later(1500); ok("and nothing when it is taken out", (await disk("tazuna.draft.new")) === null && !existsSync(file), await disk("tazuna.draft.new"));
+
+// a message to a conversation whose core hangs, and tazuna quit meanwhile: it never got there, so it is in the box again. It was
+// forgotten after 2 s, and gone. (Windows has no signal that holds a process)
+if (os !== "win32") {
+  const under = (pid, what) => execFileSync("ps", ["-axo", "pid=,ppid=,command="]).toString().split("\n").map((l) => l.trim().split(/\s+/)).filter(([, of, ...c]) => +of === pid && c.join(" ").includes(what)).map(([p]) => +p);
+  const cores = under(process.pid, "tazuna-check").flatMap((p) => under(p, "app-server")); for (const p of cores) process.kill(p, "SIGSTOP");
+  await say("Never arrived"); await later(3500); ok("(the core hangs)", cores.length > 0 && !(await until(`return /Hello\\./.test(document.querySelector("main").innerText)`, 300)), [cores, await text()]);
+  const back = again(); await later(400); for (const p of cores) try { process.kill(p, "SIGKILL"); } catch { /* gone with the app */ } await back; await fresh(); ok("a message that never arrived is in the box again", await boxIs("Never arrived"), await box());
+  await type(""); await later(700);
+}
 await end();
