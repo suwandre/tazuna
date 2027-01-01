@@ -30,6 +30,14 @@ It can stay open in both. What you send in one shows in the other; while one wor
 On the start page, the sentence under the message box says what goes with your first message: the project and branch, the model, and what it may do without asking.
 Click a word in it to change it.
 
+### Branches
+
+Click the branch in that sentence to see all branches of the project, those that are only on GitHub too. In a conversation they are in the folder's menu at the top, under **Branches**.
+
+- **This folder** switches your folder to the branch you pick. Changes you have not committed stay. If they are in the way, nothing happens and you see which files it is about.
+- **A folder of its own** leaves your folder as it is: your first message makes a new branch from the one you picked, in a new folder that tazuna keeps for it. Good for a second task while the first one runs.
+- Switch in the terminal or your editor if you like. The agent is told with your next message that the folder is on another branch.
+
 ### The browser
 
 Ask for something on a page ("order the blue mug on …", "why does the button on my local page do nothing?") and the **Browser** tab opens in the work panel: tazuna reads, clicks and types there while you watch. `⌘⇧B` (`Ctrl+Shift+B`)

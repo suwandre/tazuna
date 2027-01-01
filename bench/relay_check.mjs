@@ -23,7 +23,7 @@ try {
   await up();
   const w = openWindow();
   await until("the window is up", () => w.view);
-  const show = async () => { w.phone = null; w.say({ op: "phone", do: "pair", req: 1 }); return (await until("a code", () => w.phone?.code?.link && w.phone.off === null && w.phone)).code; };
+  const show = async () => { w.phone = null; w.say({ op: "phone", do: "pair", req: 1 }); const p = await until("a code", () => w.phone?.code?.link && w.phone.off === null && w.phone); if (!p) throw new Error(`the window heard ${JSON.stringify(w.phone)}`); return p.code; };
   const allow = async (yes = true) => { const p = await until("the computer asks", () => w.phone?.asks); w.say({ op: "phone", do: "allow", phone: p.id, yes, req: 2 }); return p.number; };
 
   // scanned

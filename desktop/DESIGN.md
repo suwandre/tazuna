@@ -537,11 +537,21 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   chips under the box put a first message in it ("Run the tests", "Explain this project", "Review my changes"). Then the keys
   worth knowing. No $0.000 anywhere on it. A short window (720 px or less) takes less room around it and leaves the keys out;
   what does not fit scrolls under the transcript's fades. A bar under it (the trust bar) is in the flow, never over its content.
+  A snackbar keeps off a menu open under the box: it stands over the box until the menu is shut.
 - What goes with a first message is one sentence along the box's foot, its words the choices, as on an automation ("A chat
   with Opus 5.5, high. It asks before risky commands."; `tz-word`: design review 55. Four pills in a row left it to the
   reader how they belong together). In a conversation, where the choices are made, they are the box's pills again. What the
   window does not know yet has its place from the start (`NumbersSoon`, the ledger's line), so nothing on the page moves as
   it comes.
+- The branch in that sentence opens every branch of the repository (`Branches.tsx`, the same list on a page of the folder's
+  menu, "Branches"; `review/branch-preview/`, `bench/browser/window/branches.mjs`): a search that has the keyboard, this
+  folder's branch first, the default one next, then by last commit, those only the remote has at the end under "Only on
+  origin". A row says at its right what matters for a pick: "this folder", "open in shop-two", its age. The most that are drawn at
+  once is 400, and how many are left out is said. At its foot a switch, "Work in: This folder | A folder of its own", and one
+  line on what a pick does then. This folder: git switches it at once. Where files not committed are in the way nothing
+  changes, the files are named, and the next step is offered (from that branch in its own folder, or the review). A folder of
+  its own: the sentence says "a new branch from main", and the folder is made by the first message, not by the pick; what
+  was written comes back into the box if it is not made.
 - The receipt (design review 11, variant A of `mockups/v8.html`): under every answer one faint line, always there
   ("$0.031 | 12.4k in (85.4% cached) | 640 out | 38 s", "<1 s" under a second; in a plain chat only under the last answer,
   older ones show theirs on hover or focus, as their actions do: design review 13, D3; a hidden one takes no room, it lies
@@ -626,7 +636,7 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
 - A project conversation's header starts with where it works (design review 14, S1-a of `mockups/v14.html`): one button,
   a folder icon, the folder's name and its branch in a chip (main.rs `git_branch` reads the nearest .git's HEAD: read again on
   another folder, after each reply and when the window comes back; none outside a repository or on a detached HEAD), and a
-  chevron (App.tsx `FolderPlace`). A short header drops the branch first: when the name would be cut, or the title cut under
+  chevron (App.tsx `FolderPlace`). In a conversation its menu has "Branches" (the start page's list, above). A short header drops the branch first: when the name would be cut, or the title cut under
   120 px. Its menu: the path from ~ (mono, faint), Open terminal here (the work panel on its Terminal tab), the file
   manager, Copy path, under a rule the folders added to the conversation ("Added folders", each from ~ in mono with its ×)
   and Add folder… (the native picker; the core refuses the home folder, / and system folders; 2026-12-01), then under a

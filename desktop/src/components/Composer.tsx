@@ -16,6 +16,7 @@ import { toast } from "../lib/toast";
 import { EffortMenu, Menu, ModelPicker, PickerFailed, usePlace } from "./ModelPicker";
 import { Sellers } from "./Sellers";
 import { Sep } from "./Sep";
+import { Branches, type BranchPlace } from "./Branches";
 import { Part } from "./Stopped";
 import { cutWord, KeyHints, MenuRule, menuItem, menuRow, word, wordAt } from "./Controls";
 import { Dictation, Heard } from "./Dictate";
@@ -33,6 +34,8 @@ export type Where = { label: string; folder: boolean; choices: { label: string; 
   path?: string | null;
   /** the branch the folder is on, where it is a repository */
   branch?: string | null;
+  /** every branch of its repository, to work on or to start from */
+  branches?: BranchPlace;
   pick: (path: string | null) => void; pickFolder?: () => void;
   /** a new conversation in a worktree of the project chosen (the palette's action, under the project: design review 14) */
   worktree?: () => void };
@@ -845,9 +848,10 @@ function StartSentence({ composer: c, ids }: { composer: ComposerBag; ids: strin
   );
 }
 
-/** The branch a new conversation works on: the folder's own, or one made for it, in a worktree beside the folder. */
+/** The branch a new conversation works on: the folder's own, any other of its repository, or a new one from one of them, in a
+ * worktree beside the folder (made when the first message goes). */
 function BranchWord({ composer: c }: { composer: ComposerBag }) {
-  const [open, setOpen] = useState(false), w = c.where!;
+  const [open, setOpen] = useState(false), w = c.where!, from = w.branches?.from, says = from ? `a new branch from ${from.name}` : w.branch;
   const row = (on: boolean, label: ReactNode, about: string, go?: () => void) => (
     <button role="menuitemradio" aria-checked={on} onClick={() => { setOpen(false); go?.(); toBox(); }} className={`${menuRow} items-start py-[6px]`}>
       <span className="mt-0.5 w-3.5 flex-none text-accent">{on && <Check size={14} strokeWidth={1.75} />}</span>
@@ -856,8 +860,9 @@ function BranchWord({ composer: c }: { composer: ComposerBag }) {
   );
   return (
     <span className={wordAt}>
-      <button tabIndex={0} disabled={!w.worktree} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} title="The branch it works on: this folder's, or one of its own" className={word}><span className={cutWord} title={w.branch ?? undefined}>{w.branch}</span></button>
-      {open && <Menu onClose={() => setOpen(false)} width={320}>
+      <button tabIndex={0} disabled={!w.worktree && !w.branches} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} title="The branch it works on" className={word}><span className={`${cutWord} ${from ? "max-w-[38ch]!" : ""}`} title={says ?? undefined}>{says}</span></button>
+      {open && w.branches && <Menu onClose={() => setOpen(false)} width={384} height={440} enough={280} own className="flex flex-col overflow-hidden"><Branches place={w.branches} onClose={() => { setOpen(false); toBox(); }} /></Menu>}
+      {open && !w.branches && <Menu onClose={() => setOpen(false)} width={320}>
         {row(true, <>This folder, on {w.branch}</>, "Your files as they are now")}
         {row(false, "A branch of its own", "In a worktree, a folder beside this one: nothing here changes", w.worktree)}
       </Menu>}

@@ -2218,6 +2218,8 @@ fn app_server(a: &Args) -> Result<()> {
     let mut made: Option<PathBuf> = None;
     // a worktree's setup script as last shown to the user (its question's id and bytes), and why one was not shown
     let mut setup_asked: Option<(String, Vec<u8>)> = None;
+    // the branch this folder was on, as a reply ended (`Left`)
+    let mut left = Left { on: changes::branch::here(&cwd), replied: false };
     let mut setup_refused: Option<String> = None;
     // one channel for the window's commands and this process's own (the router's verdicts, chat answers); the window
     // closing stdin arrives as a quit, since the router's sender keeps the channel open
@@ -2491,7 +2493,10 @@ fn app_server(a: &Args) -> Result<()> {
                                     }
                                     recap => {
                                         live.recap = recap.and_then(Result::ok);
-                                        let sent = agent_send(&mut live, &mut s, text, &cwd, &mut turn, &mut undo_note, !early);
+                                        let sent = {
+                                            left.look(&mut live, &mut s, a, &cwd, &mut untrusted, &mut undo_note, text);
+                                            agent_send(&mut live, &mut s, text, &cwd, &mut turn, &mut undo_note, !early)
+                                        };
                                         if !sent {
                                             live.recap = None;
                                         }
@@ -2787,6 +2792,7 @@ fn app_server(a: &Args) -> Result<()> {
                                 chats.0.push(chat_answer(&mut live, &mut s, text, "answered as a chat: not about this project", chat_last.clone(), &tx));
                                 true
                             } else {
+                                left.look(&mut live, &mut s, a, &cwd, &mut untrusted, &mut undo_note, &text);
                                 agent_send(&mut live, &mut s, &text, &cwd, &mut turn, &mut undo_note, false)
                             };
                             if !accepted && let Some(event) = send_rejected(&cmd["draft"]) {
@@ -3077,7 +3083,14 @@ fn app_server(a: &Args) -> Result<()> {
                         // thread: a hook runs the project's tests, a push goes over the network
                         Some("git") if cmd["do"] == "stop" => desk.stop(),
                         Some("git") => {
-                            let (dir, c, request) = (cwd.clone(), RouteCtx::of(&live), s.last_prompt.clone());
+                            // (the files would change under the reply)
+                            if cmd["do"] == "switch" && (!live.idle() || turn.is_some()) {
+                                let mut o = out.lock();
+                                let _ = writeln!(o, "{}", json!({"type": "git", "do": "switch", "req": cmd["req"], "ok": false, "why": "busy", "error": "This conversation is at work here. Wait for its reply, or stop it, and then switch."}));
+                                let _ = o.flush();
+                                continue;
+                            }
+                            let (dir, c, request, switched) = (cwd.clone(), RouteCtx::of(&live), s.last_prompt.clone(), tx.clone());
                             let step = (cmd["do"] != "write").then(|| changes::commit::begin(&cwd, &cmd, &desk));
                             std::thread::spawn(move || {
                                 let say = |v: &serde_json::Value| {
@@ -3090,6 +3103,9 @@ fn app_server(a: &Args) -> Result<()> {
                                     if cmd["do"] == "state" {
                                         v["writer"] = json!(quick_model(&c));
                                     }
+                                    if cmd["do"] == "switch" && v["ok"] == true {
+                                        let _ = switched.send(json!({"op": "switched"}));
+                                    }
                                     v
                                 } else {
                                     let mut v = written(&c, &dir, cmd["what"].as_str().unwrap_or_default(), &request);
@@ -3099,6 +3115,8 @@ fn app_server(a: &Args) -> Result<()> {
                                 say(&v);
                             });
                         }
+                        // this process's own, after a switch: what the branch brings may need the user's yes
+                        Some("switched") => trust_again(&mut live, &mut s, a, &cwd, &mut untrusted),
                         // the last turn's files back as they were before it; the next message tells the model
                         Some("undo") => {
                             let i = cmd["turn"].as_u64().unwrap_or(u64::MAX) as usize;
@@ -3231,16 +3249,27 @@ fn app_server(a: &Args) -> Result<()> {
                         // do not show ran unseen code)
                         Some("worktree_new") => {
                             let base = labels::dir()?;
-                            let has_setup = cwd.join(".tazuna/setup.sh").is_file();
+                            // from another branch than this folder's (`from`; `far`: the remote that has it), by its whole ref
+                            let from = match cmd["from"].as_str().map(|n| (n, changes::branch::ref_of(&cwd, n, cmd["far"].as_str()))) {
+                                Some((n, None)) => {
+                                    let mut o = out.lock();
+                                    let _ = writeln!(o, "{}", json!({"type": "worktree", "error": format!("there is no branch called {n} any more")}));
+                                    let _ = o.flush();
+                                    continue;
+                                }
+                                r => r.and_then(|r| r.1),
+                            };
+                            let script = worktree::setup_script(&cwd, from.as_deref());
+                            let has_setup = script.is_some();
                             let trusted = untrusted.is_none();
                             if has_setup && trusted && cmd["run_setup"].is_null() {
-                                let bytes = std::fs::read(cwd.join(".tazuna/setup.sh")).unwrap_or_default();
+                                let bytes = script.unwrap_or_default();
                                 let shown = if bytes.len() > worktree::SETUP_MAX { Err("it is too long to show in full".to_string()) } else { worktree::readable(&bytes).map(String::from) };
                                 if let Ok(text) = shown {
                                     let id = format!("{:x}-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()), std::process::id());
                                     setup_asked = Some((id.clone(), bytes));
                                     let mut o = out.lock();
-                                    let _ = writeln!(o, "{}", json!({"type": "worktree", "ask_setup": true, "script": text, "id": id}));
+                                    let _ = writeln!(o, "{}", json!({"type": "worktree", "ask_setup": true, "script": text, "id": id, "from": cmd["from"], "far": cmd["far"]}));
                                     let _ = o.flush();
                                     continue;
                                 }
@@ -3250,10 +3279,11 @@ fn app_server(a: &Args) -> Result<()> {
                             let asked = setup_asked.take().filter(|(id, _)| cmd["run_setup"] == true && cmd["id"].as_str() == Some(id.as_str()));
                             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
                             let name = format!("wt-{}", radix36(now));
-                            let reply = match worktree::create(&cwd, &worktree::root(&base), &name) {
+                            let reply = match worktree::create(&cwd, &worktree::root(&base), &name, from.as_deref()) {
                                 Ok(wt) => {
-                                    // the same files as the trusted project: its settings load there too
-                                    if trust::is_trusted(&base, &cwd) {
+                                    // the project's own files, as its folder would have them on that branch: its settings load there
+                                    // too. Not those of a branch that only the remote has: nobody here has seen them, so it asks
+                                    if trust::is_trusted(&base, &cwd) && !from.as_deref().is_some_and(|r| r.starts_with("refs/remotes/")) {
                                         let _ = trust::trust(&base, &wt.path);
                                     }
                                     let setup = asked.filter(|_| trusted).map(|(_, b)| worktree::setup(&b, &wt));
@@ -3679,6 +3709,9 @@ fn app_server(a: &Args) -> Result<()> {
             changed = true;
         }
         // a turn is over once its result came and nothing runs (checks and fix rounds included): what did it change?
+        if turn.as_ref().is_some_and(|t| t.1) && live.idle() {
+            left = Left { on: changes::branch::here(&cwd), replied: true };
+        }
         if turn.as_ref().is_some_and(|t| t.1) && live.idle() && let Some((before, _)) = turn.take()
             && let Some(after) = turns::snapshot(&cwd)
         {
@@ -10107,6 +10140,52 @@ fn agent_send(live: &mut live::Live, s: &mut Session, text: &str, cwd: &std::pat
     }
 }
 
+/// The branch a conversation's folder was on when it was last at work here. It may be on another by the next message: put
+/// there from the window's list, in a terminal, or by another conversation.
+struct Left {
+    on: Option<String>,
+    replied: bool,
+}
+
+impl Left {
+    /// Before a message that starts a turn: on another branch now, what it brings is looked at again, and the model hears of it
+    /// (once it has read files here) with that message.
+    #[allow(clippy::too_many_arguments)]
+    fn look(&mut self, live: &mut live::Live, s: &mut Session, a: &Args, cwd: &Path, untrusted: &mut Option<String>, undo_note: &mut Option<String>, text: &str) {
+        if !live.idle() || text.starts_with('/') {
+            return;
+        }
+        let Some(told) = self.moved(changes::branch::here(cwd)) else { return };
+        trust_again(live, s, a, cwd, untrusted);
+        if let Some(told) = told {
+            *undo_note = Some(undo_note.take().map_or(told.clone(), |n| format!("{n}\n\n{told}")));
+        }
+    }
+
+    /// None: still on that one. Else what the model is told, where it has replied here before.
+    fn moved(&mut self, now: Option<String>) -> Option<Option<String>> {
+        let was = std::mem::replace(&mut self.on, now.clone());
+        let (was, now) = (was?, now?);
+        (was != now).then(|| self.replied.then(|| format!("[tazuna: this folder is on the branch {now} now. It was on {was} at your last reply, so files may differ from what you read.]")))
+    }
+}
+
+/// Another branch can bring settings that run code. In a folder that is not trusted these wait for the user's yes, as at the
+/// start, and the conversation goes on without them.
+fn trust_again(live: &mut live::Live, s: &mut Session, a: &Args, cwd: &Path, untrusted: &mut Option<String>) {
+    if untrusted.is_some() || a.trust || labels::dir().is_ok_and(|b| trust::is_trusted(&b, cwd)) {
+        return;
+    }
+    let config = route::RepoConfig::read(cwd);
+    if !config.runs_code() {
+        return;
+    }
+    *untrusted = Some(config.summary());
+    if matches!(live.profile, route::Profile::Repo | route::Profile::RepoLean) && let Ok((t, e)) = live.set_profile(route::Profile::Lean) {
+        s.apply(&e, t);
+    }
+}
+
 /// Pictures asked for at the message box: the card is there at once, or the words go back into the box with why not.
 fn own_picture(live: &mut live::Live, s: &mut Session, cmd: &serde_json::Value, send_back: &impl Fn(&serde_json::Value, &serde_json::Value)) {
     match live.make_own(cmd) {
@@ -11666,6 +11745,16 @@ mod tests {
 
     /// After an undo its note goes before the next real message, never before a command: "/compact" with the note before it
     /// was no command any more, and ran as a full-context turn.
+    #[test]
+    fn the_model_hears_once_that_its_folder_is_on_another_branch() {
+        let on = |b: &str| Some(b.to_string());
+        let mut left = super::Left { on: on("main"), replied: false };
+        assert_eq!((left.moved(on("main")), left.moved(on("fix"))), (None, Some(None)), "nothing read here yet: it is not told");
+        left.replied = true;
+        assert_eq!(left.moved(on("main")), Some(Some("[tazuna: this folder is on the branch main now. It was on fix at your last reply, so files may differ from what you read.]".into())));
+        assert_eq!((left.moved(on("main")), left.moved(None), left.moved(on("fix"))), (None, None, None), "once, and not about a commit alone");
+    }
+
     #[test]
     fn the_undo_note_waits_for_a_message_not_a_command() {
         let mut note = Some("[tazuna: the user undid the last turn]".to_string());

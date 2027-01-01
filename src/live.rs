@@ -8561,9 +8561,11 @@ mod tests {
         };
         let last = |dir: &Path| {
             std::thread::sleep(Duration::from_millis(100));
-            let sent = std::fs::read_to_string(dir.join("stdin")).unwrap();
-            serde_json::from_str::<Value>(sent.lines().last().unwrap()).unwrap()["message"]["content"].as_str().unwrap().to_string()
+            let whole = || serde_json::from_str::<Value>(std::fs::read_to_string(dir.join("stdin")).ok()?.lines().last()?).ok()?["message"]["content"].as_str().map(String::from);
+            (0..200).find_map(|_| whole().or_else(|| { std::thread::sleep(Duration::from_millis(25)); None })).expect("a whole line with a message")
         };
+        // (before a new process: the last one's stand-in may still be writing, and on a busy computer both wrote into one line)
+        let anew = |dir: &Path| std::fs::remove_file(dir.join("stdin")).unwrap();
         let q = format!("do it as in chat {a} and chat {b}");
         live.send_typed(&q).unwrap();
         stub::started(&dir);
@@ -8574,6 +8576,7 @@ mod tests {
         // failed, and tried again: with it again
         stub::feed(&live, json!({"type": "result", "subtype": "success", "is_error": true, "result": "API Error: 500", "total_cost_usd": 0.01}));
         live.poll();
+        anew(&dir);
         live.retry(&q).unwrap();
         stub::started(&dir);
         assert!(last(&dir).contains("fix the login"));
@@ -8622,6 +8625,8 @@ mod tests {
         live.send_typed(&format!("see chat {b}")).unwrap();
         live.poll();
         answered(&mut live, &format!("see chat {b}"));
+        last(&dir);
+        anew(&dir);
         let e = live.rewind(i, false, true).unwrap().1;
         assert_eq!(e["recap_gone"], 1);
         // a command stays one

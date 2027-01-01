@@ -293,7 +293,7 @@ export type Mcp = { on: boolean; claude: boolean; servers: { name: string; targe
 export type McpStatus = { name: string; ok?: boolean; text: string };
 export type GalleryItem = { file: string; id: string; kind: "panel" | "plugin"; title: string; about: string; author: string };
 export type Hook = { cwd: string; after_turn: string | null; note: string };
-export type WorktreeMade = { ask_setup?: boolean; script?: string; id?: string; setup_skipped?: string; error?: string; path?: string; branch?: string; port?: number; copied?: string[]; setup?: { ok: boolean; tail: string } | null };
+export type WorktreeMade = { /** the branch it starts from, sent back with the answer about its script */ from?: string | null; far?: string | null; ask_setup?: boolean; script?: string; id?: string; setup_skipped?: string; error?: string; path?: string; branch?: string; port?: number; copied?: string[]; setup?: { ok: boolean; tail: string } | null };
 /** `path`: the one file asked for (a step's line numbers), `prefix`: the project's folder in the repository ("pkg/"; the
  * diff's paths are the repository's), both for a turn (newer cores) */
 export type Review = { scope: string; turn?: number | null; base?: string | null; text: string; path?: string | null; prefix?: string | null;
@@ -572,8 +572,9 @@ export const core = {
   /** another folder for this conversation (claude's --add-dir; the core refuses the home folder, / and system folders), or
    * one taken off (`remove`) */
   addDir: (path: string, remove = false) => to("op", { msg: { op: "add_dir", path, remove } }),
-  /** a new worktree of this project (src/worktree.rs); runSetup: the user's answer about .tazuna/setup.sh (null: ask) */
-  worktreeNew: (runSetup: boolean | null, id?: string) => to("op", { msg: { op: "worktree_new", run_setup: runSetup, id } }),
+  /** a new worktree of this project (src/worktree.rs); runSetup: the user's answer about .tazuna/setup.sh (null: ask);
+   * from: the branch it starts from (none: the one the folder is on; `far`: only that remote has it) */
+  worktreeNew: (runSetup: boolean | null, id?: string, from?: { name: string; far?: string | null } | null) => to("op", { msg: { op: "worktree_new", run_setup: runSetup, id, from: from?.name, far: from?.far } }),
   /** one of tazuna's worktrees removed (its branch stays); force: with uncommitted changes */
   worktreeRemove: (path: string, force = false) => to("op", { msg: { op: "worktree_remove", path, force } }),
   onWorktree: (cb: (w: WorktreeMade, tid: string) => void) => on<WorktreeMade>("worktree", cb),
