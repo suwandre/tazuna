@@ -29,7 +29,10 @@ await type("half a thought"); await later(700); console.log(`   the web view ${(
 ok("(to the other chat)", await go("/^Say hello/", "aside a[data-nav]")); await until(`return /Hello\\./.test(document.querySelector("main").innerText)`); ok("the other chat has its own box", await boxIs(""), await box()); await type("for the other chat"); await later(200);
 await go("/^New chat/"); await fresh(); ok("what was typed is there after a look at another chat", await boxIs("half a thought"), await box());
 ok("(to the other chat)", await go("/^Say hello/", "aside a[data-nav]")); ok("and in that one", await boxIs("for the other chat"), await box());
-await go("/^New chat/"); await fresh(); await boxIs("half a thought"); await say("Send this one"); await until(`return /Hello\\./.test(document.querySelector("main").innerText)`, 20000); await idle();
+await go("/^New chat/"); await fresh(); await boxIs("half a thought"); await say("Send this one");
+// (answered for sure: on a slow computer the chat before is still on the page, its "Hello." was taken for this one, and tazuna was quit
+// before the message had gone. It is back in the box then, as it should be)
+ok("and is answered", await until(`const t = document.querySelector("main").innerText; return !/What are we working on/.test(t) && !/Say hello/.test(t) && /Send this one[\\s\\S]*Hello\\./.test(t)`, 30000), await text()); await idle();
 await go("/^New chat/"); await fresh(); ok("a message sent is not in the next new chat", await boxIs(""), await box()); await type("before I quit"); await later(900);
 ok("what the storage does not take is in the file", (await disk("tazuna.draft.new")) === "before I quit" || existsSync(file), [await disk("tazuna.draft.new"), existsSync(file)]);
 
