@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Not released yet: one page for every model by job, and a model that looks at pictures
+## 0.40.0 (2027-01-01): one page for every model by job, and a model that looks at pictures
 
 What changes for you:
 
