@@ -2,7 +2,7 @@
 //! to the user's own devices, with its certificate. A browser of this computer reaches it too, and a page of any site could
 //! try: it gets no further than the first word without a paired phone's key.
 
-use super::{host::{Ev, Out, Post}, seal::MOST, ws::{self, Got}};
+use super::{host::{Ev, LAST_WORD, Out, Post}, seal::MOST, ws::{self, Got}};
 use anyhow::{Result, ensure};
 use std::borrow::Cow;
 use std::io::{BufReader, Write};
@@ -82,7 +82,7 @@ fn one(mut s: TcpStream, tx: &Sender<Ev>, next: &AtomicUsize) -> Result<()> {
                     // (this side is done; what the phone still says is read for a moment. Both ways closed at once, a word of its
                     // own failed, and its browser dropped the line with the last word from here unread: why it was removed)
                     if w.write_all(&ws::close(false)).and_then(|()| w.shutdown(std::net::Shutdown::Write)).is_ok() {
-                        std::thread::sleep(Duration::from_secs(2));
+                        std::thread::sleep(LAST_WORD);
                     }
                     break;
                 }

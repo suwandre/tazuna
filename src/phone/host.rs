@@ -29,6 +29,8 @@ const SILENT: Duration = Duration::from_secs(100);
 const QUIET: Duration = Duration::from_secs(28);
 /// Without any other tazuna open and no phone here, the host ends.
 const ALONE: Duration = Duration::from_secs(60);
+/// A connection is read for so long after the last word to it, and this process stays (serve.rs).
+pub const LAST_WORD: Duration = Duration::from_secs(2);
 /// The conversations in a phone's list.
 const LISTED: usize = 60;
 /// The ones another computer gets (host/pcs.rs), and that are read.
@@ -247,6 +249,8 @@ pub struct Host {
     dirty: bool,
     sent_at: Instant,
     alone_since: Instant,
+    /// when a phone was last let go: its last word is on the way for a moment yet
+    let_go: Option<Instant>,
     /// the relay's address, the way to it, and why that does not stand
     relay: Option<(String, Relay)>,
     relay_off: Option<String>,
@@ -411,7 +415,7 @@ impl Host {
         let ways = Arc::new(Ways::default());
         let secret = seal::derive(b"tazuna pages", conf["key"].as_str().unwrap_or_default().as_bytes(), b"pages");
         Ok(Self { near: Near::new(ways.clone()), ways, closed: Default::default(), shells: Arc::default(), secret, tidied: Instant::now(), base: base.into(), key, name: computer(), conf, tx, cores: BTreeMap::new(), phones: BTreeMap::new(), mine: HashMap::new(), started: 0, pairing: None, settings: HashSet::new(),
-            list: vec![], list_of: None, listing: false, accounts: Value::Null, accounts_at: None, reading: false, once: vec![], dirty: false, sent_at: Instant::now(), alone_since: Instant::now(),
+            list: vec![], list_of: None, listing: false, accounts: Value::Null, accounts_at: None, reading: false, once: vec![], dirty: false, sent_at: Instant::now(), alone_since: Instant::now(), let_go: None,
             relay: None, relay_off: Some(String::new()), old_until: None, door: None, tail: None, tail_off: None, tail_at: None, tailing: false, offer: false, next, ticked: SystemTime::now(), awake: None, awake_at: Instant::now(), news: push::News::default(), low_at: Instant::now(), over: false, pcs: pcs::Pcs::default() })
     }
 
@@ -659,7 +663,8 @@ impl Host {
             self.know();
         }
         if !pcs && !dir(&self.base).join(ON).exists() {
-            return false;
+            // (the last phone, removed just now, still has to hear it: this process gone, its connection broke off before)
+            return self.let_go.is_some_and(|t| t.elapsed() < LAST_WORD);
         }
         if self.over {
             return false;
@@ -1019,6 +1024,7 @@ impl Host {
                 _ => p.out.send(Got::Text(v.to_string())),
             }
             p.out.send(Got::Close);
+            self.let_go = Some(Instant::now());
         }
         self.look();
     }
@@ -1728,6 +1734,23 @@ mod tests {
             let _ = m.child.kill();
             let _ = m.child.wait();
         }
+        std::fs::remove_dir_all(&h.base).unwrap();
+    }
+
+    #[test]
+    fn the_last_phone_removed_hears_it_before_this_ends() {
+        let its = key();
+        let mut h = host("last", json!([{"id": "a", "name": "iPhone", "key": b64url(&its.public()), "may": "write"}]));
+        std::fs::write(dir(&h.base).join(ON), "").unwrap();
+        let (to, rx) = channel::<Post>();
+        h.on(Ev::Phone(5, Out::new(to, 5)));
+        h.on(Ev::Got(5, Got::Text(other::hello("a").unwrap().0.to_string())));
+        assert!(told(&rx).unwrap()["e"].is_string());
+        h.setting(1, &json!({"do": "remove", "phone": "a"})).unwrap();
+        assert!(told(&rx).unwrap()["why"].as_str().is_some_and(|w| w.contains("was removed")) && !dir(&h.base).join(ON).exists());
+        assert!(h.tick(), "its word is on the way");
+        h.let_go = Instant::now().checked_sub(LAST_WORD);
+        assert!(!h.tick(), "and then nothing is left to do here");
         std::fs::remove_dir_all(&h.base).unwrap();
     }
 

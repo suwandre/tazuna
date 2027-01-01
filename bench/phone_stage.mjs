@@ -85,6 +85,8 @@ export async function pushService() {
     return right && says.aud === `http://127.0.0.1:${server.address().port}` && says.exp - Date.now() / 1000 < 86_400 && says.exp * 1000 > Date.now() && /^https:/.test(says.sub);
   };
   const server = createServer((req, res) => {
+    // (another tazuna here that looks what runs on this computer asks each port for its icon)
+    if (req.method !== "POST") return res.end();
     const parts = [];
     req.on("data", (d) => parts.push(d));
     req.on("end", async () => {
