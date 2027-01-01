@@ -417,21 +417,39 @@ fn pick_back(current: &str, want: Option<&str>, previous: Option<&str>, list: &[
     list.iter().find(|r| r.1 && older(&r.0, current)).map(|r| r.0.clone()).ok_or_else(|| format!("there is no release older than {current} to go back to"))
 }
 
+/// If `exe` lives inside a package manager's managed tree, return its name and upgrade command so `tazuna upgrade` does
+/// not overwrite a file owned by Homebrew or WinGet unless `--force` is passed.
+fn managed_install(exe: &Path) -> Option<(&'static str, &'static str)> {
+    let norm = exe.to_string_lossy().replace('\\', "/");
+    let lower = norm.to_ascii_lowercase();
+    if lower.contains("/cellar/tazuna/") || lower.contains("/homebrew/opt/tazuna/") || lower.contains("/linuxbrew/") {
+        return Some(("Homebrew", "brew upgrade tazuna"));
+    }
+    if lower.contains("/microsoft/winget/packages/suwandre.tazuna") || lower.contains("/microsoft/winget/links/") {
+        return Some(("WinGet", "winget upgrade suwandre.tazuna"));
+    }
+    None
+}
+
 /// `tazuna upgrade [VERSION] [--wait] [--force]` (or `update`) and `tazuna rollback [VERSION]` (`back`): the newest
 /// release CI has finished for this platform, or VERSION, in place of this binary. While CI still builds the newest, the one before it comes, with a word that a
-/// newer one is on its way; `--wait` waits for that build instead. A source build (under a cargo target/ directory) is
-/// left alone unless --force: `git pull && cargo build --release` updates that one.
+/// newer one is on its way; `--wait` waits for that build instead. A source build (under a cargo target/ directory) or
+/// a Homebrew/WinGet install is left alone unless --force.
 pub fn upgrade_cli(args: &[String], back: bool) -> anyhow::Result<()> {
     use anyhow::Context;
     let ui = Ui::new();
     let current = env!("CARGO_PKG_VERSION");
     let want = args.iter().find(|a| !a.starts_with('-')).map(|v| v.trim_start_matches('v').to_string());
     let wait = args.iter().any(|a| a == "--wait");
+    let force = args.iter().any(|a| a == "--force");
     let asset = asset_name().with_context(|| format!("no tazuna build for {}-{}: build it from source", std::env::consts::OS, std::env::consts::ARCH))?;
     let exe = std::env::current_exe()?.canonicalize()?;
     let shown = exe.to_string_lossy().replace('\\', "/");
-    if (shown.contains("/target/release/") || shown.contains("/target/debug/")) && !args.iter().any(|a| a == "--force") {
+    if (shown.contains("/target/release/") || shown.contains("/target/debug/")) && !force {
         anyhow::bail!("this tazuna is a source build ({}): update it with `git pull && cargo build --release`, or `tazuna upgrade --force` to put a release there", exe.display());
+    }
+    if let Some((mgr, cmd)) = managed_install(&exe).filter(|_| !force) {
+        anyhow::bail!("this tazuna was installed with {mgr} ({}): update it with `{cmd}`, or `tazuna upgrade --force` to replace it in place", exe.display());
     }
     let token = github_token();
     let spin = ui.spin(if back { "Looking for the version to go back to…" } else { "Checking for a new tazuna…" });
@@ -1011,5 +1029,31 @@ mod tests {
         assert!(verify_checksum(b"abc", "missing.tar.gz", Some(&manifest), false).is_err());
         assert!(verify_checksum(b"abc", "tazuna-aarch64-apple-darwin.tar.gz", None, false).is_ok());
         assert!(verify_checksum(b"abc", "tazuna-aarch64-apple-darwin.tar.gz", None, true).is_err());
+    }
+
+    #[test]
+    fn detects_homebrew_and_winget_managed_installs() {
+        assert_eq!(
+            managed_install(Path::new("/opt/homebrew/Cellar/tazuna/0.39.0/bin/tazuna")),
+            Some(("Homebrew", "brew upgrade tazuna"))
+        );
+        assert_eq!(
+            managed_install(Path::new("/usr/local/Cellar/tazuna/0.39.0/bin/tazuna")),
+            Some(("Homebrew", "brew upgrade tazuna"))
+        );
+        assert_eq!(
+            managed_install(Path::new("/home/linuxbrew/.linuxbrew/Cellar/tazuna/0.39.0/bin/tazuna")),
+            Some(("Homebrew", "brew upgrade tazuna"))
+        );
+        assert_eq!(
+            managed_install(Path::new(r"C:\Users\alice\AppData\Local\Microsoft\WinGet\Packages\suwandre.tazuna_Microsoft.Winget.Source_8wekyb3d8bbwe\tazuna.exe")),
+            Some(("WinGet", "winget upgrade suwandre.tazuna"))
+        );
+        assert_eq!(
+            managed_install(Path::new(r"C:\Users\alice\AppData\Local\Microsoft\WinGet\Links\tazuna.exe")),
+            Some(("WinGet", "winget upgrade suwandre.tazuna"))
+        );
+        assert_eq!(managed_install(Path::new("/usr/local/bin/tazuna")), None);
+        assert_eq!(managed_install(Path::new("/Users/alice/.local/bin/tazuna")), None);
     }
 }
