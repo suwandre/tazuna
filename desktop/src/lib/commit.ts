@@ -15,11 +15,17 @@ export type GitState = {
   /** a pull request nobody here may write to: a push makes a branch of its own */ apart?: boolean;
   /** the model that would write the message; none: this one cannot */ writer?: string | null };
 // (`on`, `branch`, `to`: what the box's words said. The core refuses where it is another by now)
-export type GitAsk = { do: "state" } | { do: "commit"; what: "all" | "staged"; mark: string; message: string; on: string | null; to?: string; sure?: boolean } | { do: "push"; branch?: string | null; to?: string | null } | { do: "undo" }
+/** A branch of the folder's repository (src/changes/branch.rs): its last commit, the folder that has it open, or the remote that
+ * alone has it. */
+export type Branch = { name: string; at: number; folder?: string | null; far?: string | null };
+/** `on`: the one the folder is on, `main`: the remote's default one, `changed`: files not committed, `more`: left out of the list. */
+export type BranchList = { on: string | null; main: string | null; changed: number; list: Branch[]; more?: number };
+export type GitAsk = { do: "state" } | { do: "branches" } | { do: "switch"; to: string; far?: string | null } | { do: "commit"; what: "all" | "staged"; mark: string; message: string; on: string | null; to?: string; sure?: boolean } | { do: "push"; branch?: string | null; to?: string | null } | { do: "undo" }
   | { do: "pr"; branch?: string | null; title: string; body: string; base?: string; draft?: boolean } | { do: "write"; what: "all" | "staged" | "branch" } | { do: "identity"; name: string; email: string };
 export type GitReply = { ok: boolean; /** what kept it from being done, for what is offered next */ why?: string; error?: string; output?: string;
   /** files the commit holds that the review did not show */ more?: string[]; /** it is made, and was stopped in what runs after it */ stopped?: boolean;
-  path?: string; line?: number; id?: string; n?: number; branch?: string | null; undo?: boolean; to?: string; url?: string | null; number?: number | null; there?: boolean; text?: string };
+  path?: string; line?: number; id?: string; n?: number; branch?: string | null; undo?: boolean; to?: string; url?: string | null; number?: number | null; there?: boolean; text?: string;
+  /** what is in a switch's way: the first of `n` */ files?: string[] };
 
 /** What follows a commit: nothing, a push, or a pull request (which pushes it first). */
 export type Then = "keep" | "push" | "pr" | "draft";

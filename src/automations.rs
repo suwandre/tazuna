@@ -688,7 +688,7 @@ fn go(base: &Path, id: &str, rid: &str, due: bool) -> Result<End> {
     }
     let copy = if a["may"] == "copy" {
         let name: String = a["name"].as_str().unwrap_or("automation").to_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).take(5).collect::<Vec<_>>().join("-");
-        let made = worktree::create(&project, &worktree::root(base), &format!("{}-{rid}", if name.is_empty() { "automation" } else { &name })).context("No copy to work in")?;
+        let made = worktree::create(&project, &worktree::root(base), &format!("{}-{rid}", if name.is_empty() { "automation" } else { &name }), None).context("No copy to work in")?;
         if crate::trust::is_trusted(base, &project) {
             let _ = crate::trust::trust(base, &made.path);
         }

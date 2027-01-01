@@ -17,7 +17,7 @@ import { Sep } from "./Sep";
  * `line`: the line being typed, for a menu that completes it, which must never lie on it (review 30: on the start page
  * `/` was typed under its own menu). `whole`: a list left with a strip takes the page's height, over its button too: as
  * much as it holds, or (`"tall"`) all it may, for one that is still filling. */
-export function usePlace(box: RefObject<HTMLElement | null>, want = 420, { width, line, whole, least }: { width?: number; line?: () => { top: number; bottom: number } | null; whole?: true | "tall"; /** the height under which it had better cover the box */ least?: number } = {}): { style: CSSProperties; side: string } {
+export function usePlace(box: RefObject<HTMLElement | null>, want = 420, { width, line, whole, least, enough }: { /** a list that scrolls: the height it is still good at, so it goes down where that fits */ enough?: number; width?: number; line?: () => { top: number; bottom: number } | null; whole?: true | "tall"; /** the height under which it had better cover the box */ least?: number } = {}): { style: CSSProperties; side: string } {
   const [p, setP] = useState<{ down: boolean; lift: number; max: number; horizontal?: CSSProperties } | null>(null);
   useLayoutEffect(() => {
     const el = box.current, anchor = el?.parentElement;
@@ -32,7 +32,7 @@ export function usePlace(box: RefObject<HTMLElement | null>, want = 420, { width
       // (not placed yet, it may stand out on the right, and taking the focus there scrolled the page sideways: Chromium)
       if (boundary.scrollLeft) boundary.scrollLeft = 0;
       const a = anchor.getBoundingClientRect(), button = anchor.querySelector(":scope > button")?.getBoundingClientRect() ?? a, b = card.getBoundingClientRect(), v = boundary.getBoundingClientRect();
-      const above = b.top - v.top - 12, below = v.bottom - b.bottom - 12, need = Math.min(want, el.scrollHeight);
+      const above = b.top - v.top - 12, below = v.bottom - b.bottom - 12, need = Math.min(want, enough ?? el.scrollHeight);
       // (on the start page downwards where it fits: the sentence is at the box's lower edge, the greeting over it)
       let down = card !== anchor && card.closest(".tz-scroller") ? below >= need || below > above : above < need && below > above, lift = down ? b.bottom - a.bottom : a.top - b.top, room = down ? below : above;
       // no room on either side of the box (a long draft makes it tall): from its button, over the box's own text, rather than
@@ -55,6 +55,8 @@ export function usePlace(box: RefObject<HTMLElement | null>, want = 420, { width
     const resized = new ResizeObserver(measure);
     resized.observe(boundary);
     resized.observe(card);
+    // (what stands around the box: a line that came over it moved the box down, and the open menu's foot was cut off, 2026-12-31)
+    if (clip?.firstElementChild) resized.observe(clip.firstElementChild);
     window.addEventListener("resize", measure);
     // closed: focus back on the button that opened it (it fell to the page)
     // (after the commit, and only if it is really gone: a development remount ran this and took the focus from its search)
@@ -586,11 +588,11 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
 /** A small menu on the composer that closes on a click outside or Esc, placed as the model picker is (usePlace). The
  * keyboard moves through it: focus on the checked item (or the first) when it opens, arrows and Home/End between items,
  * Tab closes it (until desktop 0.1.77 focus stayed on the button and the arrows did nothing). */
-export function Menu({ children, onClose, width = 240, height = 420, least, className = "overflow-y-auto" }: { children: React.ReactNode; onClose: () => void; width?: number; height?: number; least?: number; className?: string }) {
+export function Menu({ children, onClose, width = 240, height = 420, least, enough, className = "overflow-y-auto", own }: { enough?: number; children: React.ReactNode; onClose: () => void; width?: number; height?: number; least?: number; className?: string; /** what is in it takes the keyboard by itself (a search field) */ own?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
-  const place = usePlace(box, height, { width, whole: true, least });
+  const place = usePlace(box, height, { width, whole: true, least, enough });
   const items = () => [...(box.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
-  useEffect(() => { const all = items(); (all.find((b) => b.querySelector("svg.lucide-check")) ?? all[0])?.focus(); }, []);
+  useEffect(() => { if (own) return; const all = items(); (all.find((b) => b.querySelector("svg.lucide-check")) ?? all[0])?.focus(); }, []);
   const keys = (e: React.KeyboardEvent) => {
     const all = items(), i = all.indexOf(document.activeElement as HTMLButtonElement);
     const go = (n: number) => { e.preventDefault(); all[(n + all.length) % all.length]?.focus(); };

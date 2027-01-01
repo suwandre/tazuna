@@ -95,6 +95,7 @@ import { HOTKEY, composed, core, defaultHotkey, inTauri, menuKeys, mergeAgent, m
 import { keepPick, savedPick, startPick, type StartPick, withEffort, withModel } from "./lib/startPick";
 import { once } from "./lib/once";
 import { listen } from "@tauri-apps/api/event";
+import { Branches, type BranchPlace, type Start as StartBranch } from "./components/Branches";
 import { CheckRow, MenuRule, PopMenu, Segmented, accentButton, menuItem, quietButton } from "./components/Controls";
 // the work panel's Terminal tab: xterm.js and its shells load the first time it shows (components/Terminal.tsx)
 const TerminalPane = lazy(() => import("./components/Terminal"));
@@ -1305,6 +1306,24 @@ export default function App() {
   const chooseModel = () => window.dispatchEvent(new Event(PICK_MODEL));
   // the palette's actions that have a place of their own too (the model picker, the where-it-runs menu: design review 14)
   const worktreeNew = () => { core.worktreeNew(null).catch(() => {}); };
+  // the start page's "a new branch from main": which branch, by folder, until its first message goes; that message waits for
+  // the worktree and is the first one there
+  const [startFrom, setStartFrom] = useState<Record<string, StartBranch>>({}), firstThere = useRef<{ tid: string; folder: string; from: StartBranch; draft: SendDraft; text: string; mode?: string; dirs: string[] } | null>(null);
+  /** No worktree after all: what was written is back in its box, to be sent again or elsewhere. */
+  const backFromThere = () => {
+    const f = firstThere.current;
+    firstThere.current = null;
+    if (!f) return;
+    setStartFrom((m) => ({ ...m, [f.folder]: f.from }));
+    restoreDraft(f.tid, f.draft);
+  };
+  const backFromThereNow = useRef(backFromThere);
+  backFromThereNow.current = backFromThere;
+  useEffect(() => {
+    if (!inTauri) return;
+    const off = core.onExit((tid) => { if (firstThere.current?.tid === tid) { backFromThereNow.current(); setWt(null); } });
+    return () => { off.then((f) => f()); };
+  }, []);
   // the folder menu's Add folder… (the native picker, as Open folder's) and its folders' ×; the core refuses what is too wide
   const addFolder = () => { core.pickFolder().then((p) => p && core.addDir(p)).catch(() => {}); };
   const removeFolder = (p: string) => { core.addDir(p, true).catch(() => {}); };
@@ -1325,7 +1344,7 @@ export default function App() {
   // (a folder whose pull request reply has an empty branch is not a git repository; gh missing says nothing either way)
   const changes = changedCount(view, folder && bare(folder), work.files.map((f) => f.path), !(pr && pr.branch === "" && !pr.headRefName));
   // worktrees (src/worktree.rs): a new conversation in a worktree of this project; its setup script runs on the user's word
-  const [wt, setWt] = useState<{ ask?: boolean; script?: string; id?: string; error?: string; remove?: { path: string; dirty?: string } } | null>(null);
+  const [wt, setWt] = useState<{ /** the branch one is being made from, for a first message */ making?: string; from?: StartBranch; ask?: boolean; script?: string; id?: string; error?: string; remove?: { path: string; dirty?: string } } | null>(null);
   const [wtNotes, setWtNotes] = useState<Record<string, string>>({});
   /** the folders whose checks are left alone for now ("Not now"): asked again the next time tazuna starts */
   const [uncheckedLater, setUncheckedLater] = useState<string[]>([]);
@@ -1359,11 +1378,13 @@ export default function App() {
     if (!inTauri) return;
     const offs = [
       core.onWorktree((w) => {
-        if (w.ask_setup) { setWt({ ask: true, script: w.script, id: w.id }); return; }
+        if (w.ask_setup) { setWt({ ask: true, script: w.script, id: w.id, from: w.from ? { name: w.from, far: w.far } : undefined }); return; }
         if (w.error || !w.path) {
           // a lane's worktree failed: the lanes not started yet are dropped
           if (laneQueue.current.length) { laneQueue.current = []; setLanes((ls) => ls && { ...ls, lanes: ls.lanes.filter((l) => l.tid) }); }
-          setWt({ error: w.error ?? "no worktree made" }); return;
+          setWt({ error: w.error ?? "no worktree made" });
+          backFromThereNow.current();
+          return;
         }
         setWt(null);
         const parts = [`Branch ${w.branch}`, `ports ${w.port}-${(w.port ?? 0) + 9} (TAZUNA_PORT)`, w.copied?.length ? `copied ${w.copied.join(", ")}` : "no local files to copy"];
@@ -1384,7 +1405,14 @@ export default function App() {
           if (laneQueue.current.length) core.opIn(ls.origin, { op: "worktree_new", run_setup: false }).catch(() => {});
           return;
         }
-        open(w.path);
+        const first = firstThere.current;
+        firstThere.current = null;
+        open(w.path, undefined, first ? { then: (tid) => {
+          // (as it was set on the start page: what it may do, and the folders added. Its model is the project's pick)
+          if (first.mode) core.modeIn(tid, first.mode).catch(() => {});
+          for (const path of first.dirs) core.opIn(tid, { op: "add_dir", path }).catch(() => {});
+          deliver(tid, first.text, { draft: first.draft }).catch((e) => { restoreDraft(tid, first.draft); notSent(e); });
+        } } : {});
       }),
       core.onWorktreeRemoved((r) => {
         if (r.error) { setWt({ remove: { path: r.path, dirty: r.error } }); return; }
@@ -1517,6 +1545,15 @@ export default function App() {
       setCreateAsk(text.slice(8).trim()); return;
     }
     if (!busy && creator === "edit" && !view?.blocks.some(went)) { post(creatorMessage(text, true), true, draft); return; }
+    // to a new branch in a folder of its own: made first, then it goes there (`onWorktree`)
+    const from = fresh && branches?.from;
+    if (from) {
+      firstThere.current = { tid: active, folder: branches.folder, from, text, draft, mode: view?.mode, dirs: view?.add_dirs ?? [] };
+      branches.onFrom(null);
+      setWt({ making: from.name });
+      core.worktreeNew(null, undefined, from).catch((e) => { setWt(null); backFromThere(); notSent(e); });
+      return;
+    }
     if (busy || !editing) { post(text, false, draft); return; }
     const { cp, keep } = editing, tid = active;
     setEditing(null);
@@ -1902,10 +1939,14 @@ export default function App() {
   const listsRead = !!Object.keys(sessions).length && (!folder || !!sessions[folder]);
   const recents = listsRead ? startRecent : lastRecents(folder);
   useEffect(() => { if (fresh && listsRead) keepRecents(folder, startRecent); });
+  const branches: BranchPlace | undefined = inTauri && folderHere && branch ? { folder: folderHere, ready: !!view, name: placeName(folderHere), from: startFrom[folderHere] ?? null,
+    working: Object.values(threads).filter((t) => t.tid !== active && t.folder === folderHere && keepsWorking(t.view)).length,
+    onFrom: (b) => { setStartFrom(({ [folderHere]: _, ...m }) => (b ? { ...m, [folderHere]: b } : m)); if (b && view?.blocks.some((x) => x.kind === "prompt")) open(folderHere); },
+    onSwitched: () => setGitDone((n) => n + 1), onOpen: (path) => open(path), onReview: () => setReviewing({ scope: "uncommitted" }) } : undefined;
   const where = pcHere ? { label: farHome(folder) ? "Chat" : placeName(folder!), folder: !farHome(folder), path: folder, pickFolder: undefined,
     choices: [{ label: "Chat", hint: `no folder, on ${shortName(pcHere.name)}`, path: pcHere.home as string | null }, ...pcHere.folders.slice(0, 6).map((p) => ({ label: placeName(p), hint: bare(p), path: p as string | null }))],
     pick: (path: string | null) => { if (path !== folder) open(path); }, worktree: undefined }
-    : { label: folder ? placeName(folder) : "Chat", folder: !!folder, path: folder, branch, pickFolder: pick,
+    : { label: folder ? placeName(folder) : "Chat", folder: !!folder, path: folder, branch, branches, pickFolder: pick,
     choices: [{ label: "Chat", hint: "No folder: a general question", path: null as string | null }, ...projects.slice(0, 6).map((p) => ({ label: placeName(p), hint: tilde(p, home), path: p as string | null }))],
     pick: (path: string | null) => { if (path !== folder) open(path); }, worktree: inTauri && view && folder ? worktreeNew : undefined };
   // the terminal's panels and switches, typed in the box (or taken from its `/` menu), open the window's own. Before, the
@@ -2097,7 +2138,7 @@ export default function App() {
               if (asksPaid()) { setPaidAsk({ text, draft, now: true }); return; }
               const whole = taking(text); hold(active, whole); sendHeldHere(whole);
             } : undefined}
-            onLater={inTauri && !far ? (text, when) => sendLater(taking(text), when) : undefined} resetAt={(planView?.limits_reset ?? 0) * 1000 > Date.now() ? planView!.limits_reset! : undefined}
+            onLater={inTauri && !far && !(fresh && branches?.from) ? (text, when) => sendLater(taking(text), when) : undefined} resetAt={(planView?.limits_reset ?? 0) * 1000 > Date.now() ? planView!.limits_reset! : undefined}
             onSend={inTauri ? (text, draft) => {
               if (asksPaid()) { setPaidAsk({ text, draft }); return; }
               sendNow(text, draft);
@@ -2328,7 +2369,7 @@ export default function App() {
             {noSide && <button data-side-show onClick={(e) => { e.currentTarget.focus(); if (narrow) setNavOpen(true); else foldSide(true); }} aria-label={needYou ? `Conversations, ${needYou}` : "Conversations"} {...(narrow ? { "aria-haspopup": "dialog", "aria-controls": "conversation-drawer" } as const : {})}
               title={`${needYou ? `Conversations: ${needYou}` : narrow ? "Conversations" : "Show the sidebar"} (${keysOf("⌘B")})`} className={`${macOverlay ? "" : "-ml-3"} relative grid size-7 flex-none place-items-center rounded-md text-muted hover:text-ink`}><PanelLeft size={16} strokeWidth={1.5} />{needYou && <span aria-hidden="true" className="absolute right-0.5 top-0.5 size-[7px] rounded-full bg-warn shadow-[0_0_0_2px_var(--main)]" />}</button>}
             {pcHere && <OnComputer name={pcHere.name} off={away(pcHere)} icon />}
-            {inTauri && folder && !pcHere ? <FolderPlace path={folder} name={placeName(folder)} branch={branch} apps={openApps} home={home} title={title} context={view ? { profile: view.profile, untrusted: view.untrusted, info: ctxBy[active] ?? null, onSettings: settingsAt } : undefined} onTerminal={side && termAt === "side" ? undefined : openTerminal}
+            {inTauri && folder && !pcHere ? <FolderPlace path={folder} name={placeName(folder)} branch={branch} branches={fresh ? undefined : branches} apps={openApps} home={home} title={title} context={view ? { profile: view.profile, untrusted: view.untrusted, info: ctxBy[active] ?? null, onSettings: settingsAt } : undefined} onTerminal={side && termAt === "side" ? undefined : openTerminal}
               onOpenCli={() => toTerminal(folder)}
               dirs={view?.add_dirs ?? []} onAddDir={side ? undefined : addFolder} onRemoveDir={side ? undefined : removeFolder} />
               : <span className="flex-none text-muted">{place}</span>}
@@ -2444,12 +2485,13 @@ export default function App() {
               {wt.ask && <><span className="flex-1">This project has <span className="font-mono">.tazuna/setup.sh</span>. Run it in the new worktree (installs and the like)?
                 {wt.script != null && <pre className="mt-1.5 max-h-60 overflow-auto whitespace-pre-wrap rounded bg-field px-2 py-1.5 font-mono text-[11.5px] text-ink">{wt.script}</pre>}
                 <span className="mt-1 block text-[11.5px] text-muted">This is the whole script; exactly this runs.</span></span>
-                <button onClick={() => core.worktreeNew(true, wt.id).catch(() => {})} className={accentButton}>Run it</button>
-                <button onClick={() => core.worktreeNew(false).catch(() => {})} className={quietButton}>Skip</button></>}
+                <button onClick={() => { core.worktreeNew(true, wt.id, wt.from).catch(() => {}); if (wt.from) setWt({ making: wt.from.name }); }} className={accentButton}>Run it</button>
+                <button onClick={() => { core.worktreeNew(false, undefined, wt.from).catch(() => {}); if (wt.from) setWt({ making: wt.from.name }); }} className={quietButton}>Skip</button></>}
               {wt.error && <span className="flex-1 text-bad">The worktree was not made: {wt.error}</span>}
               {wt.remove && <><span className="flex-1">{wt.remove.dirty ? `It has changes that are not committed: ${wt.remove.dirty.slice(0, 160)}` : "Remove this worktree? Its folder goes; its branch and commits stay."}</span>
                 <button onClick={() => core.worktreeRemove(wt.remove!.path, !!wt.remove!.dirty).catch(() => {})} className={`${quietButton} font-medium text-bad!`}>{wt.remove.dirty ? "Remove anyway" : "Remove"}</button></>}
-              <button onClick={() => setWt(null)} className={quietButton}>{wt.ask ? "Cancel" : "Close"}</button>
+              {wt.making ? <span role="status" className="flex-1"><span className="tz-live">Making a folder for a new branch from {wt.making}…</span></span>
+                : <button onClick={() => { setWt(null); if (wt.ask) backFromThere(); }} className={quietButton}>{wt.ask ? "Cancel" : "Close"}</button>}
             </div>
           )}
           {inTauri && safeMode() && userWidgets.some((w) => w.kind === "plugin") && (
@@ -2660,7 +2702,9 @@ const APP_NAMES: Record<string, string> = { files: filesApp.replace(/^the f/, "F
  * button whose menu holds the path, the work panel's terminal there, the file manager, Copy path and the other apps it
  * opens in (the header's "Open in" until then). A short header drops the branch first: when the folder's name would be cut,
  * or the title cut under 120 px. */
-function FolderPlace({ path, name, branch, apps, home, title, context, onTerminal, onOpenCli, dirs = [], onAddDir, onRemoveDir }: { path: string; name: string; branch: string | null; apps: string[]; home: string | null; title: string; onTerminal?: () => void;
+function FolderPlace({ path, name, branch, branches, apps, home, title, context, onTerminal, onOpenCli, dirs = [], onAddDir, onRemoveDir }: { path: string; name: string; branch: string | null; apps: string[];
+  /** every branch of its repository, a page of its own in the menu (the start page has them in its sentence) */
+  branches?: BranchPlace; home: string | null; title: string; onTerminal?: () => void;
   /** what goes with each message here (`ContextInfo`), a page of its own in the menu */
   context?: Omit<Parameters<typeof ContextInfo>[0], "home" | "onBack" | "onSettings"> & { onSettings: (tab: string) => void };
   /** resume this conversation in the user's external terminal CLI (review 24, S6) */
@@ -2668,7 +2712,7 @@ function FolderPlace({ path, name, branch, apps, home, title, context, onTermina
   /** the folders added to the conversation (the core's `add_dirs`), Add folder… and a folder's × */
   dirs?: string[]; onAddDir?: () => void; onRemoveDir?: (path: string) => void }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null), button = useRef<HTMLButtonElement>(null), chip = useRef<HTMLSpanElement>(null);
-  const [inside, setInside] = useState(false), tokens = (context?.info?.instructions_tokens ?? 0) + (context?.info?.mcp_tokens ?? 0);
+  const [inside, setInside] = useState<"" | "context" | "branches">(""), tokens = (context?.info?.instructions_tokens ?? 0) + (context?.info?.mcp_tokens ?? 0);
   useLayoutEffect(() => {
     // (the title, too: a new one, or another conversation's, cuts or frees the header with no resize)
     const c = chip.current, head = c?.closest("header"), h1 = head?.querySelector("h1"), label = c?.previousElementSibling;
@@ -2685,17 +2729,23 @@ function FolderPlace({ path, name, branch, apps, home, title, context, onTermina
   const ico = { size: 14, strokeWidth: 1.5, className: "flex-none text-muted" };
   const others = [...apps.filter((a) => a !== "files" && a !== "terminal"), ...apps.filter((a) => a === "terminal")];
   return <>
-    <button ref={button} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setInside(false); setAt(at ? null : { x: r.left, y: r.bottom + 6 }); }} aria-haspopup="menu" aria-expanded={!!at} title={tilde(path, home)}
+    <button ref={button} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setInside(""); setAt(at ? null : { x: r.left, y: r.bottom + 6 }); }} aria-haspopup="menu" aria-expanded={!!at} title={tilde(path, home)}
       className={`-ml-1.5 flex h-7 min-w-0 max-w-[45%] flex-none items-center gap-1.5 rounded-md pl-1.5 pr-1 ${at ? "bg-hover text-ink-2" : "text-muted hover:text-ink-2"}`}>
       <Folder size={14} strokeWidth={1.5} className="flex-none text-faint" /><span className="truncate">{name}</span>
       {branch && <span ref={chip} className="flex h-[22px] min-w-0 flex-none items-center gap-[5px] rounded-full border border-line px-2 text-[12px] font-normal text-ink-2 [&[hidden]]:hidden">
         <GitBranch size={12} strokeWidth={1.75} className="flex-none text-faint" /><span className="max-w-[160px] truncate">{branch}</span></span>}
       <ChevronDown size={13} strokeWidth={1.5} className="flex-none text-faint" /></button>
-    {at && inside && context && <PopMenu key="context" at={at} label="Instructions and tools" anchor={button.current} onClose={() => setAt(null)}>
-      <ContextInfo {...context} home={home} onBack={() => setInside(false)} onSettings={(tab) => { setAt(null); context.onSettings(tab); }} /></PopMenu>}
-    {at && !(inside && context) && <PopMenu key="folder" at={at} label="Folder" anchor={button.current} onClose={() => setAt(null)}>
+    {at && inside === "branches" && branches && <PopMenu key="branches" at={at} label="Branches" anchor={button.current} onClose={() => setAt(null)}>
+      <div className="flex w-[318px] flex-col">
+        <button role="menuitem" onClick={() => setInside("")} className={`${menuItem} text-muted`}><ChevronLeft size={14} strokeWidth={1.5} className="flex-none text-muted" />Branches</button>
+        <MenuRule /><Branches place={branches} inChat onClose={() => setAt(null)} /></div></PopMenu>}
+    {at && inside === "context" && context && <PopMenu key="context" at={at} label="Instructions and tools" anchor={button.current} onClose={() => setAt(null)}>
+      <ContextInfo {...context} home={home} onBack={() => setInside("")} onSettings={(tab) => { setAt(null); context.onSettings(tab); }} /></PopMenu>}
+    {at && !(inside === "context" && context) && !(inside === "branches" && branches) && <PopMenu key="folder" at={at} label="Folder" anchor={button.current} onClose={() => setAt(null)}>
       <div className="truncate px-3 pb-1.5 pt-1 font-mono text-[11.5px] text-faint" title={path}>{tilde(path, home)}</div>
       <MenuRule />
+      {branches && branch && <><button role="menuitem" onClick={() => setInside("branches")} className={menuItem}><GitBranch {...ico} /><span className="flex-1">Branches</span>
+        <span className="max-w-[150px] truncate font-mono text-[11.5px] text-faint">{branch}</span><ChevronRight size={13} strokeWidth={1.5} className="-mr-1 flex-none text-faint" /></button><MenuRule /></>}
       {onTerminal && item(<SquareTerminal {...ico} />, "Open terminal here", onTerminal)}
       {onOpenCli && item(<Terminal {...ico} />, "Open conversation in CLI", onOpenCli)}
       {apps.includes("files") && item(<FolderOpen {...ico} />, `Open in ${filesApp}`, () => { core.openIn(path, "files").catch((e) => console.error(e)); })}
@@ -2709,7 +2759,7 @@ function FolderPlace({ path, name, branch, apps, home, title, context, onTermina
       </div>)}
       {onAddDir && item(<FolderPlus {...ico} />, "Add folder…", onAddDir)}
       {context && <><MenuRule />
-        <button role="menuitem" title="What goes to the model with each message here" onClick={() => setInside(true)} className={menuItem}><Layers {...ico} /><span className="flex-1">Instructions and tools</span>
+        <button role="menuitem" title="What goes to the model with each message here" onClick={() => setInside("context")} className={menuItem}><Layers {...ico} /><span className="flex-1">Instructions and tools</span>
           {tokens > 0 && <span className="text-[11.5px] tabular-nums text-faint">~{short(tokens)} tokens</span>}<ChevronRight size={13} strokeWidth={1.5} className="-mr-1 flex-none text-faint" /></button></>}
       {others.length > 0 && <MenuRule />}
       {others.map((a) => item(<SquareArrowOutUpRight {...ico} />, `Open in ${APP_NAMES[a] ?? a}`, () => { if (a !== "terminal") localStorage.setItem(EDITOR, a); core.openIn(path, a).catch((e) => console.error(e)); }))}

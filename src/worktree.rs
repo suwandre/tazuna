@@ -78,9 +78,9 @@ pub struct Made {
     pub copied: Vec<String>,
 }
 
-/// A new worktree of the repository at `project`: branch `tazuna/<name>` off the current HEAD, checked out at
-/// <root>/<repository>/<name>, the local files copied in.
-pub fn create(project: &Path, root: &Path, name: &str) -> Result<Made> {
+/// A new worktree of the repository at `project`: branch `tazuna/<name>` off `from` (a whole ref; none: the current HEAD),
+/// checked out at <root>/<repository>/<name>, the local files copied in.
+pub fn create(project: &Path, root: &Path, name: &str, from: Option<&str>) -> Result<Made> {
     let top = PathBuf::from(git(project, &["rev-parse", "--show-toplevel"]).context("not a git repository")?);
     let repo = top.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "repo".into());
     let path = root.join(&repo).join(name);
@@ -89,7 +89,8 @@ pub fn create(project: &Path, root: &Path, name: &str) -> Result<Made> {
     }
     std::fs::create_dir_all(path.parent().context("no parent")?)?;
     let branch = format!("tazuna/{name}");
-    git(&top, &["worktree", "add", "-b", &branch, &path.to_string_lossy(), "HEAD"])?;
+    // (it follows no other branch: a push of it went to the one it came from)
+    git(&top, &["worktree", "add", "--no-track", "-b", &branch, &path.to_string_lossy(), from.unwrap_or("HEAD")])?;
     let mut copied = vec![];
     for f in local_files(&top) {
         if copy_inside(&top, &path, &f).is_ok() {
@@ -97,6 +98,15 @@ pub fn create(project: &Path, root: &Path, name: &str) -> Result<Made> {
         }
     }
     Ok(Made { path, branch, port: port(name), copied })
+}
+
+/// The project's setup script, whole: the one in its folder, or where a worktree starts from another branch (`from`, a whole
+/// ref) that one's own.
+pub fn setup_script(project: &Path, from: Option<&str>) -> Option<Vec<u8>> {
+    const AT: &str = ".tazuna/setup.sh";
+    let Some(r) = from else { return std::fs::read(project.join(AT)).ok() };
+    let o = Command::new("git").args(["show", &format!("{r}:./{AT}")]).current_dir(project).output().ok()?;
+    o.status.success().then_some(o.stdout)
 }
 
 /// The largest setup script shown and run (the user reads all of it before it runs).
@@ -225,14 +235,14 @@ mod tests {
         std::fs::write(repo.join("node_modules/x/.env"), "no\n").unwrap();
         std::fs::write(repo.join(".worktreeinclude"), "# extra\nlocal.json\n../outside\n/etc/passwd\n").unwrap();
         std::fs::write(repo.join(".tazuna.json"), r#"{"worktree": {"include": ["json_inc.txt", "../escape", "/etc/hosts"]}}"#).unwrap();
-        let wt = super::create(&repo, &root, "one").unwrap();
+        let wt = super::create(&repo, &root, "one", None).unwrap();
         assert_eq!(wt.branch, "tazuna/one");
         let mut copied = wt.copied.clone();
         copied.sort();
         assert_eq!(copied, vec![".env", "cfg/.env.local", "json_inc.txt", "local.json"], "local files, not ones inside ignored folders or outside");
         assert_eq!(std::fs::read_to_string(wt.path.join(".env")).unwrap(), "KEY=1\n");
         assert!(wt.path.join("a.txt").exists() && (4100..8100).contains(&wt.port));
-        assert!(super::create(&repo, &root, "one").is_err(), "the same name twice");
+        assert!(super::create(&repo, &root, "one", None).is_err(), "the same name twice");
         // a tracked link to a folder outside: a file named through it is neither read nor written
         #[cfg(unix)]
         {
@@ -243,7 +253,7 @@ mod tests {
             run(&["add", "linked"]);
             run(&["commit", "-qm", "link"]);
             std::fs::write(repo.join(".worktreeinclude"), "linked/config\n").unwrap();
-            let two = super::create(&repo, &root, "two").unwrap();
+            let two = super::create(&repo, &root, "two", None).unwrap();
             assert!(!two.copied.iter().any(|c| c.starts_with("linked")), "{:?}", two.copied);
             assert_eq!(std::fs::read_to_string(outside.join("config")).unwrap(), "keep me\n", "the file outside is untouched");
             super::remove(&repo, &root, &two.path, true).unwrap();
@@ -256,6 +266,22 @@ mod tests {
         super::remove(&repo, &root, &wt.path, true).unwrap();
         assert!(!wt.path.exists() && super::list(&repo, &root).is_empty());
         assert!(!wt.path.parent().unwrap().exists(), "the repository's folder goes with its last worktree");
+        // from another branch than the one the folder is on: its files and its setup script, and nothing here changes
+        run(&["checkout", "-q", "-b", "older"]);
+        std::fs::write(repo.join("a.txt"), "older\n").unwrap();
+        std::fs::create_dir_all(repo.join(".tazuna")).unwrap();
+        std::fs::write(repo.join(".tazuna/setup.sh"), "echo older\n").unwrap();
+        run(&["add", "-f", "a.txt", ".tazuna/setup.sh"]);
+        run(&["commit", "-qm", "older"]);
+        run(&["checkout", "-q", "-"]);
+        let from = Some("refs/heads/older");
+        assert_eq!((super::setup_script(&repo, None), super::setup_script(&repo, from), super::setup_script(&repo.join("cfg"), from)), (None, Some(b"echo older\n".to_vec()), None));
+        let three = super::create(&repo, &root, "three", from).unwrap();
+        // (git on Windows writes its own line ends)
+        let text = |p: &std::path::Path| std::fs::read_to_string(p.join("a.txt")).unwrap().trim_end().to_string();
+        assert_eq!((text(&three.path), text(&repo)), ("older".into(), "a".into()));
+        assert!(super::create(&repo, &root, "four", Some("refs/heads/nowhere")).is_err());
+        super::remove(&repo, &root, &three.path, true).unwrap();
         let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -335,11 +335,18 @@ export function attachmentsDemo() {
   return "ok";
 }
 
+/** What tazuna told the model with a message ("[tazuna: ...]" before it, one or more), and the message as it was written. */
+export function notesOf(text: string): { notes: string[]; text: string } {
+  const notes: string[] = [];
+  for (let m; (m = /^\[tazuna: ([\s\S]*?)\]\n\n/.exec(text)); text = text.slice(m[0].length)) notes.push(m[1]);
+  return { notes, text };
+}
+
 export function titleFrom(text?: string | null): string {
   // the files a message carries are not its title: their paths come off, an image alone is named by its file
   const { text: words, files } = attachments(text ?? "");
   text = words || (files[0] ? files[0].slice(Math.max(files[0].lastIndexOf("/"), files[0].lastIndexOf("\\")) + 1) : text);
-  const lines = (text ?? "").replace(/^\[tazuna: [\s\S]*?\]\n\n/, "").replace(/^\/image\s+(?=\S)/, "").split("\n").map((l) => l.trim()).filter(Boolean);
+  const lines = notesOf(text ?? "").text.replace(/^\/image\s+(?=\S)/, "").split("\n").map((l) => l.trim()).filter(Boolean);
   if (!lines.length) return "";
   // a link pasted without its scheme ("github.com/acme/app/pull/1476") reads as one too (design review 7)
   const said = (l: string) => l.replace(/(?:https?:\/\/|\b(?=(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|ai|dev|de)\/))[^\s<>()]+/gi,
