@@ -49,6 +49,12 @@ export function groupsOf(job: Job, now: string | null, q = "", chip = "All"): [s
   const typed = (m: JobModel) => (f && !m.off && m.name.toLowerCase() === f.toLowerCase() ? 0 : 1), first = (r: JobModel[]) => Math.min(...r.map(typed));
   return [...(cur ? [["Current", [cur]] as [string, JobModel[]]] : []), ...(best.length ? [["Suggested", best] as [string, JobModel[]]] : []), ...[...by].map(([v, r]) => [v, r.sort((a, b) => typed(a) - typed(b) || (cost(a) === cost(b) ? 0 : cost(a) - cost(b)))] as [string, JobModel[]]).sort(([, a], [, b]) => first(a) - first(b))];
 }
+/** The first `n` rows of them; a group that is cut says how many it has. */
+export function firstOf(groups: [string, JobModel[]][], n: number): [string, JobModel[], number?][] {
+  const out: [string, JobModel[], number?][] = [];
+  for (const [t, r] of groups) { if (n <= 0) break; out.push([t, r.slice(0, n), r.length]); n -= r.length; }
+  return out;
+}
 
 export type MadeKind = "picture" | "video" | "music" | "voice" | "written" | "watched";
 export type MadeFile = { path: string; name?: string; note?: string; secs?: number; /** a voice, as its provider calls it */ voice?: string };
@@ -170,5 +176,6 @@ export function demo() {
   is([paid([0.02], [0.005]), paid([0, true]), paid([0.02], [0, true]), paid([0]), paidSaid({ ...m, takes: [] }), paidSaid({ ...m, late: 2 }), paidSaid({ ...m, takes: [], late: 2 })], ["$0.025", "price not said", "$0.02 and more", "free", "nothing paid", "$0.025 so far", ""], "what it cost");
   is([directAbout(null).length, directAbout({ ask_from: 0, list: [job] })], [0, [["/image", "Make pictures, straight from the image model"]]], "the commands there are");
   is([noteOf("/transcribe my call.m4a "), noteOf("/transcribe \"a b.wav\""), noteOf("/transcribe"), noteOf("/transcribe "), noteOf("/transcribed x"), noteOf("write /transcribe x"), noteOf("")], ["my call.m4a", "a b.wav", "", "", null, null, null], "what is written down");
+  const two: [string, JobModel[]][] = [["A", [job.models[0], job.models[0], job.models[0]]], ["B", [job.models[0]]]]; is([firstOf(two, 2), firstOf(two, 4), firstOf(two, 3)].map((g) => g.map(([t, r, n]) => [t, r.length, n])), [[["A", 2, 3]], [["A", 3, 3], ["B", 1, 1]], [["A", 3, 3]]], "the first rows of a long list, and how many there are");
   console.log("making ok");
 }
