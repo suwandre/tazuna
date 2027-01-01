@@ -93,6 +93,8 @@ export type ViewBlock =
   | { kind: "text"; text: string; live: boolean; check?: string }
   | { kind: "thinking"; tokens: number; live: boolean; text?: string }
   | { kind: "tool"; id: string; name: string; input: Record<string, unknown> | null; result?: string; error: boolean; declined?: boolean; secs?: number; running: boolean; stopped?: boolean;
+      /** when a running one began, Unix ms (newer cores) */
+      since?: number;
       /** a command's tests, passed and failed, where its output sums them up (newer cores) */
       tests?: [number, number] | null;
       /** not allowed, and not by you; a command whose exit code a pipe hides (session.rs `no`, `unclear`) */

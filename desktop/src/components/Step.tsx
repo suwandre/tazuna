@@ -23,6 +23,7 @@ import { Heard } from "./Heard";
 import { Seen } from "./Seen";
 import { isSee, SEEN_NOW, SEEN_WAIT } from "../lib/seeing";
 import { PicturesCtx } from "./Pictures";
+import { dur } from "./Receipt";
 import { Sep } from "./Sep";
 
 const box = "mt-1 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-field px-2.5 py-2 font-mono text-[11.5px] leading-[1.5] text-ink-2 select-text";
@@ -290,15 +291,19 @@ function result({ name, text, ok, input, cwd }: Parameters<typeof Result>[0]): R
   );
 }
 
-/** Seconds since a running step began, ticking between the core's views (it sends one only when something changes, so a
- * long command's time stood still): its last count plus the time since that count came. */
-export function Elapsed({ secs }: { secs: number }) {
+/** A step's time: to the tenth under a minute, then as the reply's ("40 min 2 s"). */
+const took = (secs: number) => (secs < 60 ? tenths(secs) : dur(secs));
+
+/** Seconds since a running step began (`began`, Unix ms), ticking between the core's views (it sends one only when something
+ * changes, so a long command's time stood still). Without it (an older core), its last count plus the time since that count
+ * came, which starts again when the conversation is left and opened. */
+export function Elapsed({ secs, began }: { secs: number; began?: number }) {
   const [since, setSince] = useState(() => ({ secs, at: Date.now() }));
   const [, tick] = useState(0);
   useEffect(() => setSince({ secs, at: Date.now() }), [secs]);
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 500); return () => clearInterval(t); }, []);
-  const now = since.secs + (Date.now() - since.at) / 1000;
-  return now < 1 ? null : <>{tenths(now)}</>;
+  const now = began == null ? since.secs + (Date.now() - since.at) / 1000 : (Date.now() - began) / 1000;
+  return now < 1 ? null : <>{took(now)}</>;
 }
 
 /** What a done step says of itself beside its name: an edit's lines, a write's length, a command's tests. */
@@ -403,7 +408,7 @@ export function Step({ t, solo }: { t: ToolStep;
         {!thinking && <Said t={t} />}
         {/* the time beside the step, not at the far right (the eye went 600 px for it), from a second up: under it, it was
             "<0.1 s" on every row (review 55) */}
-        {!thinking && !t.waiting && !t.paused && (t.running || t.secs >= 1) && <span className="flex-none whitespace-nowrap text-[12px] tabular-nums text-faint empty:hidden">{t.running ? <Elapsed secs={t.secs} /> : tenths(t.secs)}</span>}
+        {!thinking && !t.waiting && !t.paused && (t.running || t.secs >= 1) && <span className="flex-none whitespace-nowrap text-[12px] tabular-nums text-faint empty:hidden">{t.running ? <Elapsed secs={t.secs} began={t.since} /> : took(t.secs)}</span>}
         </span>
         {more && <ChevronRight size={13} strokeWidth={1.5} className={`flex-none text-faint transition-transform duration-150 ${expanded ? "rotate-90" : ""}`} />}
       </button>
@@ -473,5 +478,9 @@ export async function demo() {
   const ran = (more: Partial<ToolStep>) => html(<Step t={{ kind: "tool", name: "Bash", verb: "Ran", target: "make | tail -5", secs: 0, ok: true, input: { command: "make | tail -5" }, ...more }} />);
   must(ran({}).includes("text-ok") && !ran({ unclear: true }).includes("text-ok") && ran({ unclear: true }).includes("hides whether it failed"), "a pipe's hidden exit code ticked green");
   must(ran({ ok: false, declined: true, refused: true }).includes(">refused<") && ran({ ok: false, declined: true }).includes(">declined<") && !ran({ ok: false, declined: true, refused: true }).includes("text-bad"), "refused and declined");
+  // a running one's time is from when it began, not from when it is drawn (40 minutes were 1 s again, the user, 2027-01-01)
+  must(ran({ running: true, since: Date.now() - 2_402_000 }).includes(">40 min 2 s<") && ran({ running: true, since: Date.now() - 5_530 }).includes(">5.5 s<"), "a running step's time");
+  must(!/>[\d.<]+ s</.test(ran({ running: true, since: Date.now() + 60_000 })), "begun on a computer whose clock is ahead");
+  must(ran({ secs: 59.94 }).includes(">59.9 s<") && ran({ secs: 312 }).includes(">5 min 12 s<"), "a done step's time");
   console.log(`step ok (${Math.round(ms)} ms)`);
 }
