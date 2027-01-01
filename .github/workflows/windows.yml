@@ -130,6 +130,9 @@ jobs:
         run: PW="$RUNNER_TEMP/pw/node_modules/playwright" node review/speech.mjs dist "$RUNNER_TEMP/makes/speech" ../target/debug/tazuna${{ runner.os == 'Windows' && '.exe' || '' }}
         working-directory: desktop
       - if: ${{ !cancelled() }}
+        run: PW="$RUNNER_TEMP/pw/node_modules/playwright" node review/sees.mjs dist "$RUNNER_TEMP/makes/sees" ../target/debug/tazuna${{ runner.os == 'Windows' && '.exe' || '' }}
+        working-directory: desktop
+      - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: pictures-${{ runner.os }}
