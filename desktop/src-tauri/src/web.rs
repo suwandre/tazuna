@@ -746,6 +746,12 @@ pub fn has_keyboard() -> bool {
     VIEWS.with(|v| v.borrow().values().any(|w| os::has_keyboard(w)))
 }
 
+/// What WebKit says of each page's sound, for the checks: 1 is none of it heard.
+#[cfg(all(feature = "probe", target_os = "macos"))]
+pub fn silent() -> Vec<isize> {
+    VIEWS.with(|v| v.borrow().values().map(|w| os::heard_state(w)).collect())
+}
+
 // ── the agent's side ──
 
 /// A `browse` line of the core's ({"type":"browse","id":n,"do":{…}}): done in a thread of its own, answered with `browsed`.

@@ -49,11 +49,13 @@ export const shot = async (name) => {
 };
 
 export const ok = (what, yes, got) => { if (!yes) bad++; console.log(`${yes ? "ok " : "BAD"} ${what}${yes ? "" : `: ${JSON.stringify(got)?.slice(0, 500)}`}`); };
-export const end = async () => { if (bad) { await shot(`wrong-${process.argv[1].split(/[\\/]/).pop().replace(".mjs", "")}`); console.log(err.slice(-600)); } done = true; p.stdin.end(); await later(300); p.kill("SIGKILL"); process.exit(bad ? 1 : 0); };
+// (on the Mac the checks run beside somebody's work: none of them may be heard, before a sound is played and at the end)
+const silent = async () => { if (os !== "darwin") return; const r = (await send({ silent: true })).ok; if (!r?.length || r.some((n) => !(n & 1))) ok("nothing of the checks is heard on this Mac", false, r); };
+export const end = async () => { await silent(); if (bad) { await shot(`wrong-${process.argv[1].split(/[\\/]/).pop().replace(".mjs", "")}`); console.log(err.slice(-600)); } done = true; p.stdin.end(); await later(300); p.kill("SIGKILL"); process.exit(bad ? 1 : 0); };
 process.on("uncaughtException", async (e) => { bad++; console.log("BAD the check stopped:", e.stack?.split("\n").slice(0, 3).join(" ")); await end(); });
 
 // (the first window of a computer that just started: a runner's Windows took more than 30 s once)
-const up = async () => { const t = Date.now(), there = await is(() => js(`return document.querySelector("#root")?.childElementCount > 0`, 700), 60_000); if (Date.now() - t > 10_000) console.log(`   the window took ${Math.round((Date.now() - t) / 1000)} s`); if (!there) { ok("the window is there", false, err.slice(-400)); await end(); } };
+const up = async () => { const t = Date.now(), there = await is(() => js(`return document.querySelector("#root")?.childElementCount > 0`, 700), 60_000); if (Date.now() - t > 10_000) console.log(`   the window took ${Math.round((Date.now() - t) / 1000)} s`); if (!there) { ok("the window is there", false, err.slice(-400)); await end(); } await silent(); if (bad) await end(); };
 await up();
 /** Quit and started again, with the same home. */
 export const again = async () => { done = true; const gone = new Promise((r) => p.on("exit", r)); p.stdin.end(); await Promise.race([gone, later(5000)]); events.length = 0; start(); await up(); };
