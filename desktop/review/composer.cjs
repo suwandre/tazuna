@@ -60,7 +60,7 @@ const parts = {
     for (const [line, tab] of [['/login sk-test-1', 'Providers'], ['/mcp add files npx x', 'Tools & plugins'], ['/data any', 'Privacy & spend']]) {
       await enter(line); same(`${line}: its page`, await page(), tab); same(`${line}: no message`, await went(), []); await shut(); same(`${line}: the words stay`, await t.text(), line);
     }
-    await enter('/subagents'); same('a name alone opens the settings', [await page(), await went()], ['Subagents', []]); await shut(); same('and leaves the box empty', await t.text(), '');
+    await enter('/subagents'); same('a name alone opens the settings', [await page(), await went()], ['Models by job', []]); await shut(); same('and leaves the box empty', await t.text(), '');
     await enter('/resume grey cat'); same('/resume and words: the search has them', await t.p.locator('[role=dialog] input, [role=combobox]').first().inputValue(), 'grey cat'); same('and no message', await went(), []); await shut();
     await enter('/model opus'); check('/model and words: the picker', (await t.p.getByPlaceholder(/model/i).count()) > 0); same('and no message', await went(), []); await shut();
     await enter('/subagents auto'); same('a switch and its value goes to the core', await went(), ['/subagents auto']); same('and leaves the box', await t.text(), '');
