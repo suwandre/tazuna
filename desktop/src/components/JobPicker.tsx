@@ -59,6 +59,7 @@ export function JobList({ job, now, inSettings, onPick, onProviders, onOff, quie
             {rows.map((m) => <JobRow key={`${m.via}|${m.id}`} m={m} on={m.id === now && !inSettings} via={m.via !== title} unit={mixed(job)} onPick={() => onPick(m.id)} />)}
           </div>
         ))}
+        {!!job.blind && !q && <p className="px-3 pb-1 pt-3 text-[11.5px] text-faint">{job.blind === 1 ? "One more of your models takes no pictures, so it is" : `${job.blind} more of your models take no pictures, so they are`} not listed.</p>}
       </div>
       {onOff && <button type="button" data-row="footer" tabIndex={0} onClick={onOff[1]} className={foot}><span className="w-3.5 flex-none text-muted"><Power size={13} strokeWidth={1.5} /></span>{onOff[0]}</button>}
       {onProviders && <button type="button" data-row="footer" tabIndex={0} onClick={onProviders} className={foot}><span className="w-3.5 flex-none text-muted"><Plus size={14} strokeWidth={1.5} /></span>Add a provider for more…</button>}

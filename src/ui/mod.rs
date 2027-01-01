@@ -4354,6 +4354,9 @@ fn plan_said(i: &serde_json::Value) -> String {
 /// The plan under the transcript: how far, and the steps it is at; opened (a click, ctrl-p), each step on a row of its own.
 fn plan_lines(s: &Session, v: &View, th: &Theme, width: usize) -> Vec<(Line<'static>, Option<usize>)> {
     let (all, over) = (s.plan.len(), s.plan.iter().filter(|p| p.over()).count());
+    if s.planning() {
+        return vec![(Line::default(), None), (Line::from(vec![Span::raw(" "), Span::styled("◌ ", st(th.accent)), Span::styled(ellipsis("Reading the project first, then the plan", width.saturating_sub(4)), st(th.dim))]), None)];
+    }
     if all == 0 {
         return vec![];
     }

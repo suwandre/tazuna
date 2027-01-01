@@ -643,7 +643,10 @@ fn asks_from(v: &Value) -> Option<f64> {
 pub fn view() -> Value {
     let mut v = shown(&kept(setting_file()), makers());
     // (who looks at pictures is a job like these in the window, see.rs)
-    if let Some(l) = v["list"].as_array_mut() { l.push(crate::see::view()) }
+    if let Some(l) = v["list"].as_array_mut() {
+        let all = crate::app_catalog().unwrap_or_default();
+        l.extend([crate::see::view(&all), crate::hear::job(&all)]);
+    }
     if let Ok(base) = crate::labels::dir() { v["kept"] = room(&base) }
     v
 }

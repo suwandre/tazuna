@@ -214,8 +214,12 @@ fn toolless(list: &Value) -> Value {
 }
 
 fn mine() -> (Vec<Eye>, usize) {
+    of(&crate::app_catalog().unwrap_or_default())
+}
+
+fn of(choices: &[Choice]) -> (Vec<Eye>, usize) {
     let more = crate::labels::dir().ok().and_then(|d| std::fs::read_to_string(d.join("openrouter-models.json")).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-    eyes(&crate::app_catalog().unwrap_or_default(), &known(), &more)
+    eyes(choices, &known(), &more)
 }
 
 // ── the setting: "see" in the jobs' file (make.rs), and how each one did with the test picture: "tried": {id: {"how", "why"}} ──
@@ -247,9 +251,9 @@ pub fn looks(on: bool, blind: Option<bool>) {
 static TRYING: Mutex<Option<String>> = Mutex::new(None);
 
 /// The setting as the window draws it: a job like those of make.rs (`Job` in desktop/src/lib/making.ts).
-pub fn view() -> Value {
+pub fn view(choices: &[Choice]) -> Value {
     let v = crate::make::kept(crate::make::setting_file());
-    let (all, blind) = mine();
+    let (all, blind) = of(choices);
     shown(&v, all, blind, TRYING.lock().unwrap().as_deref())
 }
 
@@ -491,8 +495,9 @@ fn ask(e: &Eye, (media, picture): (&str, &[u8]), system: &str, words: &str, most
     got.map(|t| (t, paid))
 }
 
-/// A provider's words on one line, not too many of them.
+/// Why it did not go, in plain words where it is a usual reason; else the provider's own on one line, not too many of them.
 fn said_short(t: &str) -> String {
+    if let Some(w) = crate::session::refused_shortly(t) { return w }
     let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
     if t.chars().count() <= 180 { t } else { format!("{}…", t.chars().take(180).collect::<String>().trim_end()) }
 }
@@ -698,7 +703,7 @@ mod tests {
         assert!(!s.failed && s.text.ends_with("A cat.") && s.paid.unwrap()["cost"] == 0.003);
         // what goes wrong, and what the agent is told then
         let retry = json!({"type": "system", "subtype": "call_retry", "message": "HTTP 429: too much at once, trying again in 8s"});
-        for (a, why) in [(vec![init(), json!({"type": "system", "subtype": "images_dropped", "message": "x"}), result("I am blind", 0.0)], "M takes no pictures at X"), (vec![init(), retry.clone(), json!({"type": "result", "is_error": true, "result": "[provider error: HTTP 402: no\nmoney]"})], "HTTP 402: no money"),
+        for (a, why) in [(vec![init(), json!({"type": "system", "subtype": "images_dropped", "message": "x"}), result("I am blind", 0.0)], "M takes no pictures at X"), (vec![init(), retry.clone(), json!({"type": "result", "is_error": true, "result": "[provider error: HTTP 402: no\nmoney]"})], "the provider account has no balance left"),
             (vec![init()], "M did not answer"), (vec![result(" ", 0.0)], "M answered nothing")] {
             answers(&[a]);
             let s = run(json!({"path": "a.png"}));
@@ -709,7 +714,7 @@ mod tests {
         std::fs::write(dir.join("wait0"), "").unwrap();
         let t = Instant::now();
         let no = ask(&who, ("image/png", b"x"), "s", "w", Duration::from_millis(900), &|| false).unwrap_err();
-        assert!(no.why == "HTTP 429: too much at once" && t.elapsed() < Duration::from_secs(8), "{} {:?}", no.why, t.elapsed());
+        assert!(no.why == "the provider is rate limiting this model: try again in a moment" && t.elapsed() < Duration::from_secs(8), "{} {:?}", no.why, t.elapsed());
         answers(&[vec![init()]]);
         assert_eq!(ask(&who, ("image/png", b"x"), "s", "w", Duration::from_secs(20), &|| true).unwrap_err().why, "stopped");
         std::fs::remove_file(dir.join("wait0")).unwrap();

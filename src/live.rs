@@ -3301,6 +3301,11 @@ impl Live {
         crate::see::sees(self.provider.as_ref().map(|p| (p.0.as_str(), p.1.as_str())), &self.model)
     }
 
+    /// Its model sent a picture back while this tazuna ran: the window says so at the next one.
+    pub fn sent_back(&self) -> bool {
+        self.provider.as_ref().is_some_and(|p| crate::see::refused(&p.0, &self.model))
+    }
+
     /// The engine's variables for that: the tool, and that no picture is to go to the model itself.
     fn eyes_env(&mut self, cmd: &mut Command) {
         for k in ["TAZUNA_EYES", "TAZUNA_BLIND"] { cmd.env_remove(k); }
@@ -8908,10 +8913,10 @@ mod tests {
         }
         // one that sends a picture back is known from then on, whatever its list says
         crate::see::looks(true, None);
-        assert_eq!(live.sees(), None);
+        assert!(live.sees().is_none() && !live.sent_back());
         stub::feed(&live, json!({"type": "system", "subtype": "images_dropped", "message": "x"}));
         live.poll();
-        assert_eq!(live.sees(), Some(false));
+        assert!(live.sees() == Some(false) && live.sent_back());
         // what a look cost is the conversation's, by what it was for
         live.tx.send((live.generation, Msg::Page(json!({"heard": {"cost": 0.02, "model": "m", "via": "X", "mode": "see"}})))).unwrap();
         assert!(live.poll().iter().any(|(_, e)| e["type"] == "harness_heard" && e["what"] == "see"));

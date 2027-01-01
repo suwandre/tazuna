@@ -1152,6 +1152,9 @@ pub struct Session {
     /// What the agent means to do, step by step (team.rs `Plan`): the pill over the box and the list. It stays until your
     /// next message once all of it is done.
     pub plan: Vec<Step>,
+    /// A `/build` is under way and has no plan yet: it reads first (`planning`). `built`: this conversation has the plan's tool.
+    builds: bool,
+    built: bool,
     /// How many subagents there were before it: those of an earlier plan had other steps under the same numbers.
     plan_subs: usize,
     /// The last thing the user sent, to tell what a command result belongs to.
@@ -1347,6 +1350,8 @@ impl Session {
             commands: OWN_COMMANDS.map(String::from).to_vec(),
             todos: Vec::new(),
             plan: Vec::new(),
+            builds: false,
+            built: false,
             plan_subs: 0,
             changes: Vec::new(),
             rejected: Vec::new(),
@@ -1906,7 +1911,7 @@ impl Session {
             "compact": self.commands.iter().any(|c| c == "compact"), "compacting": self.compacting.is_some(),
             "compacting_since": self.compacting.map(|t| (self.epoch_ms + t).round() as u64),
             "subagents": self.subs.iter().map(crate::subagents::Sub::view).collect::<Vec<_>>(),
-            "plan": self.plan_view(),
+            "plan": self.plan_view(), "planning": self.planning(),
             "worktree_isolated": self.worktree.as_ref().map(|p| json!({"path": p})), "add_dirs": self.add_dirs})
     }
 
@@ -2490,6 +2495,7 @@ impl Session {
     pub fn truncate(&mut self, n: usize) {
         self.blocks.truncate(n);
         self.plan.clear();
+        self.builds = false;
         self.sitting = self.sitting.min(self.runs_ended());
         self.unmark(|i| i >= n);
         let k = self.call_blocks.partition_point(|&b| b < n);
@@ -2864,7 +2870,9 @@ impl Session {
                 if self.plan.iter().all(|p| p.over()) {
                     self.plan.clear();
                 }
+                self.builds = crate::team::job(&self.last_prompt).is_some();
             }
+            (Some("harness_team"), _) => self.built = e["on"] == true,
             (Some("harness_left"), _) => {
                 self.unsent = e["unsent"].as_array().into_iter().flatten().map(s).collect();
                 self.unanswered = e["unanswered"].as_str().and_then(|_| self.no_answer_yet());
@@ -3483,6 +3491,7 @@ impl Session {
             }
             (Some("result"), _) => {
                 self.waiting_note = None;
+                if e["tazuna_chat"] != true { self.builds = false }
                 // the turn's end (an answer, an error, a stop) ends a compaction in it; a router chat's answer beside it does not
                 if e["tazuna_chat"] != true {
                     self.compacting = None;
@@ -3864,6 +3873,12 @@ impl Session {
 
     /// A task event or the user's stop of one into the subagents (`subs`), on the wall clock where the event has no stamp.
     #[inline(never)]
+    /// The first minutes of a `/build`: it reads, and sets its plan once it knows enough. Nothing said so, and the missing list
+    /// looked like a fault (the user, 2026-12-31).
+    pub fn planning(&self) -> bool {
+        self.builds && self.built && self.plan.is_empty()
+    }
+
     /// The plan as the agent has it now (`harness_plan`): how long each step took is counted here, from its first "doing" on.
     fn planned(&mut self, e: &Value, at_ms: f64) {
         let mut was = std::mem::take(&mut self.plan);
@@ -4107,6 +4122,11 @@ const OFFLINE: [&str; 5] = ["failed to lookup address", "network is unreachable"
 pub fn offline(text: &str) -> bool {
     let low = text.to_lowercase();
     OFFLINE.iter().any(|w| low.contains(w))
+}
+
+/// The same without the provider's own words: for a line with little room.
+pub fn refused_shortly(text: &str) -> Option<String> {
+    refusal(text).map(|(t, _)| t.split(" (HTTP ").next().unwrap_or(&t).to_string())
 }
 
 /// A provider's usual refusals in plain words, with its own beside them, and what would set it right.
@@ -6691,7 +6711,11 @@ mod tests {
         let sub = |id: &str, title: &str| json!({"type": "system", "subtype": "task_started", "task_type": "local_agent", "task_id": id, "tool_use_id": id, "description": title, "subagent_type": "worker"});
         on(&mut s, json!({"type": "system", "subtype": "init", "model": "claude-opus-5-6"}));
         on(&mut s, json!({"type": "harness_user", "text": "/build it"}));
+        assert_eq!(s.view()["planning"], false, "a command of the project's own by that name has no plan");
+        on(&mut s, json!({"type": "harness_team", "on": true}));
+        assert_eq!(s.view()["planning"], true, "it reads first");
         on(&mut s, plan(["doing", "todo"]));
+        assert_eq!(s.view()["planning"], false);
         on(&mut s, sub("helper-1", "2: tests"));
         on(&mut s, plan(["done", "doing"]));
         let v = s.view();
@@ -6711,18 +6735,23 @@ mod tests {
         assert!((d["run_cost"].as_f64().unwrap() - 2.65).abs() < 1e-9 && (d["helped"][0][1].as_f64().unwrap() - 0.15).abs() < 1e-9 && (s.cost() - 2.65).abs() < 1e-9, "{d}");
         // the next message: its receipt starts anew; an unfinished plan stays, a finished one goes
         on(&mut s, json!({"type": "harness_user", "text": "go on"}));
-        assert_eq!(s.plan.len(), 2);
+        assert!(s.plan.len() == 2 && !s.planning());
         on(&mut s, plan(["done", "done"]));
         on(&mut s, json!({"type": "result", "subtype": "success", "total_cost_usd": 2.1}));
         let next = dones(&s.view())[1].1.clone();
         assert!(next["helped"].as_array().is_none_or(Vec::is_empty) && (next["run_cost"].as_f64().unwrap() - 0.1).abs() < 1e-9 && (s.cost() - 2.75).abs() < 1e-9, "{next}");
         on(&mut s, json!({"type": "harness_user", "text": "/build more"}));
-        assert!(s.view()["plan"].as_array().unwrap().is_empty());
+        assert!(s.view()["plan"].as_array().unwrap().is_empty() && s.planning());
         // a plan of its own: the first one's helper worked on another step two
         on(&mut s, plan(["todo", "todo"]));
         assert_eq!(s.view()["plan"][1]["by"], Value::Null);
         s.truncate(0);
         assert!(s.plan.is_empty(), "gone back to before it");
+        // one that ends without a plan (stopped, or a small job) waits for none
+        on(&mut s, json!({"type": "harness_user", "text": "/build a little"}));
+        assert!(s.planning());
+        on(&mut s, json!({"type": "result", "subtype": "success", "total_cost_usd": 2.2}));
+        assert!(!s.planning());
     }
 
     #[test]

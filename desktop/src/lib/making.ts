@@ -10,13 +10,18 @@ export type JobId = "picture" | "video" | "music" | "voice" | "write" | "see" | 
  * where it is another price; `needs`: it only changes, and has to be given a picture; `says`: what to know before it is picked;
  * `off`: why it cannot be. */
 export type JobModel = { id: string; name: string; via: string; price: number | null; unit: string; best?: boolean; about?: string; last?: number; edits?: boolean; change?: number | null; needs?: boolean; says?: string; off?: string; /** a voice's model that names no voices: it reads in its own */ unnamed?: boolean };
-export type Job = { id: JobId; pick: string | null; models: JobModel[] };
+/** `trying`: the one a picture or a sound is being tried on before it is taken; `failed`: the last one that did not pass;
+ * `blind`: how many of your models cannot do it and are not listed. */
+export type Job = { id: JobId; pick: string | null; models: JobModel[]; trying?: string | null; failed?: { name: string; why: string } | null; blind?: number };
 /** `ask_from`: what it asks you before, in dollars (0: always, null: never). `kept`: the files made so far, and their folder. */
 export type Jobs = { ask_from: number | null; list: Job[]; kept?: { files: number; bytes: number; dir: string } };
 
 export const JobsCtx = createContext<Jobs | null>(null);
 export const jobOf = (jobs: Jobs | null | undefined, id: JobId) => jobs?.list.find((j) => j.id === id);
 export const modelOf = (job: Job | undefined) => job?.models.find((m) => m.id === job.pick);
+/** Picked, and shown or played something first: it is taken only if it gets that right. */
+export const tryingOf = (job: Job | undefined) => (job?.trying ? job.models.find((m) => m.id === job.trying) : undefined);
+export const trySaid = (job: Job, m: JobModel) => (job.id === "hear" ? `Playing ${m.name} a test sound` : `Showing ${m.name} a test picture`);
 
 /** The jobs whose models the box can ask by itself, in the model picker's order; what each is called, and what to write for it. */
 export type MakeId = "picture" | "video" | "music" | "voice";

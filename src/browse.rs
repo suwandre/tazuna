@@ -438,7 +438,7 @@ impl Browse {
         let kept = r["mix"][0]["id"].as_str().or(r["sounds"][0]["id"].as_str());
         if let Some(id) = kept.filter(|_| self.ears || !self.ears_said) {
             more.push_str(&if self.ears { format!("\n(hear with path \"{id}\" tells how it sounds)") }
-                else { "\n(these are its numbers, not how it sounds. The user can let a model listen: Settings, General, Listen to recordings)".into() });
+                else { "\n(these are its numbers, not how it sounds. The user can let a model listen: Settings, Models by job)".into() });
             self.ears_said = true;
         }
         Ok((line, more.trim_start().to_string()))
@@ -2000,7 +2000,7 @@ mod tests {
         // the user gets somebody is said once
         f.say.borrow_mut().insert("heard", json!({"secs": 2, "sounds": [], "all": [], "presses": [], "mix": [{"id": "heard-2", "secs": 1.5}]}));
         let listen = |desk: &Desk| desk.call(&json!({"do": [{"do": "listen"}]}), "auto", Path::new("/nowhere"), 0, &f).0[0]["text"].as_str().unwrap().to_string();
-        let (who, how) = ("(hear with path \"heard-2\" tells how it sounds)", "Settings, General, Listen to recordings)");
+        let (who, how) = ("(hear with path \"heard-2\" tells how it sounds)", "Settings, Models by job)");
         let t = [listen(&desk), listen(&desk)];
         assert!(t[0].contains(how) && !t[1].contains(how) && !t[0].contains(who), "{t:?}");
         desk.forget(true);

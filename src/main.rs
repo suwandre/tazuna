@@ -3365,13 +3365,13 @@ fn app_server(a: &Args) -> Result<()> {
                             let _ = writeln!(o, "{}", json!({"type": "jobs", "jobs": cmd["now"]}));
                             let _ = o.flush();
                         }
-                        // who looks at pictures (see.rs) is shown a test picture first: the jobs go out again as that begins and
-                        // once it is over
-                        Some("jobs") if cmd["job"] == "see" => {
-                            let (id, tx) = (cmd["pick"].as_str().map(String::from), tx.clone());
+                        // who looks at pictures (see.rs) is shown a test picture first, who listens (hear.rs) played a test sound:
+                        // the jobs go out again as that begins and once it is over
+                        Some("jobs") if cmd["job"] == "see" || cmd["job"] == "hear" => {
+                            let (id, hears, tx) = (cmd["pick"].as_str().map(String::from), cmd["job"] == "hear", tx.clone());
                             std::thread::spawn(move || {
                                 let again = || { let _ = tx.send(json!({"op": "jobs", "now": make::view()})); };
-                                let _ = see::pick(id.as_deref(), again);
+                                let _ = if hears { hear::pick_job(&app_catalog().unwrap_or_default(), id.as_deref(), again) } else { see::pick(id.as_deref(), again) };
                                 again();
                             });
                         }
@@ -4142,6 +4142,7 @@ fn shown_view(s: &Session, live: &live::Live, sent: &mut SentView, redo: Option<
     // the messages "edit from here" can go back to: claude's checkpoints, each with its message's block
     v["edit_points"] = json!(edit_points(s, live).iter().enumerate().map(|(cp, b)| json!({"cp": cp, "block": b})).collect::<Vec<_>>());
     v["asking"] = asking_now(live, reviewing);
+    if live.sent_back() { v["blind"] = json!(true) }
     v
 }
 

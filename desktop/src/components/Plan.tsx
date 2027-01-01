@@ -53,6 +53,14 @@ export function PlanList({ plan, subs, live, onSub }: { plan: PlanItem[]; subs: 
   );
 }
 
+/** In its place while a `/build` reads and has no plan yet: minutes in a large project, and nothing said why no list came. */
+export function PlanComing() {
+  return (
+    <div role="status" className="flex h-8 min-w-0 max-w-full items-center gap-[9px] rounded-full border border-line-strong bg-card pl-[9px] pr-3 text-[12.5px] text-muted">
+      <LoaderCircle size={14} strokeWidth={1.75} className="flex-none animate-spin text-live" /><span className="min-w-0 truncate">Reading the project first, then the plan</span></div>
+  );
+}
+
 /** The pill: how far, and the step it is at. It stays until your next message, as the subagents' does. */
 export function PlanPill({ plan, subs, live, onSub }: { plan: PlanItem[]; subs: Sub[]; live: boolean; onSub?: (id: string) => void }) {
   const [pop, setPop] = useState(false), box = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null);

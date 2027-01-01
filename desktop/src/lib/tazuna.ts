@@ -113,7 +113,7 @@ export type ViewBlock =
       /** `run_cost` is tazuna's estimate at list prices (nobody reported it: a stopped turn, a hard stop, a crash);
        * `uncounted`: tries the provider may have billed that are not in it (empty replies sent again, timed-out ones) */
       estimate?: boolean; uncounted?: number;
-      /** what recordings listened to on the way cost, by who was paid (hear.rs): in `run_cost`, in none of the calls, paid on a plan too */ heard?: [string, number][];
+      /** what recordings listened to on the way cost, by who was paid (hear.rs): in `run_cost`, in none of the calls, paid on a plan too */ heard?: [who: string, cost: number, /** "see": a picture looked at, "make": something made, else a recording listened to */ what?: string][];
       /** what subagents on other models cost (team.rs), by who was paid, and whether on a plan: in `run_cost`, in none of the calls */ helped?: [string, number, boolean][];
       /** on a provider that names neither who answered nor the cost (SubRouter): the account's balance before and after, or
        * the cheapest price there */ basis?: "balance" | "at_least" | "rest_next";
@@ -145,7 +145,7 @@ export type View = {
   cost: number; usage: Usage; turns: number; context: number; context_window?: number | null;
   /** the model's whole window where `context_window` is what of it a request may fill (the own loop: less the output the
    * provider counts against it), else absent */
-  context_window_full?: number | null; tasks?: Task[]; subagents?: Sub[]; /** what the agent means to do, in its own words */ plan?: PlanItem[]; limits?: [number, number]; limits_at?: number | null; limits_reset?: number | null; balance?: number | null;
+  context_window_full?: number | null; tasks?: Task[]; subagents?: Sub[]; /** what the agent means to do, in its own words */ plan?: PlanItem[]; /** a `/build` that reads before it sets its plan */ planning?: boolean; /** its model sent a picture back: it takes none */ blind?: boolean; limits?: [number, number]; limits_at?: number | null; limits_reset?: number | null; balance?: number | null;
   /** what an untrusted folder's config would run (it runs lean until trusted) */
   untrusted?: string | null;
   /** the project's own checks that wait for the user's yes in a folder tazuna is new in (core 0.22.0 on) */

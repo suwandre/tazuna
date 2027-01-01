@@ -13,7 +13,7 @@ import { MarkdownPeekCtx } from "../lib/markdown";
 import { FarPagesCtx, OpenPage, PAGE } from "../lib/farpages";
 import { pickedOf } from "../lib/onpage";
 import { attachments, besidePrice, generated, IMAGE_FILE, pctText, tenths, unDot, usd, usdExact, type Change, type Checked, type Message, type Need, type ToolStep } from "../lib/types";
-import { AnswerSlip, asideOf, dur, nearOf, onPlanToo, ownOf, priceSaid, refless, tok } from "./Receipt";
+import { AnswerSlip, asideOf, asideSaid, dur, nearOf, onPlanToo, ownOf, priceSaid, refless, tok } from "./Receipt";
 import { Parts, Sep, WrapParts } from "./Sep";
 import { exactly, goesOnAt } from "../lib/health";
 import { hours24 } from "../lib/clock";
@@ -904,7 +904,7 @@ export function MessageMeta({ message: m, index }: { message: Message; index?: n
             <span className="font-medium text-muted">{refless(a.billing) ? "not billed" : priceSaid(a.billing?.plan ? ownOf(a) : a.cost == null ? null : a.cost - onPlanToo(a), nearOf(a))}{a.billing?.plan && !refless(a.billing) && " at API prices, not billed"}</span>,
             // on a plan, what a listener and subagents on other models were paid beside it (a provider's turn has it in its
             // sum); and the other way round, what subagents used of the Claude plan
-            !!a.billing?.plan && asideOf(a) > 0 && <>{usdExact(asideOf(a))} {[a.heard?.length && "for listening", a.helped?.some((h) => !h[2]) && "for subagents"].filter(Boolean).join(" and ")}</>,
+            !!a.billing?.plan && asideOf(a) > 0 && <>{usdExact(asideOf(a))} {asideSaid(a)}</>,
             !a.billing?.plan && onPlanToo(a) > 0 && <>{usdExact(onPlanToo(a))} of subagents not billed</>,
             // (nothing cached, a conversation's first call: no "(0% cached)")
             !!a.in && <>{tok(a.in)} in{a.cachedPct != null && a.cachedPct > 0 && <span className="ml-1">({pctText(a.cachedPct)}% cached)</span>}</>,
