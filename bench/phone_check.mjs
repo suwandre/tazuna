@@ -87,7 +87,7 @@ try {
   ok("sent twice under one name", (await f.line.ask(twice)) === true && (await f.line.ask(twice)) === true);
   await until("answered", () => f.talk.blocks.filter((b) => b.kind === "done").length === 3);
   await sleep(200);
-  ok("it is done once", asked.length === n0 + 1 && prompts(f).filter((p) => p === "Say it once").length === 1, asked.length - n0);
+  ok("it is done once", asked.length === n0 + 1 && prompts(f).filter((p) => p === "Say it once").length === 1, [prompts(f), asked.slice(n0).map((m) => JSON.stringify(m.at(-1)).slice(0, 160))]);
 
   // a question
   await f.do({ op: "send", text: "WRITE it" });

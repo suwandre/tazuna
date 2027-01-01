@@ -2,7 +2,7 @@
 //! to the user's own devices, with its certificate. A browser of this computer reaches it too, and a page of any site could
 //! try: it gets no further than the first word without a paired phone's key.
 
-use super::{host::{Ev, Out, Post}, seal::MOST, ws::{self, Got}};
+use super::{host::{Ev, LAST_WORD, Out, Post}, seal::MOST, ws::{self, Got}};
 use anyhow::{Result, ensure};
 use std::borrow::Cow;
 use std::io::{BufReader, Write};
@@ -79,7 +79,11 @@ fn one(mut s: TcpStream, tx: &Sender<Ev>, next: &AtomicUsize) -> Result<()> {
                 Ok(Got::Pong) => continue,
                 Err(RecvTimeoutError::Timeout) => ws::ping(false),
                 Ok(Got::Close) | Err(RecvTimeoutError::Disconnected) => {
-                    let _ = w.write_all(&ws::close(false));
+                    // (this side is done; what the phone still says is read for a moment. Both ways closed at once, a word of its
+                    // own failed, and its browser dropped the line with the last word from here unread: why it was removed)
+                    if w.write_all(&ws::close(false)).and_then(|()| w.shutdown(std::net::Shutdown::Write)).is_ok() {
+                        std::thread::sleep(LAST_WORD);
+                    }
                     break;
                 }
             };
@@ -169,6 +173,25 @@ fn file(path: &str) -> File {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A phone that says something just as it is let go still hears why: a browser whose own word fails to go out drops what
+    /// it has not read yet.
+    #[test]
+    fn a_phone_that_is_let_go_can_still_talk_until_it_has_heard_why() {
+        let (tx, rx) = channel();
+        let port = serve(0, &tx, &Arc::new(AtomicUsize::new(1))).unwrap();
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        assert_eq!(ws::open(&mut s, "127.0.0.1", "/ws", "").unwrap().0, 101);
+        let Ok(Ev::Phone(_, out)) = rx.recv_timeout(Duration::from_secs(5)) else { panic!("no phone") };
+        out.send(Got::Text("removed".into()));
+        out.send(Got::Close);
+        for n in 0..40 {
+            s.write_all(&ws::text("still here?", true)).unwrap_or_else(|e| panic!("word {n}: {e}"));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut r = ws::Reader::new(s, FIRST);
+        assert_eq!((r.next().unwrap(), r.next().unwrap()), (Got::Text("removed".into()), Got::Close));
+    }
 
     #[test]
     fn a_packed_page_gives_its_files() {

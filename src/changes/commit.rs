@@ -459,6 +459,18 @@ fn start(repo: &Repo, b: &str, was: &Head) -> Result<()> {
     })
 }
 
+/// git's HEAD moved, tried again for a second: a program that holds the file just then (a virus scanner, an editor's git) kept
+/// it where it was, and a refused commit left the folder on the branch made for it.
+fn move_head(repo: &Repo, args: &[&str]) -> Result<()> {
+    let from = Instant::now();
+    loop {
+        match run(repo.git().args(args), None) {
+            Err(_) if from.elapsed() < Duration::from_secs(1) => std::thread::sleep(Duration::from_millis(50)),
+            r => return r.map(drop),
+        }
+    }
+}
+
 /// HEAD back from the branch made for a commit, and that branch gone, where both still stand at `base`: one that somebody
 /// went on with stays. (No file is touched: it is the same commit.)
 fn head_back(repo: &Repo, made: &str, was: &Head, base: Option<&str>) -> Result<()> {
@@ -466,9 +478,9 @@ fn head_back(repo: &Repo, made: &str, was: &Head, base: Option<&str>) -> Result<
         return Ok(());
     }
     match was {
-        Head::Branch(r) => run(repo.git().args(["symbolic-ref", "HEAD", r]), None)?,
-        Head::Commit(id) => run(repo.git().args(["update-ref", "--no-deref", "HEAD", id]), None)?,
-    };
+        Head::Branch(r) => move_head(repo, &["symbolic-ref", "HEAD", r])?,
+        Head::Commit(id) => move_head(repo, &["update-ref", "--no-deref", "HEAD", id])?,
+    }
     if let Some(b) = base {
         let _ = run(repo.git().args(["update-ref", "-d", made, b]), None);
     }
@@ -968,11 +980,26 @@ mod tests {
         t.git(&["merge", "-q", "--no-commit", "side"]);
         // to a branch of its own: still a merge, and one a hook refuses is still under way
         t.hook("pre-commit", "exit 1");
-        assert_eq!((&t.go(&desk, json!({"to": "merged"}))["why"], &t.step(&desk, "state")["under"], t.say(&["branch", "--show-current"])), (&json!("hook"), &json!("merge"), "main".into()));
+        let v = t.go(&desk, json!({"to": "merged"}));
+        assert_eq!((&v["why"], &t.step(&desk, "state")["under"], t.say(&["branch", "--show-current"])), (&json!("hook"), &json!("merge"), "main".into()), "{v}");
         t.hook("pre-commit", "exit 0");
         t.hook("post-checkout", "exit 1");
         let v = t.go(&desk, json!({"to": "merged"}));
         assert_eq!((&v["ok"], &v["branch"], t.say(&["show", "HEAD:out/b.txt"]), t.say(&["rev-list", "--count", "HEAD^2..HEAD"])), (&json!(true), &json!("merged"), "theirs".into(), "2".into()), "{v}");
+    }
+
+    /// Another program has git's HEAD for a moment (a virus scanner, an editor) as a refused commit is put back: seen once on
+    /// Windows, where the folder stayed on the branch that was made for the commit.
+    #[test]
+    fn a_refused_commit_goes_back_though_head_is_held_for_a_moment() {
+        let (t, desk) = (T::new("commit-held"), Desk::default());
+        t.write("a.txt", "one\n");
+        t.commit();
+        t.write("a.txt", "two\n");
+        // (let go of by the hook itself: a thread beside it once did not find the file, in a full run)
+        t.hook("pre-commit", "echo no; : > .git/HEAD.lock; (sleep 0.5; rm .git/HEAD.lock) >/dev/null 2>&1 & exit 1");
+        let v = t.go(&desk, json!({"to": "other"}));
+        assert_eq!((&v["why"], t.say(&["branch", "--show-current"]), t.say(&["branch", "--format=%(refname:short)"])), (&json!("hook"), "main".into(), "main".into()), "{v}");
     }
 
     /// A stop is Ctrl+C: a hook that set the edits aside that are not staged puts them back, and where it does not, this does.

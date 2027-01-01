@@ -895,17 +895,25 @@ fn done(app: &AppHandle, tid: &str, what: &str, m: &Value, run: u64) -> Result<V
                 if at["covered"].is_string() && what == "click" { return Err(format!("“{}” is covered: {}", f["name"].as_str().unwrap_or_default(), at["covered"].as_str().unwrap_or_default())) }
                 turn(app, tid, run)?;
                 // (measured again: the page may have moved under the pointer)
-                let at = ask(app, tid, &format!("const r = await T.at({k}, false, {to}); if ({seen}) T.press(); return r;"), SOON)?;
+                let at = ask(app, tid, &format!("const r = await T.at({k}, false, {to}); if ({seen}) T.press(); T.arm(T.el({k})); return r;"), SOON)?;
                 if at["gone"] == true { return Err(gone()) }
                 let (x, y) = (at["px"].as_f64().unwrap_or(0.), at["py"].as_f64().unwrap_or(0.));
                 if what == "click" {
                     let times = if m["twice"] == true { 2 } else { 1 };
                     with(app, tid, move |w| os::press(w, x, y, times))?;
+                    let leads = ask(app, tid, "return await T.landed;", SOON).is_ok_and(|r| r == true);
                     settle(app, tid, before, more)?;
+                    // (a link to a page or a file, and nothing of it has begun: soon)
+                    let begun = || with(app, tid, os::now).is_ok_and(|n| n.loading) || web.tab(tid, |t| t.pages != before || t.saved.is_some());
+                    if leads && !begun() {
+                        let from = Instant::now();
+                        while !begun() && from.elapsed() < Duration::from_millis(1500) { std::thread::sleep(Duration::from_millis(40)); }
+                        settle(app, tid, before, more)?;
+                    }
                     return Ok(json!({"name": f["name"]}));
                 }
                 with(app, tid, move |w| os::press(w, x, y, 1))?;
-                ask(app, tid, "await T.settle(40, 300); return true;", SOON)?;
+                ask(app, tid, "await T.landed; await T.settle(40, 300); return true;", SOON)?;
                 ask(app, tid, &format!("const e = T.el({k}); if (!e) return false; const own = document.activeElement; return T.ready(e.contains(own) && own !== document.body && !e.isContentEditable ? own : e);"), SOON)?;
             }
             if ask(app, tid, "return T.own()?.type === \"password\";", SOON)? == true { return Err("a password is the user's to type: use login".into()) }
