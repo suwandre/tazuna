@@ -438,7 +438,7 @@ impl Browse {
         let kept = r["mix"][0]["id"].as_str().or(r["sounds"][0]["id"].as_str());
         if let Some(id) = kept.filter(|_| self.ears || !self.ears_said) {
             more.push_str(&if self.ears { format!("\n(hear with path \"{id}\" tells how it sounds)") }
-                else { "\n(these are its numbers, not how it sounds. The user can let a model listen: Settings, General, Listen to recordings)".into() });
+                else { "\n(these are its numbers, not how it sounds. The user can let a model listen: Settings, Models by job)".into() });
             self.ears_said = true;
         }
         Ok((line, more.trim_start().to_string()))
@@ -1427,7 +1427,7 @@ impl<F: Fn(Value)> Ways for Window<F> {
 /// What the agent of a conversation has here: the page, a model that listens to recordings (hear.rs) and one that makes
 /// pictures (make.rs), whose costs and files go into tazuna's folder `base`, the pictures by their conversation `chat`.
 #[derive(Clone, Default)]
-pub struct Offers { pub page: bool, pub ears: bool, pub makes: bool, pub base: Option<PathBuf>, pub chat: String, /** the plan and the helpers (team.rs), which live.rs answers itself */ pub team: Vec<Value> }
+pub struct Offers { pub page: bool, pub ears: bool, /** somebody looks at pictures for it (see.rs) */ pub eyes: bool, pub makes: bool, pub base: Option<PathBuf>, pub chat: String, /** the plan and the helpers (team.rs), which live.rs answers itself */ pub team: Vec<Value> }
 
 /// The answer to a request over the agent's channel (`page_says` writes it).
 pub fn answer_to(request: &Value, result: Value) -> Value {
@@ -1463,7 +1463,7 @@ pub fn message(desk: &Arc<Desk>, request: &Value, mode: &str, project: &Path, st
     match m["method"].as_str().unwrap_or_default() {
         "initialize" => say(answer(json!({"protocolVersion": m["params"]["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": SERVER, "version": env!("CARGO_PKG_VERSION")}}), &n)),
         "tools/list" => {
-            let tools: Vec<Value> = [has.page.then(tool), has.ears.then(crate::hear::tool), has.makes.then(crate::make::tool)].into_iter().flatten().chain(has.team).collect();
+            let tools: Vec<Value> = [has.page.then(tool), has.ears.then(crate::hear::tool), has.eyes.then(crate::see::tool), has.makes.then(crate::make::tool)].into_iter().flatten().chain(has.team).collect();
             say(answer(json!({"tools": tools}), &n));
         }
         "tools/call" if stopped => say(answer(json!({"content": [text(STOPPED.into())], "isError": true}), &n)),
@@ -1488,6 +1488,19 @@ pub fn message(desk: &Arc<Desk>, request: &Value, mode: &str, project: &Path, st
                     (w.say)(json!({"heard": p}));
                 }
                 (w.say)(answer(json!({"content": [text(h.text)], "isError": h.failed}), &n));
+            });
+        }
+        "tools/call" if m["params"]["name"] == "see" => {
+            let (input, project) = (m["params"]["arguments"].clone(), project.to_path_buf());
+            let w = Window { desk: desk.clone(), say, run: desk.run.load(SeqCst) };
+            std::thread::spawn(move || {
+                let s = crate::see::call(&input, &project, has.base.as_deref(), &|| w.over());
+                if let Some(p) = &s.paid {
+                    if let Some(b) = &has.base { crate::hear::log(b, p) }
+                    // (a plan's is no money of this conversation's)
+                    if p["plan"] != true { (w.say)(json!({"heard": p})); }
+                }
+                (w.say)(answer(json!({"content": [text(s.text)], "isError": s.failed}), &n));
             });
         }
         "tools/call" if m["params"]["name"] == "make" => {
@@ -1987,7 +2000,7 @@ mod tests {
         // the user gets somebody is said once
         f.say.borrow_mut().insert("heard", json!({"secs": 2, "sounds": [], "all": [], "presses": [], "mix": [{"id": "heard-2", "secs": 1.5}]}));
         let listen = |desk: &Desk| desk.call(&json!({"do": [{"do": "listen"}]}), "auto", Path::new("/nowhere"), 0, &f).0[0]["text"].as_str().unwrap().to_string();
-        let (who, how) = ("(hear with path \"heard-2\" tells how it sounds)", "Settings, General, Listen to recordings)");
+        let (who, how) = ("(hear with path \"heard-2\" tells how it sounds)", "Settings, Models by job)");
         let t = [listen(&desk), listen(&desk)];
         assert!(t[0].contains(how) && !t[1].contains(how) && !t[0].contains(who), "{t:?}");
         desk.forget(true);
@@ -2210,6 +2223,12 @@ mod tests {
             rx.recv().unwrap()["answer"]["response"]["response"]["mcp_response"]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect::<Vec<_>>().join(" ")
         };
         assert_eq!([names(true, false), names(false, true), names(true, true), names(false, false)], ["browser", "hear", "browser hear", ""]);
+        // who looks at pictures (see.rs): a call where nobody does says so
+        message(&desk, &ask(json!({"id": 6, "method": "tools/list"})), "auto", here, false, Offers { eyes: true, ..Default::default() }, say(&tx));
+        assert_eq!(rx.recv().unwrap()["answer"]["response"]["response"]["mcp_response"]["result"]["tools"][0]["name"], "see");
+        message(&desk, &ask(json!({"id": 7, "method": "tools/call", "params": {"name": "see", "arguments": {"path": "a.png"}}})), "auto", here, false, Offers { eyes: true, ..Default::default() }, say(&tx));
+        let r = rx.recv().unwrap()["answer"]["response"]["response"]["mcp_response"]["result"].clone();
+        assert!(r["isError"] == true && r["content"][0]["text"].as_str().unwrap().starts_with("Not seen: nobody looks at pictures any more"), "{r}");
         // who makes pictures (make.rs): beside them; a call without one says so, and one after the stop does nothing
         let make = |n: u64, method: &str, stopped: bool| { message(&desk, &ask(json!({"id": n, "method": method, "params": {"name": "make", "arguments": {"prompt": "x"}}})), "auto", here, stopped, Offers { makes: true, ears: true, ..Default::default() }, say(&tx));
             rx.recv().unwrap()["answer"]["response"]["response"]["mcp_response"]["result"].clone() };

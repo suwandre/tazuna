@@ -863,6 +863,7 @@ pub fn describe(cmd: &str) -> &'static str {
         "preset" => "A preset's settings for the rest of the session",
         "profile" => "How much of the repo's setup loads (repo, lean, chat)",
         "listen" => "Who listens to recordings for the agent (a number picks one, off)",
+        "see" => "Who looks at pictures for a model that can't (a number picks one, off)",
         "recall" => "Whether the agent may look up earlier conversations (on, off)",
         "resume" => "Continue an earlier conversation of this folder",
         "project" => "File this conversation in a project of this folder (none takes it out)",

@@ -561,21 +561,21 @@ pub fn makers() -> Vec<Maker> {
     }).flatten().collect()
 }
 
-// ── the setting: {"picture": {…}, "music": {…}, "voice": {…}, "ask_from": 0.1, "seen": {id: {"cost": 0.04, "secs": 14}}} ──
+// ── the setting: {"picture": {…}, "music": {…}, "voice": {…}, "see": {…} (see.rs), "ask_from": 0.1, "seen": {id: {"cost": 0.04, "secs": 14}}} ──
 
-fn setting_file() -> Option<PathBuf> {
+pub(crate) fn setting_file() -> Option<PathBuf> {
     // (a test never reads or changes the user's own)
     if cfg!(test) { return None }
     crate::platform::home().map(|h| h.join(".config/tazuna/jobs.json"))
 }
 
-fn kept(file: Option<PathBuf>) -> Value {
+pub(crate) fn kept(file: Option<PathBuf>) -> Value {
     file.and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str(&t).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}))
 }
 
 /// Written whole: another chat that read the file as it was being written found nobody picked, and what it then kept itself
 /// lost the user's picks. One at a time, across every tazuna that runs: each changes what the one before it wrote.
-fn keep(file: Option<PathBuf>, change: impl FnOnce(&mut Value)) -> Result<(), String> {
+pub(crate) fn keep(file: Option<PathBuf>, change: impl FnOnce(&mut Value)) -> Result<(), String> {
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let file = file.ok_or("no home folder")?;
@@ -642,6 +642,11 @@ fn asks_from(v: &Value) -> Option<f64> {
 /// The setting as the window draws it (`Jobs` in making.ts).
 pub fn view() -> Value {
     let mut v = shown(&kept(setting_file()), makers());
+    // (who looks at pictures is a job like these in the window, see.rs)
+    if let Some(l) = v["list"].as_array_mut() {
+        let all = crate::app_catalog().unwrap_or_default();
+        l.extend([crate::see::view(&all), crate::hear::job(&all)]);
+    }
     if let Ok(base) = crate::labels::dir() { v["kept"] = room(&base) }
     v
 }
@@ -866,7 +871,7 @@ fn now() -> Duration {
 }
 
 /// What a file is by how it begins: its ending and media type. Only what a browser shows as a picture (sounds: `kind_of`).
-fn kind(b: &[u8]) -> Option<(&'static str, &'static str)> {
+pub(crate) fn kind(b: &[u8]) -> Option<(&'static str, &'static str)> {
     match b {
         [0x89, b'P', b'N', b'G', ..] => Some(("png", "image/png")),
         [0xff, 0xd8, 0xff, ..] => Some(("jpg", "image/jpeg")),

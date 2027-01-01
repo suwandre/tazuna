@@ -39,7 +39,7 @@ export function pictures(repo) {
 const SHOWN = "The page as it is now:\n\n![The start page](shots/start.png)\n\nBoth sizes, one after the other:\n\n![Wide](shots/start.png) ![Narrow](shots/narrow.png)\n\n![Too large to come by itself](shots/large.bmp)\n\n![Gone](shots/gone.png)\n\n![On the web](https://example.com/a/picture.png)\n\n![The bell](shots/bell.wav)\n\n## How it runs\n\n```mermaid\nflowchart LR\n  A[Phone] --> B[Relay]\n  B --> C[Computer]\n  C --> D{Asks?}\n  D -->|yes| A\n```\n\n| Suite | Before (s) | After (s) |\n|---|---:|---:|\n| unit | 12.4 | 3.1 |\n| browser | 48 | 21.5 |\n| lint | 6 | 6.2 |\n\nThat is all.";
 /** A call's tokens as a provider would count them, four characters each: what the last call sent already is cached. */
 let sent = 0; const counted = (body, said) => { const all = Math.round(body.length / 4), cached = Math.min(sent, all) >> 7 << 7, out = Math.round(said.length / 4) + 60; sent = all; return { prompt_tokens: all, completion_tokens: out, total_tokens: all + out, prompt_tokens_details: { cached_tokens: cached } }; };
-/** What the model does with a message, by a word in it. (`wait`: ms before each answer; `counts`: usage by what was really sent) */
+/** What the model does with a message, by a word in it. (`wait`: ms before each answer; `counts`: usage by what was really sent; `blind`: it refuses pictures) */
 export const PLAY = {
   LONG: [[], LONG], SHOWN: [[], SHOWN], SLOW: [[["bash", { command: "sleep 60" }]], "Slept."], WRITE: [[["bash", { command: "echo new > made.txt" }]], "Made one file."],
   RETRY: [[["read", { path: "retry.ts" }], ["bash", { command: "git log --oneline -5" }], ["bash", { command: "cat nope.txt" }], ["edit", { path: "retry.ts", old: "  { tries = 3, wait = 200 } = {}", new: "  { tries = 3, wait = 200, clock = real }: Options = {}" }]], RICH],
@@ -52,7 +52,8 @@ const model = createServer((req, res) => {
   req.on("end", async () => {
     const m = JSON.parse(b).messages, text = (x) => (typeof x.content === "string" ? x.content : (x.content ?? []).map((p) => p.text ?? "").join(" "));
     asked.push(Object.assign(m, { key: req.headers.authorization })); // (whose it is: VLLM_API_KEY)
-    const last = m.findLastIndex((x) => x.role === "user"), want = text(m[last]), done = m.slice(last).filter((x) => x.role === "tool").length, word = Object.keys(PLAY).find((k) => k !== "wait" && k !== "counts" && want.includes(k));
+    const last = m.findLastIndex((x) => x.role === "user"), want = text(m[last]), done = m.slice(last).filter((x) => x.role === "tool").length, word = Object.keys(PLAY).find((k) => k !== "wait" && k !== "counts" && k !== "blind" && want.includes(k));
+    if (PLAY.blind && JSON.stringify(m).includes("image_url")) { res.writeHead(400, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: { message: "This model does not support image input", type: "invalid_request_error" } })); }
     if (word === "BREAK") { res.writeHead(400, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: { message: "the model is not here", type: "invalid_request_error" } })); }
     const [steps, say] = PLAY[word] ?? [[], "Hello from the stand-in."];
     res.writeHead(200, { "content-type": "text/event-stream", connection: "close" });
