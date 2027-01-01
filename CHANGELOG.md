@@ -23,6 +23,7 @@ In the desktop app:
 - **A message or `/image` sent just after a chat opens is there at once.** tazuna reads every provider's list for the model picker, some 10 MB, and did so in the same queue as your messages, again with each list that came in. What you sent meanwhile waited for all of it. Nothing waits for the lists now.
 - **A model you turn off under Models by job stays off on the page too.** Right after a chat opened, an older answer could come in last and show it as on again. It was saved as off all along.
 - **A chat that only has pictures so far still moves off a Claude you are not signed in to.** tazuna finds out a moment after a chat opens and moves the chat to a model that runs, unless something was sent. `/image` counted as that, and the chat stayed on Claude.
+- **On a Mac, a page the agent opens in the Browser tab no longer dies now and then.** With several pages opened one after another, macOS's web engine could end the new page's process while it cleared the old one away. Every step then came back as "gone" until yet another page was opened. 8 of 90 test windows before, 0 of 90 now.
 
 In both apps:
 
