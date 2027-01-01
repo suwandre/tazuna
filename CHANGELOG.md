@@ -18,10 +18,15 @@ counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
 ## 0.40.2 (2027-01-01): what you send does not wait for the model lists
 
-What changes for you, in the desktop app:
+In the desktop app:
 
 - **A message or `/image` sent just after a chat opens is there at once.** tazuna reads every provider's list for the model picker, some 10 MB, and did so in the same queue as your messages, again with each list that came in. What you sent meanwhile waited for all of it. Nothing waits for the lists now.
 - **A model you turn off under Models by job stays off on the page too.** Right after a chat opened, an older answer could come in last and show it as on again. It was saved as off all along.
+- **A chat that only has pictures so far still moves off a Claude you are not signed in to.** tazuna finds out a moment after a chat opens and moves the chat to a model that runs, unless something was sent. `/image` counted as that, and the chat stayed on Claude.
+
+In both apps:
+
+- **Your settings for `/build`'s subagents and for who listens to recordings are saved whole.** They were emptied and then written; another chat that read them in that instant found none, and what it saved itself next was all that was left.
 
 Measured (2027-01-01) on a Mac, optimized builds, 5,814 models in the list, a message sent right behind three readings of it, median of 7:
 
@@ -30,8 +35,6 @@ Measured (2027-01-01) on a Mac, optimized builds, 5,814 models in the list, a me
 | until the message stands in the chat | 425 ms | 27 ms |
 | the picker's own list | 147 ms | 146 ms |
 | memory of a chat at rest (3 starts) | 41 to 43 MB | 41 to 42 MB |
-
-The terminal app is the same as 0.40.1.
 
 ## 0.40.1 (2027-01-01): the Browser tab shows what the agent does
 

@@ -6,6 +6,7 @@
 //! answers all the same (measured 2026-12-29, bench/hearing: three of nine ways did). While it is off nothing is told to the
 //! model and nothing is paid. The agent reaches it as it does the browser (browse.rs): claude over its control channel, the
 //! own loop with the same messages.
+use crate::make::{keep, kept};
 use crate::models::{self, Choice, State};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -120,24 +121,12 @@ pub fn ears(all: &[Choice]) -> Vec<Ear> {
 }
 
 // ── the setting: {"on": true, "pick": {…}, "tried": {id: {"how": "silent", "why": …}}} ──
+// (written whole and read as make.rs does its own)
 
 fn setting_file() -> Option<PathBuf> {
     // (a test never reads or changes the user's own)
     if cfg!(test) { return None }
     crate::platform::home().map(|h| h.join(".config/tazuna/ears.json"))
-}
-
-fn kept(file: Option<PathBuf>) -> Value {
-    file.and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str(&t).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}))
-}
-
-fn keep(file: Option<PathBuf>, change: impl FnOnce(&mut Value)) -> Result<(), String> {
-    static ONE: Mutex<()> = Mutex::new(());
-    let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let file = file.ok_or("no home folder")?;
-    let mut v = kept(Some(file.clone()));
-    change(&mut v);
-    file.parent().map(std::fs::create_dir_all).transpose().and_then(|_| std::fs::write(&file, v.to_string())).map_err(|e| format!("{}: {e}", file.display()))
 }
 
 /// Who listens: picked, switched on, and with a key still.

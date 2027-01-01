@@ -142,7 +142,7 @@ fn file() -> Option<PathBuf> {
 
 impl Settings {
     pub fn read() -> Settings {
-        Settings(file().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str(&t).ok()).filter(Value::is_object).unwrap_or_else(|| json!({})))
+        Settings(crate::make::kept(file()))
     }
 
     /// Every conversation starts with helpers, not only one that `/build` was used in.
@@ -246,12 +246,21 @@ impl Settings {
 
 /// A change of the settings, saved; new conversations go by it, and the next `/build`.
 pub fn set(c: &Value) -> Result<Settings, String> {
-    static ONE: Mutex<()> = Mutex::new(());
-    let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (f, mut s) = (file().ok_or("no home folder")?, Settings::read());
-    s.change(c)?;
-    f.parent().map(std::fs::create_dir_all).transpose().and_then(|_| std::fs::write(&f, s.0.to_string())).map_err(|e| format!("{}: {e}", f.display()))?;
-    Ok(s)
+    set_in(file(), c)
+}
+
+/// Written whole, and one chat after the other (`make::keep`): one that read the file as it was being written found no
+/// settings at all, and what it then saved itself was all that was left.
+fn set_in(file: Option<PathBuf>, c: &Value) -> Result<Settings, String> {
+    let mut done = Err(String::new());
+    crate::make::keep(file, |v| {
+        let mut s = Settings(v.clone());
+        done = s.change(c).map(|()| s);
+        if let Ok(s) = &done {
+            *v = s.0.clone();
+        }
+    })?;
+    done
 }
 
 /// A model that can work: what a `Live` needs to start on it.
@@ -933,6 +942,29 @@ mod tests {
     #[test]
     fn a_build_message_is_told_from_other_words() {
         assert_eq!([job("/build a game"), job("  /build"), job("/build\nthis\nand that"), job("/builder x"), job("build it"), job("/buildx")], [Some("a game"), Some(""), Some("this\nand that"), None, None, None]);
+    }
+
+    #[test]
+    fn the_settings_are_never_read_half_written() {
+        let dir = std::env::temp_dir().join(format!("tazuna-team-{}", std::process::id()));
+        let f = dir.join("team.json");
+        set_in(Some(f.clone()), &json!({"most": 2})).unwrap();
+        let over = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reads = std::thread::spawn({ let (f, over) = (f.clone(), over.clone()); move || {
+            let mut bad = 0;
+            while !over.load(std::sync::atomic::Ordering::Relaxed) {
+                // (on Windows a file being replaced cannot be opened for a moment: that is no half of one)
+                if let Ok(t) = std::fs::read_to_string(&f) { bad += usize::from(serde_json::from_str::<Value>(&t).is_err()) }
+            }
+            bad
+        } });
+        // (two chats at it: neither loses what the other set)
+        std::thread::scope(|t| for c in [json!({"most": 3}), json!({"auto": true})] { let f = f.clone(); t.spawn(move || for _ in 0..150 { set_in(Some(f.clone()), &c).unwrap(); }); });
+        over.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(reads.join().unwrap(), 0, "times there was nothing, or half");
+        assert!(set_in(Some(f.clone()), &json!({"most": 99})).is_err(), "what cannot be is refused");
+        assert_eq!(crate::make::kept(Some(f)), json!({"most": 3, "auto": true}), "and changes nothing");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
