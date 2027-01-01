@@ -2,6 +2,7 @@
 import { browsedSaid, isBrowser } from "./onpage";
 import { earlierCount, earlierSaid, isEarlier } from "./earlier";
 import { HEARD, heardLong, isHear, PAGE_SOUND, pageSound } from "./hearing";
+import { isSee, SEEN, seenOf } from "./seeing";
 import { isMake, madeSaid } from "./making";
 import { once, start } from "./once";
 import { isFree } from "./route";
@@ -57,6 +58,7 @@ function verb(name: string, input?: Record<string, unknown> | null): string {
   if (isEarlier(name)) return earlierSaid(input, []).verb;
   if (isBrowser(name)) return browsedSaid(input).verb;
   if (isHear(name)) return HEARD;
+  if (isSee(name)) return SEEN;
   if (isMake(name)) return "Made";
   if (asksHelper(name)) return "Asked a subagent";
   const n = name.replace(/^mcp__\w+__/, "");
@@ -368,6 +370,7 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
       // (the number of its step in the plan is for the plan, which shows who is at it)
       if (asksHelper(b.name)) t.target = t.target.replace(/^\d{1,2}(?:[:)]\s*|\.\s+)(?=\S)/, "");
       if (isHear(b.name)) { if (pageSound(b.input?.path)) t.target = PAGE_SOUND; if (b.result && !b.error) t.detail = heardLong(b.result); }
+      if (isSee(b.name) && b.result && !b.error) t.detail = seenOf(b.result).cost;
       // a look at earlier conversations: the words searched for and how many it found, one read by its title
       if (isEarlier(b.name)) {
         const { target: to, detail } = earlierSaid(b.input, found);

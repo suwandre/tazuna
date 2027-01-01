@@ -144,8 +144,18 @@ works through the open items of a `TODO.md` in the folder.
 - **A server or another command** a subagent leaves running in the background ends with the subagent. One on Claude waits up to three minutes for it before it reports.
 - **`/rewind` in the terminal app** puts back files that Claude changed, not those of subagents on other models. The desktop app puts back both.
 
-Which model does what is up to you: **Settings → Subagents**, or typed, as in `/subagents auto`. There are a reader, a worker and a reviewer, one list for when Claude leads and one for other
+Until the plan is there, the same place says **Reading the project first, then the plan**: in a large project that can take a few minutes.
+
+Which model does what is up to you: **Settings → Models by job → Subagents**, or typed, as in `/subagents auto`. There are a reader, a worker and a reviewer, one list for when Claude leads and one for other
 models, and roles you add yourself. A frontier model can lead while a cheap or free one works: `/subagents worker mortera-cloud`. A provider that isn't on your trusted list gets no code, as everywhere in tazuna.
+
+**When a role runs.** The reader and the worker run where the work needs them. For the reviewer and the roles you add, you say when, in the same place or typed (`/subagents tester when end`):
+
+- **When it helps**: the lead decides. That is the default.
+- **At the end of every build**: always once, when everything is put together. The lead repairs what it finds.
+- **Only when you ask**: name it in your message, as in "use the tester".
+
+The lead reads this with its job. No extra call checks whether it is time for a role.
 
 Without `/build` nothing changes: the model you picked does everything itself. **Auto** in the same place gives every new conversation its subagents; the lead then decides when a job is big enough.
 In our tests subagents made big jobs faster on Claude, and seldom better. On other models one good model alone did best.
@@ -176,7 +186,7 @@ Pick an image model once, and your agent can have pictures made while it works: 
 | Desktop | **Settings → Models by job → Pictures**, then ask in the chat, type `/image a paper fox`, or pick a picture model at the message box and just describe it |
 | Terminal | `/image` shows the models, `/image 1` picks the first, `/image find muse` searches, `/image a paper fox` makes one, `/image off` ends it |
 
-It is **off until you pick a model**, since what a picture should show then goes to that model's provider. OpenRouter, SubRouter, Mortera and Antseed have such models. **All of them are listed**, uncensored ones too, each with its price where its provider names one, and what is special about one stands beside it.
+It is **off until you pick a model**, since what a picture should show then goes to that model's provider. OpenRouter, SubRouter, Mortera, Antseed, Cheaper Inference, Qwen Cloud's Token Plan and OmniRoute have such models. **All of them are listed**, uncensored ones too, each with its price where its provider names one, and what is special about one stands beside it.
 
 - In the desktop app the pictures come on a card: pick one, **Change it…** ("taller ears"), **More like these**, or **Put in the project**. The agent sees them small, and can choose too.
 - **From a picture of yours**: attach it, then write what should change, or what it should be like. Some models only change pictures; the list says so, and the box asks you to attach one.
@@ -202,9 +212,28 @@ The same for sound: a line for your game or video, a theme that loops, the click
 - Some models name no voices. They go by your description, and the box says "three times" instead of "three voices".
 - **Music**: one track at a time. **Change it…** ("slower, with a flute") makes a new one, and the old one stays on the card.
 - The agent cannot hear what came out. It says what it asked for and leaves the choice to you.
-- **What it costs** stands in the box before you send: a voice by its letters, music by the track. A few make sounds by the second, and how long one gets is theirs to decide, 2 minutes at most: there the price of a second is shown, and what it cost afterwards.
-- OpenRouter, SubRouter, Mortera and Antseed have voices, some free. OpenRouter and SubRouter have music. All else is as with pictures: off until you pick a model, asked first from $0.10 on, kept in tazuna's own folder, never over a file of yours.
+- **What it costs** stands in the box before you send: a voice by its letters, music by the track. A few make sounds by the second, and how long one gets is mostly theirs to decide, 2 minutes at most: there the price of a second is shown, and what it cost afterwards. ElevenLabs' music at Cheaper Inference gets as long as you write ("20 seconds", "1:30"), half a minute if you write nothing.
+- OpenRouter, SubRouter, Mortera, Antseed, Cheaper Inference, Mistral and Qwen Cloud's Token Plan have voices, some free. OpenRouter, SubRouter and Cheaper Inference have music. What a plan pays for says "on your plan" where the others have a price. All else is as with pictures: off until you pick a model, asked first from $0.10 on, kept in tazuna's own folder, never over a file of yours.
 - `tazuna make "Good night." 2 voice "a calm older man" "softly"` does the same by hand, `tazuna make "a slow theme, harp" music` for music.
+
+### Speak your message, or have a recording written down
+
+Pick a speech to text model once. Then you can speak instead of typing, and a call or a voice note becomes text: who said what, and when.
+
+| Where | How |
+| --- | --- |
+| Desktop | **Settings → Models by job → Speech to text**. A microphone then stands at the message box. For a recording, attach it and ask about it, or type `/transcribe` and attach it or write its path |
+| Terminal | `/transcribe` shows the models, `/transcribe 1` picks the first, `/transcribe find scribe` searches, `/transcribe call.m4a` writes one down, `/transcribe off` ends it |
+
+- **Speaking**: click the microphone, talk, press Enter. What you said stands in the box for you to read and send; nothing is sent by itself. Escape throws it away. One goes up to 10 minutes. Your computer asks once whether tazuna may use the microphone.
+- **A recording in a message**: your agent can't hear, so it has the recording written down first and then answers. The line in the box says by whom and for how much before you send.
+- On the card each line plays from where it was said. Click **Speaker 1** to say who that is: the name then stands in every line, and your agent knows it too. **Put in the project** saves it as text, or as subtitles (`.srt`).
+- **Models differ.** Some say when each line was said and who spoke, some only the words. tazuna shows what the model told and makes nothing up. Any of them can mishear a word.
+- Long recordings are cut at quiet moments and go in parts. Each part counts its speakers anew, so one person can be there twice: give both the same name. A card's player stops at about 15 minutes for now; the text is whole.
+- On Windows and Linux `ffmpeg` is needed for a format your model does not take, for recordings too long for one piece, and for films.
+- **What it costs** goes by the length, from nothing to about a dollar an hour. What you speak and your recordings go to that model's provider. Your spoken messages are not kept; a recording's text lies in `~/.local/share/tazuna/made`.
+- OpenRouter, SubRouter, Mortera, Cheaper Inference, Mistral and Qwen Cloud's Token Plan have such models. Those for live talk alone are listed too, and cannot be picked.
+- `tazuna transcribe call.m4a` does the same by hand.
 
 ### A model without a music setting can make sounds too
 
@@ -213,6 +242,22 @@ Claude, GPT and most others put out text only, but they can write a script that 
 - **In the desktop app the sound stands in the answer** with a play button, its wave, and a button that plays it round and round. Several share one card. Nothing plays by itself.
 - MP3, WAV, OGG, FLAC, M4A and AIFF play, up to 64 MB. MIDI files do not: ask for a WAV.
 - In a chat on another computer it plays here too, up to 16 MB, once both have 0.37.0. The phone only names it.
+
+### Let a model that sees look
+
+Claude, GPT and most new models see pictures. A few, such as GLM 5.3, take words alone: a screenshot you attach never reaches them. Choose a model that sees, and it looks for them and writes down what is there, with the text in it word for word.
+
+| Where | How |
+| --- | --- |
+| Desktop | **Settings → Models by job → What a picture shows**. Or attach a picture: the line under it says who looks at it and what that costs, or lets you pick somebody |
+| Terminal | `/see` shows the models, `/see 1` picks the first, `/see find haiku` searches, `/see off` ends it |
+
+- **It reads a test picture first**, five digits nobody knows before. Some providers take a picture and lose it on the way, and the model describes one all the same. Only one that reads the digits is picked.
+- Every model of your providers that may see is listed, also Claude on your plan and models on your own servers. Where no list says whether one sees, that stands on it. How many take no pictures, and so are not listed, stands at the end.
+- **It is never asked where it isn't needed**: a model that sees looks for itself, and its chats are not told of this. While it is off it costs nothing.
+- Only the picture and your agent's question go to that model. In the desktop app the step in the answer has the picture, what was asked and what came back; the receipt says what it cost and who was paid.
+- **It can miss a detail**, and the agent is told so. For exact colours or positions a model that sees for itself is the better choice.
+- `tazuna see FILE ["your question"]` does the same by hand.
 
 ### Let a model that hears listen
 
@@ -223,7 +268,7 @@ It is **off until you choose who listens**, because a recording then goes to tha
 
 | Where | How |
 | --- | --- |
-| Desktop | **Settings → General → Listen to recordings**, then pick one of the models your providers have |
+| Desktop | **Settings → Models by job → How something sounds**, then pick one of the models your providers have |
 | Terminal | `/listen` shows them, `/listen 1` picks the first, `/listen off` ends it |
 
 Picking one plays it a test sound first: some providers say their model takes sound and lose it on the way, and the model answers all the same. Only one that heard the test sound is chosen. SubRouter, Antseed, Mortera and OpenRouter have models that hear; GPT-6.3 Astra

@@ -49,6 +49,46 @@ pub struct Role {
     pub effort: String,
     /// Neither the user's pick nor changed: what tazuna suggests.
     pub suggested: bool,
+    /// When it runs; None: the reader and the worker, whose time the way of working gives (`how`).
+    pub when: Option<When>,
+}
+
+/// When a role that builds no part runs: the reviewer and the user's own. The lead goes by it from words in its brief, so
+/// nobody asks a model "is it time?".
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum When {
+    /// As the lead sees fit.
+    Helps,
+    /// Once, at the end of every build.
+    End,
+    /// Only where the user names it.
+    Asked,
+}
+
+impl When {
+    /// As the settings and the window say it, and what `/subagents` shows of it.
+    const ALL: [(When, &'static str, &'static str); 3] = [(When::Helps, "helps", "when it helps"), (When::End, "end", "at the end of every build"), (When::Asked, "asked", "only when you ask for it")];
+
+    fn read(s: &str) -> Option<When> {
+        When::ALL.iter().find(|w| w.1 == s).map(|w| w.0)
+    }
+
+    fn id(self) -> &'static str {
+        When::ALL.iter().find(|w| w.0 == self).map_or("", |w| w.1)
+    }
+
+    fn said(self) -> &'static str {
+        When::ALL.iter().find(|w| w.0 == self).map_or("", |w| w.2)
+    }
+
+    /// For the lead, after what the role does.
+    fn told(self) -> &'static str {
+        match self {
+            When::Helps => "Use it where that helps.",
+            When::End => "Always runs once at the end of the job, when everything is put together.",
+            When::Asked => "Only when the user asks for it.",
+        }
+    }
 }
 
 const BUILT_IN: [(&str, &str, &str); 3] = [
@@ -90,7 +130,7 @@ impl Pick {
 }
 
 /// The settings: `~/.config/tazuna/team.json`. `{"auto": bool, "most": n, "claude": {role: pick}, "other": {role: pick},
-/// "own": [{"id", "name", "does"}]}`; what is not there is as suggested.
+/// "own": [{"id", "name", "does"}], "when": {role: "end"|"asked"}}`; what is not there is as suggested (`when`: "helps").
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings(Value);
 
@@ -126,7 +166,8 @@ impl Settings {
                 None if !BUILT_IN.iter().any(|b| b.0 == id) => (Pick::Same, String::new()),
                 None => suggested(&id, claude),
             };
-            Role { suggested: kept.is_none(), id, name, does, pick, effort }
+            let when = (!["reader", "worker"].contains(&id.as_str())).then(|| self.0["when"][&id].as_str().and_then(When::read).unwrap_or(When::Helps));
+            Role { suggested: kept.is_none(), id, name, does, pick, effort, when }
         }).collect()
     }
 
@@ -138,6 +179,7 @@ impl Settings {
             (v["id"], v["title"], v["does"], v["effort"], v["suggested"], v["own"]) = (json!(r.id), json!(r.name), json!(r.does), json!(r.effort), json!(r.suggested), json!(!BUILT_IN.iter().any(|b| b.0 == r.id)));
             v["best"] = if v["own"] == true { Pick::Same.json() } else { best.0.json() };
             if v["own"] == false { v["best"]["effort"] = json!(best.1) }
+            if let Some(w) = r.when { v["when"] = json!(w.id()) }
             v
         }).collect::<Vec<_>>();
         json!({"auto": self.auto(), "most": self.most(), "claude": side(true), "other": side(false)})
@@ -145,13 +187,19 @@ impl Settings {
 
     /// One change, as the window's op and `/subagents` say it: `{"auto": bool}`, `{"most": n}`, `{"lead": "claude"|"other",
     /// "role": id, "pick": {"model": "same"|"off"|id, "url", "key_env", "effort", "name", "via"} or null for what is
-    /// suggested}`, `{"add": {"name", "does"}}`, `{"remove": id}`.
+    /// suggested}`, `{"role": id, "when": "helps"|"end"|"asked"}` (for every lead), `{"add": {"name", "does", "when"?}}`,
+    /// `{"remove": id}`.
     fn change(&mut self, c: &Value) -> Result<(), String> {
         if let Some(on) = c["auto"].as_bool() {
             self.0["auto"] = json!(on);
         } else if !c["most"].is_null() {
             let n = c["most"].as_u64().filter(|n| (1..=8).contains(n)).ok_or("At most at once: a number from 1 to 8")?;
             self.0["most"] = json!(n);
+        } else if let (Some(role), false) = (c["role"].as_str(), c["when"].is_null()) {
+            let when = c["when"].as_str().and_then(When::read).ok_or("When: helps, end or asked")?;
+            let r = self.roles(true).into_iter().find(|r| r.id == role).ok_or_else(|| format!("There is no role “{role}”"))?;
+            if r.when.is_none() { return Err(format!("The {role} works on parts of the job: the lead calls it for those")) }
+            self.when(role, when);
         } else if let Some(role) = c["role"].as_str() {
             let lead = c["lead"].as_str().filter(|l| ["claude", "other"].contains(l)).ok_or("Whose subagents: claude or other")?;
             if !self.roles(true).iter().any(|r| r.id == role) { return Err(format!("There is no role “{role}”")) }
@@ -171,18 +219,28 @@ impl Settings {
             if self.roles(true).iter().any(|r| r.id == id) || ["explorer", "explore", "plan", "claude", "general-purpose"].contains(&id.as_str()) { return Err(format!("There is a “{name}” already")) }
             let mut own = self.0["own"].as_array().cloned().unwrap_or_default();
             if own.len() >= 12 { return Err("Twelve roles of your own are the most".into()) }
+            let when = if c["add"]["when"].is_null() { When::Helps } else { c["add"]["when"].as_str().and_then(When::read).ok_or("When: helps, end or asked")? };
             own.push(json!({"id": id, "name": name, "does": does}));
             self.0["own"] = json!(own);
+            self.when(&id, when);
         } else if let Some(id) = c["remove"].as_str() {
             let own = self.0["own"].as_array_mut().ok_or("Only a role of your own can go")?;
             let n = own.len();
             own.retain(|r| r["id"] != id);
             if own.len() == n { return Err("Only a role of your own can go: turn the others off".into()) }
-            for l in ["claude", "other"] { if let Some(m) = self.0[l].as_object_mut() { m.remove(id); } }
+            for l in ["claude", "other", "when"] { if let Some(m) = self.0[l].as_object_mut() { m.remove(id); } }
         } else {
             return Err("Nothing to change".into());
         }
         Ok(())
+    }
+
+    fn when(&mut self, role: &str, w: When) {
+        if w != When::Helps {
+            self.0["when"][role] = json!(w.id());
+        } else if let Some(m) = self.0["when"].as_object_mut() {
+            m.remove(role);
+        }
     }
 }
 
@@ -213,6 +271,19 @@ pub struct Hand {
     pub does: String,
     pub who: Who,
     pub native: bool,
+    pub when: Option<When>,
+}
+
+impl Hand {
+    /// What it does and when it runs, for the lead.
+    fn said(&self) -> String {
+        self.when.map_or(self.does.clone(), |w| format!("{} {}", sentence(&self.does), w.told()))
+    }
+}
+
+/// What the user wrote, ended as a sentence: more stands after it.
+fn sentence(s: &str) -> String {
+    format!("{s}{}", if s.ends_with(['.', '!', '?']) { "" } else { "." })
 }
 
 /// The helpers of a conversation, as they were when it got them: the agent's tools and rules are made from this, so a
@@ -247,7 +318,7 @@ impl Team {
                     Err(why) => { missing.push(format!("{}: {name} {why}", r.name)); continue }
                 },
             };
-            hands.push(Hand { native: native && who.route.is_none(), id: r.id, does: r.does, who });
+            hands.push(Hand { native: native && who.route.is_none(), id: r.id, does: r.does, when: r.when, who });
         }
         (Team { hands, most: s.most() }, missing)
     }
@@ -261,7 +332,7 @@ impl Team {
     pub fn agents(&self) -> serde_json::Map<String, Value> {
         self.hands.iter().filter(|h| h.native).map(|h| {
             let reads = ["reader", "reviewer"].contains(&h.id.as_str());
-            (native_name(&h.id).to_string(), json!({"description": h.does, "prompt": rule_of(&h.id, &h.does), "model": h.who.model, "effort": h.who.effort,
+            (native_name(&h.id).to_string(), json!({"description": h.said(), "prompt": rule_of(&h.id, &h.does), "model": h.who.model, "effort": h.who.effort,
                 "tools": if reads { json!(["Read", "Grep", "Glob", "Bash"]) } else { json!(["Read", "Grep", "Glob", "Bash", "Edit", "Write"]) }}))
         }).collect()
     }
@@ -270,7 +341,7 @@ impl Team {
     fn list(&self) -> String {
         self.hands.iter().map(|h| {
             let how = if h.native { format!("the Agent tool, subagent_type {}", native_name(&h.id)) } else { format!("the helper tool, role {}", h.id) };
-            format!("\n  - {} ({}{}): {} Call it with {how}.", h.id, h.who.name, if h.who.effort.is_empty() { String::new() } else { format!(" at {}", h.who.effort) }, h.does)
+            format!("\n  - {} ({}{}): {} Call it with {how}.", h.id, h.who.name, if h.who.effort.is_empty() { String::new() } else { format!(" at {}", h.who.effort) }, h.said())
         }).collect()
     }
 
@@ -283,12 +354,20 @@ impl Team {
         }
         let back = if self.runs_some() { "the helper tool with its id in `to`" } else { "SendMessage with its agent id" };
         let back = if self.runs_some() && self.hands.iter().any(|h| h.native) { "SendMessage with its agent id, or the helper tool with its id in `to`" } else { back };
-        format!("- You lead: what the request means, the design, every judgment call and the last check are yours.\n{steps}\n- Your helpers work in this same folder. Each starts empty and sees nothing of this conversation:{}\n\
+        // (only where there is such a role: without one the words are those that were measured)
+        let (reads, ends) = (self.hands.iter().any(|h| h.id == "reader"), self.hands.iter().filter(|h| h.when == Some(When::End)).map(|h| h.id.as_str()).collect::<Vec<_>>());
+        let reads = if reads { "\n- In a project with much code already, ask the reader where things are, in one precise question, instead of reading file after file yourself to find your way." } else { "" };
+        let last = match &ends[..] {
+            [] => String::new(),
+            [one] => format!(" Then, before you report, always call the {one} once on the whole, whatever the size of the job, and repair what it finds: give that a step of its own in the plan."),
+            many => format!(" Then, before you report, always call each of these once on the whole, one after the other, whatever the size of the job, and repair what they find: {}. Give each a step of its own in the plan.", many.join(", ")),
+        };
+        format!("- You lead: what the request means, the design, every judgment call and the last check are yours.\n{steps}\n- Your helpers work in this same folder. Each starts empty and sees nothing of this conversation:{}{reads}\n\
             - Build what everything else needs yourself, first, small and complete: it builds and runs before anyone else starts.\n\
             - Then hand out the parts that can be built at the same time: they change different files, and none needs what another is still writing. At most {} at once, about the same size, all started in one reply. What is not independent, or what you can finish in about eight steps, you do yourself. A job without such parts needs no helper.\n\
             - A brief holds the goal, every requirement for its part in the user's own words, the files it may change and who changes the rest, what is there already, and how to see that it is done. Begin a call's description with the number of its step in the plan, as in \"4: tests for the limits\".\n\
             - When they report, check the work itself against the request, closely: run it, look at it. Send back what is off once, all in one message, to the one who did it ({back}). Make small corrections yourself.\n\
-            - At the end put it together, run the build and the tests of the whole once, use it as the user would, and repair what is left.", self.list(), self.most)
+            - At the end put it together, run the build and the tests of the whole once, use it as the user would, and repair what is left.{last}", self.list(), self.most)
     }
 
     /// What `/build WHAT` sends: the user's words, then how to work. In the message, not the instructions: a conversation
@@ -347,7 +426,7 @@ fn rule_of(id: &str, does: &str) -> String {
         "reader" => "You explore a codebase for another agent. Answer its question with file paths, line numbers and short quotes of the lines that matter: complete, but brief. Do not edit anything.".into(),
         "reviewer" => format!("You review finished work for the agent that leads it. Read the changes and what they touch, against the request in the brief. Report only what is wrong or missing, the worst first, each with file:line and how it fails; say so when there is nothing. {PART} Do not edit anything."),
         "worker" => format!("You do one part of a job for a lead agent that plans and reviews. Do what its brief asks, completely, and only that, by the rules it gives you. {PART} Write the least code that does it. Read what the brief names and what you must know, not the whole area. Run the tests that cover your part, not the whole repository's, when it is done and again only after a repair; do not wait for or repair files that others change at the same time. Do not commit. End with a report of at most ten lines: what you changed and where (file:line), what you ran and its result, what is open."),
-        _ => format!("You work for a lead agent that plans and reviews. Your job: {does} Do what its brief asks, and only that. {PART} Leave files that others change at the same time alone. Do not commit. End with a report of at most ten lines: what you did and where (file:line), what you ran and its result, what is open."),
+        _ => format!("You work for a lead agent that plans and reviews. Your job: {} Do what its brief asks, and only that. {PART} Leave files that others change at the same time alone. Do not commit. End with a report of at most ten lines: what you did and where (file:line), what you ran and its result, what is open.", sentence(does)),
     }
 }
 
@@ -380,6 +459,11 @@ pub fn command(arg: &str, claude: bool, all: &[crate::models::Choice]) -> Result
             on(json!({"add": {"name": name.trim(), "does": does.trim()}}), format!("{} is there from the next conversation on, on the lead's own model.", name.trim()))
         }
         ["remove", id] => on(json!({"remove": id}), format!("{id} is gone.")),
+        [role, "when", w] => {
+            let said = When::read(w).map_or("", When::said);
+            on(json!({"role": role, "when": w}), format!("{role}: {said}."))
+        }
+        [_, "when", ..] => Err("When: /subagents NAME when helps, end or asked".into()),
         [_] => Err("Which model: /subagents worker MODEL, same, off or suggested".into()),
         [role, "suggested"] => on(json!({"lead": lead, "role": role, "pick": null}), format!("{role}: as suggested.")),
         [role, m @ ("same" | "off"), effort @ ..] => on(json!({"lead": lead, "role": role, "pick": {"model": m, "effort": effort.first().copied().unwrap_or_default()}}), if *m == "off" { format!("No {role}.") } else { format!("{role}: the lead's own model{}.", effort.first().map_or(String::new(), |e| format!(" at {e}"))) }),
@@ -428,12 +512,14 @@ pub fn panel(said: Result<Option<String>, String>) -> Vec<(String, bool)> {
         for r in s.roles(claude) {
             let who = match &r.pick { Pick::Same => "the lead's own model".to_string(), Pick::Off => "off".into(), Pick::Model { name, via, .. } => format!("{name}{}", if via.is_empty() { String::new() } else { format!(" through {via}") }) };
             let level = if r.effort.is_empty() || r.pick == Pick::Off { String::new() } else { format!(" at {}", r.effort) };
-            out.push((format!("  {:<10} {who}{level}{}", r.id, if r.suggested { "  (suggested)" } else { "" }), false));
+            let when = r.when.filter(|_| r.pick != Pick::Off).map_or(String::new(), |w| format!(", {}", w.said()));
+            out.push((format!("  {:<10} {who}{level}{when}{}", r.id, if r.suggested && BUILT_IN.iter().any(|b| b.0 == r.id) { "  (suggested)" } else { "" }), false));
         }
     }
     out.push((String::new(), true));
     out.extend(["/subagents auto or one            whether every conversation has them", "/subagents worker MODEL [EFFORT]  who does it (also same, off, suggested)", "/subagents other worker MODEL     the same for the other kind of lead (claude, other)",
-        "/subagents most 3                 how many work at once", "/subagents add NAME: what it does, remove NAME"].map(|l| (l.to_string(), true)));
+        "/subagents most 3                 how many work at once", "/subagents add NAME: what it does, remove NAME",
+        "/subagents reviewer when end      when it runs: helps, end or asked (the reviewer and your own)"].map(|l| (l.to_string(), true)));
     out
 }
 
@@ -891,6 +977,17 @@ mod tests {
         assert_eq!(of(&s, false)[1], t("worker", "same", "", true));
         let v = s.view();
         assert_eq!((&v["claude"][1]["via"], &v["claude"][1]["best"], &v["claude"][3]["own"]), (&json!("X"), &json!({"model": "same", "effort": "low"}), &json!(true)));
+        // when a role runs: for every lead; the reader and the worker have no such choice
+        let when = |s: &Settings, c: bool| s.roles(c).iter().map(|r| r.when).collect::<Vec<_>>();
+        assert_eq!(when(&s, true), [None, None, Some(When::Helps), Some(When::Helps)]);
+        s.change(&json!({"role": "reviewer", "when": "end"})).unwrap();
+        s.change(&json!({"role": "bug-fixer", "when": "asked"})).unwrap();
+        s.change(&json!({"add": {"name": "Tester", "does": "Runs it", "when": "end"}})).unwrap();
+        assert_eq!((when(&s, true), when(&s, false)), (vec![None, None, Some(When::End), Some(When::Asked), Some(When::End)], vec![None, None, Some(When::End), Some(When::Asked), Some(When::End)]));
+        assert_eq!((&s.view()["other"][2]["when"], &s.view()["claude"][3]["when"], &s.view()["claude"][1]["when"]), (&json!("end"), &json!("asked"), &Value::Null));
+        s.change(&json!({"role": "reviewer", "when": "helps"})).unwrap();
+        s.change(&json!({"remove": "tester"})).unwrap();
+        assert_eq!(s.0["when"], json!({"bug-fixer": "asked"}), "what is as it was from the start is not kept, nor what belongs to a role that is gone");
         // back to what is suggested; a role of one's own goes with its picks
         s.change(&json!({"lead": "claude", "role": "worker", "pick": null})).unwrap();
         s.change(&json!({"lead": "other", "role": "bug-fixer", "pick": {"model": "off"}})).unwrap();
@@ -899,6 +996,7 @@ mod tests {
         // what cannot be is said, and changes nothing
         let was = s.clone();
         for bad in [json!({}), json!({"most": 0}), json!({"most": 9}), json!({"most": "x"}), json!({"role": "worker", "pick": {"model": "off"}}), json!({"lead": "claude", "role": "nobody", "pick": null}), json!({"lead": "claude", "role": "worker", "pick": {"model": ""}}),
+            json!({"role": "worker", "when": "end"}), json!({"role": "reader", "when": "helps"}), json!({"role": "nobody", "when": "end"}), json!({"role": "reviewer", "when": "now"}), json!({"role": "reviewer", "when": 3}), json!({"add": {"name": "X", "does": "x", "when": "now"}}),
             json!({"add": {"name": "", "does": "x"}}), json!({"add": {"name": "X", "does": ""}}), json!({"add": {"name": "Worker", "does": "x"}}), json!({"add": {"name": "Explorer", "does": "x"}}), json!({"remove": "worker"})] {
             assert!(s.change(&bad).is_err() && s == was, "{bad}");
         }
@@ -931,6 +1029,18 @@ mod tests {
         let s = Settings(json!({"other": {"reader": {"model": "ds", "url": "u", "name": "DS"}, "worker": {"model": "same", "effort": "low"}}}));
         let (t, missing) = Team::new(&s, &lead(true), false, |m, _| if m == "ds" { Err("may not see your code") } else { Ok((None, vec!["high".into(), "xhigh".into()])) });
         assert_eq!((t.hands.len(), t.hands[0].who.effort.as_str(), missing), (1, "xhigh", vec!["Reader: DS may not see your code".to_string()]));
+        // when each runs stands in the lead's words and, for Claude's own, in what it reads of them; only who is there is named
+        let mut s = Settings(json!({}));
+        for c in [json!({"lead": "claude", "role": "reviewer", "pick": {"model": "same"}}), json!({"add": {"name": "Tester", "does": "Runs the program", "when": "end"}}), json!({"add": {"name": "Writer", "does": "Writes the texts.", "when": "asked"}})] { s.change(&c).unwrap() }
+        let of = |s: &Settings| Team::new(s, &lead(false), true, |_, _| Ok((None, vec![]))).0;
+        let b = of(&s).brief("x", 0);
+        assert!(b.contains("fresh eyes. Use it where that helps. Call it with") && b.contains("Runs the program. Always runs once at the end") && b.contains("Writes the texts. Only when the user asks for it. Call") && b.contains("always call the tester once") && b.contains("ask the reader"), "{b}");
+        assert!(of(&s).agents()["writer"]["description"] == "Writes the texts. Only when the user asks for it." && of(&s).agents()["tester"]["prompt"].as_str().unwrap().contains("Your job: Runs the program. Do what"));
+        s.change(&json!({"role": "reviewer", "when": "end"})).unwrap();
+        assert!(of(&s).brief("x", 0).contains("one after the other, whatever the size of the job, and repair what they find: reviewer, tester. Give each"));
+        for (role, c) in [("tester", json!({"lead": "claude", "role": "tester", "pick": {"model": "off"}})), ("reviewer", json!({"role": "reviewer", "when": "helps"})), ("reader", json!({"lead": "claude", "role": "reader", "pick": {"model": "off"}}))] { s.change(&c).unwrap_or_else(|e| panic!("{role}: {e}")) }
+        let b = of(&s).brief("x", 0);
+        assert!(!b.contains("always call") && !b.contains("tester") && !b.contains("the reader") && b.ends_with("and repair what is left."), "{b}");
         // nobody: the plan alone
         let s = Settings(json!({"other": {"reader": {"model": "off"}, "worker": {"model": "off"}}}));
         let (t, _) = Team::new(&s, &lead(true), false, none);
@@ -949,8 +1059,8 @@ mod tests {
         assert!(of("opus").unwrap_err().contains("Opus 5.6 through") && of("gpt").unwrap_err().contains("No model of yours") && of("opus 5.6 max").is_err());
         // the command's own words; a test saves nothing, so each that would save says so
         assert_eq!(command("", true, &all), Ok(None));
-        for good in ["auto", "one", "most 4", "add Tester: runs the tests", "remove tester", "worker off", "worker same low", "other worker opus 5.6 low", "reader suggested"] { assert_eq!(command(good, true, &all).unwrap_err(), "no home folder", "{good}"); }
-        for bad in ["most x", "add Tester", "worker", "worker nothing-like-it"] { assert_ne!(command(bad, true, &all).unwrap_err(), "no home folder", "{bad}"); }
+        for good in ["auto", "one", "most 4", "add Tester: runs the tests", "remove tester", "worker off", "worker same low", "reviewer when end", "other tester when asked", "other worker opus 5.6 low", "reader suggested"] { assert_eq!(command(good, true, &all).unwrap_err(), "no home folder", "{good}"); }
+        for bad in ["most x", "add Tester", "worker", "worker nothing-like-it", "reviewer when", "reviewer when it helps"] { assert_ne!(command(bad, true, &all).unwrap_err(), "no home folder", "{bad}"); }
         let p = panel(Err("No".into()));
         assert!(p[0].0 == "No" && p.iter().any(|l| l.0.contains("worker     the lead's own model at low  (suggested)")) && p.iter().any(|l| l.0.contains("reader     Haiku 5.5 through Claude at medium  (suggested)")), "{p:?}");
     }

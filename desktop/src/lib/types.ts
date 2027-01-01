@@ -104,7 +104,7 @@ export function demoBilling() {
  * billed that are not in it; `unknownCalls`: calls whose cost is not known, not in it either */
 export type Meta = { /** when the reply ended, Unix ms */ endedAt?: number; cost: number | null; tokens: number; in?: number; cached?: number; out?: number; cachedPct?: number; secs: number; calls?: Call[]; billing?: Billing; subCalls?: number;
   estimate?: boolean; uncounted?: number; unknownCalls?: number;
-  /** what recordings listened to on the way cost, by who was paid: in `cost`, in none of `calls`, and paid on a plan too */ heard?: [string, number][];
+  /** what recordings listened to on the way cost, by who was paid: in `cost`, in none of `calls`, and paid on a plan too */ heard?: [who: string, cost: number, /** "see": a picture looked at, "make": something made, else a recording listened to */ what?: string][];
   /** what subagents on other models cost (`/build`), by who was paid, and whether that is a plan (not billed): as `heard` */ helped?: [string, number, boolean][];
   /** on a provider that names neither who answered nor the cost: what the balance went down by, or its cheapest price (`rest_next`: the rest is in the next turn's) */ basis?: "balance" | "at_least" | "rest_next";
   /** the turn compacted the conversation: all it did ("only": a /compact), or beside its other work ("also": claude's or
@@ -180,7 +180,7 @@ export type Usage = { contextPct: number; contextUsed: string; contextMax: strin
   threadCost: number; threadTurns: number; cachedPct: number; saved: number; today: number; todayTurns: number; todaySeries: number[];
   /** SubRouter's balance in dollars, where a key is set */
   balance?: number | null };
-export type Session = { model: string; effort: string; mode: string; branch: string; changed: number; lastCost: number };
+export type Session = { model: string; effort: string; mode: string; branch: string; changed: number; lastCost: number; /** its model sent a picture back: it takes none */ blind?: boolean };
 
 // how a maker writes its own name; a short word in UPPER is an acronym (a quantisation, "vision-language")
 const BRAND: Record<string, string> = { deepseek: "DeepSeek", gpt: "GPT", glm: "GLM", qwen: "Qwen", gemini: "Gemini", gemma: "Gemma", grok: "Grok",
@@ -304,15 +304,17 @@ export function linkName(u: string): string {
  * typed, so a list of pasted links read "https://github.com/acme/a…" eight times (design review 5). */
 /** An image file, by its name. */
 export const IMAGE_FILE = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
+/** A recording, by its name. */
+export const SOUND_FILE = /\.(m4a|mp3|wav|aac|ogg|oga|opus|flac|aiff?|caf|amr|weba)$/i;
 
 /** The files the box attached to a message, as the message carries them: paths after its text (quoted where they hold a
- * space, src/components/Composer.tsx quotePath) or `@path` (the terminal's ctrl-v). Trailing images, and trailing quoted
+ * space, src/components/Composer.tsx quotePath) or `@path` (the terminal's ctrl-v). Trailing images and recordings, and trailing quoted
  * paths, come off the text; a plain path someone typed at the end ("look at /etc/hosts") stays in it. */
 export function attachments(text: string): { text: string; files: string[] } {
   const files: string[] = [];
   let rest = text.trimEnd();
   const tail = /(?:^|\s)(?:"((?:[A-Za-z]:\\|\/|~\/)[^"\n]+)"|@?((?:[A-Za-z]:\\|\/|~\/)\S+))$/;
-  for (let m = rest.match(tail); m && (m[1] || IMAGE_FILE.test(m[2])); m = rest.match(tail)) {
+  for (let m = rest.match(tail); m && (m[1] || IMAGE_FILE.test(m[2]) || SOUND_FILE.test(m[2])); m = rest.match(tail)) {
     files.unshift(m[1] ?? m[2]);
     rest = rest.slice(0, m.index).trimEnd();
   }
@@ -328,6 +330,7 @@ export function attachmentsDemo() {
   eq(attachments("what is wrong in @/tmp/paste-1.png"), { text: "what is wrong in", files: ["/tmp/paste-1.png"] });
   eq(attachments("look at /etc/hosts"), { text: "look at /etc/hosts", files: [] });
   eq(attachments('notes "/Users/me/My Notes/plan.md"'), { text: "notes", files: ["/Users/me/My Notes/plan.md"] });
+  eq(attachments("make this a list /tmp/call.m4a"), { text: "make this a list", files: ["/tmp/call.m4a"] });
   eq(attachments("/tmp/only.png"), { text: "", files: ["/tmp/only.png"] });
   return "ok";
 }

@@ -474,7 +474,7 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
 .prose-answer .tz-sounds { margin: 14px 0 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font: 12.5px/1.45 var(--font-ui); container-type: inline-size; }
 .tz-sound { display: flex; align-items: center; } .tz-sound + .tz-sound { border-top: 1px solid var(--line-soft); }
 .tz-sound-name { flex: 0 0 168px; min-width: 0; padding-left: 14px; } .tz-sound-name > * { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .tz-sound-name > span:first-child:not(:last-child) { color: var(--ink); font-weight: 500; }
-.prose-answer .tz-sound-file { width: fit-content; padding: 0; color: var(--muted); font: 11.5px/1.5 var(--font-mono); text-align: left; } .prose-answer button.tz-sound-file:hover { background: none; color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; }
+.prose-answer .tz-sound-file { width: fit-content; padding: 2px 0; color: var(--muted); font: 11.5px/1.5 var(--font-mono); text-align: left; } .prose-answer button.tz-sound-file:hover { background: none; color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; }
 .tz-sound-play { display: grid; align-items: center; flex: 1; min-width: 0; min-height: 62px; user-select: none; -webkit-user-select: none; } .prose-answer .tz-sound-play p { margin: 0; } .tz-sound.small { min-width: 250px; } .tz-sound.small .tz-sound-play { min-height: 50px; }
 @container (max-width: 440px) { .tz-sound { display: block; } .tz-sound-name { padding: 10px 14px 0; } }
 /* a diagram, in the code block's frame: no smaller than three quarters of its size, then it scrolls by itself */

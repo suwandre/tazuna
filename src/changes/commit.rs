@@ -990,7 +990,8 @@ mod tests {
         t.write("b.txt", "b, not staged\n");
         let before = t.status();
         let aside = "git diff > .git/aside; git checkout -- .; ";
-        for (i, hook) in [format!("{aside}trap 'sleep 1; git apply .git/aside; touch .git/tidied; exit 1' INT; touch .git/at-0; sleep 60; exit 1"), format!("{aside}touch .git/at-1; sleep 60")].iter().enumerate() {
+        // (short sleeps: a stop that comes as the shell starts one is lost in the child, and the shell waits for its end first)
+        for (i, hook) in [format!("{aside}trap 'sleep 1; git apply .git/aside; touch .git/tidied; exit 1' INT; touch .git/at-0; while :; do sleep 0.1; done"), format!("{aside}touch .git/at-1; sleep 60")].iter().enumerate() {
             t.hook("pre-commit", hook);
             let v = t.stopped(&desk, &format!(".git/at-{i}"), || t.go(&desk, json!({"what": "staged"})));
             assert_eq!((&v["why"], t.status(), std::fs::read_to_string(t.0.join("a.txt")).unwrap(), std::fs::read_to_string(t.0.join("b.txt")).unwrap()), (&json!("stopped"), before.clone(), "two and more\n".into(), "b, not staged\n".into()), "{i}: {v}");

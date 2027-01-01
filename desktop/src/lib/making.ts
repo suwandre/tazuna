@@ -4,24 +4,29 @@
 import { createContext } from "react";
 import { matchesWords, usd } from "./types";
 
-export type JobId = "picture" | "video" | "music" | "voice" | "write" | "hear" | "watch" | "near" | "decide" | "plan" | "build" | "check";
+export type JobId = "picture" | "video" | "music" | "voice" | "write" | "see" | "hear" | "watch" | "near" | "decide";
 /** A model that can do a job: what one of `unit` costs there in dollars (0: free, null: its list does not say); `last`: what
  * one cost the last time, where no list says it; `edits`: whether it can also change what is there; `change`: what that costs,
  * where it is another price; `needs`: it only changes, and has to be given a picture; `says`: what to know before it is picked;
  * `off`: why it cannot be. */
 export type JobModel = { id: string; name: string; via: string; price: number | null; unit: string; best?: boolean; about?: string; last?: number; edits?: boolean; change?: number | null; needs?: boolean; says?: string; off?: string; /** a voice's model that names no voices: it reads in its own */ unnamed?: boolean };
-export type Job = { id: JobId; pick: string | null; models: JobModel[] };
+/** `trying`: the one a picture or a sound is being tried on before it is taken; `failed`: the last one that did not pass;
+ * `blind`: how many of your models cannot do it and are not listed. */
+export type Job = { id: JobId; pick: string | null; models: JobModel[]; trying?: string | null; failed?: { name: string; via?: string; why: string } | null; blind?: number };
 /** `ask_from`: what it asks you before, in dollars (0: always, null: never). `kept`: the files made so far, and their folder. */
 export type Jobs = { ask_from: number | null; list: Job[]; kept?: { files: number; bytes: number; dir: string } };
 
 export const JobsCtx = createContext<Jobs | null>(null);
 export const jobOf = (jobs: Jobs | null | undefined, id: JobId) => jobs?.list.find((j) => j.id === id);
 export const modelOf = (job: Job | undefined) => job?.models.find((m) => m.id === job.pick);
+/** Picked, and shown or played something first: it is taken only if it gets that right. */
+export const tryingOf = (job: Job | undefined) => (job?.trying ? job.models.find((m) => m.id === job.trying) : undefined);
+export const trySaid = (job: Job, m: JobModel) => (job.id === "hear" ? `Playing ${m.name} a test sound` : `Showing ${m.name} a test picture`);
 
 /** The jobs whose models the box can ask by itself, in the model picker's order; what each is called, and what to write for it. */
 export type MakeId = "picture" | "video" | "music" | "voice";
 export const MAKES: MakeId[] = ["picture", "video", "music", "voice"];
-export const JOB_NAME: Record<JobId, string> = { picture: "Pictures", video: "Video", music: "Music and sounds", voice: "Voices", write: "Recordings to text", hear: "How something sounds", watch: "Screen recordings", near: "Search by meaning", decide: "Yes or no", plan: "Plans", build: "Builds", check: "Checks" };
+export const JOB_NAME: Record<JobId, string> = { picture: "Pictures", video: "Video", music: "Music and sounds", voice: "Voices", write: "Speech to text", see: "What a picture shows", hear: "How something sounds", watch: "Screen recordings", near: "Search by meaning", decide: "Yes or no" };
 export const WRITE_IT: Record<MakeId, string> = { picture: "Describe the picture", video: "Describe the video", music: "Describe the music or the sound", voice: "Write what is read aloud" };
 /** A model picked at the box for making things: what is written there goes to it, until the one you talk to is picked again. */
 export type Making = { job: MakeId; model: string };
@@ -40,7 +45,15 @@ export function groupsOf(job: Job, now: string | null, q = "", chip = "All"): [s
   for (const m of pool) if (m !== cur && !best.includes(m)) by.set(m.via, [...(by.get(m.via) ?? []), m]);
   // (what cannot be picked stands below what can)
   const cost = (m: JobModel) => (m.off ? Infinity : m.price ?? Number.MAX_VALUE);
-  return [...(cur ? [["Current", [cur]] as [string, JobModel[]]] : []), ...(best.length ? [["Suggested", best] as [string, JobModel[]]] : []), ...[...by].map(([v, r]) => [v, r.sort((a, b) => (cost(a) === cost(b) ? 0 : cost(a) - cost(b)))] as [string, JobModel[]])];
+  // (a name typed in full comes first, and its provider: Enter takes the first row, and "Transcribe 2" is not "Transcribe 2 Nano")
+  const typed = (m: JobModel) => (f && !m.off && m.name.toLowerCase() === f.toLowerCase() ? 0 : 1), first = (r: JobModel[]) => Math.min(...r.map(typed));
+  return [...(cur ? [["Current", [cur]] as [string, JobModel[]]] : []), ...(best.length ? [["Suggested", best] as [string, JobModel[]]] : []), ...[...by].map(([v, r]) => [v, r.sort((a, b) => typed(a) - typed(b) || (cost(a) === cost(b) ? 0 : cost(a) - cost(b)))] as [string, JobModel[]]).sort(([, a], [, b]) => first(a) - first(b))];
+}
+/** The first `n` rows of them; a group that is cut says how many it has. */
+export function firstOf(groups: [string, JobModel[]][], n: number): [string, JobModel[], number?][] {
+  const out: [string, JobModel[], number?][] = [];
+  for (const [t, r] of groups) { if (n <= 0) break; out.push([t, r.slice(0, n), r.length]); n -= r.length; }
+  return out;
 }
 
 export type MadeKind = "picture" | "video" | "music" | "voice" | "written" | "watched";
@@ -57,7 +70,7 @@ export type Made = { kind: MadeKind; title: string; by: string; via?: string; st
   /** where the agent means to put it, and what is there now: the file of `takes[at[0]].files[at[1]]` */
   put?: string; at?: [number, number] | null;
   /** the words a voice says; a recording's lines, each with when it begins and who speaks (`who` names them) */
-  words?: string; lines?: [at: number, who: number, text: string][]; who?: string[]; secs?: number;
+  words?: string; /** (-1: it was not said when, or by whom) */ lines?: [at: number, who: number, text: string][]; who?: string[]; secs?: number; /** where its text was put in the project */ saved?: string; /** what it goes by: files' paths, a recording's own */ given?: string[]; /** how many parts a long one went in, where each counts its speakers anew */ parts?: number;
   /** a recording that was watched: of how many pictures these are */
   of?: number; tokens?: number };
 
@@ -87,7 +100,7 @@ export const priceOf = (m: JobModel) => (m.price == null ? (m.last != null ? `${
 /** Its step in the reply's fold. */
 export function madeSaid(m: Made): { verb: string; target: string; detail?: string } {
   const cost = costOf(m), detail = m.state === "asks" || !cost ? undefined : usd(cost);
-  if (m.kind === "written") return { verb: "Wrote down", target: m.title, detail };
+  if (m.kind === "written") return { verb: "Wrote down", target: !m.lines?.length && (m.state === "failed" || m.state === "stopped") ? `nothing of ${m.title}` : m.title, detail };
   if (m.kind === "watched") return { verb: "Watched", target: m.title, detail };
   const came = m.takes.reduce((k, t) => k + t.files.length, 0), n = came || m.want;
   if (!came && (m.state === "failed" || m.state === "stopped")) return { verb: "Made", target: `no ${m.kind === "picture" ? "pictures" : m.kind === "voice" ? "voices" : m.kind}`, detail };
@@ -98,9 +111,11 @@ export const MADE_WAIT: Record<string, string> = { Made: "Make", "Wrote down": "
 
 /** What the box asks a job for itself, without the model you talk to: "/image a paper fox". */
 const DIRECT: Record<string, MakeId> = { image: "picture", video: "video", music: "music", speak: "voice" };
-const ABOUT: [string, string][] = [["/image", "Make pictures, straight from the image model"], ["/video", "Make a short video"], ["/music", "Make music or a sound"], ["/speak", "Have a text read aloud, as a file"]];
+const ABOUT: [string, JobId, string][] = [["/image", "picture", "Make pictures, straight from the image model"], ["/video", "video", "Make a short video"], ["/music", "music", "Make music or a sound"], ["/speak", "voice", "Have a text read aloud, as a file"], ["/transcribe", "write", "Have a recording written down"]];
 /** Those of the jobs there are. */
-export const directAbout = (jobs: Jobs | null) => ABOUT.filter(([c]) => jobOf(jobs, DIRECT[c.slice(1)]));
+export const directAbout = (jobs: Jobs | null) => ABOUT.flatMap(([c, id, does]) => (jobOf(jobs, id) ? [[c, does] as [string, string]] : []));
+/** "/transcribe call.m4a": what is to be written down ("" where it is what is attached). Null: it is no such command. */
+export const noteOf = (text: string) => /^\/transcribe(?:\s+([\s\S]*))?$/.exec(text)?.slice(1).map((w) => (w ?? "").trim().replace(/^(["'])(.*)\1$/, "$2"))[0] ?? null;
 export function directOf(text: string): { job: MakeId; words: string } | null {
   const m = /^\/(image|video|music|speak)(?:\s+([\s\S]*))?$/.exec(text);
   return m && (m[2] !== undefined || /\s$/.test(text)) ? { job: DIRECT[m[1]], words: (m[2] ?? "").trim() } : null;
@@ -117,8 +132,17 @@ export function keepVoice(maker: string | undefined, f: MadeFile | undefined) {
   try { localStorage.setItem(VOICES, JSON.stringify({ ...voices(), [maker]: { id: f.voice, name: f.name ?? f.voice } })); } catch { /* the box offers no name then */ }
 }
 
-/** The names a recording's speakers were given, in what is copied of it. */
-export const textOf = (m: Made, who: string[]) => (m.lines ?? []).map(([, w, t]) => `${who[w] ?? `Speaker ${w + 1}`}: ${t}`).join("\n");
+/** Who says a line, by the names a recording's speakers were given; nobody where there is one alone, or it was not said. */
+export const saidBy = (w: number, who: string[]) => (w < 0 || who.length < 2 ? "" : who[w] || `Speaker ${w + 1}`);
+export const textOf = (m: Made, who: string[]) => (m.lines ?? []).map(([, w, t]) => (saidBy(w, who) ? `${saidBy(w, who)}: ${t}` : t)).join("\n");
+/** Whether it was said when each line begins: else it can be no subtitles, and no line can be played. */
+export const timed = (m: Made) => !!m.lines?.length && m.lines.every((l) => l[0] >= 0);
+
+/** The same as subtitles (SubRip): each line until the next begins, 7 seconds at most. */
+export function srtOf(m: Made, who: string[]): string {
+  const at = (s: number) => { const ms = Math.round(s * 1000), p = (n: number, k = 2) => String(n).padStart(k, "0"); return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`; }, lines = m.lines ?? [];
+  return lines.map(([t, w, text], i) => `${i + 1}\n${at(t)} --> ${at(Math.max(t + 0.5, Math.min(t + 7, lines[i + 1]?.[0] ?? m.secs ?? t + 7)))}\n${who[w] ? `${who[w]}: ` : ""}${text}\n`).join("\n");
+}
 
 /** A check: `npx tsx -e 'import("./src/lib/making.ts").then(m => m.demo())'`. */
 export function demo() {
@@ -127,10 +151,15 @@ export function demo() {
   is(madeSaid(m), { verb: "Made", target: "3 pictures", detail: "$0.025" }, "its step");
   is(madeSaid({ ...m, takes: [], state: "making" }), { verb: "Made", target: "4 pictures" }, "while it is made");
   is([madeSaid({ ...m, takes: [], state: "failed" }), madeSaid({ ...m, state: "stopped" }).target], [{ verb: "Made", target: "no pictures" }, "3 pictures"], "when none came");
+  is([textOf({ ...m, lines: [[0, -1, "Hi."], [-1, 0, "Yes."]] }, []), textOf({ ...m, lines: [[0, 0, "Hi."]] }, [""]), timed({ ...m, lines: [[0, 0, "Hi."], [-1, 0, "x"]] }), timed({ ...m, lines: [[0, 0, "Hi."]] }), timed(m)], ["Hi.\nYes.", "Hi.", false, true, false], "nobody named, and no times");
+  is([madeSaid({ ...m, kind: "written", state: "failed", takes: [] }).target, madeSaid({ ...m, kind: "written", lines: [[0, 0, "x"]] }).target], ["nothing of Logo", "Logo"], "written down or not");
+  const call: Made = { ...m, kind: "written", secs: 6.2, lines: [[0.3, 0, "Hi."], [4.5, 1, "Hello."]] };
+  is(srtOf(call, ["Ana"]), "1\n00:00:00,300 --> 00:00:04,500\nAna: Hi.\n\n2\n00:00:04,500 --> 00:00:06,200\nHello.\n", "as subtitles");
+  is([srtOf({ ...call, lines: [[3661.0004, 0, "Late."]] }, []).split("\n")[1], srtOf({ ...call, lines: [] }, [])], ["01:01:01,000 --> 01:01:01,500", ""], "an hour in, and none");
   is([directOf("/image a fox"), directOf("/image"), directOf("/image "), directOf("/images x"), directOf("see /image x")], [{ job: "picture", words: "a fox" }, null, { job: "picture", words: "" }, null, null], "from the box");
   is([about(0), about(0.0004), about(0.0059), about(null)], ["free", "under $0.001", "about $0.0059", ""], "prices");
   is(askPrice({ model: "b", secs: 5, size: "720p", models: [{ id: "b", name: "", via: "", secs: [5], price: { "720p": 0.08 } }] }), 0.4, "the question's price");
-  is(textOf({ ...m, lines: [[0, 0, "Hi."], [2, 1, "Hello."]] }, ["Ana"]), "Ana: Hi.\nSpeaker 2: Hello.", "copied with its names");
+  is(textOf({ ...m, lines: [[0, 0, "Hi."], [2, 1, "Hello."]] }, ["Ana", ""]), "Ana: Hi.\nSpeaker 2: Hello.", "copied with its names");
   const x = (id: string, via: string, price: number | null, best?: boolean): JobModel => ({ id, name: id.toUpperCase(), via, price, unit: "a picture", best }), job: Job = { id: "picture", pick: "b", models: [x("a", "One", 0.02, true), x("b", "Two", 0.01), x("c", "One", null), x("d", "One", 0), x("e", "Two", 0.005)] };
   const ids = (...a: [string?, string?]) => groupsOf(job, "b", ...a).map(([t, r]) => `${t}: ${r.map((m) => m.id)}`);
   is(ids(), ["Current: b", "Suggested: a", "One: d,c", "Two: e"], "its list"); is([ids("two"), ids("free"), ids("", "Free"), ids("zz")], [["Two: e,b"], ["One: d"], ["One: d"], []], "searched");
@@ -140,9 +169,13 @@ export function demo() {
   const fix = { ...x("f", "One", 0.001), needs: true, edits: true }, batch = { ...x("g", "One", 0.001), off: "later" };
   is([stuck("picture", fix, 0)?.slice(0, 7), stuck("picture", fix, 1), stuck("picture", { ...fix, needs: false, edits: false }, 1)?.slice(0, 5), stuck("voice", { ...fix, edits: false }, 1), stuck("music", { ...fix, needs: false }, 1)], ["changes", null, "makes", null, null], "what it has to be given");
   is(groupsOf({ ...job, models: [batch, x("h", "One", null), fix] }, null).map(([, r]) => r.map((m) => m.id).join()), ["f,h,g"], "one that cannot be picked comes last");
+  const near: Job = { ...job, models: [{ ...x("n", "One", 0.001), name: "Say 2 Nano" }, { ...x("s", "One", 0.01), name: "Say 2" }, { ...x("t", "Two", 0.02), name: "Say 2 Pro" }] };
+  is([groupsOf(near, null, "say 2"), groupsOf(near, null, "Say 2 pro"), groupsOf(near, null, "say")].map((g) => g.map(([, r]) => r.map((m) => m.id).join())), [["s,n", "t"], ["t"], ["n,s", "t"]], "a name typed in full comes first");
   const seen = { ...job.models[2], last: 0.04 }; is([costSaid(seen), priceOf(seen), priceOf(job.models[2]), eachOf(seen), eachOf(job.models[2]), eachOf(job.models[3]), eachOf(undefined)], ["~$0.04", "$0.04 last time", "Price not listed", 0.04, null, 0, null], "one without a price in its list");
   const paid = (...t: [number, boolean?][]) => paidSaid({ ...m, takes: t.map(([cost, unpriced]) => ({ said: "", files: [{ path: "a" }], cost, unpriced })) });
   is([paid([0.02], [0.005]), paid([0, true]), paid([0.02], [0, true]), paid([0]), paidSaid({ ...m, takes: [] }), paidSaid({ ...m, late: 2 }), paidSaid({ ...m, takes: [], late: 2 })], ["$0.025", "price not said", "$0.02 and more", "free", "nothing paid", "$0.025 so far", ""], "what it cost");
   is([directAbout(null).length, directAbout({ ask_from: 0, list: [job] })], [0, [["/image", "Make pictures, straight from the image model"]]], "the commands there are");
+  is([noteOf("/transcribe my call.m4a "), noteOf("/transcribe \"a b.wav\""), noteOf("/transcribe"), noteOf("/transcribe "), noteOf("/transcribed x"), noteOf("write /transcribe x"), noteOf("")], ["my call.m4a", "a b.wav", "", "", null, null, null], "what is written down");
+  const two: [string, JobModel[]][] = [["A", [job.models[0], job.models[0], job.models[0]]], ["B", [job.models[0]]]]; is([firstOf(two, 2), firstOf(two, 4), firstOf(two, 3)].map((g) => g.map(([t, r, n]) => [t, r.length, n])), [[["A", 2, 3]], [["A", 3, 3], ["B", 1, 1]], [["A", 3, 3]]], "the first rows of a long list, and how many there are");
   console.log("making ok");
 }

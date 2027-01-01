@@ -90,6 +90,8 @@ else
   (cd "$src/desktop" && clean APPLE_SIGNING_IDENTITY="tazuna desktop" npx tauri build)
   b="$src/desktop/src-tauri/target/release/bundle"; app="$b/macos/tazuna.app"
   codesign --verify --deep --strict "$app"
+  codesign -d --entitlements - "$app" 2>/dev/null | grep -q com.apple.security.device.audio-input || stop "it could not use the microphone"
+  plutil -extract NSMicrophoneUsageDescription raw "$app/Contents/Info.plist" > /dev/null || stop "it does not say why it needs the microphone"
   leaf=$(openssl x509 -in "${p12%.p12}.cert.pem" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g' | tr A-F a-f)
   codesign -d -r- "$app" 2>&1 | grep -qF "identifier \"dev.tazuna.desktop\" and certificate leaf = H\"$leaf\"" || stop "not signed with tazuna's certificate"
   [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$v" ] || stop "the app is not $v"

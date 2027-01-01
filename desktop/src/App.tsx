@@ -4,7 +4,7 @@ import { Bot, ChevronDown, ChevronLeft, ChevronRight, Columns3, Copy, Folder, Fo
 import { AgentPanel } from "./components/AgentPanel";
 import { Approval } from "./components/Approval";
 import { MakeAsk } from "./components/MakeAsk";
-import { JOBS_TAB } from "./components/Jobs";
+import { COST, JOBS_TAB } from "./components/Jobs";
 import { JobsCtx, type Jobs } from "./lib/making";
 import { Composer, MODES, PICK_MODEL, type Completions } from "./components/Composer";
 import { DRAFT, NEW, QUEUE, addDraft, hasDraft, joined, keep, keptDraft, moveDraft, recover, saveFlights, startedKey, takeQueue, type Flight } from "./lib/drafts";
@@ -40,7 +40,7 @@ import type { Turn } from "./components/Receipt";
 import { PanelEdge, Rail, UserPanel, WorkCtx, openUsage, type Work } from "./components/Rail";
 import { Guard, Slot, slots } from "./lib/slots";
 import { SubOpen, SubPart } from "./lib/subs";
-import { PlanPill } from "./components/Plan";
+import { PlanComing, PlanPill } from "./components/Plan";
 import { FOCUSABLE } from "./lib/dialog";
 import { copyId, Sidebar, age, copyPath, macOverlay, standing, stopsOf, type Open as SidebarOpen, type Spot } from "./components/Sidebar";
 import { Coming, SWAP_OFF, Transcript } from "./components/Transcript";
@@ -847,7 +847,7 @@ export default function App() {
   const far = farOf(folder), folderHere = far ? null : folder;
   // where an answer's pictures come from; none in a browser, where they are their words
   const picture = useCallback((p: string) => (farOf(folder) ? core.farImage(p) : core.imageData(p, folder ?? undefined)), [folder, active]);
-  const pictures = useMemo<PictureSource | null>(() => (inTauri ? { file: picture, web: core.webImage, sound: (path) => (farOf(folder) ? core.farSound(path) : core.soundData(path, folder ?? undefined, dirs.current.extra)),
+  const pictures = useMemo<PictureSource | null>(() => (inTauri ? { file: picture, web: core.webImage, sound: (path) => (farOf(folder) ? core.farSound(path) : core.soundData(path, folder ?? undefined, dirs.current.extra)), secs: (path) => core.soundSecs(path, folder ?? undefined),
     open: (path) => window.dispatchEvent(new CustomEvent("tazuna-open-local", { detail: { path } })) } : null), [picture]);
   useEffect(() => {
     const on = (e: Event) => {
@@ -1713,7 +1713,7 @@ export default function App() {
   // its output so far, on its Working row (design review 13, D1)
   const liveOut = busy ? replyOut(view) : 0;
   const session = view
-    ? { model: mine?.choice?.model ?? (starts ? starts.model ?? "" : view.model || "default"), effort: mine?.effort ?? mine?.choice?.effort ?? (starts ? starts.model ? starts.effort ?? "" : "" : view.effort || ""), mode: view.mode, branch: "", changed: 0, lastCost: lastCost(view) }
+    ? { model: mine?.choice?.model ?? (starts ? starts.model ?? "" : view.model || "default"), effort: mine?.effort ?? mine?.choice?.effort ?? (starts ? starts.model ? starts.effort ?? "" : "" : view.effort || ""), mode: view.mode, branch: "", changed: 0, lastCost: lastCost(view), blind: view.blind }
     : inTauri ? { model: comingRow?.model ?? starts?.model ?? "", effort: (starts?.model && starts.effort) || "", mode: "", branch: "", changed: 0, lastCost: 0 } : demo.session;
   // (the folder on screen too: it can be off the list)
   const folderNamed = useMemo(() => folderNames(projects), [projects]),
@@ -2525,12 +2525,13 @@ export default function App() {
           )}
           {/* the subagents since your last message (S1 a of mockups/v15.html): centred over the box, in the flow; it stays
               until the next message goes */}
-          {(batch.length > 0 || !!view?.plan?.length) && !fresh && !failed && <div className="mx-auto mb-2 flex w-[calc(100%-56px)] max-w-[700px] justify-center gap-2">
+          {(batch.length > 0 || !!view?.plan?.length || !!view?.planning) && !fresh && !failed && <div className="mx-auto mb-2 flex w-[calc(100%-56px)] max-w-[700px] justify-center gap-2">
+            {view?.planning && busy && <PlanComing />}
             {!!view?.plan?.length && <PlanPill plan={view.plan} subs={subs} live={busy} onSub={side ? undefined : openSubs} />}
             {batch.length > 0 && <Guard id="window: subagents" source="tazuna"><Suspense fallback={null}><SubPart part="SubPill" subs={batch} all={subs.length} onOpen={side ? undefined : openSubs} onAll={side ? undefined : () => openSubs(null)}
             onStop={(id) => { core.taskStopIn(active, id).catch(() => {}); }} /></Suspense></Guard>}
           </div>}
-          {view?.asking?.make && !reviewing && !pcShut && <Part name="The question" note="tazuna waits for your answer."><MakeAsk key={view.asking.make.id} ask={view.asking.make} from={jobs?.ask_from ?? 0} onLimit={() => settingsAt(JOBS_TAB)} onAnswer={(yes, how) => { void core.make("answer", view.asking!.make!.id, { yes, ...how }); }} /></Part>}
+          {view?.asking?.make && !reviewing && !pcShut && <Part name="The question" note="tazuna waits for your answer."><MakeAsk key={view.asking.make.id} ask={view.asking.make} from={jobs?.ask_from ?? 0} onLimit={() => settingsAt(`${JOBS_TAB}/${COST}`)} onAnswer={(yes, how) => { void core.make("answer", view.asking!.make!.id, { yes, ...how }); }} /></Part>}
           {view?.asking && !view.asking.make && !reviewing && !pcShut && <Part name="The question" note="tazuna waits for your answer."><Approval tid={active} on={pcHere ? shortName(pcHere.name) : undefined} asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always, view.asking?.id)} onChoices={(answers) => core.answerWith(answers, view.asking?.id)}
             onShow={() => { setOverlay(null); setKeyFocus(null); setShowPr(false); setManageServers(false); setBestOf(null); setShowLanes(false); setPeek(null); setNavOpen(false); }} /></Part>}
           {laterHere.length > 0 && <Later list={laterHere} onNow={(a) => { core.automationRemove(a.id).then(() => deliver(active, a.prompt, { draft: { text: a.prompt }, prompts: null })).catch(notSent); }}

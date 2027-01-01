@@ -16,6 +16,49 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.40.0 (2027-01-01): one page for every model by job, and a model that looks at pictures
+
+What changes for you:
+
+- **Settings has one page for who does what: Models by job.** Subagents, who sees and hears, who makes pictures, voices and music, and what it costs, with the parts named on the left. "Listen to recordings" moved there from General; what you had picked stays picked.
+- **A model that sees can look at pictures for one that can't** (GLM 5.3, DeepSeek V4.1 Flash at Mortera). Pick one under What a picture shows, or right under a picture you attach. It has to read a test picture first. Off until you pick one; Claude, GPT and other models that see are never told of it. In the terminal app: `/see`.
+- **You say when a role of a `/build` runs**: when it helps, at the end of every build, or only when you ask. For the reviewer and the roles you add yourself; also `/subagents tester when end`.
+- **A `/build` says what it does before its plan is there**: "Reading the project first, then the plan".
+- **The receipt says what a model was paid for.** On a plan it said "for listening" of a picture that was made.
+- Every model that hears is listed now, not three of each.
+
+Measured (2027-01-01), a small real `/build` (a word counter in two files with tests) with a tester as a role of its own, Claude leading on Opus 5.6 low, one run each:
+
+| When the tester runs | Called | Time | Cost at API prices |
+|---|---|---|---|
+| at the end of every build | once, as the last step; what it found was repaired | 2.8 min | $0.46 |
+| only when asked, not named | never | 1.0 min | $0.18 |
+| only when asked, named in the message | once | 2.9 min | $0.52 |
+
+So a role at the end of every build is a real cost on a small job: two and a half times here. Looking at pictures: a free model at Mortera read the test picture in 7 s and described a slide for GLM 5.3 at no cost. Which model describes best is not tested.
+
+## 0.39.0 (2027-01-01): speak your message, recordings as text, and every provider's models
+
+What changes for you:
+
+- **Speak instead of typing.** Pick a model under Settings, Models by job, Speech to text, and a microphone stands at the message box. What you said stands in the box for you to read and send. [More](docs/GUIDE.md#speak-your-message-or-have-a-recording-written-down)
+- **A call or a voice note becomes text**: who said what, and when. Attach it and ask about it, and your agent has it written down first; or type `/transcribe call.m4a` and have it for yourself. On its card each line plays from where it was said, speakers can be named, and the text goes in your project as words or as subtitles.
+- **A model picked for a job in the middle of a chat reaches your agent with the next message**, not only in a new chat.
+- **Escape closes Settings right after you picked a model there.** Pressed while the list was still fading out, it did nothing.
+- **Four providers were missing under Models by job, and nothing said so.** 0.37.0 said every model of your providers is listed; that held for OpenRouter, SubRouter, Mortera and Antseed alone. With a key for them these stand there too now:
+  - **Cheaper Inference**: 114 for pictures, 37 voices, and ElevenLabs' music and sound effects. Music gets as long as you write ("20 seconds", "1:30"), half a minute if you write nothing, so its price is known before.
+  - **Qwen Cloud's Token Plan**: 3 for pictures and a voice, paid by the plan.
+  - **Mistral**: 3 voice models with 73 voices.
+  - **OmniRoute**: the 167 picture models it lists.
+- **"There is not enough credit at …"** instead of "no credit left": Cheaper Inference holds back more than a thing costs until it is made, so a few cents left can be too little.
+- Not yet: TokenRouter's 18 for pictures.
+
+Speech to text was tried with three real models and a call of 30 s with two speakers ($0.0008 to $0.0019 each): all three had the words right, one also had both speakers and the times, one the times alone. Claude Opus 5.6 low had a recording written down in both chats that were about what was said in it, and not in the one that only renamed it. While a model is picked a chat holds 146 tokens more, none while it is off.
+
+Not tried yet: a real microphone (the checks speak into a browser's false one; if yours does not work, tell us which system), a recording long enough to go in parts with a real model, and which model is best, so none is suggested.
+
+Tried with real calls: a picture ($0.012) and a free voice at Cheaper Inference. Its music, Mistral's voices and Qwen's plan were refused for lack of credit, so of those only the requests are checked, against the providers' own guides; OmniRoute was not running. A test counts the lists against what the providers' own have (`TAZUNA_LISTS`).
+
 ## 0.38.0 (2027-01-01): every git branch in the window, and what you typed stays
 
 What changes for you, in the desktop app:

@@ -1,5 +1,5 @@
-import { Blocks, ChevronRight, ExternalLink, Info, KeyRound, LoaderCircle, Palette, RefreshCw, Search, Shield, SlidersHorizontal, Smartphone, Users, X, Workflow } from "lucide-react";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { Blocks, ChevronRight, ExternalLink, Info, KeyRound, LoaderCircle, Palette, RefreshCw, Search, Shield, SlidersHorizontal, Smartphone, X, Workflow } from "lucide-react";
+import { createContext, Fragment, useContext, useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { useDialog } from "../lib/dialog";
 import { checkUpdate, installUpdate, progressText, useUpdate } from "../lib/update";
@@ -15,10 +15,8 @@ import { PhoneSettings } from "./PhoneSettings";
 import { SyncSettings } from "./SyncSettings";
 import { CopyMark, useCopy } from "./Copied";
 import { accentButton, Segmented, Swatches, dialogShell, quietButton, Switch } from "./Controls";
-import { EarsRow } from "./Ears";
-import { JOBS_TAB, JobSettings } from "./Jobs";
-import { jobOf } from "../lib/making";
-import { SubagentSettings, type TeamChange } from "./SubagentSettings";
+import { JOBS_TAB, JobSettings, partsOf } from "./Jobs";
+import { SUBAGENTS, type TeamChange } from "./SubagentSettings";
 import { ClaudeButtons, ClaudeNote, useClaude } from "./Setup";
 import { ShortcutKeys } from "./ShortcutKeys";
 import { PICK_MODEL } from "./Composer";
@@ -46,7 +44,6 @@ const SETTINGS_TABS = [
   ["Appearance", Palette],
   ["Providers", KeyRound],
   ["Models by job", Workflow],
-  ["Subagents", Users],
   ["Phone", Smartphone],
   ["Sync", RefreshCw],
   ["Privacy & spend", Shield],
@@ -56,12 +53,11 @@ const SETTINGS_TABS = [
 
 /** Maps earlier 9-tab names kept in localStorage to the 6 consolidated sections. */
 function normalizeTab(raw: string | null): string {
-  switch (raw) {
+  switch (raw?.split("/")[0]) {
     case "General": case "Quick chat": case "After each turn": return "General";
     case "Appearance": return "Appearance";
-    case "Subagents": return "Subagents";
     case "Providers": return "Providers";
-    case "Models by job": return "Models by job";
+    case "Models by job": case "Subagents": return "Models by job";
     case "Privacy & spend": case "Privacy and routing": case "Paid API spend": return "Privacy & spend";
     case "Tools & plugins": case "Tools from MCP servers": case "Panels and plugins": return "Tools & plugins";
     case "About": return "About";
@@ -123,7 +119,21 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
   // Claude Code: the first of your providers, signed in or how to sign in (core C1; Settings had no row for it)
   const [claude, checkClaude, checkingClaude] = useClaude();
   const [tab, setTabNow] = useState(() => normalizeTab(localStorage.getItem(TAB)));
-  const setTab = (t: string) => { localStorage.setItem(TAB, t); setTabNow(t); };
+  const setTab = (t: string) => { localStorage.setItem(TAB, t); aim.current = null; setPart(SUBAGENTS); setTabNow(t); };
+  // the models' page has parts, named under it on the left: a click goes to one, and the one that is read is lit. It can be opened
+  // on one ("/subagents", the limit under a price: "Models by job/Cost and files")
+  const page = useRef<HTMLDivElement>(null), aim = useRef<string | null>(localStorage.getItem(TAB) === SUBAGENTS ? SUBAGENTS : localStorage.getItem(TAB)?.split("/")[1] ?? null), chosen = useRef(false), [part, setPart] = useState(aim.current ?? SUBAGENTS);
+  const toPart = (p: string, slow: boolean) => {
+    const el = page.current?.querySelector(`[data-part="${p}"]`); if (!el) return false;
+    chosen.current = true; setPart(p);
+    if (p === SUBAGENTS) page.current!.scrollTo({ top: 0, behavior: slow ? "smooth" : "auto" }); else el.scrollIntoView({ block: "start", behavior: slow ? "smooth" : "auto" });
+    return true;
+  };
+  useEffect(() => { if (tab === JOBS_TAB && aim.current && toPart(aim.current, false)) aim.current = null; });
+  // (a part near the page's end cannot come to its top: what was clicked stays lit until the page is moved by hand)
+  const lit = () => { const box = page.current; if (tab !== JOBS_TAB || chosen.current || !box) return; const top = box.getBoundingClientRect().top + 60, all = [...box.querySelectorAll<HTMLElement>("[data-part]")];
+    const now = box.scrollTop + box.clientHeight >= box.scrollHeight - 2 ? all[all.length - 1] : all.filter((e) => e.getBoundingClientRect().top <= top).pop() ?? all[0]; if (now) setPart(now.dataset.part!); };
+  const byHand = () => { chosen.current = false; };
   // how the window looks (lib/chrome.ts keeps and applies it)
   const readLooks = () => ({ theme: localStorage.getItem(THEME) ?? "system", accent: accentNow(), zoom: localStorage.getItem(ZOOM) ?? "1", prose: localStorage.getItem(PROSE) ?? "serif",
     stats: localStorage.getItem(STATS) === "rows" ? "rows" : "tiles", numbers: localStorage.getItem(NUMBERS) ?? "under", live: localStorage.getItem(LIVE) === "off" ? "off" : "on" });
@@ -318,6 +328,8 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
   subStateRef.current = { reading: !!reading, confirming: !!confirming, asking: !!dropping || reloading != null || askAny, keyFor };
   useEffect(() => {
     const off = core.onSettings((x) => { setSt(x); cameBack(x); });
+    // (one that is tried before it is picked says so as that begins, and how it went)
+    const jobs = core.onJobs((j) => setSt((s) => s && { ...s, jobs: j }));
     const offMcp = core.onMcp((m) => {
       setMcp(m.note && (addAsk.current || dropAsk.current) ? { ...m, note: `Not ${addAsk.current ? "added" : "removed"}: ${m.note}` } : m);
       // off the list, and back on it with its login (the conversation that took it off has them)
@@ -376,7 +388,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
     core.hook().catch(() => {});
     const esc = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (document.querySelector("[aria-labelledby=plan-welcome], [data-job-models], [aria-label$=' key']:focus, [data-listens]")) return;
+      if (document.querySelector("[aria-labelledby=plan-welcome], [data-job-models][role=dialog], [aria-label$=' key']:focus, [data-listens]")) return;
       // a menu or the model picker over the page closes alone
       if (document.querySelector("[role=menu], [role=dialog][aria-label='Model and effort']")) return;
       // only out of one that is on screen: one left open on another page, or under the folded More providers, took the first
@@ -389,7 +401,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
       e.preventDefault(); e.stopPropagation(); close.current();
     };
     window.addEventListener("keydown", esc, true);
-    return () => { for (const o of [off, offMcp, offStatus, offHook, offGallery, offItem, offSign, offSources, offConsole, offExit]) o.then((f) => f()); window.removeEventListener("keydown", esc, true); };
+    return () => { for (const o of [off, jobs, offMcp, offStatus, offHook, offGallery, offItem, offSign, offSources, offConsole, offExit]) o.then((f) => f()); window.removeEventListener("keydown", esc, true); };
   }, []);
   // opened before the conversation's core runs (at a start), the ask is dropped: asked again each second until it answers,
   // as Setup does (it read "Loading…" for good; review 36). `slow`: no answer yet after 4 of them
@@ -525,14 +537,18 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
   return (
     <div onMouseDown={onClose} className="tz-fade fixed inset-0 z-30 grid place-items-center bg-scrim p-10">
       <div ref={dialog} role="dialog" aria-modal="true" aria-label="Settings" tabIndex={-1} onMouseDown={(e) => e.stopPropagation()} className={`${dialogShell(860)} h-[620px] flex-row!`}>
-        <nav aria-label="Settings" className="flex w-[196px] flex-none flex-col gap-0.5 border-r border-line-soft bg-sidebar px-2 pb-3 pt-2.5">
+        <nav aria-label="Settings" className="flex w-[196px] flex-none flex-col gap-0.5 overflow-y-auto border-r border-line-soft bg-sidebar px-2 pb-3 pt-2.5">
           <div className="px-2.5 pb-2.5 pt-px font-medium">Settings</div>
-          {SETTINGS_TABS.filter(([t]) => t !== JOBS_TAB || st?.jobs || tab === t).map(([t, Icon]) => (
-            <button key={t} onClick={() => setTab(t)} aria-current={t === tab ? "page" : undefined}
+          {SETTINGS_TABS.map(([t, Icon]) => (
+            <Fragment key={t}><button onClick={() => setTab(t)} aria-current={t === tab ? "page" : undefined}
               className={`flex items-center gap-2 rounded-md px-2.5 py-[6px] text-left text-[13px] ${t === tab ? "bg-selected font-medium text-ink" : "text-ink-2"}`}>
               <Icon size={14} strokeWidth={1.5} className={`flex-none ${t === tab ? "text-accent-ink" : "text-faint"}`} aria-hidden="true" />
               <span>{t}</span>
             </button>
+            {t === JOBS_TAB && tab === t && <div role="group" aria-label={`Parts of ${t}`} className="tz-fade mb-1 ml-[17px] flex flex-col border-l border-line-soft pl-[7px]">
+              {partsOf(st?.jobs).map((p) => <button key={p} onClick={() => toPart(p, !matchMedia("(prefers-reduced-motion: reduce)").matches)} aria-current={p === part ? "location" : undefined}
+                className={`rounded-md px-2 py-[4px] text-left text-[12.5px] hover:bg-hover ${p === part ? "font-medium text-ink" : "text-muted"}`}>{p}</button>)}</div>}
+            </Fragment>
           ))}
         </nav>
         <div className="flex min-w-0 flex-1 flex-col">
@@ -540,9 +556,8 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
           <span className="flex-1 font-medium">{tab}</span>
           <button onClick={onClose} title="Close (Esc)" aria-label="Close" className="grid size-6 place-items-center rounded text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
         </div>
-        <div key={tab} className="tz-tiles flex-1 overflow-auto bg-main px-6 pb-7 pt-5">
+        <div key={tab} ref={page} onScroll={lit} onWheel={byHand} onPointerDown={byHand} onKeyDown={byHand} className="tz-tiles flex-1 overflow-auto bg-main px-6 pb-7 pt-5">
           <TabCtx.Provider value={tab}>
-          {tab === "Subagents" && <SubagentSettings team={st?.team} models={models ?? null} onModels={onModels} onChange={changeTeam} refused={teamBad} />}
           {tab === "Phone" && <PhoneSettings />}
           {tab === "Sync" && <SyncSettings />}
           {tab === "Appearance" && <div className="mb-4 flex items-center gap-3 rounded-lg border border-line bg-card px-3.5 py-3">
@@ -585,7 +600,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
           {!st && tab !== "Appearance" && tab !== "About" && <div role="status" className="mb-6 text-[12.5px] text-faint">{!slow ? "Loading…"
             : "tazuna isn't answering in this conversation, so its settings can't be read. Send a message there to start it again, or open another conversation."}</div>}
           {st && <>
-            {tab === JOBS_TAB && st.jobs && <JobSettings jobs={st.jobs} unsaved={st.unsaved} onPick={(job, id) => void core.pickJob(job, id)} onAskFrom={(d) => void core.askFrom(d)} onClear={() => void core.clearMade()} onProviders={() => setTab("Providers")} />}
+            {tab === JOBS_TAB && <JobSettings jobs={st.jobs} team={st.team} models={models ?? null} onModels={onModels} onTeam={changeTeam} teamBad={teamBad} unsaved={st.jobs ? st.unsaved : null} onPick={(job, id) => void core.pickJob(job, id)} onAskFrom={(d) => void core.askFrom(d)} onClear={() => void core.clearMade()} onProviders={() => setTab("Providers")} />}
             {/* General: routing, agent behavior, global quick chat, and project after-turn hook */}
             <Section title="General" label="Behavior and routing">
               <Row title="Answer general questions as a chat" note={<>Inside a project, a question that is not about the code gets a chat answer. Off: everything you send goes to the agent.{notSaved("route")}</>}>
@@ -596,7 +611,6 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
                 {saving("recall")}
                 <Switch label="Look up earlier conversations" on={(waiting.recall ?? keptNow(st).recall) === "on"} onChange={(on) => keep("recall", on ? "on" : "off", () => core.setRecall(on))} />
               </Row>}
-              {st.ears && !jobOf(st.jobs, "hear") && <EarsRow ears={st.ears} onPick={(id) => void core.pickEars(id)} onOn={(on) => void core.setEars(on)} onProviders={() => setTab("Providers")} />}
               {st.autocompact !== undefined && <Row title="Auto-compact" note={<>Summarise older turns automatically once context reaches this share of the window.{notSaved("compact")}</>}>
                 {saving("compact")}
                 {/* a percent of the user's own, written in its file, is a key of its own: nothing was chosen */}
@@ -846,12 +860,12 @@ function PlanWelcome({ onClose }: { onClose: () => void }) {
 }
 
 /** A part of the page: its heading, a line on what it is for, and its rows in one card, a line between each. */
-export function Section({ title, note, label, children }: { title: string; note?: React.ReactNode; label?: React.ReactNode; children: React.ReactNode }) {
+export function Section({ title, note, label, part, children }: { title: string; note?: React.ReactNode; label?: React.ReactNode; /** its name on the left, where a page has parts */ part?: string; children: React.ReactNode }) {
   // the part chosen on the left is the one on screen; its name is the page's heading
   if (useContext(TabCtx) !== title) return null;
   return (
     // a part may come in pieces, each under its own `label` (Providers: yours, then the rest)
-    <section className="mt-6 first:mt-0">
+    <section data-part={part} className="mt-6 scroll-mt-4 first:mt-0">
       {/* (its words stood over the heading they are about until review 55) */}
       {label && <div className={`text-[12.5px] font-medium text-ink-2 ${note ? "" : "mb-2"}`}>{label}</div>}
       {note && <p className="mb-2.5 mt-0.5 text-[12px] leading-relaxed text-muted">{note}</p>}

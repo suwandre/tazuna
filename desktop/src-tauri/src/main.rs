@@ -1172,6 +1172,43 @@ fn sound_file(path: &str, cwd: Option<String>, extra_dirs: Option<Vec<String>>) 
     std::fs::canonicalize(named_file(path, cwd.as_deref())?).map_err(|e| e.to_string())
 }
 
+/// How long a recording is, in seconds (what having it written down costs goes by that): asked of the core, which reads its head.
+#[tauri::command]
+async fn sound_secs(path: String, cwd: Option<String>) -> Result<f64, String> {
+    let real = sound_file(&path, cwd, None)?;
+    let s = tauri::async_runtime::spawn_blocking(move || tazuna_json(&["secs", &real.to_string_lossy()])).await.map_err(|e| e.to_string())??;
+    s.as_f64().ok_or_else(|| "it does not say how long it is".into())
+}
+
+/// What was said into the microphone at the message box, written down by the model picked for it: the core's part, which has
+/// the user's keys. It comes as a WAV, lies in a file only this user can read for as long as that takes, and is deleted.
+#[tauri::command]
+async fn dictate(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let wav = paste_bytes(request.body()).ok().filter(|b| b.starts_with(b"RIFF") && b.len() < 64 << 20).ok_or("no recording to write down")?.into_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        let file = private_file("tazuna-desktop-voice", "said", "wav", &wav)?;
+        let said = tazuna_json(&["dictate", &file]);
+        let _ = std::fs::remove_file(&file);
+        let said = said?;
+        said["text"].as_str().map(String::from).ok_or_else(|| said["error"].as_str().unwrap_or("nothing came back").to_string())
+    }).await.map_err(|e| e.to_string())?
+}
+
+/// Who may have the microphone: tazuna's own window, for speaking a message. No camera, no place, and nothing for the providers'
+/// pages in the console windows (the browser's pages are refused by web.rs): without this the Mac's web view gives them to
+/// any page once the user has allowed the app.
+fn permitted(window: &str, what: &tauri::webview::PermissionKind) -> tauri::webview::PermissionResponse {
+    if window == "main" && matches!(what, tauri::webview::PermissionKind::Microphone) { tauri::webview::PermissionResponse::Allow } else { tauri::webview::PermissionResponse::Deny }
+}
+
+/// The web view on Linux has no microphone unless it is switched on.
+#[cfg(target_os = "linux")]
+fn with_microphone(app: &AppHandle) {
+    use webkit2gtk::{SettingsExt, WebViewExt};
+    let Some(w) = app.get_webview_window("main") else { return };
+    let _ = w.with_webview(|w| if let Some(s) = WebViewExt::settings(&w.inner()) { s.set_enable_media_stream(true) });
+}
+
 /// A recording the agent had listened to, as it was then: the core keeps it by what was told of it (src/hear.rs `sound_name`,
 /// the same name there), so a step plays what was heard and not what its file has become since.
 #[tauri::command]
@@ -1634,12 +1671,17 @@ fn a_picture_goes_on_the_clipboard_as_it_is() {
 
 fn save_pasted_image(bytes: &[u8], ext: &str) -> Result<String, String> {
     if bytes.is_empty() || bytes.len() > 20 << 20 { return Err("an image up to 20 MB".into()); }
-    let dir = std::env::temp_dir().join("tazuna-desktop-images");
+    private_file("tazuna-desktop-images", "paste", ext, bytes)
+}
+
+/// `bytes` in a folder of the app's own among the temporary ones, readable by this user alone: its path.
+fn private_file(folder: &str, name: &str, ext: &str, bytes: &[u8]) -> Result<String, String> {
+    let dir = std::env::temp_dir().join(folder);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     #[cfg(unix)]
     std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).map_err(|e| e.to_string())?;
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
-    let path = dir.join(format!("paste-{nanos}.{ext}"));
+    let path = dir.join(format!("{name}-{nanos}.{ext}"));
     std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
     Ok(path.to_string_lossy().into_owned())
 }
@@ -2746,7 +2788,7 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--phone-host") {
         std::process::exit(unseen(&["phone", "host", "--stay"]));
     }
-    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, unsaved, keep_unsaved, stop, send, op, trust, pick_folder, pick_files, image_data, web_image, read_file, sound_data, heard_data, open_file, open_local, open_cli, handed, paste_image, paste_clipboard_image, copied_files, copy_picture, save_picture, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, widgets_restore, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, clock24, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, busy, leave, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill, web::browser];
+    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, unsaved, keep_unsaved, stop, send, op, trust, pick_folder, pick_files, image_data, web_image, read_file, sound_data, sound_secs, dictate, heard_data, open_file, open_local, open_cli, handed, paste_image, paste_clipboard_image, copied_files, copy_picture, save_picture, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, widgets_restore, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, clock24, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, busy, leave, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill, web::browser];
     let app = tauri::Builder::default();
     // (a check's window is not in sight: it must not take the keyboard from who works there, whose keys ended up in its box)
     #[cfg(all(feature = "probe", target_os = "macos"))]
@@ -2815,6 +2857,8 @@ fn main() {
                     let _ = app.emit("menu", e.id().0.clone());
                 });
             }
+            #[cfg(target_os = "linux")]
+            with_microphone(app.handle());
             #[cfg(feature = "probe")]
             probe::start(app);
             let _ = app;
@@ -2838,6 +2882,7 @@ fn main() {
                 std::thread::spawn(move || quit_all(old));
             }
         })
+        .on_permission_request(|w, what| permitted(w.label(), &what))
         .invoke_handler(move |invoke| main_only(invoke, commands))
         .on_window_event(|w, e| match e {
             tauri::WindowEvent::CloseRequested { api, .. } if w.label() == "main" => {
@@ -2860,6 +2905,26 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_microphone_is_for_the_main_window_alone() {
+        use tauri::webview::{PermissionKind as Kind, PermissionResponse as Said};
+        let may = |window: &str, what: Kind| matches!(super::permitted(window, &what), Said::Allow);
+        assert!(may("main", Kind::Microphone));
+        assert!(!may("main", Kind::Camera) && !may("main", Kind::Geolocation), "nothing else, not even here");
+        assert!(["console-openrouter", "browser-1", "main2", ""].iter().all(|w| !may(w, Kind::Microphone)), "no provider's page");
+    }
+
+    #[test]
+    fn what_was_said_lies_where_this_user_alone_reads_it() {
+        let folder = format!("tz-voice-{}", std::process::id());
+        let (a, b) = (super::private_file(&folder, "said", "wav", b"RIFF1").unwrap(), super::private_file(&folder, "said", "wav", b"RIFF2").unwrap());
+        assert!(a != b && a.ends_with(".wav") && std::fs::read(&a).unwrap() == b"RIFF1" && std::fs::read(&b).unwrap() == b"RIFF2", "{a} {b}");
+        let dir = std::env::temp_dir().join(&folder);
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&dir).unwrap().permissions()) & 0o777, 0o700);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// The names the core gives them (src/hear.rs `a_recording_is_kept_by_what_was_told_of_it`).
     #[test]
     fn a_recording_is_found_by_what_was_told_of_it() {

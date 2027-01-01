@@ -168,13 +168,6 @@ pub fn set_on(on: bool) -> Result<(), String> {
 /// The one a test sound is being played to.
 static TRYING: Mutex<Option<String>> = Mutex::new(None);
 
-/// The setting as the window draws it (desktop/src/lib/hearing.ts, `Ears`). Who could listen is looked up only while it is on.
-pub fn view(all: impl FnOnce() -> Vec<Choice>) -> Value {
-    let v = kept(setting_file());
-    let ears = if v["on"] == true { ears(&all()) } else { vec![] };
-    shown(&v, &few(ears, &v), TRYING.lock().unwrap().as_deref())
-}
-
 /// Not the same model at seven providers: three of each it may still work on, and the ones that did not hear it.
 fn few(ears: Vec<Ear>, v: &Value) -> Vec<Ear> {
     let mut of: std::collections::HashMap<String, u8> = Default::default();
@@ -194,6 +187,40 @@ fn shown(v: &Value, ears: &[Ear], trying: Option<&str>) -> Value {
         json!({"id": e.id, "name": e.name, "via": e.via, "price": e.costs(), "tried": t["how"], "why": t["why"],
             "score": e.known().filter(|_| !e.lost()).map(|m| [m.2, DETAILS])})
     }).collect::<Vec<_>>()})
+}
+
+/// The same as one of the jobs in Settings, Models by job (`Job` in desktop/src/lib/making.ts, as see.rs has it): everybody who
+/// may hear, and how each did with the test sound.
+pub fn job(all: &[Choice]) -> Value {
+    let v = kept(setting_file());
+    as_job(&v, &ears(all), TRYING.lock().unwrap().as_deref())
+}
+
+fn as_job(v: &Value, ears: &[Ear], trying: Option<&str>) -> Value {
+    let pick = v["pick"]["id"].as_str().filter(|p| v["on"] == true && ears.iter().any(|e| e.id == *p));
+    // (how one did that is not the one picked)
+    let no = |e: &Ear| v["tried"][&e.id]["how"].as_str().filter(|h| *h != "heard" && pick != Some(e.id.as_str())).map(|h| match h {
+        "silent" => "the test sound never reached it".to_string(),
+        "wrong" => "got the test sound wrong".into(),
+        _ => v["tried"][&e.id]["why"].as_str().unwrap_or("did not answer").into(),
+    });
+    let models: Vec<Value> = ears.iter().map(|e| {
+        let mut j = json!({"id": e.id, "name": e.name, "via": e.via, "price": e.costs(), "unit": "a recording"});
+        if let Some(s) = no(e).or_else(|| e.known().filter(|_| !e.lost()).map(|m| format!("{} of {DETAILS} details right in our test", m.2))) { j["says"] = json!(s) }
+        j
+    }).collect();
+    let mut j = json!({"id": "hear", "pick": pick, "models": models});
+    if let Some(t) = trying { j["trying"] = json!(t) }
+    if let Some(l) = v["last"].as_str().and_then(|id| ears.iter().find(|e| e.id == id)) && let Some(why) = no(l) { j["failed"] = json!({"name": l.name, "via": l.via, "why": why}) }
+    j
+}
+
+/// Picked there, or nobody (None): the next recording goes to nobody then, and who it was stays known to `/listen on`.
+pub fn pick_job(all: &[Choice], id: Option<&str>, began: impl FnOnce()) -> Result<String, String> {
+    match id {
+        Some(id) => pick(all, id, began),
+        None => keep(setting_file(), |v| { v["on"] = json!(false); v["last"] = Value::Null }).map(|()| "Nobody listens to recordings any more.".into()),
+    }
 }
 
 /// Who the terminal's list named, by number, as it was last shown: it can change between the look and the answer (the
@@ -267,6 +294,7 @@ pub fn pick(all: &[Choice], id: &str, began: impl FnOnce()) -> Result<String, St
     e.way = way;
     let done = keep(setting_file(), |v| {
         v["tried"][id] = json!({"how": how, "why": why});
+        v["last"] = if how == "heard" { Value::Null } else { json!(id) };
         if how == "heard" { v["pick"] = e.json(); v["on"] = json!(true) }
     });
     *TRYING.lock().unwrap() = None;
@@ -595,7 +623,7 @@ fn heard(input: &Value, cwd: &Path, at: Option<PathBuf>, base: Option<&Path>) ->
     let free = |w: String| (w, None);
     let name = input["path"].as_str().map(str::trim).filter(|p| !p.is_empty()).ok_or_else(|| free("path says which recording".into()))?;
     if at.is_none() && name.contains("://") { return Err(free("path is a file here: save it first".into())) }
-    let e = chosen().ok_or_else(|| free("nobody listens any more: the user switched it off (Settings, General, Listen to recordings, or /listen)".into()))?;
+    let e = chosen().ok_or_else(|| free("nobody listens any more: the user switched it off (Settings, Models by job, or /listen)".into()))?;
     if let Some(b) = base && let Some(cap) = crate::live::spend_cap() {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         if e.price != [0.0, 0.0] && crate::live::paid_since(&b.join("runs.jsonl"), now.saturating_sub(86_400)) >= cap {
@@ -731,7 +759,7 @@ fn keep_sound(base: &Path, told: &str, wav: &[u8]) {
 /// count it there, not as the conversation's model.
 pub fn log(base: &Path, paid: &Value) {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let line = json!({"ts": now, "cost_usd": paid["cost"], "meta": {"mode": paid["mode"].as_str().unwrap_or("hear"), "model": paid["model"], "provider": paid["via"], "key_env": paid["key_env"], "plan": false, "claude_version": null, "version": env!("CARGO_PKG_VERSION")}});
+    let line = json!({"ts": now, "cost_usd": paid["cost"], "meta": {"mode": paid["mode"].as_str().unwrap_or("hear"), "model": paid["model"], "provider": paid["via"], "key_env": paid["key_env"], "plan": paid["plan"] == true, "claude_version": paid["claude_version"], "version": env!("CARGO_PKG_VERSION")}});
     let _ = crate::runlog::append(&base.join("runs.jsonl"), &line.to_string());
 }
 
@@ -859,7 +887,15 @@ mod tests {
         assert_eq!(chosen_in(&v), Some(a.clone()));
         let s = shown(&v, &[a.clone(), b.clone()], Some(&b.id));
         assert!(s["on"] == true && s["pick"] == a.id.as_str() && s["trying"] == b.id.as_str() && s["routes"][0]["score"] == json!([31, 32]) && s["routes"][1]["score"].is_null() && s["routes"][1]["tried"] == "silent", "{s}");
-        assert!(shown(&v, &[b], None)["pick"].is_null(), "its key is gone");
+        assert!(shown(&v, std::slice::from_ref(&b), None)["pick"].is_null(), "its key is gone");
+        // the same as a job: who was tried last and not taken is named, until another is or it is off
+        keep(f.clone(), |v| v["last"] = json!(b.id)).unwrap();
+        let j = as_job(&kept(f.clone()), &[a.clone(), b.clone()], Some(&a.id));
+        assert_eq!((&j["pick"], &j["trying"], &j["failed"]), (&json!(a.id), &json!(a.id), &json!({"name": b.name, "via": b.via, "why": "the test sound never reached it"})), "{j}");
+        assert_eq!((&j["models"][0]["says"], &j["models"][1]["says"], &j["models"][0]["unit"]), (&json!("31 of 32 details right in our test"), &json!("the test sound never reached it"), &json!("a recording")));
+        keep(f.clone(), |v| { v["on"] = json!(false); v["last"] = Value::Null }).unwrap();
+        let j = as_job(&kept(f.clone()), &[a.clone(), b.clone()], None);
+        assert!(j["pick"].is_null() && j["failed"].is_null() && j["trying"].is_null() && j["models"].as_array().unwrap().len() == 2, "off: nobody, and all are listed: {j}");
         keep(f.clone(), |v| v["on"] = json!(false)).unwrap();
         assert_eq!(chosen_in(&kept(f.clone())), None);
         std::fs::write(f.as_ref().unwrap(), "not json").unwrap();

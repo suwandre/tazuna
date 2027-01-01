@@ -543,7 +543,7 @@ pub struct Summary {
     pub settling: Option<String>,
     /// What recordings listened to on the way cost (hear.rs), by who was paid: in `run_cost`, in none of its model calls,
     /// and paid on a plan too.
-    pub heard: Vec<(String, f64)>,
+    pub heard: Vec<(String, f64, String)>,
     /// No reply: pictures the user asked for, whose card says the rest (make.rs).
     pub made: bool,
     /// What its helpers on other models cost (team.rs), by who was paid, and whether that was a plan: in `run_cost`.
@@ -1027,7 +1027,7 @@ pub struct Session {
     /// can say what its cost went into (a /compact's receipt read "$0.344 | 1 min 2 s" and nothing more, 2026-12-01).
     run_compacted: bool,
     /// What the run in progress has paid listeners (`Summary::heard`).
-    run_heard: Vec<(String, f64)>,
+    run_heard: Vec<(String, f64, String)>,
     /// What a model that makes pictures made here, by the call it belongs to (make.rs): each card whole, as it was last said.
     pub made: Vec<(String, Value)>,
     /// The same of its helpers (team.rs), and whether a plan had it.
@@ -1152,6 +1152,9 @@ pub struct Session {
     /// What the agent means to do, step by step (team.rs `Plan`): the pill over the box and the list. It stays until your
     /// next message once all of it is done.
     pub plan: Vec<Step>,
+    /// A `/build` is under way and has no plan yet: it reads first (`planning`). `built`: this conversation has the plan's tool.
+    builds: bool,
+    built: bool,
     /// How many subagents there were before it: those of an earlier plan had other steps under the same numbers.
     plan_subs: usize,
     /// The last thing the user sent, to tell what a command result belongs to.
@@ -1234,7 +1237,7 @@ const WARM_TIMES: u32 = 2;
 const WARM_LIMIT: f64 = 90.0;
 const WARM_SAID: &str = "Claude's cache kept warm while you were away";
 
-pub const OWN_COMMANDS: [&str; 49] = ["add-dir", "agent", "automations", "good", "bad", "boss", "build", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "exit", "explorer", "firecrawl", "hook", "id", "image", "jira", "keep-warm", "keys", "listen", "login", "loop", "mcp", "mode", "model", "music", "new", "pause-at-limit", "phone", "preset", "profile", "project", "recall", "resume", "review", "route", "verify", "rewind", "speak", "subagents", "sync", "usage", "update", "vim"];
+pub const OWN_COMMANDS: [&str; 51] = ["add-dir", "agent", "automations", "good", "bad", "boss", "build", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "exit", "explorer", "firecrawl", "hook", "id", "image", "jira", "keep-warm", "keys", "listen", "login", "loop", "mcp", "mode", "model", "music", "new", "pause-at-limit", "phone", "preset", "profile", "project", "recall", "resume", "review", "route", "verify", "rewind", "see", "speak", "subagents", "sync", "transcribe", "usage", "update", "vim"];
 
 impl Session {
     pub fn new(prompt: &str, effort: &str) -> Self {
@@ -1347,6 +1350,8 @@ impl Session {
             commands: OWN_COMMANDS.map(String::from).to_vec(),
             todos: Vec::new(),
             plan: Vec::new(),
+            builds: false,
+            built: false,
             plan_subs: 0,
             changes: Vec::new(),
             rejected: Vec::new(),
@@ -1655,7 +1660,9 @@ impl Session {
             None if first => {
                 let open: Vec<&Tool> = self.blocks.iter().filter_map(|b| if let Block::Tool(t) = b { Some(t) } else { None }).filter(|t| t.open() && !self.made.iter().any(|x| x.0 == t.id)).collect();
                 let mine = || open.iter().filter(|t| own_name(&t.name) == "make");
-                let Some(id) = mine().find(|t| t.input["prompt"] == m["call"]).or_else(|| mine().next()).or(open.last()).map(|t| t.id.clone()) else { return };
+                // (a recording is named as the call wrote its path, on the card it is whole)
+                let named = |t: &Tool| m["kind"] == "written" && m["call"].as_str().is_some_and(|p| [&t.input["from"], &t.input["from"][0]].iter().filter_map(|f| f.as_str()).any(|f| p.ends_with(f.trim_start_matches("./"))));
+                let Some(id) = mine().find(|t| t.input["prompt"] == m["call"] || named(t)).or_else(|| mine().next()).or(open.last()).map(|t| t.id.clone()) else { return };
                 self.made.push((id.clone(), m.clone()));
                 id
             }
@@ -1812,7 +1819,8 @@ impl Session {
                     v["uncounted"] = json!(d.uncounted);
                 }
                 if !d.heard.is_empty() {
-                    v["heard"] = json!(d.heard);
+                    // (what it was paid for, where that was no listening)
+                    v["heard"] = d.heard.iter().map(|(via, c, what)| if what == "hear" { json!([via, c]) } else { json!([via, c, what]) }).collect();
                 }
                 if !d.helped.is_empty() {
                     v["helped"] = json!(d.helped);
@@ -1903,7 +1911,7 @@ impl Session {
             "compact": self.commands.iter().any(|c| c == "compact"), "compacting": self.compacting.is_some(),
             "compacting_since": self.compacting.map(|t| (self.epoch_ms + t).round() as u64),
             "subagents": self.subs.iter().map(crate::subagents::Sub::view).collect::<Vec<_>>(),
-            "plan": self.plan_view(),
+            "plan": self.plan_view(), "planning": self.planning(),
             "worktree_isolated": self.worktree.as_ref().map(|p| json!({"path": p})), "add_dirs": self.add_dirs})
     }
 
@@ -2487,6 +2495,7 @@ impl Session {
     pub fn truncate(&mut self, n: usize) {
         self.blocks.truncate(n);
         self.plan.clear();
+        self.builds = false;
         self.sitting = self.sitting.min(self.runs_ended());
         self.unmark(|i| i >= n);
         let k = self.call_blocks.partition_point(|&b| b < n);
@@ -2829,7 +2838,8 @@ impl Session {
                     "reasoning_dropped" => "the provider refused the reasoning: sent again without it",
                     "reasoning_resent" => "the provider asked for the reasoning: sent again with it",
                     "cache_key_dropped" => "the provider refused the cache key: sent again without it",
-                    "images_dropped" => "the model takes no images: they were left out, it answers blind",
+                    "images_dropped" if e["eyes"] == true => "the model takes no images: another model looks at them for it",
+                    "images_dropped" => "the model takes no images: they were left out, it answers blind. Another model can look at them for it: pick one in Settings, Models by job, or with /see",
                     "call_lost" => "provider",
                     "reasoning_as_text" => "earlier reasoning goes back to the model as text",
                     "resume_failed" => "session",
@@ -2860,7 +2870,9 @@ impl Session {
                 if self.plan.iter().all(|p| p.over()) {
                     self.plan.clear();
                 }
+                self.builds = crate::team::job(&self.last_prompt).is_some();
             }
+            (Some("harness_team"), _) => self.built = e["on"] == true,
             (Some("harness_left"), _) => {
                 self.unsent = e["unsent"].as_array().into_iter().flatten().map(s).collect();
                 self.unanswered = e["unanswered"].as_str().and_then(|_| self.no_answer_yet());
@@ -2883,9 +2895,10 @@ impl Session {
                     }
                 } else {
                     let via = s(&e["via"]);
-                    match self.run_heard.iter_mut().find(|(v, _)| *v == via) {
-                        Some((_, sum)) => *sum += c,
-                        None if c > 0.0 => self.run_heard.push((via, c)),
+                    let what = e["what"].as_str().unwrap_or("hear");
+                    match self.run_heard.iter_mut().find(|(v, _, w)| *v == via && w == what) {
+                        Some((_, sum, _)) => *sum += c,
+                        None if c > 0.0 => self.run_heard.push((via, c, what.into())),
                         None => {}
                     }
                 }
@@ -3478,6 +3491,7 @@ impl Session {
             }
             (Some("result"), _) => {
                 self.waiting_note = None;
+                if e["tazuna_chat"] != true { self.builds = false }
                 // the turn's end (an answer, an error, a stop) ends a compaction in it; a router chat's answer beside it does not
                 if e["tazuna_chat"] != true {
                     self.compacting = None;
@@ -3859,6 +3873,12 @@ impl Session {
 
     /// A task event or the user's stop of one into the subagents (`subs`), on the wall clock where the event has no stamp.
     #[inline(never)]
+    /// The first minutes of a `/build`: it reads, and sets its plan once it knows enough. Nothing said so, and the missing list
+    /// looked like a fault (the user, 2026-12-31).
+    pub fn planning(&self) -> bool {
+        self.builds && self.built && self.plan.is_empty()
+    }
+
     /// The plan as the agent has it now (`harness_plan`): how long each step took is counted here, from its first "doing" on.
     fn planned(&mut self, e: &Value, at_ms: f64) {
         let mut was = std::mem::take(&mut self.plan);
@@ -4102,6 +4122,11 @@ const OFFLINE: [&str; 5] = ["failed to lookup address", "network is unreachable"
 pub fn offline(text: &str) -> bool {
     let low = text.to_lowercase();
     OFFLINE.iter().any(|w| low.contains(w))
+}
+
+/// The same without the provider's own words: for a line with little room.
+pub fn refused_shortly(text: &str) -> Option<String> {
+    refusal(text).map(|(t, _)| t.split(" (HTTP ").next().unwrap_or(&t).to_string())
 }
 
 /// A provider's usual refusals in plain words, with its own beside them, and what would set it right.
@@ -6686,7 +6711,11 @@ mod tests {
         let sub = |id: &str, title: &str| json!({"type": "system", "subtype": "task_started", "task_type": "local_agent", "task_id": id, "tool_use_id": id, "description": title, "subagent_type": "worker"});
         on(&mut s, json!({"type": "system", "subtype": "init", "model": "claude-opus-5-6"}));
         on(&mut s, json!({"type": "harness_user", "text": "/build it"}));
+        assert_eq!(s.view()["planning"], false, "a command of the project's own by that name has no plan");
+        on(&mut s, json!({"type": "harness_team", "on": true}));
+        assert_eq!(s.view()["planning"], true, "it reads first");
         on(&mut s, plan(["doing", "todo"]));
+        assert_eq!(s.view()["planning"], false);
         on(&mut s, sub("helper-1", "2: tests"));
         on(&mut s, plan(["done", "doing"]));
         let v = s.view();
@@ -6706,18 +6735,23 @@ mod tests {
         assert!((d["run_cost"].as_f64().unwrap() - 2.65).abs() < 1e-9 && (d["helped"][0][1].as_f64().unwrap() - 0.15).abs() < 1e-9 && (s.cost() - 2.65).abs() < 1e-9, "{d}");
         // the next message: its receipt starts anew; an unfinished plan stays, a finished one goes
         on(&mut s, json!({"type": "harness_user", "text": "go on"}));
-        assert_eq!(s.plan.len(), 2);
+        assert!(s.plan.len() == 2 && !s.planning());
         on(&mut s, plan(["done", "done"]));
         on(&mut s, json!({"type": "result", "subtype": "success", "total_cost_usd": 2.1}));
         let next = dones(&s.view())[1].1.clone();
         assert!(next["helped"].as_array().is_none_or(Vec::is_empty) && (next["run_cost"].as_f64().unwrap() - 0.1).abs() < 1e-9 && (s.cost() - 2.75).abs() < 1e-9, "{next}");
         on(&mut s, json!({"type": "harness_user", "text": "/build more"}));
-        assert!(s.view()["plan"].as_array().unwrap().is_empty());
+        assert!(s.view()["plan"].as_array().unwrap().is_empty() && s.planning());
         // a plan of its own: the first one's helper worked on another step two
         on(&mut s, plan(["todo", "todo"]));
         assert_eq!(s.view()["plan"][1]["by"], Value::Null);
         s.truncate(0);
         assert!(s.plan.is_empty(), "gone back to before it");
+        // one that ends without a plan (stopped, or a small job) waits for none
+        on(&mut s, json!({"type": "harness_user", "text": "/build a little"}));
+        assert!(s.planning());
+        on(&mut s, json!({"type": "result", "subtype": "success", "total_cost_usd": 2.2}));
+        assert!(!s.planning());
     }
 
     #[test]
@@ -6785,12 +6819,18 @@ mod tests {
             on(&mut s, json!({"type": "harness_heard", "cost": n, "model": "m", "via": via}));
         }
         on(&mut s, json!({"type": "harness_heard", "cost": null, "via": "Z"}));
+        on(&mut s, json!({"type": "harness_heard", "cost": 0.0, "via": "Z", "what": "see"}));
         on(&mut s, result(0.15));
         on(&mut s, result(0.15));
         assert!(near(s.exact_cost.unwrap(), 0.182), "one that was free adds nothing: {:?}", s.exact_cost);
         let v = s.view();
         let heard: Vec<&Value> = v["blocks"].as_array().unwrap().iter().filter(|b| b["kind"] == "done").map(|b| &b["heard"]).collect();
         assert_eq!(heard, [&json!([["X", 0.02]]), &json!([["X", 0.005]]), &json!([["X", 0.005], ["Y", 0.002]]), &json!(null)]);
+        // what it was for, where that was no listening
+        for (n, what) in [(0.001, "see"), (0.002, "see"), (0.004, "make")] { on(&mut s, json!({"type": "harness_heard", "cost": n, "model": "m", "via": "X", "what": what})); }
+        on(&mut s, result(0.15));
+        assert_eq!(s.view()["blocks"].as_array().unwrap().last().unwrap()["heard"], json!([["X", 0.003, "see"], ["X", 0.004, "make"]]));
+        let v = s.view();
         // and in a conversation taken from its view (another computer's, one gone back in)
         let (mut there, mut calls) = (Session::new("", ""), vec![]);
         let (from, mut v2) = s.view_since(&mut calls);

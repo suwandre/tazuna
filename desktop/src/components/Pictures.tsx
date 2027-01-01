@@ -12,7 +12,7 @@ import { accentButton, quietButton } from "./Controls";
 /** Where pictures come from, as data URLs: `file` for a path (relative ones from the conversation's folder), `web` for an
  * address, `open` for one in its own app or the browser. None (a browser, a conversation from elsewhere): an answer's
  * pictures are their words. */
-export type Source = { file: (path: string) => Promise<string>; web?: (url: string) => Promise<string>; open?: (target: string) => void; /** a sound, on a card (Made.tsx) or in an answer (Sounds.tsx) */ sound?: (path: string) => Promise<ArrayBuffer> };
+export type Source = { file: (path: string) => Promise<string>; web?: (url: string) => Promise<string>; open?: (target: string) => void; /** a sound, on a card (Made.tsx) or in an answer (Sounds.tsx) */ sound?: (path: string) => Promise<ArrayBuffer>; /** how long it is, in seconds */ secs?: (path: string) => Promise<number> };
 export const PicturesCtx = createContext<Source | null>(null);
 
 /** A picture in the viewer: `src` once it is loaded, `drawn` for a diagram (on the card's fill, as wide as there is room). */

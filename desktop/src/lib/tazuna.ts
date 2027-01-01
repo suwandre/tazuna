@@ -5,7 +5,6 @@ import type { Computers } from "./computers";
 import { farPageIs, type FarPage } from "./farpages";
 import type { Asked } from "./onpage";
 import type { Automations, Draft } from "./automations";
-import type { Ears } from "./hearing";
 import { savedPick, type StartPick } from "./startPick";
 import type { Question } from "./asking";
 import type { PhoneState } from "./phone";
@@ -113,7 +112,7 @@ export type ViewBlock =
       /** `run_cost` is tazuna's estimate at list prices (nobody reported it: a stopped turn, a hard stop, a crash);
        * `uncounted`: tries the provider may have billed that are not in it (empty replies sent again, timed-out ones) */
       estimate?: boolean; uncounted?: number;
-      /** what recordings listened to on the way cost, by who was paid (hear.rs): in `run_cost`, in none of the calls, paid on a plan too */ heard?: [string, number][];
+      /** what recordings listened to on the way cost, by who was paid (hear.rs): in `run_cost`, in none of the calls, paid on a plan too */ heard?: [who: string, cost: number, /** "see": a picture looked at, "make": something made, else a recording listened to */ what?: string][];
       /** what subagents on other models cost (team.rs), by who was paid, and whether on a plan: in `run_cost`, in none of the calls */ helped?: [string, number, boolean][];
       /** on a provider that names neither who answered nor the cost (SubRouter): the account's balance before and after, or
        * the cheapest price there */ basis?: "balance" | "at_least" | "rest_next";
@@ -145,7 +144,7 @@ export type View = {
   cost: number; usage: Usage; turns: number; context: number; context_window?: number | null;
   /** the model's whole window where `context_window` is what of it a request may fill (the own loop: less the output the
    * provider counts against it), else absent */
-  context_window_full?: number | null; tasks?: Task[]; subagents?: Sub[]; /** what the agent means to do, in its own words */ plan?: PlanItem[]; limits?: [number, number]; limits_at?: number | null; limits_reset?: number | null; balance?: number | null;
+  context_window_full?: number | null; tasks?: Task[]; subagents?: Sub[]; /** what the agent means to do, in its own words */ plan?: PlanItem[]; /** a `/build` that reads before it sets its plan */ planning?: boolean; /** its model sent a picture back: it takes none */ blind?: boolean; limits?: [number, number]; limits_at?: number | null; limits_reset?: number | null; balance?: number | null;
   /** what an untrusted folder's config would run (it runs lean until trusted) */
   untrusted?: string | null;
   /** the project's own checks that wait for the user's yes in a folder tazuna is new in (core 0.22.0 on) */
@@ -256,8 +255,11 @@ export type ClaudeSetup = { claude: string | null; claude_login?: boolean | null
 /** Who does a role's part (core team.rs): the lead's own model ("same"), nobody ("off") or one of the user's, on its provider
  * (`url` null: Claude through its CLI); `effort` "": the lead's, or the model's start. */
 export type TeamPick = { model: string; url?: string | null; key_env?: string | null; name?: string; via?: string; effort?: string };
-/** `best`: what tazuna suggests, `suggested`: that is what it has; `own`: a role of the user's own. */
-export type TeamRole = TeamPick & { id: string; title: string; does: string; suggested: boolean; own: boolean; best: TeamPick };
+/** When a role that builds no part runs: as the lead sees fit, once at the end of every build, or only where the user names it. */
+export type TeamWhen = "helps" | "end" | "asked";
+/** `best`: what tazuna suggests, `suggested`: that is what it has; `own`: a role of the user's own; `when`: for the reviewer and
+ * those (absent: the reader and the worker, whose time the way of working gives; a core before it), the same for every lead. */
+export type TeamRole = TeamPick & { id: string; title: string; does: string; suggested: boolean; own: boolean; best: TeamPick; when?: TeamWhen };
 /** `most`: how many work at once; the roles where Claude leads and where another model does. */
 export type Team = { auto: boolean; most: number; claude: TeamRole[]; other: TeamRole[] };
 export type Settings = { providers: Provider[]; data_any: boolean; route: boolean; version: string;
@@ -269,8 +271,6 @@ export type Settings = { providers: Provider[]; data_any: boolean; route: boolea
   reasoning_as_text?: "auto" | "off" | "on";
   /** whether the agent may look up a project's earlier conversations (core 0.13.0 on) */
   recall?: boolean;
-  /** a model that listens for those that cannot hear (absent: a core before it) */
-  ears?: Ears | null;
   /** the models for single jobs: pictures, voices, finding by meaning (lib/making.ts) */
   jobs?: import("./making").Jobs | null;
   /** whether a paused Claude conversation's cache is kept warm (absent: a core before it) */
@@ -333,6 +333,7 @@ export type ModelChoice = {
   model: string; provider: string; price: string; why_not: string | null;
   label?: string; place?: string; url?: string | null; key_env?: string | null; efforts?: string[]; effort?: string | null; bench?: string; current?: boolean;
   no_key?: boolean; model_server?: boolean;
+  /** false: it takes no pictures, by its provider's list or since it refused one */ sees?: boolean;
   /** The model in use's Antseed sellers (core app_models, its row only): each pinned by its `model` id on the same key. */
   sellers?: Seller[]; seller?: string | null; seller_model?: string | null;
 };
@@ -620,8 +621,6 @@ export const core = {
   /** reasoning as text where a provider drops it: auto (the default), off or on; taken as each own-loop engine starts */
   setRecall: (on: boolean) => to("op", { msg: { op: "recall", on } }),
   /** who listens: played a test sound first (the answer is the next settings) */
-  pickEars: (id: string) => to("op", { msg: { op: "ears", pick: id } }),
-  setEars: (on: boolean) => to("op", { msg: { op: "ears", on } }),
   /** what is picked for each job: asked as a conversation opens (`onJobs`), and in each settings answer */
   askJobs: () => to("op", { msg: { op: "jobs", ask: true } }),
   pickJob: (job: string, pick: string | null) => to("op", { msg: { op: "jobs", job, pick } }),
@@ -629,7 +628,7 @@ export const core = {
   /** the files made so far, all of them (what was put in a project stays there) */
   clearMade: () => to("op", { msg: { op: "jobs", clear: true } }),
   /** something a model made (`id`: its step): used, changed, made again, stopped, its question answered; `new` from the box */
-  make: (what: "use" | "back" | "change" | "more" | "stop" | "answer" | "new", id: string | null, more: Record<string, unknown> = {}) => to("op", { msg: { op: "make", do: what, id, ...more } }),
+  make: (what: "use" | "back" | "change" | "more" | "stop" | "answer" | "new" | "save" | "names", id: string | null, more: Record<string, unknown> = {}) => to("op", { msg: { op: "make", do: what, id, ...more } }),
   /** a made or a watched film, where the page may play it from */
   filmUrl: (path: string) => invoke<string>("film_url", { path }),
   setReasoningAsText: (value: "auto" | "off" | "on") => to("op", { msg: { op: "reasoning_as_text", value } }),
@@ -680,6 +679,10 @@ export const core = {
   /** read-only UTF-8 text file preview inside `cwd` or `extraDirs` (`Add folder…`) for Quick File Peek (review 24 S1 + review 25 D3) */
   /** the recording a step had listened to, as it was then (the file may have changed since): kept by what was told of it */
   heardData: (told: string) => invoke<ArrayBuffer>("heard_data", { told }),
+  /** how long a recording is, in seconds */
+  soundSecs: (path: string, cwd?: string) => invoke<number>("sound_secs", { path, cwd }),
+  /** what was said into the microphone, a WAV, as text (src-tauri dictate) */
+  dictate: (wav: Uint8Array) => invoke<string>("dictate", wav),
   soundData: (path: string, cwd?: string, extraDirs?: string[]) => invoke<ArrayBuffer>("sound_data", { path, cwd, extraDirs }),
   readFile: (path: string, cwd?: string, extraDirs?: string[]) => invoke<{ path: string; abs: string; text: string; lines: number }>("read_file", { path, cwd, extraDirs }),
   /** open a project file directly at `line` in an installed editor (review 25, D3) */

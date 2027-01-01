@@ -232,7 +232,7 @@ function YesNo({ asking, onAnswer, onShow, keys = true, input, cwd, tid, on }: A
   // from the project's folder, wrapped where it is long: PathLabel's `wrap`)
   const tool = asking.tool.replace(/^mcp__(lean|tazuna_history|tazuna_window)__/, "");
   const what = asking.what;
-  const MakeIcon = asking.notice?.job === "voice" ? Mic : asking.notice?.job === "music" ? Music : Images, btn = cardButton, plan = asking.plan, notice = asking.notice, page = asking.page, inSightThere = usePageShown(tid), about = page && pageAsks(page, what, inSightThere);
+  const MakeIcon = asking.notice?.job === "voice" || asking.notice?.job === "write" ? Mic : asking.notice?.job === "music" ? Music : Images, btn = cardButton, plan = asking.plan, notice = asking.notice, page = asking.page, inSightThere = usePageShown(tid), about = page && pageAsks(page, what, inSightThere);
   // a command without its `cd <project> &&` (review 16: half of it at 80 columns was the folder it already runs in); a cd
   // into a folder inside the project is said under it, one elsewhere stays in the command
   const cd = /^bash$/i.test(tool) ? stripCd(what, cwd) : null, shown = cd ? cd.cmd : what, dirSaid = cd?.dir || null;

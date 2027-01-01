@@ -944,7 +944,7 @@ fn mortera_choices(list: &Value, file: &Value, trusted: &impl Fn(&str) -> bool) 
 /// Completions) among them, without the `:batch` copies. Newest free models first, then the newest paid ones (the user's order,
 /// 2026-11-11). Free ones are rate-limited by OpenRouter and their providers may keep or train on prompts: their note
 /// says so. Prices from the list, per token in USD.
-fn openrouter_choices(list: &Value, file: &Value, trusted: &impl Fn(&str) -> bool) -> Vec<Choice> {
+pub(crate) fn openrouter_choices(list: &Value, file: &Value, trusted: &impl Fn(&str) -> bool) -> Vec<Choice> {
     let mut rows: Vec<(bool, i64, Choice)> = list["data"].as_array().into_iter().flatten().filter_map(|m| {
         let id = m["id"].as_str()?;
         let params: Vec<&str> = m["supported_parameters"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
@@ -1723,6 +1723,7 @@ pub fn refresh_openrouter() {
         let _ = refresh_public(name);
     }
     refresh_images();
+    refresh_writers();
     if voices_wanted() { refresh_voices() }
     // (its sellers and their prices change by the hour: only for who has something made there)
     if crate::make::uses("Antseed") { refresh_antseed_makers() }
@@ -1738,17 +1739,40 @@ pub const PUBLIC: [(&str, &str, &str); 3] = [("OpenRouter", "https://openrouter.
 /// OpenRouter's models that make pictures: its list above has only those that also write.
 pub const OPENROUTER_IMAGES: &str = "openrouter-images.json";
 
-/// That list again, for who has a key there (make.rs).
+/// Its models that write down speech, which are in neither.
+pub const OPENROUTER_WRITERS: &str = "openrouter-writers.json";
+
+/// The first of them again, for who has a key there (make.rs).
 pub fn refresh_images() {
-    const URL: &str = "https://openrouter.ai/api/v1/models?output_modalities=image";
+    refresh_made("https://openrouter.ai/api/v1/models?output_modalities=image", OPENROUTER_IMAGES);
+}
+
+pub fn refresh_writers() {
+    refresh_made("https://openrouter.ai/api/v1/models?output_modalities=transcription", OPENROUTER_WRITERS);
+}
+
+fn refresh_made(url: &str, file: &str) {
     if key("OPENROUTER_API_KEY").is_none() {
         return;
     }
-    let _ = list_body(URL, None, 10 << 20).and_then(|body| keep_list(OPENROUTER_IMAGES, &body, serde_json::from_str::<Value>(&body).is_ok_and(|v| v["data"].as_array().is_some_and(|d| !d.is_empty())), host_of(URL)));
+    let _ = list_body(url, None, 10 << 20).and_then(|body| keep_list(file, &body, serde_json::from_str::<Value>(&body).is_ok_and(|v| v["data"].as_array().is_some_and(|d| !d.is_empty())), host_of(url)));
 }
 
 /// OpenRouter's models that read aloud, with their voices: neither list above has them.
 pub const OPENROUTER_VOICES: &str = "openrouter-voices.json";
+
+/// Mistral's models that read aloud and those that write down speech, and the voices it has.
+pub const MISTRAL_VOICES: &str = "mistral-sound.json";
+
+/// That list again, both parts of it with the key.
+pub fn refresh_mistral_voices() {
+    const URL: &str = "https://api.mistral.ai/v1";
+    let Some(k) = key("MISTRAL_API_KEY") else { return };
+    let get = |what: &str| list_body(&format!("{URL}/{what}"), Some(&k), 10 << 20).ok().and_then(|b| serde_json::from_str::<Value>(&b).ok());
+    let (Some(models), Some(voices)) = (get("models"), get("audio/voices?limit=100")) else { return };
+    let v = serde_json::json!({"data": models["data"].as_array().into_iter().flatten().filter(|m| ["audio_speech", "audio_transcription", "audio_transcription_realtime"].iter().any(|c| m["capabilities"][*c] == true)).collect::<Vec<_>>(), "voices": voices["items"]});
+    let _ = keep_list(MISTRAL_VOICES, &v.to_string(), v["data"].as_array().is_some_and(|d| !d.is_empty()), host_of(URL));
+}
 
 /// Whether `file` in the data folder is not there, or was fetched over a day ago.
 pub fn day_old(file: &str) -> bool {
@@ -1760,9 +1784,9 @@ pub fn older(file: &str, secs: u64) -> bool {
     !crate::labels::dir().and_then(|d| Ok(std::fs::metadata(d.join(file))?.modified()?)).is_ok_and(|t| t.elapsed().is_ok_and(|e| e.as_secs() < secs))
 }
 
-/// Whether that list is due: it is of use at SubRouter too, which sells the same voices and does not name them.
+/// Whether that list is due: it is of use at SubRouter and Cheaper Inference too, which sell the same voices and do not name them.
 pub fn voices_wanted() -> bool {
-    (key("OPENROUTER_API_KEY").is_some() || key("SUBROUTER_API_KEY").is_some()) && day_old(OPENROUTER_VOICES)
+    ["OPENROUTER_API_KEY", "SUBROUTER_API_KEY", "CHEAPER_INFERENCE_API_KEY"].iter().any(|k| key(k).is_some()) && day_old(OPENROUTER_VOICES)
 }
 
 /// That list again: the prices are in one of OpenRouter's lists, what a model takes in another.
@@ -1918,13 +1942,13 @@ fn list_file(l: &Login) -> String {
 }
 
 /// models.dev's catalog (MIT), trimmed: `trim_modelsdev`'s lines for the providers in LOGINS. The built-in copy is the data
-/// folder's modelsdev3.tsv as a release found it (`gzip -9n < ~/.local/share/tazuna/modelsdev3.tsv > src/modelsdev.tsv.gz`);
+/// folder's modelsdev4.tsv as a release found it (`gzip -9n < ~/.local/share/tazuna/modelsdev4.tsv > src/modelsdev.tsv.gz`);
 /// the data folder's is renewed at most once a day (`refresh_modelsdev`). modelsdev2: the window column (2026-11-27), in a
 /// file of its own, since a tazuna before it reads only lines of five columns and would have lost every models.dev row.
 /// modelsdev3: Claude's models too (2026-11-30), so a copy trimmed without them (an unchanged catalog keeps its copy) is
-/// not read as current.
+/// not read as current. modelsdev4: whether a model takes pictures (2027-01-01, see.rs), for the same reason.
 const MODELSDEV_URL: &str = "https://models.dev/api.json";
-const MODELSDEV: &str = "modelsdev3.tsv";
+pub(crate) const MODELSDEV: &str = "modelsdev4.tsv";
 const MODELSDEV_BUILTIN: &[u8] = include_bytes!("modelsdev.tsv.gz");
 
 /// A gzip file's deflate data (RFC 1952: the header and its optional fields skipped).
@@ -2047,7 +2071,7 @@ fn modelsdev_providers(r: &mut dyn std::io::Read) -> Option<std::collections::Ha
 /// own loop on that provider's key), with its input, output and cached-input price per M (empty where none is listed, or
 /// below 0 or above $1,000: not a price), its effort levels ("*": it reasons, levels not named) and its window in tokens:
 /// `limit.input` with an "i" after it where listed (input alone; the output has its own budget), else `limit.context`
-/// (input and output together); empty where neither is.
+/// (input and output together); empty where neither is. Last whether it takes pictures (1 or 0; empty: not said).
 fn model_lines(ms: &std::collections::BTreeMap<String, MdModel>) -> String {
     let mut out = String::new();
     for (m, v) in ms {
@@ -2064,7 +2088,8 @@ fn model_lines(ms: &std::collections::BTreeMap<String, MdModel>) -> String {
             (None, Some(c)) => c.to_string(),
             _ => String::new(),
         };
-        out.push_str(&format!("{m}\t{}\t{}\t{}\t{levels}\t{window}\n", n("input"), n("output"), n("cache_read")));
+        let sees = v.modalities["input"].as_array().map_or("", |i| if i.iter().any(|x| x == "image") { "1" } else { "0" });
+        out.push_str(&format!("{m}\t{}\t{}\t{}\t{levels}\t{window}\t{sees}\n", n("input"), n("output"), n("cache_read")));
     }
     out
 }
@@ -2097,7 +2122,7 @@ fn fetched_at(tsv: &str) -> u64 {
 
 /// The catalog /model reads: the data folder's copy where it is newer than the binary's own (after an upgrade the binary's
 /// is), with every provider it lacks from the binary's (one renamed upstream vanished, review 11).
-fn modelsdev_tsv(dir: Option<&Path>) -> String {
+pub(crate) fn modelsdev_tsv(dir: Option<&Path>) -> String {
     let builtin = gunzip(MODELSDEV_BUILTIN).and_then(|b| String::from_utf8(b).ok()).unwrap_or_default();
     let Some(cache) = dir.and_then(|d| std::fs::read_to_string(d.join(MODELSDEV)).ok()).filter(|t| fetched_at(t) > fetched_at(&builtin)) else {
         return builtin;
@@ -2156,8 +2181,8 @@ fn refresh_modelsdev_at(url: &str, dir: &Path) {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
             let tmp = dir.join(format!("{MODELSDEV}.tmp"));
             if std::fs::write(&tmp, format!("#etag {tag}\n#at {now}\n{t}")).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
-                // the copies before modelsdev3 (an older tazuna fetches its own again if it still runs)
-                for old in ["modelsdev.tsv", "modelsdev2.tsv"] {
+                // the copies before modelsdev4 (an older tazuna fetches its own again if it still runs)
+                for old in ["modelsdev.tsv", "modelsdev2.tsv", "modelsdev3.tsv"] {
                     let _ = std::fs::remove_file(dir.join(old));
                 }
             }
@@ -2471,7 +2496,7 @@ pub fn listed_window(m: &Value) -> Option<(u64, bool)> {
 
 /// Where tazuna keeps the model list of the provider at `url` in the data folder (`refresh_openrouter`,
 /// `refresh_omniroute`, `refresh_lists`); None for one it keeps none of.
-fn kept_list(url: &str) -> Option<String> {
+pub(crate) fn kept_list(url: &str) -> Option<String> {
     let url = listed(url);
     if let Some((_, name)) = keyed_lists().find(|(l, _)| l.url == url) {
         return Some(name);
@@ -3697,7 +3722,7 @@ mod tests {
         }
         all["deepseek"]["models"] = serde_json::json!({
             "deepseek-flash": {"tool_call": true, "reasoning": true, "reasoning_options": [{"type": "toggle"}, {"type": "effort", "values": ["low", "high", "max"]}],
-                "modalities": {"output": ["text"]}, "cost": {"input": 0.15, "output": 0.6, "cache_read": 0.003}, "limit": {"context": 1_000_000, "output": 384_000}},
+                "modalities": {"input": ["text", "image"], "output": ["text"]}, "cost": {"input": 0.15, "output": 0.6, "cache_read": 0.003}, "limit": {"context": 1_000_000, "output": 384_000}},
             "thinker": {"tool_call": true, "reasoning": true, "cost": {"input": 0, "output": 0}, "limit": {"context": 400_000, "input": 272_000}},
             "thinker:free": {"tool_call": true, "reasoning": true, "cost": {"input": 0, "output": 0}},
             "minus": {"tool_call": true, "cost": {"input": -1, "output": -1}},
@@ -3713,8 +3738,8 @@ mod tests {
         all["opencode"]["models"]["glm-5-free"] = serde_json::json!({"tool_call": true, "cost": {"input": 0, "output": 0}});
         all.insert("not-listed".into(), serde_json::json!({"models": {"x": {"tool_call": true}}}));
         let tsv = trim_modelsdev(&mut Value::Object(all).to_string().as_bytes()).expect("a models.dev file");
-        // the last column: the input window (`limit.input` where listed, else `limit.context`)
-        assert!(tsv.contains("=deepseek\nabsurd\t\t2\t\t\t\ndeepseek-flash\t0.15\t0.6\t0.003\tlow high max\t1000000\nminus\t\t\t\t\t\nno-price\t\t\t\t\t\nthinker\t0\t0\t\t*\t272000i\nthinker:free\t0\t0\t\t*\t\n=moonshotai\nplain\t1\t2\t\t\t\n"),
+        // the last columns: the input window (`limit.input` where listed, else `limit.context`), and whether it takes pictures
+        assert!(tsv.contains("=deepseek\nabsurd\t\t2\t\t\t\t\ndeepseek-flash\t0.15\t0.6\t0.003\tlow high max\t1000000\t1\nminus\t\t\t\t\t\t\nno-price\t\t\t\t\t\t\nthinker\t0\t0\t\t*\t272000i\t\nthinker:free\t0\t0\t\t*\t\t\n=moonshotai\nplain\t1\t2\t\t\t\t0\n"),
                 "below 0 or above $1,000 is no price: {tsv}");
         // the window: the provider's own section's, and the largest any section gives (never the first one found: sections
         // disagree, OpenRouter's llama-3.3-70b read 12,288 from another's); none for a server on this machine
@@ -3833,6 +3858,16 @@ mod tests {
         assert_eq!(super::gunzip_start(b"<html>not packed</html>", 1000), b"<html>not packed</html>");
     }
 
+    /// The built-in catalog anew, for a release or a new column: `TAZUNA_MODELSDEV_OUT=DIR cargo test -- --ignored
+    /// the_builtin_catalog_anew`, then `gzip -9n < DIR/modelsdev4.tsv > src/modelsdev.tsv.gz`.
+    #[test]
+    #[ignore = "fetches models.dev"]
+    fn the_builtin_catalog_anew() {
+        let dir = std::path::PathBuf::from(std::env::var("TAZUNA_MODELSDEV_OUT").expect("TAZUNA_MODELSDEV_OUT"));
+        refresh_modelsdev_at(MODELSDEV_URL, &dir);
+        assert!(fetched_at(&std::fs::read_to_string(dir.join(MODELSDEV)).unwrap()) > 0);
+    }
+
     #[test]
     fn the_catalog_refresh_keeps_a_good_copy() {
         use std::io::{Read, Write};
@@ -3874,6 +3909,7 @@ mod tests {
         // the copies from before modelsdev3 (five columns; no Claude): gone once the new one is written
         std::fs::write(dir.join("modelsdev.tsv"), "#at 1\n=deepseek\nold\t1\t2\t\t\n").unwrap();
         std::fs::write(dir.join("modelsdev2.tsv"), "#at 1\n=deepseek\nold\t1\t2\t\t\t\n").unwrap();
+        std::fs::write(dir.join("modelsdev3.tsv"), "#at 1\n=deepseek\nold\t1\t2\t\t\t\n").unwrap();
         let file = dir.join(MODELSDEV);
         let stale = || std::fs::File::options().append(true).open(&file).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 86_400)).unwrap();
         let read = || std::fs::read_to_string(&file).unwrap();
@@ -3882,9 +3918,9 @@ mod tests {
         let req = rx.recv().unwrap();
         assert!(req.contains("accept-encoding: gzip") && !req.contains("if-none-match"), "{req}");
         let first = read();
-        assert!(first.starts_with("#etag W/\"1\"\n#at ") && first.contains("\n=deepseek\nm\t1\t2\t\t\t\n") && !first.contains("unlisted"), "{first}");
+        assert!(first.starts_with("#etag W/\"1\"\n#at ") && first.contains("\n=deepseek\nm\t1\t2\t\t\t\t\n") && !first.contains("unlisted"), "{first}");
         assert!(fetched_at(&first) + 60 > std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs());
-        assert!(!dir.join("modelsdev.tsv").exists() && !dir.join("modelsdev2.tsv").exists(), "the old copies left");
+        assert!(["modelsdev.tsv", "modelsdev2.tsv", "modelsdev3.tsv"].iter().all(|f| !dir.join(f).exists()), "the old copies left");
         // fresh (under a day): no request at all
         refresh_modelsdev_at(&url, &dir);
         // a day on: asked with its ETag; 304 keeps the copy and makes it fresh again
@@ -3904,7 +3940,7 @@ mod tests {
         stale();
         refresh_modelsdev_at(&url, &dir);
         rx.recv().unwrap();
-        assert!(read().starts_with("#etag W/\"4\"\n#at ") && read().contains("\n=deepseek\nm\t1\t2\t\t\t\n"));
+        assert!(read().starts_with("#etag W/\"4\"\n#at ") && read().contains("\n=deepseek\nm\t1\t2\t\t\t\t\n"));
         assert!(rx.try_recv().is_err(), "one request each, none when fresh");
         std::fs::remove_dir_all(&dir).ok();
     }

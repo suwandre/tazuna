@@ -2,6 +2,7 @@
 // replace any of them by registering its id, or hide it. Imported once by main.tsx.
 // EffortPill (a pill of its own until desktop 0.1.70) stays exported for a plugin that wants it back
 import { AutomationsButton } from "./components/Automations";
+import { MicButton } from "./components/Dictate";
 import { AttachButton, LaterButton, ModelPill, ModePill, SellerPill, WherePill } from "./components/Composer";
 import { ChangesSection, ChecksSection, PrSection, Timeline } from "./components/Rail";
 import { PlanSection } from "./components/Plan";
@@ -33,6 +34,7 @@ slots.register({ id: "composer.mode", slot: "composer.pills", order: 10, source:
 slots.register({ id: "composer.model", slot: "composer.pills", order: 20, source: own, render: ModelPill });
 slots.register({ id: "composer.seller", slot: "composer.pills", order: 25, source: own, render: SellerPill });
 slots.register({ id: "composer.attach", slot: "composer.pills", order: 40, source: own, render: AttachButton });
+slots.register({ id: "composer.speak", slot: "composer.pills", order: 42, source: own, render: MicButton });
 slots.register({ id: "composer.later", slot: "composer.pills", order: 45, source: own, render: LaterButton });
 
 slots.register({ id: "sidebar.new-chat", slot: "sidebar.top", order: 10, source: own, render: NewChatButton });

@@ -148,8 +148,10 @@ fn a_port_here_answers_at_once_or_not_at_all() {
     };
     quick(&|| assert!(dial(1).is_err()));
     for at in ["127.0.0.1:0", "[::1]:0"] {
-        // (some computers have no second address)
-        let Ok(l) = std::net::TcpListener::bind(at) else { continue };
+        // (Some computers have no second address. And another test's server may have the same number on 127.0.0.1, which is
+        // asked first: then another port.)
+        let alone = |l: &std::net::TcpListener| l.local_addr().is_ok_and(|a| a.is_ipv4() || local(&([127, 0, 0, 1], a.port()).into()).is_err());
+        let Some(l) = (0..20).map_while(|_| std::net::TcpListener::bind(at).ok()).find(alone) else { continue };
         let port = l.local_addr().unwrap().port();
         quick(&|| {
             let mut c = dial(port).unwrap();
