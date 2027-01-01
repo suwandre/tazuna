@@ -928,7 +928,7 @@ mod tests {
         let dir = temp("writes");
         std::fs::create_dir(dir.join("own")).unwrap();
         std::fs::write(dir.join("call.wav"), tone(20.0, &[])).unwrap();
-        let (url, seen) = stand_in_bytes(|_, _, body| if String::from_utf8_lossy(&body[..600.min(body.len())]).contains("bad") { (500, b"{\"error\": {\"message\": \"broken\"}}".to_vec()) } else { (200, json!({"text": "Hi. Yes.", "segments": [{"start": 0.3, "end": 1.0, "text": "Hi.", "speaker": 0}, {"start": 4.5, "end": 5.0, "text": "Yes.", "speaker": 1}]}).to_string().into_bytes()) });
+        let (url, seen) = stand_in_bytes(|_, _, body| if String::from_utf8_lossy(&body[..600.min(body.len())]).contains("\r\n\r\nbad\r\n") { (500, b"{\"error\": {\"message\": \"broken\"}}".to_vec()) } else { (200, json!({"text": "Hi. Yes.", "segments": [{"start": 0.3, "end": 1.0, "text": "Hi.", "speaker": 0}, {"start": 4.5, "end": 5.0, "text": "Yes.", "speaker": 1}]}).to_string().into_bytes()) });
         let m = who("X", &url, "scribe");
         CHOSEN.set(vec![m.clone()]);
         let place = Place { cwd: dir.clone(), base: dir.join("own"), chat: "c".into() };
@@ -947,7 +947,8 @@ mod tests {
         assert!(card["text"].as_str().unwrap().ends_with("call-1.txt") && all.iter().any(|v| v["heard"]["cost"] == 0.002) && std::fs::read_to_string(dir.join("own/runs.jsonl")).unwrap().contains("0.002"));
         assert!(room(&place.base)["files"] == 1, "counted with what else was made, and cleared with it");
         // the path in the prompt, as some models write it; one that is not there; none
-        assert!(!run(json!({"kind": "transcript", "prompt": "call.wav"}), Some(true)).1);
+        let (t, failed, ..) = run(json!({"kind": "transcript", "prompt": "call.wav"}), Some(true));
+        assert!(!failed, "{t}");
         assert!(run(json!({"kind": "text", "from": "no.wav"}), Some(true)).0.starts_with("Not written down: there is no file ") && run(json!({"kind": "text"}), Some(true)).0 == "Not written down: say which recording in `from`: its path");
         // dearer than the user wants to be asked from: their yes, their no, the reply stopped
         CHOSEN.set(vec![Maker { price: Some(36.0), ..m.clone() }]);
@@ -976,7 +977,7 @@ mod tests {
         let dir = temp("ownwrites");
         std::fs::create_dir_all(dir.join("proj/notes")).unwrap();
         std::fs::write(dir.join("my call.wav"), tone(3.0, &[])).unwrap();
-        let (url, _) = stand_in_bytes(|_, _, body| if String::from_utf8_lossy(&body[..600.min(body.len())]).contains("bad") { (500, b"{}".to_vec()) } else { (200, json!({"text": "Hi. Yes.", "segments": [{"start": 0.3, "end": 1.0, "text": "Hi.", "speaker": "a"}, {"start": 1.5, "end": 2.0, "text": "Yes.", "speaker": "b"}]}).to_string().into_bytes()) });
+        let (url, _) = stand_in_bytes(|_, _, body| if String::from_utf8_lossy(&body[..600.min(body.len())]).contains("\r\n\r\nbad\r\n") { (500, b"{}".to_vec()) } else { (200, json!({"text": "Hi. Yes.", "segments": [{"start": 0.3, "end": 1.0, "text": "Hi.", "speaker": "a"}, {"start": 1.5, "end": 2.0, "text": "Yes.", "speaker": "b"}]}).to_string().into_bytes()) });
         let cwd = dir.join("proj");
         let place = Place { cwd: cwd.clone(), base: dir.join("own"), chat: "c".into() };
         CHOSEN.set(vec![who("X", &url, "bad")]);

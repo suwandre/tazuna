@@ -198,6 +198,25 @@ The same for sound: a line for your game or video, a theme that loops, the click
 - OpenRouter, SubRouter, Mortera, Antseed, Cheaper Inference, Mistral and Qwen Cloud's Token Plan have voices, some free. OpenRouter, SubRouter and Cheaper Inference have music. What a plan pays for says "on your plan" where the others have a price. All else is as with pictures: off until you pick a model, asked first from $0.10 on, kept in tazuna's own folder, never over a file of yours.
 - `tazuna make "Good night." 2 voice "a calm older man" "softly"` does the same by hand, `tazuna make "a slow theme, harp" music` for music.
 
+### Speak your message, or have a recording written down
+
+Pick a speech to text model once. Then you can speak instead of typing, and a call or a voice note becomes text: who said what, and when.
+
+| Where | How |
+| --- | --- |
+| Desktop | **Settings → Models by job → Speech to text**. A microphone then stands at the message box. For a recording, attach it and ask about it, or type `/transcribe` and attach it or write its path |
+| Terminal | `/transcribe` shows the models, `/transcribe 1` picks the first, `/transcribe find scribe` searches, `/transcribe call.m4a` writes one down, `/transcribe off` ends it |
+
+- **Speaking**: click the microphone, talk, press Enter. What you said stands in the box for you to read and send; nothing is sent by itself. Escape throws it away. One goes up to 10 minutes. Your computer asks once whether tazuna may use the microphone.
+- **A recording in a message**: your agent can't hear, so it has the recording written down first and then answers. The line in the box says by whom and for how much before you send.
+- On the card each line plays from where it was said. Click **Speaker 1** to say who that is: the name then stands in every line, and your agent knows it too. **Put in the project** saves it as text, or as subtitles (`.srt`).
+- **Models differ.** Some say when each line was said and who spoke, some only the words. tazuna shows what the model told and makes nothing up. Any of them can mishear a word.
+- Long recordings are cut at quiet moments and go in pieces. A card's player stops at about 15 minutes for now; the text is whole.
+- On Windows and Linux `ffmpeg` is needed for a format your model does not take, for recordings too long for one piece, and for films.
+- **What it costs** goes by the length, from nothing to about a dollar an hour. What you speak and your recordings go to that model's provider. Your spoken messages are not kept; a recording's text lies in `~/.local/share/tazuna/made`.
+- OpenRouter, SubRouter, Mortera, Cheaper Inference, Mistral and Qwen Cloud's Token Plan have such models. Those for live talk alone are listed too, and cannot be picked.
+- `tazuna transcribe call.m4a` does the same by hand.
+
 ### A model without a music setting can make sounds too
 
 Claude, GPT and most others put out text only, but they can write a script that makes a sound: a chime, a jump, a short loop for a game. Just ask: "make a two-note chime as `assets/paid.wav`". It costs nothing beyond the chat itself, and changes are exact ("slower", "without the flute"). For real instruments and singing, pick a music model above.

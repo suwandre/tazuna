@@ -16,10 +16,14 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Not released yet: every provider's pictures, voices and music
+## Not released yet: speech to text, and every provider's pictures, voices and music
 
 What changes for you:
 
+- **Speak instead of typing.** Pick a model under Settings, Models by job, Speech to text, and a microphone stands at the message box. What you said stands in the box for you to read and send.
+- **A call or a voice note becomes text**: who said what, and when. Attach it and ask about it, and your agent has it written down first; or type `/transcribe call.m4a` and have it for yourself. On its card each line plays from where it was said, speakers can be named, and the text goes in your project as words or as subtitles.
+- **A model picked for a job in the middle of a chat reaches your agent with the next message**, not only in a new chat.
+- **Escape closes Settings right after you picked a model there.** Pressed while the list was still fading out, it did nothing.
 - **Four providers were missing under Models by job, and nothing said so.** 0.37.0 said every model of your providers is listed; that held for OpenRouter, SubRouter, Mortera and Antseed alone. With a key for them these stand there too now:
   - **Cheaper Inference**: 114 for pictures, 37 voices, and ElevenLabs' music and sound effects. Music gets as long as you write ("20 seconds", "1:30"), half a minute if you write nothing, so its price is known before.
   - **Qwen Cloud's Token Plan**: 3 for pictures and a voice, paid by the plan.
@@ -27,6 +31,8 @@ What changes for you:
   - **OmniRoute**: the 167 picture models it lists.
 - **"There is not enough credit at …"** instead of "no credit left": Cheaper Inference holds back more than a thing costs until it is made, so a few cents left can be too little.
 - Not yet: TokenRouter's 18 for pictures.
+
+Speech to text was tried with three real models and a call of 30 s with two speakers ($0.0008 to $0.0019 each): all three had the words right, one also had both speakers and the times, one the times alone. Which model is best is not tested yet, so none is suggested. Nothing is added to a chat while it is off.
 
 Tried with real calls: a picture ($0.012) and a free voice at Cheaper Inference. Its music, Mistral's voices and Qwen's plan were refused for lack of credit, so of those only the requests are checked, against the providers' own guides; OmniRoute was not running. A test counts the lists against what the providers' own have (`TAZUNA_LISTS`).
 

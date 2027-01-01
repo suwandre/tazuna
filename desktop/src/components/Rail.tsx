@@ -152,7 +152,7 @@ export function PrSection() {
 
 /** Your messages in this conversation, newest last: a click scrolls the transcript to one (the prompt timeline). */
 export function Timeline({ messages }: { messages: Message[] }) {
-  const mine = messages.flatMap((m, i) => m.role === "user" && !m.queued ? [{ i, text: m.text.replace(/^\[tazuna: [^\]]*\]\n\n/, "").split("\n")[0] }] : []);
+  const mine = messages.flatMap((m, i) => m.role === "user" && !m.queued ? [{ i, text: m.text.replace(/^\[tazuna: [\s\S]*?\]\n\n/, "").split("\n")[0] }] : []);
   if (mine.length < 2) return null;
   return (
     <Section title="Your messages" right={mine.length} fill>

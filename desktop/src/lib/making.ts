@@ -59,7 +59,7 @@ export type Made = { kind: MadeKind; title: string; by: string; via?: string; st
   /** where the agent means to put it, and what is there now: the file of `takes[at[0]].files[at[1]]` */
   put?: string; at?: [number, number] | null;
   /** the words a voice says; a recording's lines, each with when it begins and who speaks (`who` names them) */
-  words?: string; lines?: [at: number, who: number, text: string][]; who?: string[]; secs?: number; /** where its text was put in the project */ saved?: string;
+  words?: string; /** (-1: it was not said when, or by whom) */ lines?: [at: number, who: number, text: string][]; who?: string[]; secs?: number; /** where its text was put in the project */ saved?: string; /** what it goes by: files' paths, a recording's own */ given?: string[];
   /** a recording that was watched: of how many pictures these are */
   of?: number; tokens?: number };
 
@@ -89,7 +89,7 @@ export const priceOf = (m: JobModel) => (m.price == null ? (m.last != null ? `${
 /** Its step in the reply's fold. */
 export function madeSaid(m: Made): { verb: string; target: string; detail?: string } {
   const cost = costOf(m), detail = m.state === "asks" || !cost ? undefined : usd(cost);
-  if (m.kind === "written") return { verb: "Wrote down", target: m.title, detail };
+  if (m.kind === "written") return { verb: "Wrote down", target: !m.lines?.length && (m.state === "failed" || m.state === "stopped") ? `nothing of ${m.title}` : m.title, detail };
   if (m.kind === "watched") return { verb: "Watched", target: m.title, detail };
   const came = m.takes.reduce((k, t) => k + t.files.length, 0), n = came || m.want;
   if (!came && (m.state === "failed" || m.state === "stopped")) return { verb: "Made", target: `no ${m.kind === "picture" ? "pictures" : m.kind === "voice" ? "voices" : m.kind}`, detail };
@@ -100,9 +100,11 @@ export const MADE_WAIT: Record<string, string> = { Made: "Make", "Wrote down": "
 
 /** What the box asks a job for itself, without the model you talk to: "/image a paper fox". */
 const DIRECT: Record<string, MakeId> = { image: "picture", video: "video", music: "music", speak: "voice" };
-const ABOUT: [string, string][] = [["/image", "Make pictures, straight from the image model"], ["/video", "Make a short video"], ["/music", "Make music or a sound"], ["/speak", "Have a text read aloud, as a file"]];
+const ABOUT: [string, JobId, string][] = [["/image", "picture", "Make pictures, straight from the image model"], ["/video", "video", "Make a short video"], ["/music", "music", "Make music or a sound"], ["/speak", "voice", "Have a text read aloud, as a file"], ["/transcribe", "write", "Have a recording written down"]];
 /** Those of the jobs there are. */
-export const directAbout = (jobs: Jobs | null) => ABOUT.filter(([c]) => jobOf(jobs, DIRECT[c.slice(1)]));
+export const directAbout = (jobs: Jobs | null) => ABOUT.flatMap(([c, id, does]) => (jobOf(jobs, id) ? [[c, does] as [string, string]] : []));
+/** "/transcribe call.m4a": what is to be written down ("" where it is what is attached). Null: it is no such command. */
+export const noteOf = (text: string) => /^\/transcribe(?:\s+([\s\S]*))?$/.exec(text)?.slice(1).map((w) => (w ?? "").trim().replace(/^(["'])(.*)\1$/, "$2"))[0] ?? null;
 export function directOf(text: string): { job: MakeId; words: string } | null {
   const m = /^\/(image|video|music|speak)(?:\s+([\s\S]*))?$/.exec(text);
   return m && (m[2] !== undefined || /\s$/.test(text)) ? { job: DIRECT[m[1]], words: (m[2] ?? "").trim() } : null;
@@ -119,8 +121,11 @@ export function keepVoice(maker: string | undefined, f: MadeFile | undefined) {
   try { localStorage.setItem(VOICES, JSON.stringify({ ...voices(), [maker]: { id: f.voice, name: f.name ?? f.voice } })); } catch { /* the box offers no name then */ }
 }
 
-/** The names a recording's speakers were given, in what is copied of it. */
-export const textOf = (m: Made, who: string[]) => (m.lines ?? []).map(([, w, t]) => `${who[w] ?? `Speaker ${w + 1}`}: ${t}`).join("\n");
+/** Who says a line, by the names a recording's speakers were given; nobody where there is one alone, or it was not said. */
+export const saidBy = (w: number, who: string[]) => (w < 0 || who.length < 2 ? "" : who[w] || `Speaker ${w + 1}`);
+export const textOf = (m: Made, who: string[]) => (m.lines ?? []).map(([, w, t]) => (saidBy(w, who) ? `${saidBy(w, who)}: ${t}` : t)).join("\n");
+/** Whether it was said when each line begins: else it can be no subtitles, and no line can be played. */
+export const timed = (m: Made) => !!m.lines?.length && m.lines.every((l) => l[0] >= 0);
 
 /** The same as subtitles (SubRip): each line until the next begins, 7 seconds at most. */
 export function srtOf(m: Made, who: string[]): string {
@@ -135,13 +140,15 @@ export function demo() {
   is(madeSaid(m), { verb: "Made", target: "3 pictures", detail: "$0.025" }, "its step");
   is(madeSaid({ ...m, takes: [], state: "making" }), { verb: "Made", target: "4 pictures" }, "while it is made");
   is([madeSaid({ ...m, takes: [], state: "failed" }), madeSaid({ ...m, state: "stopped" }).target], [{ verb: "Made", target: "no pictures" }, "3 pictures"], "when none came");
+  is([textOf({ ...m, lines: [[0, -1, "Hi."], [-1, 0, "Yes."]] }, []), textOf({ ...m, lines: [[0, 0, "Hi."]] }, [""]), timed({ ...m, lines: [[0, 0, "Hi."], [-1, 0, "x"]] }), timed({ ...m, lines: [[0, 0, "Hi."]] }), timed(m)], ["Hi.\nYes.", "Hi.", false, true, false], "nobody named, and no times");
+  is([madeSaid({ ...m, kind: "written", state: "failed", takes: [] }).target, madeSaid({ ...m, kind: "written", lines: [[0, 0, "x"]] }).target], ["nothing of Logo", "Logo"], "written down or not");
   const call: Made = { ...m, kind: "written", secs: 6.2, lines: [[0.3, 0, "Hi."], [4.5, 1, "Hello."]] };
   is(srtOf(call, ["Ana"]), "1\n00:00:00,300 --> 00:00:04,500\nAna: Hi.\n\n2\n00:00:04,500 --> 00:00:06,200\nHello.\n", "as subtitles");
   is([srtOf({ ...call, lines: [[3661.0004, 0, "Late."]] }, []).split("\n")[1], srtOf({ ...call, lines: [] }, [])], ["01:01:01,000 --> 01:01:01,500", ""], "an hour in, and none");
   is([directOf("/image a fox"), directOf("/image"), directOf("/image "), directOf("/images x"), directOf("see /image x")], [{ job: "picture", words: "a fox" }, null, { job: "picture", words: "" }, null, null], "from the box");
   is([about(0), about(0.0004), about(0.0059), about(null)], ["free", "under $0.001", "about $0.0059", ""], "prices");
   is(askPrice({ model: "b", secs: 5, size: "720p", models: [{ id: "b", name: "", via: "", secs: [5], price: { "720p": 0.08 } }] }), 0.4, "the question's price");
-  is(textOf({ ...m, lines: [[0, 0, "Hi."], [2, 1, "Hello."]] }, ["Ana"]), "Ana: Hi.\nSpeaker 2: Hello.", "copied with its names");
+  is(textOf({ ...m, lines: [[0, 0, "Hi."], [2, 1, "Hello."]] }, ["Ana", ""]), "Ana: Hi.\nSpeaker 2: Hello.", "copied with its names");
   const x = (id: string, via: string, price: number | null, best?: boolean): JobModel => ({ id, name: id.toUpperCase(), via, price, unit: "a picture", best }), job: Job = { id: "picture", pick: "b", models: [x("a", "One", 0.02, true), x("b", "Two", 0.01), x("c", "One", null), x("d", "One", 0), x("e", "Two", 0.005)] };
   const ids = (...a: [string?, string?]) => groupsOf(job, "b", ...a).map(([t, r]) => `${t}: ${r.map((m) => m.id)}`);
   is(ids(), ["Current: b", "Suggested: a", "One: d,c", "Two: e"], "its list"); is([ids("two"), ids("free"), ids("", "Free"), ids("zz")], [["Two: e,b"], ["One: d"], ["One: d"], []], "searched");
@@ -157,5 +164,6 @@ export function demo() {
   const paid = (...t: [number, boolean?][]) => paidSaid({ ...m, takes: t.map(([cost, unpriced]) => ({ said: "", files: [{ path: "a" }], cost, unpriced })) });
   is([paid([0.02], [0.005]), paid([0, true]), paid([0.02], [0, true]), paid([0]), paidSaid({ ...m, takes: [] }), paidSaid({ ...m, late: 2 }), paidSaid({ ...m, takes: [], late: 2 })], ["$0.025", "price not said", "$0.02 and more", "free", "nothing paid", "$0.025 so far", ""], "what it cost");
   is([directAbout(null).length, directAbout({ ask_from: 0, list: [job] })], [0, [["/image", "Make pictures, straight from the image model"]]], "the commands there are");
+  is([noteOf("/transcribe my call.m4a "), noteOf("/transcribe \"a b.wav\""), noteOf("/transcribe"), noteOf("/transcribe "), noteOf("/transcribed x"), noteOf("write /transcribe x"), noteOf("")], ["my call.m4a", "a b.wav", "", "", null, null, null], "what is written down");
   console.log("making ok");
 }

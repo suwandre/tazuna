@@ -10,7 +10,7 @@ import { composed, core, quotePath, type Earlier, type ModelChoice, type Models,
 import { timeSaid, type When } from "../lib/automations";
 import { boxGlide } from "../lib/glide";
 import { coldSaid, useCold, type Cache } from "../lib/live";
-import { IMAGE_FILE, capital, generated, keysOf, modelLabel, onMac, type Session } from "../lib/types";
+import { IMAGE_FILE, SOUND_FILE, capital, generated, keysOf, modelLabel, onMac, type Session } from "../lib/types";
 import { Guard, Slot, slots, useSlots } from "../lib/slots";
 import { toast } from "../lib/toast";
 import { EffortMenu, Menu, ModelPicker, PickerFailed, usePlace } from "./ModelPicker";
@@ -20,7 +20,7 @@ import { Part } from "./Stopped";
 import { cutWord, KeyHints, MenuRule, menuItem, menuRow, word, wordAt } from "./Controls";
 import { Dictation, Heard } from "./Dictate";
 import { recorder, spoken } from "../lib/mic";
-import { directAbout, directOf, jobOf, JobsCtx, modelOf, stuck, WRITE_IT, type JobModel, type MakeId, type Making } from "../lib/making";
+import { directAbout, directOf, jobOf, JobsCtx, modelOf, noteOf, stuck, WRITE_IT, type JobModel, type MakeId, type Making } from "../lib/making";
 import { DIRECT, MakeSentence, toMake, type Direct } from "./MakeSentence";
 import { Viewer } from "./Pictures";
 
@@ -271,6 +271,8 @@ export function Composer({ session, where, chat, noModel, busy, paused, stopping
     if (draftKey) { if (picked) keep(MAKING + draftKey, JSON.stringify(picked)); else localStorage.removeItem(MAKING + draftKey); }
   }, [picked, draftKey]);
   const modelIn = (job: MakeId, id: string | null) => jobOf(jobs, job)?.models.find((m) => m.id === id);
+  // ("/transcribe": a recording written down, for you alone)
+  const note = jobs && !there && jobOf(jobs, "write") ? noteOf(text) : null, noted = note ? [note] : note == null ? [] : files.filter((f) => SOUND_FILE.test(f));
   const making = useMemo(() => { const m = picked && !there && modelIn(picked.job, picked.model); return m ? { job: picked.job, m } : null; }, [picked, jobs, there]);
   const direct = typedJob ?? (making && !text.startsWith("/") ? { job: making.job, words: text.trim() } : null);
   const maker = !direct ? undefined : typedJob ? modelIn(direct.job, how.model) ?? modelOf(jobOf(jobs, direct.job)) : making!.m;
@@ -467,6 +469,13 @@ export function Composer({ session, where, chat, noModel, busy, paused, stopping
   // keeps words alone)
   const send = (now = false) => {
     if (readOnly || pasting || (!files.length && !from && run(text.trim())) || sendBlocked || (from && busy)) return;
+    if (note != null) {
+      if (!noted.length || !modelOf(jobOf(jobs, "write"))) return;
+      pushHistory(text); for (const f of noted) void core.make("new", null, { job: "write", ...(note ? { words: f } : { from: [f] }), said: text.trim() });
+      setText(""); if (!note) setFiles(files.filter((f) => !noted.includes(f))); put(0); window.dispatchEvent(new Event("tazuna-sent"));
+      if (draftKey) keep(DRAFT + draftKey, "");
+      return;
+    }
     if (direct) {
       if (!direct.words || !maker || stuck(direct.job, maker, files.length)) return;
       // (pictures attached are what it goes by; a voice is given words alone, and they stay in the box)
@@ -655,7 +664,7 @@ export function Composer({ session, where, chat, noModel, busy, paused, stopping
             : making ? `${WRITE_IT[making.job]}. / for commands` : hint ?? (earlier?.length ? "/ for commands, @ for files and earlier conversations" : "/ for commands, @ for files")} className="relative max-h-[40vh] w-full resize-none overflow-y-auto bg-transparent pb-3 pt-0.5 text-ink outline-none placeholder:text-faint" />
         {held && <ChatCard ref={about} piece={held} at={() => under.current?.querySelectorAll<HTMLElement>("[data-chat]")[view.pieces.indexOf(held)]} onLeave={() => setAway(true)} onRemove={() => takeOut(held)} />}
         </div>
-        {!direct && !there && files.length > 0 && <Heard files={files} talks={modelLabel(models?.choices.find((m) => m.current)?.model ?? session.model)} />}
+        {!direct && !there && (note != null || files.length > 0) && <Heard files={note == null ? files : noted} alone={note != null} talks={modelLabel(models?.choices.find((m) => m.current)?.model ?? session.model)} />}
         {direct && <MakeSentence job={direct.job} model={maker} words={direct.words} given={files.length} how={how} onHow={(h) => { setHow(h); box.current?.focus(); }} onModel={() => { setPickerAt(direct.job); setPicker((n) => n + 1); }}
           back={typedJob ? undefined : [modelLabel(models?.choices.find((m) => m.current)?.model ?? session.model), () => { setPicked(null); box.current?.focus(); }]} />}
         {/* a container: the mode pill says more where the row has room (design review 13, D4). A narrow box has the sentence in

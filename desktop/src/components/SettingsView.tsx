@@ -376,7 +376,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
     core.hook().catch(() => {});
     const esc = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (document.querySelector("[aria-labelledby=plan-welcome], [data-job-models], [aria-label$=' key']:focus, [data-listens]")) return;
+      if (document.querySelector("[aria-labelledby=plan-welcome], [data-job-models][role=dialog], [aria-label$=' key']:focus, [data-listens]")) return;
       // a menu or the model picker over the page closes alone
       if (document.querySelector("[role=menu], [role=dialog][aria-label='Model and effort']")) return;
       // only out of one that is on screen: one left open on another page, or under the folded More providers, took the first

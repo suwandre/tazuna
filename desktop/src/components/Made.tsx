@@ -5,7 +5,7 @@
 import { Check, CornerDownLeft, FolderInput, Images, Maximize2, Mic, Music, Pause, Play, ScanEye, Video, Volume2, VolumeX, X } from "lucide-react";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { core } from "../lib/tazuna";
-import { about, jobOf, JobsCtx, keepVoice, paidSaid, srtOf, textOf, type Made, type MadeFile } from "../lib/making";
+import { about, jobOf, JobsCtx, keepVoice, paidSaid, saidBy, srtOf, textOf, timed, type Made, type MadeFile } from "../lib/making";
 import { accentButton, menuItem, plainButton, PopMenu, quietButton, rovingKeys, Segmented } from "./Controls";
 import { useCopy } from "./Copied";
 import { Mark } from "./Mark";
@@ -34,9 +34,9 @@ export function MadeCard({ id, m }: { id: string; m: Made }) {
       {m.state === "asks" ? <div className="pb-2"><Blank shape={7} still>Waits for your yes</Blank></div>
         : m.kind === "picture" ? <Choice {...p} /> : m.kind === "video" ? (first ? <Film key={first.path} file={first} /> : making && <Blank shape={m.shape ?? 16 / 9} />)
         : m.kind === "music" ? (first ? <Tune key={first.path} file={first} title={m.title} /> : making && <Blank shape={9} />)
-        : m.kind === "voice" ? <Voices {...p} /> : m.kind === "written" ? <Written id={p.id} m={m} file={take?.files[0]} /> : <Strip m={m} files={p.files} />}
+        : m.kind === "voice" ? <Voices {...p} /> : m.kind === "written" ? <Written id={p.id} m={m} path={first?.path ?? m.given?.[0]} /> : <Strip m={m} files={p.files} />}
       {(m.state === "failed" || m.state === "stopped" || (m.state === "done" && m.why)) && <p role={m.state === "failed" ? "alert" : undefined} className="px-3.5 pb-3 pt-1 text-muted">{m.state === "stopped" ? (m.late ? `Stopped. ${m.late === 1 ? "One was" : `${m.late} were`} already on the way: ${m.late === 1 ? "it" : "they"} may still come, and ${m.late === 1 ? "is" : "are"} paid for.` : "Stopped.") : m.why}</p>}
-      {m.kind !== "written" && m.state !== "asks" && <Foot {...p} making={making} />}
+      {(m.kind !== "written" || !m.lines?.length) && m.state !== "asks" && <Foot {...p} making={making} />}
     </section>
   );
 }
@@ -56,7 +56,7 @@ function Foot({ id, m, take, files, sel, making }: Part & { making: boolean }) {
   if (making) return (
     <footer className="flex min-h-[46px] items-center gap-2.5 px-3.5 pb-2 pt-1.5">
       <Mark size={16} motion="write" />
-      <Parts className="min-w-0 flex-1 truncate" items={[<span className="tz-live">{m.kind === "picture" ? `Making ${m.want === 1 ? "a picture" : `${m.want} pictures`}` : m.kind === "music" ? "Composing" : m.kind === "voice" ? "Speaking" : "Making the video"}</span>,
+      <Parts className="min-w-0 flex-1 truncate" items={[<span className="tz-live">{m.kind === "picture" ? `Making ${m.want === 1 ? "a picture" : `${m.want} pictures`}` : m.kind === "music" ? "Composing" : m.kind === "voice" ? "Speaking" : m.kind === "written" ? "Writing it down" : "Making the video"}</span>,
         <Since key={m.began} began={m.began ?? 0} about={m.about} />, m.about && m.about > 40 && <span className="text-faint">you can go on meanwhile</span>]} />
       <button type="button" onClick={() => void core.make("stop", id)} className={quietButton}>Stop</button>
     </footer>
@@ -81,7 +81,7 @@ function Foot({ id, m, take, files, sel, making }: Part & { making: boolean }) {
         {m.put && (there ? <span className="tz-fade ml-1 flex min-w-0 items-center gap-1.5 text-ok"><Check size={14} strokeWidth={1.75} className="flex-none" /><span className="min-w-0 truncate" title={m.put}>In <span className="font-mono text-[11.5px]">{m.put}</span></span><button type="button" onClick={() => void core.make("back", id)} className={`${plainButton} text-muted`}>Take out</button></span>
           : <button type="button" onClick={() => { keepVoice(m.maker, files[sel]); void core.make("use", id, { take, one: sel }); }} title={`Writes ${m.put}${m.at ? ", in place of the one there" : ""}`} className={`${accentButton} ml-1 flex items-center gap-1.5`}><FolderInput size={13} strokeWidth={1.75} />Put in the project</button>)}
       </>}
-      {next && !files.length && !m.late && <button type="button" onClick={() => void core.make("more", id, { take: 0 })} className={quietButton}>Try again</button>}
+      {(next || m.kind === "written") && !files.length && !m.late && <button type="button" onClick={() => void core.make("more", id, { take: 0 })} className={quietButton}>Try again</button>}
     </footer>
   );
 }
@@ -210,43 +210,48 @@ function Film({ file }: { file: MadeFile }) {
   );
 }
 
-/** A recording written down: who said what and when. A line plays from there; a name is given once and stands everywhere. */
-function Written({ id, m, file }: { id: string; m: Made; file?: MadeFile }) {
-  const [who, setWho] = useState(m.who ?? []), [names, setNames] = useState<number | null>(null), hand = useRef<Hand | null>(null), [now, setNow] = useState<number | null>(null), [done, copy] = useCopy("Could not copy it. Select the text and copy it by hand.");
-  const lines = m.lines ?? [], lit = now == null ? -1 : lines.reduce((k, l, i) => (l[0] <= now + 0.05 ? i : k), -1), long = m.secs ?? 0, said = (w: number) => who[w] || `Speaker ${w + 1}`;
+/** A recording written down: who said what and when, as far as the model told. A line plays from there; a name is given once and
+ * stands everywhere. */
+function Written({ id, m, path }: { id: string; m: Made; path?: string }) {
+  const sound = useSounds(), [who, setWho] = useState(m.who ?? []), [names, setNames] = useState<number | null>(null), hand = useRef<Hand | null>(null), [ready, setReady] = useState(false), [now, setNow] = useState<number | null>(null), [done, copy] = useCopy("Could not copy it. Select the text and copy it by hand.");
+  const lines = m.lines ?? [], when = timed(m), several = who.length > 1, lit = now == null || !when ? -1 : lines.reduce((k, l, i) => (l[0] <= now + 0.05 ? i : k), -1), long = m.secs ?? 0, key = (m.who ?? []).join("\n");
+  // (named in another window, or on the phone)
+  useEffect(() => setWho(m.who ?? []), [key]);
+  const name = (w: number, to: string) => { const all = who.map((x, i) => (i === w ? to.trim() : x)); setNames(null); if (all[w] !== who[w]) { setWho(all); void core.make("names", id, { who: all }); } };
   return (
     <>
-      {file && <Sound small name={m.title} load={() => core.soundData(file.path)} hand={hand} onAt={setNow} marks={lines.map((l) => l[0])} />}
-      <div className="flex flex-wrap items-baseline gap-x-1 border-t border-line-soft px-3.5 pb-1 pt-2.5 text-muted">
+      {path && <Sound small why name={m.title} load={() => sound(path)} hand={hand} onAt={setNow} onReady={() => setReady(true)} marks={when ? lines.map((l) => l[0]) : undefined} />}
+      {!lines.length ? m.state === "making" && <div aria-hidden="true" className="space-y-2 border-t border-line-soft px-3.5 pb-2 pt-3">{[82, 64, 73].map((w, i) => <div key={w} className="tz-blank h-3 rounded" style={{ width: `${w}%`, animationDelay: `${i * -0.4}s` }} />)}</div> : <>
+      {several && <div className="flex flex-wrap items-baseline gap-x-1 border-t border-line-soft px-3.5 pb-1 pt-2.5 text-muted">
         <span>Between</span>
-        {who.map((_, w) => <span key={w} className="flex items-baseline gap-1">{w > 0 && <span>and</span>}{names === w
-          ? <input autoFocus aria-label={`Who is speaker ${w + 1}`} defaultValue={who[w]} placeholder={`Speaker ${w + 1}`} onBlur={(e) => { setWho(who.map((x, i) => (i === w ? e.target.value.trim() : x))); setNames(null); }} onKeyDown={(e) => { if (e.key === "Enter" || e.key === "Escape") { e.stopPropagation(); e.currentTarget.blur(); } }} className="tz-word w-[110px]" />
-          : <button type="button" onClick={() => setNames(w)} title="Say who this is: the name goes in every line" className="tz-word cursor-text whitespace-nowrap">{said(w)}</button>}</span>)}
-        {who.some((x) => !x) && names == null && <span className="text-faint">(click a name to say who it is)</span>}
-      </div>
-      <ol className="max-h-[320px] overflow-auto px-2 pb-2">
-        {lines.map(([t, w, text], i) => (
-          <li key={i}><button type="button" onClick={() => hand.current?.play(t)} title={`Play it from ${clock(t, long)}`} className={`flex w-full items-baseline gap-3 rounded-md px-1.5 py-[4px] text-left ${lit === i ? "bg-accent-soft" : "hover:bg-hover"}`}>
-            <span className={`w-[30px] flex-none text-right text-[11.5px] tabular-nums ${lit === i ? "text-accent-ink" : "text-faint"}`}>{clock(t, long)}</span>
-            <span className={`w-[76px] flex-none truncate font-medium ${w % 2 ? "text-muted" : "text-ink"}`}>{said(w)}</span>
-            <span className={`min-w-0 flex-1 text-[13px] ${lit === i ? "text-ink" : "text-ink-2"}`}>{text}</span>
-          </button></li>
-        ))}
+        {who.map((_, w) => <span key={w} className="flex items-baseline gap-1">{w > 0 && w === who.length - 1 && <span>and</span>}{names === w
+          ? <input autoFocus aria-label={`Who is speaker ${w + 1}`} defaultValue={who[w]} placeholder={`Speaker ${w + 1}`} maxLength={60} onBlur={(e) => name(w, e.target.value)} onKeyDown={(e) => { if (e.nativeEvent.isComposing) return; if (e.key === "Escape") e.currentTarget.value = who[w]; if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); e.stopPropagation(); e.currentTarget.blur(); } }} className="tz-word w-[110px]" />
+          : <span className="whitespace-nowrap"><button type="button" onClick={() => setNames(w)} title="Say who this is: the name goes in every line" className="tz-word cursor-text">{saidBy(w, who)}</button>{w < who.length - 2 && ","}</span>}</span>)}
+        {who.every((x) => !x) && names == null && <span className="text-faint">(click a name to say who it is)</span>}
+      </div>}
+      <ol className={`max-h-[320px] overflow-auto px-2 pb-2 ${several ? "" : "border-t border-line-soft pt-2"}`}>
+        {lines.map(([t, w, text], i) => {
+          const row = <>
+            {when && <span className={`${long >= 3600 ? "w-[44px]" : "w-[34px]"} flex-none text-right text-[11.5px] tabular-nums ${lit === i ? "text-accent-ink" : "text-faint"}`}>{clock(t, Math.max(long, 10))}</span>}
+            {several && <span title={saidBy(w, who)} className={`w-[76px] flex-none truncate font-medium ${w % 2 ? "text-muted" : "text-ink"}`}>{saidBy(w, who)}</span>}
+            <span className={`min-w-0 flex-1 text-[13px] ${lit === i ? "text-ink" : "text-ink-2"}`}>{text}</span></>, box = `flex w-full items-baseline gap-3 rounded-md px-1.5 py-[4px] text-left ${lit === i ? "bg-accent-soft" : ""}`;
+          return <li key={i}>{when && ready ? <button type="button" onClick={() => hand.current?.play(t)} title={`Play it from ${clock(t, Math.max(long, 10))}`} className={`${box} ${lit === i ? "" : "hover:bg-hover"}`}>{row}</button> : <div className={`${box} select-text`}>{row}</div>}</li>;
+        })}
       </ol>
       <footer className="flex min-h-[46px] flex-wrap items-center gap-1.5 border-t border-line-soft px-2 py-1.5">
         <Parts className="min-w-[120px] flex-1 truncate pl-1.5 text-[11.5px] text-faint" items={[<>{m.by}{m.via && ` through ${m.via}`}</>, paidSaid(m), ...(m.saved ? [] : ["It can mishear a word"])]} />
         <button type="button" onClick={() => copy(textOf(m, who))} className={`${plainButton} text-ink-2`}>{done != null ? "Copied" : "Copy the text"}</button>
-        {lines.length > 0 && <SaveText name={m.title.replace(/\.[^.]+$/, "")} saved={m.saved} onSave={(as) => void core.make("save", id, { as, text: as === "srt" ? srtOf(m, who) : `${textOf(m, who)}\n` })} />}
-      </footer>
+        <SaveText name={m.title.replace(/\.[^.]+$/, "")} saved={m.saved} plain={!when} onSave={(as) => void core.make("save", id, { as, text: as === "srt" ? srtOf(m, several ? who : []) : `${textOf(m, who)}\n` })} />
+      </footer></>}
     </>
   );
 }
 
 /** Into the project, as words or as subtitles for a film. */
-function SaveText({ name, saved, onSave }: { name: string; saved?: string; onSave: (as: "txt" | "srt") => void }) {
+function SaveText({ name, saved, plain, onSave }: { name: string; saved?: string; /** no times: words alone */ plain: boolean; onSave: (as: "txt" | "srt") => void }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null), b = useRef<HTMLButtonElement>(null);
   return <>
-    <button ref={b} type="button" aria-haspopup="menu" aria-expanded={!!at} onClick={() => { const r = b.current!.getBoundingClientRect(); setAt(at ? null : { x: r.left, y: r.bottom + 6 }); }} className={saved ? `${plainButton} text-ink-2` : accentButton}>{saved ? <><Check size={13} strokeWidth={1.75} className="mr-1 inline text-ok" />In the project: {saved}</> : "Put in the project"}</button>
+    <button ref={b} type="button" aria-haspopup={plain ? undefined : "menu"} aria-expanded={plain ? undefined : !!at} onClick={() => { if (plain) return onSave("txt"); const r = b.current!.getBoundingClientRect(); setAt(at ? null : { x: r.left, y: r.bottom + 6 }); }} className={saved ? `${plainButton} text-ink-2` : accentButton}>{saved ? <><Check size={13} strokeWidth={1.75} className="mr-1 inline text-ok" />In the project: {saved}</> : "Put in the project"}</button>
     {at && <PopMenu at={at} anchor={b.current} label="Save it as" onClose={() => setAt(null)}>{([["txt", "The text", `${name}.txt`], ["srt", "Subtitles", `${name}.srt`]] as const).map(([as, label, file]) => (
       <button key={as} role="menuitem" onClick={() => { setAt(null); onSave(as); }} className={menuItem}><span className="min-w-0 flex-1">{label}</span><span className="flex-none text-[11.5px] text-faint">{file}</span></button>))}</PopMenu>}
   </>;

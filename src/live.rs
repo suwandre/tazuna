@@ -7326,7 +7326,7 @@ mod tests {
         live.send_typed("look around").unwrap();
         let args = stub::started(&dir);
         assert!(stub::flag(&args, "--settings").is_some_and(|x| x.contains(r#""ask":["*","mcp__*","Bash","Monitor","Edit","Write""#)), "{args:?}");
-        let got = |want: &str| (0..200).any(|_| std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains(want)) || { std::thread::sleep(Duration::from_millis(25)); false });
+        let got = |want: &str| (0..200).any(|_| std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.split_inclusive('\n').any(|l| l.contains(want) && l.ends_with('\n'))) || { std::thread::sleep(Duration::from_millis(25)); false });
         for (id, tool, input, may) in [("a-1", "Bash", json!({"command": "git log -3"}), true), ("a-2", "Bash", json!({"command": "echo x>a.txt"}), false), ("a-3", "Monitor", json!({"command": "git push"}), false),
             ("a-4", "Edit", json!({"file_path": "a.txt"}), false), ("a-5", "Read", json!({"file_path": "a.txt"}), true), ("a-6", "AskUserQuestion", json!({"questions": [{"question": "Which one?"}]}), false)] {
             stub::feed(&live, json!({"type": "control_request", "request_id": id, "request": {"subtype": "can_use_tool", "tool_name": tool, "input": input}}));
