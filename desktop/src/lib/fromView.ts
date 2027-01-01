@@ -2,6 +2,7 @@
 import { browsedSaid, isBrowser } from "./onpage";
 import { earlierCount, earlierSaid, isEarlier } from "./earlier";
 import { HEARD, heardLong, isHear, PAGE_SOUND, pageSound } from "./hearing";
+import { isSee, SEEN, seenOf } from "./seeing";
 import { isMake, madeSaid } from "./making";
 import { once, start } from "./once";
 import { isFree } from "./route";
@@ -57,6 +58,7 @@ function verb(name: string, input?: Record<string, unknown> | null): string {
   if (isEarlier(name)) return earlierSaid(input, []).verb;
   if (isBrowser(name)) return browsedSaid(input).verb;
   if (isHear(name)) return HEARD;
+  if (isSee(name)) return SEEN;
   if (isMake(name)) return "Made";
   if (asksHelper(name)) return "Asked a subagent";
   const n = name.replace(/^mcp__\w+__/, "");
@@ -368,6 +370,7 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
       // (the number of its step in the plan is for the plan, which shows who is at it)
       if (asksHelper(b.name)) t.target = t.target.replace(/^\d{1,2}(?:[:)]\s*|\.\s+)(?=\S)/, "");
       if (isHear(b.name)) { if (pageSound(b.input?.path)) t.target = PAGE_SOUND; if (b.result && !b.error) t.detail = heardLong(b.result); }
+      if (isSee(b.name) && b.result && !b.error) t.detail = seenOf(b.result).cost;
       // a look at earlier conversations: the words searched for and how many it found, one read by its title
       if (isEarlier(b.name)) {
         const { target: to, detail } = earlierSaid(b.input, found);
@@ -707,10 +710,13 @@ export function demoView() {
   // the queue waits after a reply that failed or was cut off, not after one you stopped or one that came
   const fails = { ...done, ok: false } as const, ends = (...blocks: unknown[]) => failedLast({ ...idle, blocks } as View), mine = { kind: "prompt", text: "x" };
   if ([ends(mine, fails), ends(mine, { ...fails, stopped: true }), ends(mine, done), ends(mine, fails, mine), ends(mine, fails, heldB), ends(), failedLast(null)].join() !== "true,false,false,false,true,false,false") throw new Error("failedLast");
-  // a sent message is in its conversation once that is saved with it; a command that adds none, once idle for 2 s
-  const f = { text: "x", at: 0, prompts: 0 }, saved = { ...idle, session_id: "d" } as View;
-  if ([landed(null, f, 9000), landed(idle, f, 9000), landed(saved, f, 1), landed(saved, { ...f, prompts: 1 }, 1), landed(saved, { ...f, prompts: 1 }, 2500), landed({ ...saved, activity: "Tool" }, { ...f, prompts: 1 }, 2500),
+  // a sent message is in its conversation once that is saved with it; a command that adds none, once idle for 2 s; any other
+  // that is not there, only where the conversation was at work since
+  const f = { text: "x", at: 0, prompts: 0 }, saved = { ...idle, session_id: "d" } as View, slash = { ...f, prompts: 1, text: "/compact" };
+  if ([landed(null, f, 9000), landed(idle, f, 9000), landed(saved, f, 1), landed(saved, slash, 1), landed(saved, slash, 2500), landed({ ...saved, activity: "Tool" }, slash, 2500),
     landed(saved, { ...f, prompts: null }, 1), landed(saved, { ...f, prompts: null, text: "y" }, 1)].join() !== "false,false,true,false,true,false,true,false") throw new Error("landed");
+  const away = { ...f, prompts: 1 };
+  if ([landed(saved, away, 90000), landed(saved, { ...away, text: "/agent do it" }, 90000), landed(saved, { ...away, text: "/agents" }, 2500), landed(saved, { ...away, ran: true }, 1), landed(saved, { ...away, ran: true }, 2500)].join() !== "false,false,true,false,true") throw new Error("landed: not there");
   // a second message sent before the conversation has its id: once there it is not on its way any more; a command ahead of it
   // counts for none, one not there yet for one; and its words tell it where the count is off
   const has = (...t: string[]) => ({ ...saved, session_id: null, blocks: t.map((text) => ({ kind: "prompt", text })) }) as View, a = { text: "a", prompts: 0, from: 0 }, b = (...onWay: Sent[]) => ({ text: "b", prompts: askedBefore(has("a"), onWay), from: 1 });
@@ -888,10 +894,12 @@ export function there(v: View, f: Sent): boolean {
 export const askedBefore = (v: View | null | undefined, onWay: Sent[]) => promptsIn(v) + onWay.filter((f) => !f.text.startsWith("/") && !(v && there(v, f))).length;
 
 /** A sent message is in its conversation, which is saved under its id with it: nothing is lost with the window any more. A
- * command that adds none is done with once idle for 2 s. */
-export function landed(v: View | null, f: Sent & { at: number }, now: number): boolean {
+ * command that adds none is done with once idle for 2 s. Any other is not: a conversation that is only slow to start, or
+ * hangs, stands idle too, and with tazuna quit then the message was gone (2027-01-01). It has to have been at work since
+ * (`ran`), and come to rest without it. */
+export function landed(v: View | null, f: Sent & { at: number; ran?: boolean }, now: number): boolean {
   if (!v) return false;
-  return there(v, f) ? !!v.session_id : atRest(v) && now - f.at > 2000;
+  return there(v, f) ? !!v.session_id : atRest(v) && now - f.at > 2000 && (!!f.ran || /^\/(?!agent\s)/.test(f.text));
 }
 
 /** Whether the view shows that message: as a turn, or waiting in the core behind a reply. */

@@ -454,15 +454,10 @@ const MAX_PIXELS: u64 = 25_000_000;
 /// Images a message names (a pasted or dragged-in path, `@shot.png`) go along as image blocks; plain text otherwise. With it
 /// what the user should know: an image that did not go was left out without a word (review 42).
 fn user_content(text: &str, cwd: &Path) -> (Value, Vec<String>) {
-    let (mut images, mut notes, mut seen) = (vec![], vec![], vec![]);
-    for word in words(text) {
+    let (mut images, mut notes) = (vec![], vec![]);
+    for (word, path) in named_pictures(text, cwd) {
         let w = word.trim_start_matches('@');
         let ext = w.rsplit('.').next().unwrap_or_default().to_ascii_lowercase();
-        if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" | "heif" | "tif" | "tiff" | "bmp") || seen.iter().any(|s| s == w) {
-            continue;
-        }
-        seen.push(w.to_string());
-        let path = if Path::new(w).is_absolute() { PathBuf::from(w) } else { cwd.join(w) };
         let name = path.file_name().map_or(w.into(), |n| n.to_string_lossy()).into_owned();
         match std::fs::metadata(&path) {
             Ok(m) if m.is_file() => match image_to_send(&path, &ext, m.len()) {
@@ -479,6 +474,24 @@ fn user_content(text: &str, cwd: &Path) -> (Value, Vec<String>) {
     }
     images.push(json!({"type": "text", "text": text}));
     (Value::Array(images), notes)
+}
+
+/// The words of a message that name a picture, each once, and where it would be.
+fn named_pictures(text: &str, cwd: &Path) -> Vec<(String, PathBuf)> {
+    let mut all: Vec<(String, PathBuf)> = vec![];
+    for word in words(text) {
+        let w = word.trim_start_matches('@');
+        let ext = w.rsplit('.').next().unwrap_or_default().to_ascii_lowercase();
+        if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" | "heif" | "tif" | "tiff" | "bmp") && !all.iter().any(|a| a.0.trim_start_matches('@') == w) {
+            all.push((word.to_string(), if Path::new(w).is_absolute() { PathBuf::from(w) } else { cwd.join(w) }));
+        }
+    }
+    all
+}
+
+/// Those there are, by the paths they were given.
+fn pictures_in(text: &str, cwd: &Path) -> Vec<String> {
+    named_pictures(text, cwd).into_iter().filter(|p| p.1.is_file()).map(|p| p.0.trim_start_matches('@').to_string()).collect()
 }
 
 /// An image file as it goes along: its media type and bytes. One too large (its file or its pixels), or in a format no
@@ -1193,6 +1206,8 @@ pub struct Live {
     pub page: bool,
     /// Whether the process that runs was given a listener for recordings (hear.rs; `hears` when it was started).
     ears: bool,
+    /// Whether it was given one that looks at pictures (see.rs; `looks` when it was started).
+    eyes: bool,
     /// Whether it was given a model that makes pictures (make.rs; `makes` when it was started).
     maker: bool,
     /** and for what there was a model then: one picked since is told to the agent with the next message */ kinds: Vec<crate::make::Job>,
@@ -1377,6 +1392,7 @@ impl Live {
         Self::at_in(cwd, model, effort, &end)
     }
 
+    #[cfg(test)]
     pub fn cwd(&self) -> &Path {
         &self.cwd
     }
@@ -1505,6 +1521,7 @@ impl Live {
             window: false,
             page: false,
             ears: false,
+            eyes: false,
             maker: false,
             kinds: vec![],
             in_log: false,
@@ -2042,7 +2059,7 @@ impl Live {
         // tool, in the words for what is on, from this message on, resuming the session. Switched off it stays until the next
         // process, and says so: its list begins the cached prompt
         let new_maker = || self.makes() && crate::make::on().iter().any(|j| !self.kinds.contains(j));
-        if self.child.is_some() && self.tasks.is_empty() && (!self.ears && self.hears() || new_maker()) {
+        if self.child.is_some() && self.tasks.is_empty() && (!self.ears && self.hears() || !self.eyes && self.looks() || new_maker()) {
             let (m, e) = (self.model.clone(), self.effort.clone());
             self.respawn(m, e);
         }
@@ -2126,9 +2143,14 @@ impl Live {
         // the images the user's own words name (not the earlier messages' or a repo map's), with all that is sent
         let (mut content, notes) = if attach { user_content(text, &self.cwd) } else { (Value::Null, vec![]) };
         run.images = content.is_array();
+        // (for a model that takes none, by its provider's list: their paths, and who tells it what they show)
+        let eyes = if self.child.is_some() { self.eyes } else { self.looks() };
+        let blind = run.images && eyes && self.sees() == Some(false);
+        if blind { content = Value::Null }
         run.names = went.iter().flat_map(|r| &r.chats).map(|c| (c.handle.clone(), c.title.clone())).collect();
         // (a recording among them, which no model here hears by itself: that it can be written down, for the model alone)
         let sent = match attach.then(|| self.makes().then(|| crate::make::stt::note(&words(text), &self.cwd)).flatten()).flatten() { Some(n) => format!("{sent}\n\n{n}"), None => sent };
+        let sent = if blind { format!("{sent}\n\n[{} did not come along: you take no pictures. `see` tells you what one shows, by its path.]", pictures_in(text, &self.cwd).join(", ")) } else { sent };
         match content.as_array_mut().and_then(|parts| parts.last_mut()) {
             Some(t) => t["text"] = json!(sent),
             None => content = json!(sent),
@@ -3286,6 +3308,32 @@ impl Live {
         self.alone.is_none() && self.handoff.is_none() && self.mode != "headless" && self.profile != Profile::Chat && crate::hear::chosen().is_some()
     }
 
+    /// Whether it can have pictures looked at (see.rs): the user picked who does, and the model it runs on takes none or may not.
+    /// Every Claude sees. A chat has it too: pictures are what is asked about there.
+    fn looks(&self) -> bool {
+        self.provider.is_some() && self.alone.is_none() && self.handoff.is_none() && self.mode != "headless" && crate::see::chosen().is_some() && self.sees() != Some(true)
+    }
+
+    /// Whether its model takes pictures (None: nobody says).
+    fn sees(&self) -> Option<bool> {
+        crate::see::sees(self.provider.as_ref().map(|p| (p.0.as_str(), p.1.as_str())), &self.model)
+    }
+
+    /// Its model sent a picture back while this tazuna ran: the window says so at the next one.
+    pub fn sent_back(&self) -> bool {
+        self.provider.as_ref().is_some_and(|p| crate::see::refused(&p.0, &self.model))
+    }
+
+    /// The engine's variables for that: the tool, and that no picture is to go to the model itself.
+    fn eyes_env(&mut self, cmd: &mut Command) {
+        for k in ["TAZUNA_EYES", "TAZUNA_BLIND"] { cmd.env_remove(k); }
+        self.eyes = self.looks();
+        if self.eyes {
+            cmd.env("TAZUNA_EYES", "1");
+            if self.sees() == Some(false) { cmd.env("TAZUNA_BLIND", "1"); }
+        }
+    }
+
     /// Whether it can have pictures, music or voices made: the user picked a model that does (make.rs). Where `hears` is, for the same reasons;
     /// not a helper of a `/build` (team.rs), whose cards nobody would see: its lead has them made.
     fn makes(&self) -> bool {
@@ -3598,6 +3646,8 @@ impl Live {
         // (what a listener cost: into the conversation's sum, as real money)
         if let Some(p) = v.get("heard") {
             let mut e = json!({"type": "harness_heard", "cost": p["cost"], "model": p["model"], "via": p["via"]});
+            // (what for, where that was no listening: a receipt said "for listening" of a picture made on a plan)
+            if let Some(w) = p["mode"].as_str().filter(|w| *w != "hear") { e["what"] = json!(w); }
             // (the user's own pictures: in the conversation's sum, not in what a reply cost)
             if p["own"] == true {
                 e["own"] = json!(true);
@@ -3731,6 +3781,8 @@ impl Live {
                         }
                         continue;
                     }
+                    // its model sent a picture back, whatever its provider's list says: known for the next message (see.rs)
+                    if e["subtype"] == "images_dropped" && let Some((url, _)) = &self.provider { crate::see::has_refused(url, &self.model); }
                     // claude takes a question back: a hook answered it, or the call it was about is gone. It stayed open here,
                     // and the answer went to nothing
                     if e["type"] == "control_cancel_request" {
@@ -3745,7 +3797,7 @@ impl Live {
                             continue;
                         }
                         let team = if self.leads() { let first = self.led.is_some_and(|l| l.first); self.team().tools(first) } else { vec![] };
-                        let has = crate::browse::Offers { page: self.browses(), ears: self.ears, makes: self.maker, base: Some(self.places().0.to_path_buf()), chat: self.conversation_id().unwrap_or_default().into(), team };
+                        let has = crate::browse::Offers { page: self.browses(), ears: self.ears, eyes: self.eyes, makes: self.maker, base: Some(self.places().0.to_path_buf()), chat: self.conversation_id().unwrap_or_default().into(), team };
                         crate::browse::message(&self.desk, &e, &self.permission_mode, &self.cwd, self.interrupting.is_some(), has, move |v| drop(tx.send((g, Msg::Page(v)))));
                         continue;
                     }
@@ -4857,6 +4909,7 @@ impl Live {
                 if !crate::model_servers::is_key(&key_env) && std::env::var_os(&key_env).is_none() && let Some(k) = crate::models::key(&key_env) {
                     cmd.env(&key_env, k);
                 }
+                self.eyes_env(&mut cmd);
                 // no TAZUNA_HEADLESS: its nudge after a turn without a change made the own loop write general-set
                 // answers into files
                 self.own_resume(&mut cmd);
@@ -4972,6 +5025,8 @@ impl Live {
             if self.ears {
                 cmd.env("TAZUNA_EARS", "1");
             }
+            // who looks at pictures (see.rs)
+            self.eyes_env(&mut cmd);
             // and who makes pictures (make.rs)
             cmd.env_remove("TAZUNA_MAKER");
             self.maker = self.makes();
@@ -5046,6 +5101,7 @@ impl Live {
         // nor the page's: it asks about the sites and presses there itself (browse.rs)
         let page = if self.browses() { crate::browse::TOOL } else { "" };
         self.ears = self.hears();
+        self.eyes = false; // (Claude sees)
         let ears = if self.ears { crate::hear::TOOL } else { "" };
         // (nor making a picture: what it may cost is asked about by itself, make.rs)
         self.maker = self.makes();
@@ -6528,7 +6584,7 @@ mod tests {
         // one on a provider that may not see the code: nothing goes there, and the lead is told
         live.interrupting = None;
         let who = crate::team::Who { model: "m".into(), effort: "low".into(), name: "M".into(), route: Some(("https://nobody-trusts.example.invalid/v1".into(), "TAZUNA_TEST_NO_KEY".into(), "0,0,0".into())) };
-        live.team = Some(crate::team::Team { hands: vec![crate::team::Hand { id: "worker".into(), does: String::new(), who, native: false }], most: 3 });
+        live.team = Some(crate::team::Team { hands: vec![crate::team::Hand { id: "worker".into(), does: String::new(), who, native: false, when: None }], most: 3 });
         calls(&live, "h3", "helper", json!({"description": "look", "prompt": "Look around."}));
         assert!(until(&mut live, &mut out, |l, o| !l.crew.working() && o.iter().any(|e| e["task_id"] == "helper-2" && e["status"] == "failed")), "{out:?}");
         assert!(stub::sent(&dir, "helper-2 (M) could not finish: not sent: nobody-trusts.example.invalid is not on the trusted list"));
@@ -8844,6 +8900,60 @@ mod tests {
         crate::make::does(&[]);
         live.send_typed(&format!("And here? {}", dir.join("other.wav").display())).unwrap();
         assert!(sent("And here?") && std::fs::read_to_string(dir.join("stdin")).unwrap().matches("that you cannot hear").count() == 1);
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Somebody looks at pictures (see.rs): a model that takes none, or may not, has the tool, and one that takes none for sure
+    /// gets a picture's path instead of the picture. Claude sees, and where nobody was picked all is as it was.
+    #[cfg(unix)]
+    #[test]
+    fn who_looks_at_pictures_is_there_for_a_model_that_takes_none() {
+        let (mut live, dir) = stub::live("see-tool");
+        let own = Some(("https://api.example".to_string(), "KEY".to_string()));
+        let given = |live: &mut Live| {
+            let mut c = Command::new("x");
+            live.eyes_env(&mut c);
+            let set = |k: &str| c.get_envs().any(|(n, v)| n == k && v.is_some());
+            assert_eq!(live.eyes, set("TAZUNA_EYES"));
+            (set("TAZUNA_EYES"), set("TAZUNA_BLIND"))
+        };
+        for (on, blind, provider, profile, alone, mode, want) in [(true, Some(true), &own, Profile::Repo, false, "live", (true, true)), (true, Some(true), &own, Profile::Chat, false, "live", (true, true)), (true, Some(false), &own, Profile::Repo, false, "live", (false, false)),
+            (false, Some(true), &own, Profile::Repo, false, "live", (false, false)), (true, Some(true), &None, Profile::Repo, false, "live", (false, false)), (true, Some(true), &own, Profile::Repo, true, "live", (false, false)), (true, Some(true), &own, Profile::Repo, false, "headless", (false, false)),
+            (true, None, &own, Profile::Repo, false, "live", (true, false))] {
+            crate::see::looks(on, blind);
+            (live.provider, live.profile, live.alone, live.mode) = (provider.clone(), profile, alone.then(|| "all".into()), mode);
+            assert_eq!(given(&mut live), want, "{on} {blind:?} {provider:?} {profile:?} {alone} {mode}");
+        }
+        // what a message with a picture in it says then: the stand-in runs, as if it were the own loop's
+        (live.provider, live.alone, live.mode) = (None, None, "live");
+        std::fs::write(dir.join("shot.png"), b"\x89PNG\r\n\x1a\nx").unwrap();
+        live.send_typed("hello").unwrap();
+        stub::started(&dir);
+        let over = |live: &mut Live| { stub::feed(live, json!({"type": "result", "subtype": "success", "is_error": false, "result": "ok", "total_cost_usd": 0.01})); live.poll(); };
+        over(&mut live);
+        let sent = |w: &str| (0..200).any(|_| std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains(w)) || { std::thread::sleep(Duration::from_millis(10)); false });
+        let pictures = || std::fs::read_to_string(dir.join("stdin")).unwrap().matches(r#""type":"image""#).count();
+        live.provider = own.clone();
+        for (on, blind, note, images) in [(true, Some(true), true, 0), (true, None, false, 1), (false, Some(true), false, 2)] {
+            crate::see::looks(on, blind);
+            live.eyes = live.looks();
+            let words = format!("what is in @shot.png ? {on} {blind:?}");
+            live.send_typed(&words).unwrap();
+            assert!(sent(&words), "{words}");
+            assert_eq!((sent(&format!("{words}\\n\\n[shot.png did not come along: you take no pictures.")) == note, pictures()), (true, images), "{words}");
+            over(&mut live);
+        }
+        // one that sends a picture back is known from then on, whatever its list says
+        crate::see::looks(true, None);
+        assert!(live.sees().is_none() && !live.sent_back());
+        stub::feed(&live, json!({"type": "system", "subtype": "images_dropped", "message": "x"}));
+        live.poll();
+        assert!(live.sees() == Some(false) && live.sent_back());
+        // what a look cost is the conversation's, by what it was for
+        live.tx.send((live.generation, Msg::Page(json!({"heard": {"cost": 0.02, "model": "m", "via": "X", "mode": "see"}})))).unwrap();
+        assert!(live.poll().iter().any(|(_, e)| e["type"] == "harness_heard" && e["what"] == "see"));
+        crate::see::looks(false, None);
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
     }

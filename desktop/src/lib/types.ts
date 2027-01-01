@@ -104,7 +104,7 @@ export function demoBilling() {
  * billed that are not in it; `unknownCalls`: calls whose cost is not known, not in it either */
 export type Meta = { /** when the reply ended, Unix ms */ endedAt?: number; cost: number | null; tokens: number; in?: number; cached?: number; out?: number; cachedPct?: number; secs: number; calls?: Call[]; billing?: Billing; subCalls?: number;
   estimate?: boolean; uncounted?: number; unknownCalls?: number;
-  /** what recordings listened to on the way cost, by who was paid: in `cost`, in none of `calls`, and paid on a plan too */ heard?: [string, number][];
+  /** what recordings listened to on the way cost, by who was paid: in `cost`, in none of `calls`, and paid on a plan too */ heard?: [who: string, cost: number, /** "see": a picture looked at, "make": something made, else a recording listened to */ what?: string][];
   /** what subagents on other models cost (`/build`), by who was paid, and whether that is a plan (not billed): as `heard` */ helped?: [string, number, boolean][];
   /** on a provider that names neither who answered nor the cost: what the balance went down by, or its cheapest price (`rest_next`: the rest is in the next turn's) */ basis?: "balance" | "at_least" | "rest_next";
   /** the turn compacted the conversation: all it did ("only": a /compact), or beside its other work ("also": claude's or
@@ -180,7 +180,7 @@ export type Usage = { contextPct: number; contextUsed: string; contextMax: strin
   threadCost: number; threadTurns: number; cachedPct: number; saved: number; today: number; todayTurns: number; todaySeries: number[];
   /** SubRouter's balance in dollars, where a key is set */
   balance?: number | null };
-export type Session = { model: string; effort: string; mode: string; branch: string; changed: number; lastCost: number };
+export type Session = { model: string; effort: string; mode: string; branch: string; changed: number; lastCost: number; /** its model sent a picture back: it takes none */ blind?: boolean };
 
 // how a maker writes its own name; a short word in UPPER is an acronym (a quantisation, "vision-language")
 const BRAND: Record<string, string> = { deepseek: "DeepSeek", gpt: "GPT", glm: "GLM", qwen: "Qwen", gemini: "Gemini", gemma: "Gemma", grok: "Grok",

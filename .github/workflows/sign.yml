@@ -66,7 +66,7 @@ jobs:
               if newer "$out" "$v"; then echo "installed apps go on to $out, which is out already"; else gh release upload desktop-latest files/latest.json --clobber; fi ;;
             *)
               (cd files && sha256sum tazuna-*.tar.gz tazuna-*.zip > SHA256SUMS.txt)
-              python3 packaging/render.py --version "$v" --checksums files/SHA256SUMS.txt --out files/pkg
+              python3 packaging/render.py --version "$v" --checksums files/SHA256SUMS.txt --out files/pkg --release-date "$(date -u +%Y-%m-%d)"
               tar -czf files/winget-manifests.tar.gz -C files/pkg/winget .
               gh release upload "$TAG" files/SHA256SUMS.txt files/pkg/homebrew/tazuna.rb files/winget-manifests.tar.gz --clobber
               out=$(gh release list --exclude-drafts --exclude-pre-releases --limit 40 --json tagName -q '.[].tagName' | sed -n 's/^v//p' | sort -V | tail -1)

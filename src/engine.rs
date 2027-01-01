@@ -550,6 +550,12 @@ pub fn serve(args: &[String]) -> Result<()> {
     if std::env::var_os("TAZUNA_NO_TOOLS").is_some() {
         fns.clear();
     }
+    // a model that looks at pictures for this one (see.rs), where live.rs says that it takes none or may not: a chat has it too
+    if std::env::var_os("TAZUNA_EYES").is_some() {
+        let t = crate::see::tool();
+        fns.push(json!({"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["inputSchema"]}}));
+        EYES.store(true, Ordering::Relaxed);
+    }
     let spawn = fns.iter().any(|t| t["function"]["name"] == "agent").then(|| spawner(&url, &key_env, sub_key, &model, api)).flatten();
     if spawn.is_none() {
         fns.retain(|t| t["function"]["name"] != "agent");
@@ -569,6 +575,7 @@ pub fn serve(args: &[String]) -> Result<()> {
                  "context_window_full": window.map(|w| w.0)}));
     let send_reasoning = reasoning_back(&url, &model);
     let as_text = AsText::new(&url, &model);
+    let blind = std::env::var_os("TAZUNA_BLIND").is_some();
     let mut loop_ = Loop {
         call,
         api,
@@ -582,7 +589,8 @@ pub fn serve(args: &[String]) -> Result<()> {
             .chain(resumed.map(|r| r.1.msgs).unwrap_or_default()).collect(),
         marks,
         max_out: CHAT_MAX_OUT.get().copied(),
-        saved: Saved::at(&session),
+        // (one question and no conversation, see.rs: nothing of it is kept)
+        saved: if std::env::var_os("TAZUNA_UNSAVED").is_some() { None } else { Saved::at(&session) },
         // esc and ctrl-c reach a command while it runs, not only once it has ended (0.4.10)
         server: crate::mcp::Server::new(cwd).with_page().with_read_dedupe().with_stop(Arc::new(stop_pending)),
         hub,
@@ -596,8 +604,8 @@ pub fn serve(args: &[String]) -> Result<()> {
         as_text,
         mistral: host(&url) == "api.mistral.ai",
         cache_key: std::env::var_os("TAZUNA_NO_CACHE_KEY").is_none(),
-        // Devin's wire carries text alone (devin.rs)
-        drop_images: crate::models::sign_in_of(&key_env).is_some_and(|l| l.api == "devin"),
+        // Devin's wire carries text alone (devin.rs); TAZUNA_BLIND: its provider's list says that the model takes none (live.rs)
+        drop_images: blind || crate::models::sign_in_of(&key_env).is_some_and(|l| l.api == "devin"),
         billed: Billed::default(),
         routes,
         plan,
@@ -608,6 +616,8 @@ pub fn serve(args: &[String]) -> Result<()> {
         comp: Compaction { at: compact_at, window: if own_window.is_some() { known } else { window }, before, unread, ..Default::default() },
         out: Box::new(|e: &Value| emit(e)),
     };
+    // (pictures it was shown by a model before this one)
+    if blind { strip_images(&mut loop_.msgs); }
     // the session's own engine: its streamed replies reach the screen as they come (not the explorer's server or `ask`)
     STREAM_TO_UI.store(true, std::sync::atomic::Ordering::Relaxed);
     loop {
@@ -2622,7 +2632,7 @@ impl Loop {
                 Err(e) if !self.drop_images && refused_images(&format!("{e:#}")) && strip_images(&mut self.msgs) => {
                     self.drop_images = true;
                     self.rewritten();
-                    (self.out)(&json!({"type": "system", "subtype": "images_dropped", "message": format!("{e:#}")}));
+                    (self.out)(&json!({"type": "system", "subtype": "images_dropped", "message": format!("{e:#}"), "eyes": EYES.load(Ordering::Relaxed)}));
                     continue;
                 }
                 // the route failed for good (a refusal, or 3 failed tries while another route waits): the same turn on the next
@@ -2924,8 +2934,11 @@ impl Loop {
                             Some(h) => h.call(&input),
                             None => ("MCP is off: the user turns it on with /mcp on".to_string(), true),
                         },
-                        Permit::Allow(input) if matches!(name.as_str(), "browser" | "hear" | "make" | crate::team::PLAN) && self.tools.iter().any(|t| t["function"]["name"] == name.as_str()) => match self.in_tazuna(&name, &input, rx) {
-                            Some(r) => told_with(&r, results.len(), self.drop_images, &mut pictures),
+                        Permit::Allow(input) if matches!(name.as_str(), "browser" | "hear" | "see" | "make" | crate::team::PLAN) && self.tools.iter().any(|t| t["function"]["name"] == name.as_str()) => match self.in_tazuna(&name, &input, rx) {
+                            Some(mut r) => {
+                                if self.drop_images && EYES.load(Ordering::Relaxed) { as_files(&mut r) }
+                                told_with(&r, results.len(), self.drop_images, &mut pictures)
+                            }
                             None => {
                                 self.not_run(&parsed[k..], results);
                                 worked.set(true);
@@ -3615,7 +3628,7 @@ impl Loop {
         let (system, tools, mode) = if read_only(input) {
             (EXPLORE_PROMPT.to_string(), read_only_tools(), "explore".to_string())
         } else {
-            let tools = self.tools.iter().filter(|t| !matches!(t["function"]["name"].as_str(), Some("agent" | "mcp" | "browser" | "hear" | "make" | "plan" | "helper"))).cloned().collect();
+            let tools = self.tools.iter().filter(|t| !matches!(t["function"]["name"].as_str(), Some("agent" | "mcp" | "browser" | "hear" | "see" | "make" | "plan" | "helper"))).cloned().collect();
             (format!("{}{SUBAGENT_RULE}", self.system), tools, self.mode.clone())
         };
         let (api, model, effort, price, max_out, session) = (self.api, self.model.clone(), self.effort.clone(), self.price, self.max_out, format!("{}-{id}", self.session));
@@ -3997,7 +4010,7 @@ fn told_with(r: &Value, at: usize, blind: bool, pictures: &mut Vec<(usize, Value
     let mut images = r["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "image").peekable();
     let failed = r["isError"] == true;
     if images.peek().is_some() && blind {
-        return (format!("{text}\n{BLIND}"), failed);
+        return (format!("{text}\n{}", not_shown()), failed);
     }
     pictures.extend(images.map(|i| (at, json!({"type": "image", "source": {"type": "base64", "media_type": i["mimeType"], "data": i["data"]}}))));
     (text.to_string(), failed)
@@ -4007,6 +4020,29 @@ fn told_with(r: &Value, at: usize, blind: bool, pictures: &mut Vec<(usize, Value
 const PICTURES: &str = "[the pictures you just read]";
 /// Said to the model where a picture it read is left out: its line alone would have it believe it had seen it.
 const BLIND: &str = "[not shown: this model takes no pictures. Work on the file in bash instead, with an image library or OCR]";
+/// The same where another model looks at pictures for it (see.rs), and what follows a typed message whose picture was left out.
+const BLIND_SEES: &str = "[not shown: you take no pictures. `see` tells you what it shows]";
+const LEFT_OUT: &str = "[the picture itself was left out: you take none. `see` tells you what it shows, by its path]";
+/// Whether there is one.
+static EYES: AtomicBool = AtomicBool::new(false);
+
+fn not_shown() -> &'static str {
+    if EYES.load(Ordering::Relaxed) { BLIND_SEES } else { BLIND }
+}
+
+/// The pictures of a page (browse.rs) as files of this user's alone, their paths after the words: `see` is given a path.
+fn as_files(r: &mut Value) {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let dir = std::env::temp_dir().join(format!("tazuna-shown-{}", std::process::id()));
+    let mut at = vec![];
+    for i in r["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "image") {
+        let Some(b) = i["data"].as_str().and_then(crate::browse::unbase64) else { continue };
+        let p = dir.join(format!("{}.{}", NEXT.fetch_add(1, Ordering::Relaxed), if i["mimeType"] == "image/png" { "png" } else { "jpg" }));
+        let _ = crate::platform::private_dir(&dir, true);
+        if crate::platform::private_file(&p, true).and_then(|mut f| std::io::Write::write_all(&mut f, &b)).is_ok() { at.push(p.display().to_string()) }
+    }
+    if let (false, Some(t)) = (at.is_empty(), r["content"][0]["text"].as_str()) { r["content"][0]["text"] = json!(format!("{t}\nAs a file: {}", at.join(", "))) }
+}
 
 /// Every image part out of the history (for a route that takes none), those in tool results too; true where one was, so
 /// the call is worth sending again, false where the refusal was about something else.
@@ -4017,7 +4053,7 @@ fn strip_images(msgs: &mut [Value]) -> bool {
             for b in blocks.iter_mut().filter(|b| b["type"] == "tool_result") {
                 if let Value::Array(inner) = &mut b["content"] && inner.iter().any(image_block) {
                     inner.retain(|b| !image_block(b));
-                    inner.push(json!({"type": "text", "text": BLIND}));
+                    inner.push(json!({"type": "text", "text": not_shown()}));
                     stripped = true;
                 }
             }
@@ -4025,8 +4061,10 @@ fn strip_images(msgs: &mut [Value]) -> bool {
             blocks.retain(|b| !image_block(b));
             if blocks.len() != before {
                 stripped = true;
-                if let Some(b) = blocks.first_mut().filter(|b| b["text"] == PICTURES) {
-                    b["text"] = json!(BLIND);
+                match blocks.iter_mut().find(|b| b["text"].is_string()) {
+                    Some(b) if b["text"] == PICTURES => b["text"] = json!(not_shown()),
+                    Some(b) if EYES.load(Ordering::Relaxed) => b["text"] = json!(format!("{}\n\n{LEFT_OUT}", b["text"].as_str().unwrap_or_default())),
+                    _ => {}
                 }
             }
         }
@@ -8565,7 +8603,7 @@ session: "s".into(),
         let mut l = asking_loop("default", &std::env::temp_dir(), ev.clone(), Some((tx, answer)));
         let input = json!({"do": [{"do": "look"}]});
         assert!(matches!(l.permit("browser", &input, &rx, false), Permit::Allow(_)) && !asks("plan", "browser") && !asks("handoff", "browser"));
-        assert!(["hear", "make"].iter().all(|t| !asks("default", t) && !asks("plan", t) && !asks("acceptEdits", t)));
+        assert!(["hear", "see", "make"].iter().all(|t| !asks("default", t) && !asks("plan", t) && !asks("acceptEdits", t)));
         let r = l.in_tazuna("browser", &input, &rx).unwrap();
         let sent = ev.borrow().iter().find(|e| e["type"] == "control_request").cloned().unwrap();
         assert!(sent["request"]["subtype"] == "mcp_message" && sent["request"]["message"]["params"]["arguments"] == input && sent["request"]["server_name"] == crate::browse::SERVER, "{sent}");
@@ -8573,6 +8611,13 @@ session: "s".into(),
         assert_eq!(told_with(&r, 3, false, &mut pictures), ("looked".into(), false));
         assert!(pictures.len() == 2 && pictures[1].0 == 3 && pictures[1].1["source"]["data"] == "ag==");
         assert_eq!(told_with(&r, 3, true, &mut vec![]).0, format!("looked\n{BLIND}"));
+        // where another model looks at pictures for it (see.rs): each is a file, and its path is said
+        let mut files = r.clone();
+        as_files(&mut files);
+        let said = files["content"][0]["text"].as_str().unwrap().to_string();
+        let paths: Vec<&str> = said.strip_prefix("looked\nAs a file: ").unwrap().split(", ").collect();
+        assert!(paths.len() == 2 && paths.iter().zip([b"i", b"j"]).all(|(p, b)| std::fs::read(p).unwrap() == b && p.ends_with(".png")), "{said}");
+        paths.iter().for_each(|p| std::fs::remove_file(p).unwrap());
         assert_eq!(told_with(&json!({"content": [{"type": "text", "text": "no"}], "isError": true}), 0, false, &mut vec![]), ("no".into(), true));
         // a recording to listen to goes the same way (hear.rs)
         let (tx, rx) = std::sync::mpsc::channel();

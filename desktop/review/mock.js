@@ -235,13 +235,14 @@ const PROVIDERS = [["SubRouter", "subrouter.ai", "sk-..."], ["Mortera", "mortera
     const keep = (o) => { if (window.__UNSAVED__) K.unsaved = window.__UNSAVED__; else Object.assign(K, o); return null; };
     if (cmd === "op" && args.msg.op === "route") return keep({ route: args.msg.on });
     if (cmd === "op" && args.msg.op === "recall") return keep({ recall: args.msg.on });
-    // who listens (src/lib/hearing.ts): a model is played a test sound first; through Mortera it never arrives (`__EARS_MS__`: how long)
-    if (cmd === "op" && args.msg.op === "ears") {
+    // who listens to recordings (Settings, Models by job; src/lib/making.ts): a model is played a test sound first; through Mortera
+    // it never arrives (`__EARS_MS__`: how long it takes). The jobs go out as that begins and once it is over, as the core's do
+    if (cmd === "op" && args.msg.op === "jobs" && args.msg.job === "hear") {
       window.__SENT__.push([cmd, args]);
-      const E = window.__EARS__, again = () => T.invoke("op", { tid: args.tid, msg: { op: "settings" } });
-      if (args.msg.on !== undefined) { E.on = args.msg.on; again(); return null; }
-      const r = E.routes.find((x) => x.id === args.msg.pick); E.trying = r.id; again();
-      setTimeout(() => { E.trying = null; r.tried = /mortera:gpt/.test(r.id) ? "silent" : "heard"; if (r.tried === "heard") E.pick = r.id; again(); }, window.__EARS_MS__ ?? 1600); return null;
+      const E = window.__EARS__, again = () => T.emit("tazuna-view", { tid: args.tid, msg: { type: "jobs", jobs: window.__JOBS__() } }); delete E.failed;
+      if (!args.msg.pick) { E.pick = null; again(); return null; }
+      const m = E.models.find((x) => x.id === args.msg.pick); E.trying = m.id; again();
+      setTimeout(() => { delete E.trying; if (/mortera:gpt/.test(m.id)) { m.says = "the test sound never reached it"; E.failed = { name: m.name, via: m.via, why: m.says }; } else E.pick = m.id; again(); }, window.__EARS_MS__ ?? 1600); return null;
     }
     if (cmd === "op" && args.msg.op === "keep_warm") return keep({ keep_warm: args.msg.on });
     if (cmd === "op" && args.msg.op === "firecrawl") return keep({ firecrawl: args.msg.on });
@@ -254,7 +255,7 @@ const PROVIDERS = [["SubRouter", "subrouter.ai", "sk-..."], ["Mortera", "mortera
     // reasoning as text where a provider drops it: "auto" (the default), "off" or "on"
     if (cmd === "op" && args.msg.op === "reasoning_as_text") { window.__REASONING_AS_TEXT__ = args.msg.value; return null; }
     if (cmd === "op" && args.msg.op === "settings") { setTimeout(() => T.emit("tazuna-view", { tid: args.tid, msg: { type: "settings", version: "0.1.176", data_any: kept.data_any, route: kept.route, spend_cap: kept.spend_cap, spent_24h: kept.spent_24h, unsaved: kept.unsaved ?? null, keys_error: kept.keys_error ?? null, model_blocked: !!kept.model_blocked,
-      ears: window.__EARS__ === undefined ? null : JSON.parse(JSON.stringify(window.__EARS__)), recall: kept.recall ?? true, keep_warm: kept.keep_warm ?? true, pause_at_limit: kept.pause_at_limit ?? false, firecrawl: window.__OLD_CORE__ ? undefined : kept.firecrawl ?? true, autocompact: window.__AUTOCOMPACT__ ?? null, reasoning_as_text: window.__REASONING_AS_TEXT__ ?? "auto", providers: PROVIDERS } }), window.__SETTINGS_MS__ ?? 20); delete K.unsaved; return null; }
+      jobs: window.__EARS__ && window.__JOBS__(), recall: kept.recall ?? true, keep_warm: kept.keep_warm ?? true, pause_at_limit: kept.pause_at_limit ?? false, firecrawl: window.__OLD_CORE__ ? undefined : kept.firecrawl ?? true, autocompact: window.__AUTOCOMPACT__ ?? null, reasoning_as_text: window.__REASONING_AS_TEXT__ ?? "auto", providers: PROVIDERS } }), window.__SETTINGS_MS__ ?? 20); delete K.unsaved; return null; }
     // a sign-in: ChatGPT through the browser, then its welcome; Copilot and SuperGrok show their code and wait there
     if (cmd === "op" && args.msg.op === "login" && PROVIDERS.find((x) => x.name === args.msg.provider)?.sign_in) {
       const p = PROVIDERS.find((x) => x.name === args.msg.provider), say = (o, ms = 20) => setTimeout(() => T.emit("tazuna-view", { tid: args.tid, msg: { type: "signin", provider: p.name, ok: null, first: false, ...o } }), ms);
@@ -1150,12 +1151,9 @@ T.invoke = async (cmd, args) => {
 })();
 // a model that listens for one that cannot hear (src/lib/hearing.ts): who can, and a conversation "h1" of the project with what
 // was heard: window.__HEARING__.moment("listening" | "done" | "failed"). The sounds are made here, as `heard_data` gives them.
-window.__EARS__ = { on: false, pick: null, trying: null, routes: [
-  { id: "subrouter:gpt-6-3-astra", name: "GPT-6.3 Astra", via: "SubRouter", price: 0.0002, tried: null, score: [31, 32] },
-  { id: "antseed:gpt-6.3-astra", name: "GPT-6.3 Astra", via: "Antseed", price: 0.0002, tried: null, score: [31, 32] },
-  { id: "mortera:gemini-helium", name: "Gemini Helium", via: "Mortera", price: 0.0008, tried: null, score: [26, 32] },
-  { id: "mortera:gemini-4-argon", name: "Gemini 4 Argon", via: "Mortera", price: 0.003, tried: null, score: [23, 32] },
-  { id: "mortera:gpt-6.3-astra", name: "GPT-6.3 Astra", via: "Mortera", price: 0.001, tried: null }] };
+window.__EARS__ = { id: "hear", pick: null, models: [["subrouter:gpt-6-3-astra", "GPT-6.3 Astra", "SubRouter", 0.0002, 31], ["antseed:gpt-6.3-astra", "GPT-6.3 Astra", "Antseed", 0.0002, 31], ["mortera:gpt-6.3-astra", "GPT-6.3 Astra", "Mortera", 0.001],
+  ["mortera:gemini-helium", "Gemini Helium", "Mortera", 0.0008, 26], ["mortera:gemini-4-argon", "Gemini 4 Argon", "Mortera", 0.003, 23]].map(([id, name, via, price, n]) => ({ id, name, via, price, unit: "a recording", ...(n && { says: `${n} of 32 details right in our test` }) })) };
+window.__JOBS__ = () => JSON.parse(JSON.stringify({ ask_from: null, list: [window.__EARS__] }));
 (() => { const T = window.__TAURI_INTERNALS__; if (!T?.cbs) return; const inv = T.invoke.bind(T), emit = T.emit.bind(T);
   const P = "/Users/x/api-gateway", now = Math.floor(Date.now() / 1000), u = (i, w, c, o) => ({ input: i, cache_write: w, cache_read: c, output: o });
   // [from Hz, to Hz, begins, lasts, fades] one after the other or together, square as an old console's

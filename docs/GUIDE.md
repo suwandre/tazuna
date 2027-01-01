@@ -144,8 +144,18 @@ works through the open items of a `TODO.md` in the folder.
 - **A server or another command** a subagent leaves running in the background ends with the subagent. One on Claude waits up to three minutes for it before it reports.
 - **`/rewind` in the terminal app** puts back files that Claude changed, not those of subagents on other models. The desktop app puts back both.
 
-Which model does what is up to you: **Settings → Subagents**, or typed, as in `/subagents auto`. There are a reader, a worker and a reviewer, one list for when Claude leads and one for other
+Until the plan is there, the same place says **Reading the project first, then the plan**: in a large project that can take a few minutes.
+
+Which model does what is up to you: **Settings → Models by job → Subagents**, or typed, as in `/subagents auto`. There are a reader, a worker and a reviewer, one list for when Claude leads and one for other
 models, and roles you add yourself. A frontier model can lead while a cheap or free one works: `/subagents worker mortera-cloud`. A provider that isn't on your trusted list gets no code, as everywhere in tazuna.
+
+**When a role runs.** The reader and the worker run where the work needs them. For the reviewer and the roles you add, you say when, in the same place or typed (`/subagents tester when end`):
+
+- **When it helps**: the lead decides. That is the default.
+- **At the end of every build**: always once, when everything is put together. The lead repairs what it finds.
+- **Only when you ask**: name it in your message, as in "use the tester".
+
+The lead reads this with its job. No extra call checks whether it is time for a role.
 
 Without `/build` nothing changes: the model you picked does everything itself. **Auto** in the same place gives every new conversation its subagents; the lead then decides when a job is big enough.
 In our tests subagents made big jobs faster on Claude, and seldom better. On other models one good model alone did best.
@@ -233,6 +243,22 @@ Claude, GPT and most others put out text only, but they can write a script that 
 - MP3, WAV, OGG, FLAC, M4A and AIFF play, up to 64 MB. MIDI files do not: ask for a WAV.
 - In a chat on another computer it plays here too, up to 16 MB, once both have 0.37.0. The phone only names it.
 
+### Let a model that sees look
+
+Claude, GPT and most new models see pictures. A few, such as GLM 5.3, take words alone: a screenshot you attach never reaches them. Choose a model that sees, and it looks for them and writes down what is there, with the text in it word for word.
+
+| Where | How |
+| --- | --- |
+| Desktop | **Settings → Models by job → What a picture shows**. Or attach a picture: the line under it says who looks at it and what that costs, or lets you pick somebody |
+| Terminal | `/see` shows the models, `/see 1` picks the first, `/see find haiku` searches, `/see off` ends it |
+
+- **It reads a test picture first**, five digits nobody knows before. Some providers take a picture and lose it on the way, and the model describes one all the same. Only one that reads the digits is picked.
+- Every model of your providers that may see is listed, also Claude on your plan and models on your own servers. Where no list says whether one sees, that stands on it. How many take no pictures, and so are not listed, stands at the end.
+- **It is never asked where it isn't needed**: a model that sees looks for itself, and its chats are not told of this. While it is off it costs nothing.
+- Only the picture and your agent's question go to that model. In the desktop app the step in the answer has the picture, what was asked and what came back; the receipt says what it cost and who was paid.
+- **It can miss a detail**, and the agent is told so. For exact colours or positions a model that sees for itself is the better choice.
+- `tazuna see FILE ["your question"]` does the same by hand.
+
 ### Let a model that hears listen
 
 Claude and most other models take text and pictures, no sound. Asked "does this jump sound right?", they can only read the numbers of the file. Choose a model that hears, and it listens for them and writes down what it hears and when:
@@ -242,7 +268,7 @@ It is **off until you choose who listens**, because a recording then goes to tha
 
 | Where | How |
 | --- | --- |
-| Desktop | **Settings → General → Listen to recordings**, then pick one of the models your providers have |
+| Desktop | **Settings → Models by job → How something sounds**, then pick one of the models your providers have |
 | Terminal | `/listen` shows them, `/listen 1` picks the first, `/listen off` ends it |
 
 Picking one plays it a test sound first: some providers say their model takes sound and lose it on the way, and the model answers all the same. Only one that heard the test sound is chosen. SubRouter, Antseed, Mortera and OpenRouter have models that hear; GPT-6.3 Astra

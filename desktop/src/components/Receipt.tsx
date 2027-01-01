@@ -33,10 +33,15 @@ export const nearOf = (...ts: { estimate?: boolean; basis?: Meta["basis"] }[]): 
 export const priceSaid = (cost: number | null, near?: Near, exact = false) => (cost == null ? "not known" : `${near === "at least" ? "at least " : near ? "about " : ""}${(exact ? usdExact : usd)(cost)}`);
 
 type Aside = Pick<Meta, "heard" | "helped" | "billing">;
-/** What was paid beside a turn's own model, to whom and for what: listeners (a recording listened to, lib/hearing.ts) and
+/** What each was paid for: as the sum says it, and as a row's name. */
+const ASIDE: Record<string, [string, string]> = { hear: ["listening", "Listening to a recording"], see: ["looking at pictures", "Looking at a picture"], make: ["what was made", "What was made"] };
+const asideFor = (what?: string) => ASIDE[what ?? "hear"] ?? ASIDE.hear;
+/** What was paid beside a turn's own model, to whom and for what: models asked for one job (Settings, Models by job) and
  * subagents on other models (`/build`). In its cost, never the plan's nor its own provider's part, and no call of its own. */
-const besides = (t: Aside): [who: string, n: number, what: "listening" | "subagents"][] =>
-  [...(t.heard ?? []).map(([w, n]) => [w, n, "listening"] as [string, number, "listening"]), ...(t.helped ?? []).filter((h) => !h[2]).map(([w, n]) => [w, n, "subagents"] as [string, number, "subagents"])];
+const besides = (t: Aside): [who: string, n: number, what: string][] =>
+  [...(t.heard ?? []).map(([w, n, what]) => [w, n, asideFor(what)[0]] as [string, number, string]), ...(t.helped ?? []).filter((h) => !h[2]).map(([w, n]) => [w, n, "subagents"] as [string, number, string])];
+/** All it was for, said once each: "for listening and for subagents". */
+export const asideSaid = (t: Aside) => [...new Set(besides(t).map(([, , what]) => `for ${what}`))].join(" and ");
 /** Subagents on a plan under a model that is paid for: at API prices, not billed. (Under one on the plan they are the plan's
  * part as its own calls are.) */
 const plansToo = (t: Aside) => (t.billing?.plan === true ? [] : (t.helped ?? []).filter((h) => h[2]));
@@ -46,7 +51,7 @@ export const asideOf = (t: Aside) => besides(t).reduce((a, [, n]) => a + n, 0) +
 /** A turn's cost without that: what the plan or its provider had of it. */
 export const ownOf = (t: Aside & Pick<Meta, "cost">) => (t.cost == null ? null : Math.max(0, t.cost - asideOf(t)));
 /** What it went to, as a row's name. */
-const asideName = (t: Aside) => [t.heard?.length ? "Listening to a recording" : "", asideOf(t) > (t.heard ?? []).reduce((a, [, n]) => a + n, 0) ? "Subagents" : ""].filter(Boolean).join(", ") || "Subagents";
+const asideName = (t: Aside) => [...new Set((t.heard ?? []).map(([, , what]) => asideFor(what)[1])), asideOf(t) > (t.heard ?? []).reduce((a, [, n]) => a + n, 0) ? "Subagents" : ""].filter(Boolean).join(", ") || "Subagents";
 
 /** Why a total is "about" or not known, and what is not in it: calls whose cost is not known, tries the provider may have
  * billed. */
@@ -176,6 +181,8 @@ function demoPictures(t: (cost: number | null, billing?: Billing, more?: Partial
   must("a free one's bars are its times", chat([{ ...turn(0, "a"), secs: 30 }, turn(0, "b")]).rows.map((r) => r.part).join(), "0.5,1");
   const long = chat(Array.from({ length: 30 }, () => turn(0.1, "x")));
   const ears = says(m({ cost: 0.1748, heard: [["SubRouter", 0.0002]], billing: plan }));
+  const eyes = m({ cost: 0.1748, heard: [["SubRouter", 0.0002], ["Mortera", 0.0009, "see"], ["Mortera", 0.01, "make"]], helped: [["X", 0.01, false]], billing: plan });
+  must("what each was for", [says(eyes).rows[2].name, asideSaid(eyes), asideSaid(m({ cost: 1, heard: [["A", 0.1, "see"], ["B", 0.1, "see"]] }))].join("|"), "Listening to a recording, Looking at a picture, What was made, Subagents|for listening and for looking at pictures and for what was made and for subagents|for looking at pictures");
   must("one that listened", [ears.rows.length, ears.rows[2].name, ears.rows[2].cells.join(""), ears.total?.cells[3], ears.said[2]].join("|"), "3|Listening to a recording|$0.00020|$0.175|At Claude’s API prices. On the Claude plan, not billed");
   const crew = says(m({ cost: 0.1846, helped: [["SubRouter", 0.01, false]], billing: plan })), both = says(m({ cost: 0.1846, heard: [["X", 0.004]], helped: [["Claude", 0.006, true]], billing: { plan: false, provider: "Mortera" } }));
   must("one with subagents", [crew.rows[2].name, crew.rows[2].cells.join(""), crew.said[2], both.rows[2].name, both.rows[2].cells.join(""), both.said[2]].join("|"), "Subagents|$0.01|At Claude’s API prices. On the Claude plan, not billed|Listening to a recording, Subagents|$0.01|Paid to Mortera");

@@ -4,24 +4,29 @@
 import { createContext } from "react";
 import { matchesWords, usd } from "./types";
 
-export type JobId = "picture" | "video" | "music" | "voice" | "write" | "hear" | "watch" | "near" | "decide" | "plan" | "build" | "check";
+export type JobId = "picture" | "video" | "music" | "voice" | "write" | "see" | "hear" | "watch" | "near" | "decide";
 /** A model that can do a job: what one of `unit` costs there in dollars (0: free, null: its list does not say); `last`: what
  * one cost the last time, where no list says it; `edits`: whether it can also change what is there; `change`: what that costs,
  * where it is another price; `needs`: it only changes, and has to be given a picture; `says`: what to know before it is picked;
  * `off`: why it cannot be. */
 export type JobModel = { id: string; name: string; via: string; price: number | null; unit: string; best?: boolean; about?: string; last?: number; edits?: boolean; change?: number | null; needs?: boolean; says?: string; off?: string; /** a voice's model that names no voices: it reads in its own */ unnamed?: boolean };
-export type Job = { id: JobId; pick: string | null; models: JobModel[] };
+/** `trying`: the one a picture or a sound is being tried on before it is taken; `failed`: the last one that did not pass;
+ * `blind`: how many of your models cannot do it and are not listed. */
+export type Job = { id: JobId; pick: string | null; models: JobModel[]; trying?: string | null; failed?: { name: string; via?: string; why: string } | null; blind?: number };
 /** `ask_from`: what it asks you before, in dollars (0: always, null: never). `kept`: the files made so far, and their folder. */
 export type Jobs = { ask_from: number | null; list: Job[]; kept?: { files: number; bytes: number; dir: string } };
 
 export const JobsCtx = createContext<Jobs | null>(null);
 export const jobOf = (jobs: Jobs | null | undefined, id: JobId) => jobs?.list.find((j) => j.id === id);
 export const modelOf = (job: Job | undefined) => job?.models.find((m) => m.id === job.pick);
+/** Picked, and shown or played something first: it is taken only if it gets that right. */
+export const tryingOf = (job: Job | undefined) => (job?.trying ? job.models.find((m) => m.id === job.trying) : undefined);
+export const trySaid = (job: Job, m: JobModel) => (job.id === "hear" ? `Playing ${m.name} a test sound` : `Showing ${m.name} a test picture`);
 
 /** The jobs whose models the box can ask by itself, in the model picker's order; what each is called, and what to write for it. */
 export type MakeId = "picture" | "video" | "music" | "voice";
 export const MAKES: MakeId[] = ["picture", "video", "music", "voice"];
-export const JOB_NAME: Record<JobId, string> = { picture: "Pictures", video: "Video", music: "Music and sounds", voice: "Voices", write: "Speech to text", hear: "How something sounds", watch: "Screen recordings", near: "Search by meaning", decide: "Yes or no", plan: "Plans", build: "Builds", check: "Checks" };
+export const JOB_NAME: Record<JobId, string> = { picture: "Pictures", video: "Video", music: "Music and sounds", voice: "Voices", write: "Speech to text", see: "What a picture shows", hear: "How something sounds", watch: "Screen recordings", near: "Search by meaning", decide: "Yes or no" };
 export const WRITE_IT: Record<MakeId, string> = { picture: "Describe the picture", video: "Describe the video", music: "Describe the music or the sound", voice: "Write what is read aloud" };
 /** A model picked at the box for making things: what is written there goes to it, until the one you talk to is picked again. */
 export type Making = { job: MakeId; model: string };
@@ -43,6 +48,12 @@ export function groupsOf(job: Job, now: string | null, q = "", chip = "All"): [s
   // (a name typed in full comes first, and its provider: Enter takes the first row, and "Transcribe 2" is not "Transcribe 2 Nano")
   const typed = (m: JobModel) => (f && !m.off && m.name.toLowerCase() === f.toLowerCase() ? 0 : 1), first = (r: JobModel[]) => Math.min(...r.map(typed));
   return [...(cur ? [["Current", [cur]] as [string, JobModel[]]] : []), ...(best.length ? [["Suggested", best] as [string, JobModel[]]] : []), ...[...by].map(([v, r]) => [v, r.sort((a, b) => typed(a) - typed(b) || (cost(a) === cost(b) ? 0 : cost(a) - cost(b)))] as [string, JobModel[]]).sort(([, a], [, b]) => first(a) - first(b))];
+}
+/** The first `n` rows of them; a group that is cut says how many it has. */
+export function firstOf(groups: [string, JobModel[]][], n: number): [string, JobModel[], number?][] {
+  const out: [string, JobModel[], number?][] = [];
+  for (const [t, r] of groups) { if (n <= 0) break; out.push([t, r.slice(0, n), r.length]); n -= r.length; }
+  return out;
 }
 
 export type MadeKind = "picture" | "video" | "music" | "voice" | "written" | "watched";
@@ -165,5 +176,6 @@ export function demo() {
   is([paid([0.02], [0.005]), paid([0, true]), paid([0.02], [0, true]), paid([0]), paidSaid({ ...m, takes: [] }), paidSaid({ ...m, late: 2 }), paidSaid({ ...m, takes: [], late: 2 })], ["$0.025", "price not said", "$0.02 and more", "free", "nothing paid", "$0.025 so far", ""], "what it cost");
   is([directAbout(null).length, directAbout({ ask_from: 0, list: [job] })], [0, [["/image", "Make pictures, straight from the image model"]]], "the commands there are");
   is([noteOf("/transcribe my call.m4a "), noteOf("/transcribe \"a b.wav\""), noteOf("/transcribe"), noteOf("/transcribe "), noteOf("/transcribed x"), noteOf("write /transcribe x"), noteOf("")], ["my call.m4a", "a b.wav", "", "", null, null, null], "what is written down");
+  const two: [string, JobModel[]][] = [["A", [job.models[0], job.models[0], job.models[0]]], ["B", [job.models[0]]]]; is([firstOf(two, 2), firstOf(two, 4), firstOf(two, 3)].map((g) => g.map(([t, r, n]) => [t, r.length, n])), [[["A", 2, 3]], [["A", 3, 3], ["B", 1, 1]], [["A", 3, 3]]], "the first rows of a long list, and how many there are");
   console.log("making ok");
 }

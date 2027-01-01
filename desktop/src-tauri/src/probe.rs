@@ -1,7 +1,7 @@
 //! The app asked over stdin, for tests (bench/browser/window.mjs); in no build that goes out (the feature `probe`). A line in
 //! is one request with its `id`, a line out its answer or an event of the window. Requests: `act` (what the agent does on the
 //! page), `win` (what the window asks of it), `raw` (a script in the page), `js` (one in the window), `keys` (who has the
-//! keyboard), `at` (where the window lies on the screen), `hand` (Windows: the pointer and the keys, as from the user's), `shot`
+//! keyboard), `silent` (macOS: that nothing of it is heard), `at` (where the window lies on the screen), `hand` (Windows: the pointer and the keys, as from the user's), `shot`
 //! (macOS: a picture of the window, which is not in sight there).
 use crate::web;
 use serde_json::{json, Value};
@@ -47,6 +47,8 @@ fn one(app: &tauri::AppHandle, m: &Value) {
         });
         return;
     }
+    #[cfg(target_os = "macos")]
+    if m["silent"] == true { return silent(&main, id); }
     #[cfg(target_os = "macos")]
     if let Some(file) = m["shot"].as_str() { return shot(&main, id, file.to_string()); }
     let r = if let Some(code) = m["raw"].as_str() {
@@ -145,7 +147,8 @@ fn hand(w: &tauri::WebviewWindow, m: &Value) -> Result<Value, String> {
     if done { Ok(json!(true)) } else { Err("Windows took no input".into()) }
 }
 
-/// On the Mac the window is never in sight of who works there: no picture of the screen has it, no click reaches it.
+/// On the Mac the window is never in sight of who works there: no picture of the screen has it, no click reaches it. Nor is it
+/// heard: checks that press Play, or open a page that sounds, beeped out of the user's Mac for days (2027-01-01).
 #[cfg(target_os = "macos")]
 fn unseen(app: &tauri::App) {
     let _ = app.handle().set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -160,7 +163,18 @@ fn unseen(app: &tauri::App) {
         n.orderBack(None);
     }
     // (its page goes on as if it were seen)
-    let _ = w.with_webview(|p| unsafe { let _: () = objc2::msg_send![&*(p.inner() as *const objc2::runtime::AnyObject), _setWindowOcclusionDetectionEnabled: false]; });
+    let _ = w.with_webview(|p| unsafe { let v = &*(p.inner() as *const objc2::runtime::AnyObject); let _: () = objc2::msg_send![v, _setWindowOcclusionDetectionEnabled: false]; let _: () = objc2::msg_send![v, _setPageMuted: 1isize]; });
+}
+
+/// What WebKit says of the sound of the window and of each page in it (1: none of it is heard; -1: it does not say).
+#[cfg(target_os = "macos")]
+fn silent(main: &tauri::WebviewWindow, id: Value) {
+    let _ = main.with_webview(move |p| {
+        // SAFETY: the web view is alive, and this is the main thread; the getter is asked for first
+        let own: isize = unsafe { let v = &*(p.inner() as *const objc2::runtime::AnyObject); let has: bool = objc2::msg_send![v, respondsToSelector: objc2::sel!(_mediaMutedState)]; if has { objc2::msg_send![v, _mediaMutedState] } else { -1 } };
+        let all = [vec![own], web::silent()].concat();
+        say(json!({"id": id, "ok": all}));
+    });
 }
 
 #[cfg(target_os = "macos")]
