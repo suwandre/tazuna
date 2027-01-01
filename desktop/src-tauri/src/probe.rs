@@ -12,10 +12,16 @@ fn say(v: Value) {
     println!("{v}");
 }
 
+/// What the window is told of its page, as it is sent and in that order: a listener here gets it later, or after a newer one,
+/// when something else is sent at the same moment (tauri keeps it back then; what goes to the window it never does).
+pub fn told(is: &Value) {
+    say(json!({"event": "tazuna-browser", "is": is}));
+}
+
 pub fn start(app: &tauri::App) {
     #[cfg(target_os = "macos")]
     unseen(app);
-    for n in ["tazuna-browser", "tazuna-browser-still", "tazuna-browser-open", "tazuna-browser-saved", "menu", "tazuna-view"] {
+    for n in ["tazuna-browser-still", "tazuna-browser-open", "tazuna-browser-saved", "menu", "tazuna-view"] {
         app.listen_any(n, move |e| {
             let is: Value = serde_json::from_str(e.payload()).unwrap_or_default();
             if n != "tazuna-view" { return say(json!({"event": n, "is": is})); }

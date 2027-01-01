@@ -227,7 +227,10 @@ fn tell(app: &AppHandle, tid: &str) {
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let page = app.state::<Web>().tab(tid, |t| told(t, &kept()));
-    let _ = app.emit_to("main", "tazuna-browser", json!({"tid": tid, "page": page}));
+    let is = json!({"tid": tid, "page": page});
+    #[cfg(feature = "probe")]
+    crate::probe::told(&is);
+    let _ = app.emit_to("main", "tazuna-browser", is);
 }
 
 /// Whose the page is from now on, and what is done on it.
