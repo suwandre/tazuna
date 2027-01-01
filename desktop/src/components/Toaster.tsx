@@ -58,7 +58,7 @@ export function Toaster() {
       // the middle of what it stands over, whole inside the window
       const under = page ?? review ?? (r?.width ? r : document.querySelector("main")?.getBoundingClientRect()), half = (stack.current?.offsetWidth ?? 0) / 2;
       // beside a page in the Browser tab, not on it: it is over all the window draws. The middle is that part's then
-      const web = page || review ? undefined : document.querySelector("[data-web]")?.getBoundingClientRect(), beside = web && web.left > 440 ? Math.round(innerWidth - web.left) : 0;
+      const tab = document.querySelector("[data-web]"), web = page || review || !tab || getComputedStyle(tab).visibility === "hidden" ? undefined : tab.getBoundingClientRect(), beside = web && web.left > 440 ? Math.round(innerWidth - web.left) : 0;
       const centre = (innerWidth - beside) / 2, room = Math.max(0, centre - 8 - half);
       setAside(beside); setFree(room);
       setMid(under ? Math.round(Math.min(room, Math.max(-room, under.left + under.width / 2 - centre))) : 0);
