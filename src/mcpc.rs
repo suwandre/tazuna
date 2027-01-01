@@ -877,7 +877,19 @@ pub struct Hub {
 impl Hub {
     /// Connects every server at once (each within the setup time), so a server that is down costs 30 s, not more.
     pub fn connect() -> Hub {
-        let list = servers();
+        Self::connect_with(true, vec![])
+    }
+
+    /// Connects the user's configured servers (when `include_user`) plus any per-session `extra` servers.
+    pub fn connect_with(include_user: bool, extra: Vec<(String, Value)>) -> Hub {
+        let mut list = if include_user { servers() } else { vec![] };
+        for (name, spec) in extra {
+            if let Some(slot) = list.iter_mut().find(|(n, _)| *n == name) {
+                slot.1 = spec;
+            } else {
+                list.push((name, spec));
+            }
+        }
         let results: Vec<(String, Result<(Client, Vec<Value>)>)> = std::thread::scope(|s| {
             let started: Vec<_> = list.iter().map(|(n, spec)| (n.clone(), s.spawn(move || Client::connect(n, spec).and_then(|mut c| c.tools().map(|t| (c, t)))))).collect();
             started.into_iter().map(|(n, h)| (n, h.join().unwrap_or_else(|_| Err(anyhow!("the connection crashed"))))).collect()

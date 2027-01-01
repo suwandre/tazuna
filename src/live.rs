@@ -1326,6 +1326,8 @@ pub struct Live {
     pub user_settings: bool,
     /// `--connectors`: the user's MCP servers and claude.ai connectors without the rest of ~/.claude (repo profile).
     pub connectors: bool,
+    /// Per-session MCP config file (e.g. from ACP `session/new` `mcpServers`), private 0600, deleted on Drop.
+    pub extra_mcp: Option<PathBuf>,
     /// Claude Code's Artifact tool (claude.ai artifacts: read, open), switched on by the CLI's own CLAUDE_CODE_ARTIFACT once
     /// the conversation holds an artifact link: its tools cost ~13.5k tokens a request, and print mode leaves them out, so
     /// a linked doc was out of reach and the docs connector refused it ("this kind of conversation cannot reach it",
@@ -1383,6 +1385,18 @@ impl Live {
         Self::at(model, effort, "")
     }
 
+    /// A session rooted in `cwd` (e.g. an ACP session) without changing the process working directory.
+    pub fn in_cwd(cwd: PathBuf, model: &str, effort: &str) -> Result<Self> {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let end = format!("-acp-{}", N.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
+        Self::at_in(cwd, model, effort, &end)
+    }
+
+    #[cfg(test)]
+    pub fn cwd(&self) -> &Path {
+        &self.cwd
+    }
+
     /// A helper's conversation (team.rs) on `who`.
     pub fn helper(who: &crate::team::Who, id: &str) -> Result<Self> {
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -1396,7 +1410,10 @@ impl Live {
 
     /// `end`: the end of its recording's name, for one of several conversations of this process.
     fn at(model: &str, effort: &str, end: &str) -> Result<Self> {
-        let cwd = std::env::current_dir()?;
+        Self::at_in(std::env::current_dir()?, model, effort, end)
+    }
+
+    fn at_in(cwd: PathBuf, model: &str, effort: &str, end: &str) -> Result<Self> {
         let data = data_dir()?;
         let sessions = data.join("sessions");
         std::fs::create_dir_all(&sessions)?;
@@ -1542,6 +1559,7 @@ impl Live {
             data_any: false,
             user_settings: false,
             connectors: false,
+            extra_mcp: None,
             artifacts: std::env::var_os("CLAUDE_CODE_ARTIFACT").is_some(),
             instructions_used: (0, Vec::new()),
             verifying: false,
@@ -4987,6 +5005,10 @@ impl Live {
             if self.connectors {
                 cmd.env("TAZUNA_MCP", "1");
             }
+            cmd.env_remove("TAZUNA_MCP_EXTRA");
+            if let Some(p) = &self.extra_mcp {
+                cmd.env("TAZUNA_MCP_EXTRA", p);
+            }
             // the `earlier` tool (recall.rs, recap.rs), for this conversation only: never one inherited
             for k in EARLIER_VARS {
                 cmd.env_remove(k);
@@ -5268,6 +5290,9 @@ impl Live {
         if let Some(c) = self.connectors.then(crate::mcpc::claude_config).flatten() {
             cmd.arg("--mcp-config").arg(c);
         }
+        if let Some(p) = &self.extra_mcp {
+            cmd.arg("--mcp-config").arg(p);
+        }
         // the repo profiles have Claude Code's tools, not the lean ones: a server with the `earlier` tool alone
         if alone && !earlier.is_empty() {
             let exe = std::env::current_exe().context("locating the tazuna binary")?;
@@ -5401,6 +5426,9 @@ impl Drop for Live {
     fn drop(&mut self) {
         for d in [self.diag_dir.take(), self.pause_dir.take()].into_iter().flatten() {
             let _ = std::fs::remove_dir_all(d);
+        }
+        if let Some(p) = self.extra_mcp.take() {
+            let _ = std::fs::remove_file(p);
         }
         // (a helper's too: what it cost so far is in no other log)
         if !self.quiet() || self.helper.is_some() {
