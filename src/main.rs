@@ -17,12 +17,14 @@
 //!   tazuna --loop [FLAGS]                      # build TODO.md items one by one
 //!   tazuna <recording.jsonl> [--design zen|cockpit] [--speed 3]   # replay a recorded session
 //!   tazuna --log [N] | --verdict good|bad | --label-git           # run log and outcome labels
+//!   tazuna acp [FLAGS]                         # ACP v1 stdio agent server for editors/IDEs
 //!   tazuna upgrade [VERSION] | rollback [VERSION] | subrouter [--apply]
 //!
 //! Designs: zen (default) and cockpit (ctrl-t switches; 2 and 3 still work as aliases).
 //! Live sessions are saved to ~/.local/share/tazuna/sessions/ and replay like any recording.
 //! Run `tazuna --help-all` for all benchmark, subagent, and experiment flags.
 
+mod acp;
 mod devin;
 mod diag;
 mod pause;
@@ -554,6 +556,35 @@ fn main() -> Result<()> {
     if std::env::args().nth(1).as_deref() == Some("app-server") {
         platform::drop_strays();
         return app_server(&parse(std::env::args().skip(2).collect())?);
+    }
+    if std::env::args().nth(1).as_deref() == Some("acp") {
+        platform::drop_strays();
+        let a = parse(std::env::args().skip(2).collect())?;
+        if let Some((url, _)) = &a.provider {
+            check_data(url, a.data_any)?;
+        }
+        if let Some((_, url)) = a.explorer.as_deref().and_then(|e| e.split_once('@')) {
+            check_data(url, a.data_any)?;
+        }
+        return acp::serve(acp::Config {
+            model: a.model,
+            effort: a.effort,
+            provider: a.provider,
+            price: None,
+            mode: a.mode,
+            profile: a.profile,
+            trust: a.trust,
+            user_settings: a.user_settings,
+            connectors: a.connectors,
+            data_any: a.data_any,
+            verify: a.verify,
+            diagnostics: a.diagnostics,
+            test_scope: a.test_scope,
+            project_instructions: a.project_instructions,
+            explorer: a.explorer,
+            explorer_key_env: a.explorer_key_env,
+            bash_cap: a.bash_cap,
+        });
     }
     if std::env::args().nth(1).as_deref() == Some("route-check") {
         // `tazuna route-check < messages.jsonl`: each message's code signals (bench/suite/route-messages.jsonl)

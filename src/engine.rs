@@ -532,8 +532,19 @@ pub fn serve(args: &[String]) -> Result<()> {
     let max_out = CHAT_MAX_OUT.get().copied().or_else(|| own_window.as_ref().and_then(|_| own_room(window)));
     let (usable, compact_at) = limits(window, api, max_out);
     let mut fns = tool_list(&mode, std::env::var_os("TAZUNA_NO_WEB").is_none());
-    // the user's MCP servers (`/mcp on`, 0.1.80): one tool for all of them, the same all session
-    let hub = std::env::var_os("TAZUNA_MCP").is_some().then(crate::mcpc::Hub::connect);
+    // the user's MCP servers (`/mcp on`, 0.1.80) and/or per-session ACP servers (`TAZUNA_MCP_EXTRA`): one tool for all of them
+    let extra_mcp: Vec<(String, Value)> = std::env::var_os("TAZUNA_MCP_EXTRA")
+        .map(|p| {
+            // SAFETY: read before any tool command runs; remove so agent commands never see the temp file path
+            unsafe { std::env::remove_var("TAZUNA_MCP_EXTRA") };
+            crate::mcpc::read_json(std::path::Path::new(&p))["mcpServers"]
+                .as_object()
+                .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
+    let user_mcp = std::env::var_os("TAZUNA_MCP").is_some();
+    let hub = (user_mcp || !extra_mcp.is_empty()).then(|| crate::mcpc::Hub::connect_with(user_mcp, extra_mcp));
     fns.extend(hub.as_ref().and_then(|h| h.tool()));
     // the chat profile (TAZUNA_NO_TOOLS): the model alone, as a chat app sends it
     if std::env::var_os("TAZUNA_NO_TOOLS").is_some() {
