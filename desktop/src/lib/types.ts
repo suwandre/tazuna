@@ -32,6 +32,8 @@ export type Project = { name: string; path?: string;
  * the model said between steps (`said`: its `text`, a quiet line in the fold; only prose after the last step is the answer). */
 export type ToolStep = {
   verb: string; target: string; detail?: string; secs: number; ok: boolean; running?: boolean;
+  /** when a running one began, Unix ms (newer cores) */
+  since?: number;
   /** cut off when its reply was stopped: it has no result */
   stopped?: boolean;
   /** you said no to it: neither done nor failed (its result is the sentence written for the model, not shown) */
