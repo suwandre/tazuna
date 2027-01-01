@@ -324,7 +324,8 @@ impl Page {
             head += &format!("{k}: {v}\r\n");
         }
         head += if upgrade { "connection: Upgrade\r\n\r\n" } else { "connection: close\r\n\r\n" };
-        (&*s).write_all(head.as_bytes())?;
+        // (refused there at once, this does not go out any more: `back` says so then. It ended here, and the page stayed empty)
+        let _ = (&*s).write_all(head.as_bytes());
         // (what else the browser says: the rest of the request, a websocket; when it goes away, so does this)
         // (`r` reads by a handle of its own, and that has its own patience on Windows)
         r.get_ref().set_read_timeout(None)?;
