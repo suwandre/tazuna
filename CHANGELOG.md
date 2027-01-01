@@ -28,6 +28,7 @@ In the desktop app:
 In both apps:
 
 - **Your settings for `/build`'s subagents and for who listens to recordings are saved whole.** They were emptied and then written; another chat that read them in that instant found none, and what it saved itself next was all that was left.
+- **`tazuna upgrade` leaves a tazuna from Homebrew or WinGet alone** and names the command that updates it; `--force` replaces it all the same.
 
 Measured (2027-01-01) on a Mac, optimized builds, 5,814 models in the list, a message sent right behind three readings of it, median of 7:
 
