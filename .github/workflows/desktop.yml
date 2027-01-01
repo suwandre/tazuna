@@ -98,6 +98,8 @@ jobs:
         run: |
           app=desktop/src-tauri/target/release/bundle/macos/tazuna.app
           codesign --verify --deep --strict "$app"
+          codesign -d --entitlements - "$app" 2>/dev/null | grep -q com.apple.security.device.audio-input || { echo "it could not use the microphone"; exit 1; }
+          plutil -extract NSMicrophoneUsageDescription raw "$app/Contents/Info.plist"
           req=$(codesign -d -r- "$app" 2>&1 | tail -1)
           echo "$req"
           [ -z "$MAC_CERT" ] || echo "$req" | grep -q 'identifier "dev.tazuna.desktop" and certificate leaf' || { echo "not signed with tazuna's certificate"; exit 1; }

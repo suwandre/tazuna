@@ -211,7 +211,7 @@ Pick a speech to text model once. Then you can speak instead of typing, and a ca
 - **A recording in a message**: your agent can't hear, so it has the recording written down first and then answers. The line in the box says by whom and for how much before you send.
 - On the card each line plays from where it was said. Click **Speaker 1** to say who that is: the name then stands in every line, and your agent knows it too. **Put in the project** saves it as text, or as subtitles (`.srt`).
 - **Models differ.** Some say when each line was said and who spoke, some only the words. tazuna shows what the model told and makes nothing up. Any of them can mishear a word.
-- Long recordings are cut at quiet moments and go in pieces. A card's player stops at about 15 minutes for now; the text is whole.
+- Long recordings are cut at quiet moments and go in parts. Each part counts its speakers anew, so one person can be there twice: give both the same name. A card's player stops at about 15 minutes for now; the text is whole.
 - On Windows and Linux `ffmpeg` is needed for a format your model does not take, for recordings too long for one piece, and for films.
 - **What it costs** goes by the length, from nothing to about a dollar an hour. What you speak and your recordings go to that model's provider. Your spoken messages are not kept; a recording's text lies in `~/.local/share/tazuna/made`.
 - OpenRouter, SubRouter, Mortera, Cheaper Inference, Mistral and Qwen Cloud's Token Plan have such models. Those for live talk alone are listed too, and cannot be picked.

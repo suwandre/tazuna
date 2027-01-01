@@ -227,7 +227,7 @@ function Written({ id, m, path }: { id: string; m: Made; path?: string }) {
         {who.map((_, w) => <span key={w} className="flex items-baseline gap-1">{w > 0 && w === who.length - 1 && <span>and</span>}{names === w
           ? <input autoFocus aria-label={`Who is speaker ${w + 1}`} defaultValue={who[w]} placeholder={`Speaker ${w + 1}`} maxLength={60} onBlur={(e) => name(w, e.target.value)} onKeyDown={(e) => { if (e.nativeEvent.isComposing) return; if (e.key === "Escape") e.currentTarget.value = who[w]; if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); e.stopPropagation(); e.currentTarget.blur(); } }} className="tz-word w-[110px]" />
           : <span className="whitespace-nowrap"><button type="button" onClick={() => setNames(w)} title="Say who this is: the name goes in every line" className="tz-word cursor-text">{saidBy(w, who)}</button>{w < who.length - 2 && ","}</span>}</span>)}
-        {who.every((x) => !x) && names == null && <span className="text-faint">(click a name to say who it is)</span>}
+        {who.every((x) => !x) && names == null && <span className="text-faint">{m.parts ? `(it went in ${m.parts} parts, so one person can be here twice: click a name to say who it is)` : "(click a name to say who it is)"}</span>}
       </div>}
       <ol className={`max-h-[320px] overflow-auto px-2 pb-2 ${several ? "" : "border-t border-line-soft pt-2"}`}>
         {lines.map(([t, w, text], i) => {

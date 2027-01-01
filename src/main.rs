@@ -506,7 +506,7 @@ fn main() -> Result<()> {
         let last = std::sync::Arc::new(std::sync::Mutex::new(serde_json::Value::Null));
         let keep = last.clone();
         let (said, failed) = make::call(&json!({"kind": "text", "from": [path]}), &place, &|_| Ok(true), &|| false, std::sync::Arc::new(move |mut v| if v["made"].is_object() { *keep.lock().unwrap() = v["made"].take() }));
-        if failed { eprintln!("{}", said[0]["text"].as_str().unwrap_or_default()) } else { println!("{}", make::words(&last.lock().unwrap())) }
+        if failed { eprintln!("{}", said[0]["text"].as_str().unwrap_or_default().replace("The user can pick", "You can pick")) } else { println!("{}", make::words(&last.lock().unwrap())) }
         std::process::exit(i32::from(failed));
     }
     if std::env::args().nth(1).as_deref() == Some("automations") {

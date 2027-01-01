@@ -59,7 +59,7 @@ export type Made = { kind: MadeKind; title: string; by: string; via?: string; st
   /** where the agent means to put it, and what is there now: the file of `takes[at[0]].files[at[1]]` */
   put?: string; at?: [number, number] | null;
   /** the words a voice says; a recording's lines, each with when it begins and who speaks (`who` names them) */
-  words?: string; /** (-1: it was not said when, or by whom) */ lines?: [at: number, who: number, text: string][]; who?: string[]; secs?: number; /** where its text was put in the project */ saved?: string; /** what it goes by: files' paths, a recording's own */ given?: string[];
+  words?: string; /** (-1: it was not said when, or by whom) */ lines?: [at: number, who: number, text: string][]; who?: string[]; secs?: number; /** where its text was put in the project */ saved?: string; /** what it goes by: files' paths, a recording's own */ given?: string[]; /** how many parts a long one went in, where each counts its speakers anew */ parts?: number;
   /** a recording that was watched: of how many pictures these are */
   of?: number; tokens?: number };
 
