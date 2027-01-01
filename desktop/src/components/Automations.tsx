@@ -262,7 +262,8 @@ type Decide = Extract<OnlyIf, { kind: "decide" }>;
 function Sentence({ d, set, talk, models, places, onModels, asked }: { asked?: Automation["month"]["asked"]; d: Draft; talk?: Draft["talk"]; set: (p: Partial<Draft>) => void; models: Models | null; places: Place[]; onModels: () => void }) {
   const w = d.when, git = d.dir !== null && places.find((p) => p.path === d.dir)?.git !== false;
   const choice = models?.choices.find((c) => c.model === d.model && (c.url ?? null) === (d.url ?? null)), when = (p: Partial<When>) => set({ when: { ...w, ...p } as When });
-  const small = modelOf(jobOf(useContext(JobsCtx), "decide"));
+  // (no core has this job yet: the choice is there once one does, since Settings has nothing to pick before)
+  const judge = jobOf(useContext(JobsCtx), "decide"), small = modelOf(judge);
   const only = d.only_if?.kind ?? "every", may = MAYS.find(([m]) => m === d.may)!;
   return (
     <div className="border-t border-line-soft px-5 pb-4 pt-3">
@@ -282,7 +283,7 @@ function Sentence({ d, set, talk, models, places, onModels, asked }: { asked?: A
           onPick={(k) => set({ only_if: k === "every" ? null : k === "commits" ? { kind: "commits" } : k === "decide" ? (d.only_if?.kind === "decide" ? d.only_if : { kind: "decide", command: "", question: "" }) : d.only_if?.kind === "command" ? d.only_if : { kind: "command", command: "" } })}
           options={[{ v: "every", label: "Always" }, { v: "commits", label: "Only if there are new commits", about: "Since its last run. Otherwise skipped, at no cost", off: git ? undefined : "Only in a Git repository" },
             { v: "command", label: "Only if a command succeeds", about: "Your own check, without a model. Otherwise skipped, at no cost" },
-            { v: "decide", label: "Only if a small model says yes", about: small ? `${small.name} reads what is new and answers yes or no, ${priceOf(small).toLowerCase()}. Otherwise skipped` : "It reads what is new and answers yes or no. Otherwise skipped", off: small ? undefined : "Pick a model for “Yes or no” in Settings first" }]} />}</Word></>}
+            ...(!judge && only !== "decide" ? [] : [{ v: "decide" as const, label: "Only if a small model says yes", about: small ? `${small.name} reads what is new and answers yes or no, ${priceOf(small).toLowerCase()}. Otherwise skipped` : "It reads what is new and answers yes or no. Otherwise skipped", off: small ? undefined : "Pick a model for “Yes or no” in Settings first" }])]} />}</Word></>}
         {". "}
         <span className="whitespace-nowrap">It <Word label={<span className={d.may === "all" ? "text-warn" : undefined}>{may[1]}</span>} about="What it may do while nobody is there">{(close) => <Choices<May> value={d.may} onClose={close} width={320} onPick={(m) => set({ may: m })}
           options={MAYS.map(([v, label, about]) => ({ v, label: capital(label), about, tint: v === "all", off: d.dir === null && (v === "copy" || v === "folder") ? "Only in a project" : v === "copy" && !git ? "Only in a Git repository" : undefined }))} />}</Word></span>
