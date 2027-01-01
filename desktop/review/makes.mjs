@@ -46,8 +46,11 @@ Object.assign(PLAY, { DRAW: [[["make", { prompt: "a fox folded from orange paper
   // (what it says once it has seen them: the own loop shows a tool's pictures in a message of their own)
   "the pictures you just read": [[], "There they are. The first reads better when it is small."],
   DEAR: [[["make", { prompt: "a large poster of the forest", title: "Forest poster", count: 4 }]], "All right, that is that."], "Still there": [[], "Still here."], NAP: [[["bash", { command: "sleep 3" }]], "Slept."] });
-const first = s.openWindow(); await until("the core", () => first.view); first.say({ op: "model", ...MODEL }); first.say({ op: "mode", mode: "auto" }); first.say({ op: "send", text: "Which colours suit the start screen?" });
-await until("a chat from before", () => first.blocks.at(-1)?.kind === "done", 20_000); first.p.kill();
+const first = s.openWindow(); await until("the core", () => first.view); first.say({ op: "model", ...MODEL }); first.say({ op: "mode", mode: "auto" });
+// (the lists of models take a while to read: what is sent meanwhile waits for none of them, 2027-01-01)
+let lists = 0; Object.defineProperty(first.heard, "models", { set: () => { lists += first.blocks.some((b) => b.kind === "prompt") ? 0 : 1; } });
+for (let i = 0; i < 5; i++) first.say({ op: "models" }); first.say({ op: "send", text: "Which colours suit the start screen?" });
+await until("a chat from before", () => first.blocks.at(-1)?.kind === "done", 20_000); ok("a message does not wait for the model lists asked for before it", lists < 5, `${lists} came first`); first.p.kill();
 const { p, shot, opened, has, box, side, over } = await windowOn(s), card = () => p.locator("[data-made=picture]").last(), btn = (n) => card().getByRole("button", { name: n });
 const send = async (t) => { await box.fill(t); await box.press("Enter"); }, there = (n) => card().getByRole("radio", { name: /^Picture/ }).count().then((k) => k === n);
 

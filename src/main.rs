@@ -2236,6 +2236,8 @@ fn app_server(a: &Args) -> Result<()> {
     let mut model_lists = ModelLists::default();
     let (stale, lists) = models::lists_to_refresh(labels::dir().ok().as_deref(), |var| models::key(var).is_some());
     model_lists.refresh(lists, stale, &tx);
+    let rows = Rows::new(&tx, || app_catalog().ok());
+    let mut rows_came: Vec<serde_json::Value> = vec![];
     // the model servers on this machine, at each start (a refused port answers at once); claude's login, for the pickers
     std::thread::spawn(|| {
         models::refresh_local();
@@ -2968,23 +2970,17 @@ fn app_server(a: &Args) -> Result<()> {
                                     // a model server on this machine started or stopped since
                                     std::thread::spawn(move || if models::refresh_local() { let _ = tx.send(json!({"type": "tazuna_lists"})); });
                                 }
-                                let cs = app_catalog()?;
+                                // the window's saved pick waited for this list: it is taken before anything sent after it
                                 if let Some(r) = model_restore.take_if(|r| r.completed_by(&cmd)) {
-                                    model_restore = restore_saved_model(&mut live, &mut s, &cs, r.request, &model_lists.pending);
+                                    model_restore = restore_saved_model(&mut live, &mut s, &app_catalog()?, r.request, &model_lists.pending);
                                 }
-                                if let Some((t, e)) = follow_price(&mut live, &s, &cs) {
-                                    s.apply(&e, t);
-                                }
-                                // each row says why it cannot be picked from the same settings files: read once for all of them
-                                let (rows, cautions) = models::reading_once(|| app_models(&cs, &live, model_restore.is_none()));
-                                let catalogs = model_lists.said(&models::configured_lists(Some(&dir), has_key));
-                                // a Claude switch in a long conversation re-reads it without the cache: said before the user picks
-                                let rebuild = rebuild_text(&s).filter(|_| live.provider.is_none());
-                                let mut o = out.lock();
-                                let servers = model_servers::summaries(&dir);
-                                let _ = writeln!(o, "{}", json!({"type": "models", "choices": rows, "rebuild": rebuild, "cautions": cautions, "catalogs": catalogs, "servers": servers}));
-                                let _ = o.flush();
+                                rows.ask(answers_to.clone(), out.to.get() != Whom::There);
                             }
+                        }
+                        // the catalog those rows are made of has been read (`Rows`): told once the view has gone out
+                        Some("tazuna_rows") => {
+                            rows_came.push(cmd);
+                            continue;
                         }
                         Some("seller_costs" | "seller_facts") => seller_op(cmd, &live, &tx),
                         Some("tazuna_sellers") => {
@@ -3731,6 +3727,27 @@ fn app_server(a: &Args) -> Result<()> {
         } else if changed && last.elapsed() >= Duration::from_millis(50) {
             emit(&s, &untrusted, &live, model_restore.as_ref());
             (changed, last) = (false, Instant::now());
+        }
+        // the picker's rows: what was sent meanwhile is in sight already
+        for who in if changed { vec![] } else { std::mem::take(&mut rows_came) } {
+            let Ok(cs) = rows.read.try_recv() else { continue };
+            let dir = labels::dir()?;
+            if let Some((t, e)) = follow_price(&mut live, &s, &cs) {
+                s.apply(&e, t);
+                changed = true;
+            }
+            // each row says why it cannot be picked from the same settings files: read once for all of them
+            let (choices, cautions) = models::reading_once(|| app_models(&cs, &live, model_restore.is_none()));
+            let catalogs = model_lists.said(&models::configured_lists(Some(&dir), |var: &str| models::key(var).is_some()));
+            // a Claude switch in a long conversation re-reads it without the cache: said before the user picks
+            let rebuild = rebuild_text(&s).filter(|_| live.provider.is_none());
+            let said = json!({"type": "models", "choices": choices, "rebuild": rebuild, "cautions": cautions, "catalogs": catalogs, "servers": model_servers::summaries(&dir)});
+            for to in who["pcs"].as_array().into_iter().flatten() {
+                link.borrow().iter().for_each(|l| l.answer(to, &said.to_string()));
+            }
+            if who["here"] == true {
+                say_line(said);
+            }
         }
         // a command is taken at once, however long the wait. At rest that is all there is to wait for: 50 looks a second at
         // nothing kept each open conversation's process from sleeping (2026-12-28)
@@ -10296,6 +10313,39 @@ impl ModelLists {
     }
 }
 
+/// The catalog behind the window's model rows, read on a thread of its own: some 10 MB of lists, 0.15 s on a Mac and 2 s in
+/// a debug build on Windows, and each list that came in had it read again while what the user sent meanwhile waited its turn
+/// (the card of `/image` came after 3.6 s, 2027-01-01). Asked for more than once while it is being read, it is read once more
+/// for all of them. Each time it is there `tazuna_rows` comes, with who asked: `here` the window, `pcs` other computers.
+struct Rows {
+    asks: std::sync::mpsc::Sender<(Option<serde_json::Value>, bool)>,
+    read: std::sync::mpsc::Receiver<Vec<models::Choice>>,
+}
+
+impl Rows {
+    fn new(tx: &std::sync::mpsc::Sender<serde_json::Value>, catalog: impl Fn() -> Option<Vec<models::Choice>> + Send + 'static) -> Rows {
+        let (asks, asked) = std::sync::mpsc::channel::<(Option<serde_json::Value>, bool)>();
+        let (done, read) = std::sync::mpsc::channel();
+        let tx = tx.clone();
+        std::thread::spawn(move || while let Ok(first) = asked.recv() {
+            let (mut pcs, mut here) = (vec![], false);
+            for (pc, window) in std::iter::once(first).chain(asked.try_iter()) {
+                pcs.extend(pc.filter(|p| !pcs.contains(p)));
+                here |= window;
+            }
+            let Some(cs) = catalog() else { continue };
+            if done.send(cs).is_err() || tx.send(json!({"type": "tazuna_rows", "pcs": pcs, "here": here})).is_err() {
+                return;
+            }
+        });
+        Rows { asks, read }
+    }
+
+    fn ask(&self, pc: Option<serde_json::Value>, here: bool) {
+        let _ = self.asks.send((pc, here));
+    }
+}
+
 /// The price of the provider's model in use, when its list has another by now: an idle conversation's next calls go by it,
 /// and one that has begun says so where it moved by a tenth or more (`from` prices move by the hour: not said).
 fn follow_price(live: &mut live::Live, s: &Session, cs: &[models::Choice]) -> Option<(f64, serde_json::Value)> {
@@ -12826,6 +12876,36 @@ mod tests {
         live.effort = "medium".into();
         let (_, e) = super::apply_choice(&mut live, &c, None).unwrap().unwrap();
         assert!(e["text"].as_str().unwrap_or_default().starts_with("effort: none for the rest"), "{e}");
+    }
+
+    #[test]
+    fn model_rows_asked_for_while_they_are_read_are_read_once_more_for_all_who_asked() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (began, reading) = std::sync::mpsc::channel();
+        let (go, gate) = std::sync::mpsc::channel::<bool>();
+        // (each read waits for the test's word: whether the lists can be read)
+        let rows = super::Rows::new(&tx, move || { began.send(()).unwrap(); gate.recv().unwrap().then(Vec::new) });
+        let came = || { let v: serde_json::Value = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap(); assert!(rows.read.try_recv().is_ok(), "the catalog is there with the word of it"); v };
+        let starts = || reading.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        rows.ask(None, true);
+        starts();
+        for (pc, here) in [(Some(json!(7)), false), (None, true), (Some(json!(9)), false), (Some(json!(7)), true)] {
+            rows.ask(pc, here);
+        }
+        go.send(true).unwrap();
+        assert_eq!(came(), json!({"type": "tazuna_rows", "pcs": [], "here": true}));
+        starts();
+        go.send(true).unwrap();
+        assert_eq!(came(), json!({"type": "tazuna_rows", "pcs": [7, 9], "here": true}), "one read for the four");
+        // only another computer asked: nothing for this window; and a read that failed stops nothing
+        rows.ask(None, true);
+        starts();
+        go.send(false).unwrap();
+        rows.ask(Some(json!(9)), false);
+        starts();
+        go.send(true).unwrap();
+        assert_eq!(came(), json!({"type": "tazuna_rows", "pcs": [9], "here": false}));
+        assert!(reading.try_recv().is_err() && rx.try_recv().is_err(), "nothing was read or said beyond that");
     }
 
     #[test]
