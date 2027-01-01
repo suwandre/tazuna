@@ -31,8 +31,8 @@ const GROUPS: Group[] = [
     ["near", "Search by meaning", "Finds an earlier chat by what it was about, also in other words. What you wrote goes to this model once."],
     ["decide", "Yes or no", "A small check before a big model starts: an automation can run only if the answer is yes."]]],
 ];
-/** The page's parts, as the list on the left names them. */
-export const JOB_PARTS = [SUBAGENTS, ...GROUPS.map(([label]) => label), COST];
+/** The page's parts, as the list on the left names them: those this core has something in. */
+export const partsOf = (jobs: Jobs | null | undefined) => [SUBAGENTS, ...GROUPS.filter(([, , rows]) => rows.some(([id]) => jobOf(jobs, id))).map(([label]) => label), ...(jobs ? [COST] : [])];
 /** Jobs that are on or off, with no model to pick: the one you talk to does them. */
 const SWITCHED = new Set<JobId>(["watch"]);
 function Key({ k }: { k: string }) { return <code className="rounded bg-field px-1 py-px font-mono text-[11px] text-ink-2">{k}</code>; }
@@ -41,7 +41,7 @@ function Pick({ job, name, onPick, onProviders }: { job: Job; name: string; onPi
   const [open, setOpen] = useState(false), now = modelOf(job), trying = tryingOf(job), m = trying ?? now, none = "Off";
   return (
     <span className="flex w-[196px] flex-col items-stretch gap-[3px]">
-      <button type="button" disabled={!!trying} aria-haspopup="dialog" aria-expanded={open} aria-label={`${name}: ${m?.name ?? none}`} onClick={(e) => { e.currentTarget.focus(); /* (WebKit gives a clicked button no focus to come back to) */ setOpen(true); }} className={`${quietButton} flex items-center gap-1.5`}>
+      <button type="button" disabled={!!trying} aria-haspopup="dialog" aria-expanded={open} aria-label={`${name}: ${trying ? "trying " : ""}${m?.name ?? none}`} onClick={(e) => { e.currentTarget.focus(); /* (WebKit gives a clicked button no focus to come back to) */ setOpen(true); }} className={`${quietButton} flex items-center gap-1.5`}>
         <span className={`min-w-0 flex-1 truncate text-left ${m ? "" : "text-muted"}`}>{m?.name ?? none}</span>{trying ? <LoaderCircle size={13} strokeWidth={1.75} className="flex-none animate-spin text-live" /> : <ChevronDown size={13} strokeWidth={1.5} className="flex-none text-faint" />}</button>
       {trying ? <span role="status" aria-label={trySaid(job, trying)} className="tz-fade px-1 text-right text-[11.5px] text-muted">{job.id === "hear" ? "Playing it a test sound" : "Showing it a test picture"}</span> : m && <span className="tz-fade truncate px-1 text-right text-[11.5px] tabular-nums text-faint" title={`through ${m.via}, ${priceOf(m)}`}>{m.price === 0 ? <span className="text-ok">Free</span> : priceOf(m)}</span>}
       {open && <JobDialog job={job} now={job.pick} onPick={onPick} onClose={() => setOpen(false)} onProviders={onProviders} onOff={now && ["Turn off", () => onPick(null)]} />}

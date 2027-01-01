@@ -16,7 +16,7 @@ import { SyncSettings } from "./SyncSettings";
 import { CopyMark, useCopy } from "./Copied";
 import { accentButton, Segmented, Swatches, dialogShell, quietButton, Switch } from "./Controls";
 import { EarsRow } from "./Ears";
-import { JOB_PARTS, JOBS_TAB, JobSettings } from "./Jobs";
+import { JOBS_TAB, JobSettings, partsOf } from "./Jobs";
 import { jobOf } from "../lib/making";
 import { SUBAGENTS, type TeamChange } from "./SubagentSettings";
 import { ClaudeButtons, ClaudeNote, useClaude } from "./Setup";
@@ -121,14 +121,14 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
   // Claude Code: the first of your providers, signed in or how to sign in (core C1; Settings had no row for it)
   const [claude, checkClaude, checkingClaude] = useClaude();
   const [tab, setTabNow] = useState(() => normalizeTab(localStorage.getItem(TAB)));
-  const setTab = (t: string) => { localStorage.setItem(TAB, t); aim.current = null; setPart(JOB_PARTS[0]); setTabNow(t); };
+  const setTab = (t: string) => { localStorage.setItem(TAB, t); aim.current = null; setPart(SUBAGENTS); setTabNow(t); };
   // the models' page has parts, named under it on the left: a click goes to one, and the one that is read is lit. It can be opened
   // on one ("/subagents", the limit under a price: "Models by job/Cost and files")
-  const page = useRef<HTMLDivElement>(null), aim = useRef<string | null>(localStorage.getItem(TAB) === SUBAGENTS ? SUBAGENTS : localStorage.getItem(TAB)?.split("/")[1] ?? null), chosen = useRef(false), [part, setPart] = useState(aim.current ?? JOB_PARTS[0]);
+  const page = useRef<HTMLDivElement>(null), aim = useRef<string | null>(localStorage.getItem(TAB) === SUBAGENTS ? SUBAGENTS : localStorage.getItem(TAB)?.split("/")[1] ?? null), chosen = useRef(false), [part, setPart] = useState(aim.current ?? SUBAGENTS);
   const toPart = (p: string, slow: boolean) => {
     const el = page.current?.querySelector(`[data-part="${p}"]`); if (!el) return false;
     chosen.current = true; setPart(p);
-    if (p === JOB_PARTS[0]) page.current!.scrollTo({ top: 0, behavior: slow ? "smooth" : "auto" }); else el.scrollIntoView({ block: "start", behavior: slow ? "smooth" : "auto" });
+    if (p === SUBAGENTS) page.current!.scrollTo({ top: 0, behavior: slow ? "smooth" : "auto" }); else el.scrollIntoView({ block: "start", behavior: slow ? "smooth" : "auto" });
     return true;
   };
   useEffect(() => { if (tab === JOBS_TAB && aim.current && toPart(aim.current, false)) aim.current = null; });
@@ -330,6 +330,8 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
   subStateRef.current = { reading: !!reading, confirming: !!confirming, asking: !!dropping || reloading != null || askAny, keyFor };
   useEffect(() => {
     const off = core.onSettings((x) => { setSt(x); cameBack(x); });
+    // (one that is tried before it is picked says so as that begins, and how it went)
+    const jobs = core.onJobs((j) => setSt((s) => s && { ...s, jobs: j }));
     const offMcp = core.onMcp((m) => {
       setMcp(m.note && (addAsk.current || dropAsk.current) ? { ...m, note: `Not ${addAsk.current ? "added" : "removed"}: ${m.note}` } : m);
       // off the list, and back on it with its login (the conversation that took it off has them)
@@ -401,7 +403,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
       e.preventDefault(); e.stopPropagation(); close.current();
     };
     window.addEventListener("keydown", esc, true);
-    return () => { for (const o of [off, offMcp, offStatus, offHook, offGallery, offItem, offSign, offSources, offConsole, offExit]) o.then((f) => f()); window.removeEventListener("keydown", esc, true); };
+    return () => { for (const o of [off, jobs, offMcp, offStatus, offHook, offGallery, offItem, offSign, offSources, offConsole, offExit]) o.then((f) => f()); window.removeEventListener("keydown", esc, true); };
   }, []);
   // opened before the conversation's core runs (at a start), the ask is dropped: asked again each second until it answers,
   // as Setup does (it read "Loading…" for good; review 36). `slow`: no answer yet after 4 of them
@@ -546,7 +548,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
               <span>{t}</span>
             </button>
             {t === JOBS_TAB && tab === t && <div role="group" aria-label={`Parts of ${t}`} className="tz-fade mb-1 ml-[17px] flex flex-col border-l border-line-soft pl-[7px]">
-              {JOB_PARTS.filter((p) => st?.jobs || p === SUBAGENTS).map((p) => <button key={p} onClick={() => toPart(p, !matchMedia("(prefers-reduced-motion: reduce)").matches)} aria-current={p === part ? "location" : undefined}
+              {partsOf(st?.jobs).map((p) => <button key={p} onClick={() => toPart(p, !matchMedia("(prefers-reduced-motion: reduce)").matches)} aria-current={p === part ? "location" : undefined}
                 className={`rounded-md px-2 py-[4px] text-left text-[12.5px] hover:bg-hover ${p === part ? "font-medium text-ink" : "text-muted"}`}>{p}</button>)}</div>}
             </Fragment>
           ))}
