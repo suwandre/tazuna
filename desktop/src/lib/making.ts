@@ -4,7 +4,7 @@
 import { createContext } from "react";
 import { matchesWords, usd } from "./types";
 
-export type JobId = "picture" | "video" | "music" | "voice" | "write" | "hear" | "watch" | "near" | "decide" | "plan" | "build" | "check";
+export type JobId = "picture" | "video" | "music" | "voice" | "write" | "see" | "hear" | "watch" | "near" | "decide";
 /** A model that can do a job: what one of `unit` costs there in dollars (0: free, null: its list does not say); `last`: what
  * one cost the last time, where no list says it; `edits`: whether it can also change what is there; `change`: what that costs,
  * where it is another price; `needs`: it only changes, and has to be given a picture; `says`: what to know before it is picked;
@@ -21,7 +21,7 @@ export const modelOf = (job: Job | undefined) => job?.models.find((m) => m.id ==
 /** The jobs whose models the box can ask by itself, in the model picker's order; what each is called, and what to write for it. */
 export type MakeId = "picture" | "video" | "music" | "voice";
 export const MAKES: MakeId[] = ["picture", "video", "music", "voice"];
-export const JOB_NAME: Record<JobId, string> = { picture: "Pictures", video: "Video", music: "Music and sounds", voice: "Voices", write: "Speech to text", hear: "How something sounds", watch: "Screen recordings", near: "Search by meaning", decide: "Yes or no", plan: "Plans", build: "Builds", check: "Checks" };
+export const JOB_NAME: Record<JobId, string> = { picture: "Pictures", video: "Video", music: "Music and sounds", voice: "Voices", write: "Speech to text", see: "What a picture shows", hear: "How something sounds", watch: "Screen recordings", near: "Search by meaning", decide: "Yes or no" };
 export const WRITE_IT: Record<MakeId, string> = { picture: "Describe the picture", video: "Describe the video", music: "Describe the music or the sound", voice: "Write what is read aloud" };
 /** A model picked at the box for making things: what is written there goes to it, until the one you talk to is picked again. */
 export type Making = { job: MakeId; model: string };
