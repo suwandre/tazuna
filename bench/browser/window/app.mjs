@@ -70,7 +70,8 @@ export const say = async (t) => { await js(`${write(BOX, "HTMLTextAreaElement", 
 export const go = (url) => js(`${write(`document.querySelector("[data-address]")`, "HTMLInputElement", url)} b.form.requestSubmit(); return 1`);
 /** The window with one project, started anew; the project opened in it. */
 export const project = async (dir) => {
-  await js(`localStorage.setItem("tazuna.setup", "1"); localStorage.setItem("tazuna.projects", ${JSON.stringify(JSON.stringify([dir]))}); window.__old = true; setTimeout(() => location.reload(), 30); return 1`);
+  // (on the Mac the window before this one left where its notices were dragged to)
+  await js(`localStorage.removeItem("tazuna.toast-offset"); localStorage.setItem("tazuna.setup", "1"); localStorage.setItem("tazuna.projects", ${JSON.stringify(JSON.stringify([dir]))}); window.__old = true; setTimeout(() => location.reload(), 30); return 1`);
   await until(`return !window.__old && document.querySelector("#root")?.childElementCount > 0`, 15000); await later(1500);
   if (!(await is(() => !!tid(), 15000))) { ok("a conversation", false, await text()); await end(); }
 };

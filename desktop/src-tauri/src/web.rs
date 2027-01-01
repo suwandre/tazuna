@@ -50,7 +50,7 @@ struct Tab {
     url: String, title: String, loading: bool, back: bool, forward: bool, failed: String,
     /** "" (you), agent, taken, login, asks (lib/browser.ts, Holder) */ holder: &'static str, doing: String,
     size: String, picking: bool, picks: Vec<Value>, place: Option<Place>, still: bool,
-    /** a picture to stand for the page is on its way (`place`) */ drawing: bool, /** one picture of it at a time (`picture`) */ one: Arc<Mutex<()>>, /** how often it was laid out (`lay`) */ laid: u64, /** the last the window said of its place, by its number */ said: u64,
+    /** a picture to stand for the page is on its way (`place`) */ drawing: bool, /** that picture is kept new (`renew`), and the agent takes its own just now */ renews: bool, looks: bool, /** one picture of it at a time (`picture`) */ one: Arc<Mutex<()>>, /** how often it was laid out (`lay`) */ laid: u64, /** the last the window said of its place, by its number */ said: u64,
     /** pages begun, so that a load that never began one is told as failed */ pages: u64, /** the one of them that came to nothing (`lost`) */ lost: u64, /** the agent's turns on it */ run: u64,
     used: Option<Instant>, view: usize, /** the page's own question answered during a press, and whether to say yes */ asked: Option<Value>, yes: bool, saved: Option<String>, servers: Vec<Value>,
     /** what page/sound.js is called on its pages ("": never listened to), whether each new page has it from its start, and what was heard last; `signed`: the user signed in meanwhile */
@@ -686,7 +686,36 @@ fn cover(app: &AppHandle, tid: &str) -> Result<(), String> {
     if !web.tab(tid, |t| { t.still = t.place.is_some_and(|p| p.covered); t.still }) {
         let _ = app.emit_to("main", "tazuna-browser-still", json!({"tid": tid, "src": null}));
     }
+    renew(app, tid);
     Ok(())
+}
+
+/// The picture that stands for a page shows what the agent does there: a new one twice a second while it works, and a last one
+/// when it is done. (Taken once, it stood for as long as a notice lay on the page: the steps said "clicked", and nothing was
+/// seen to happen, 2027-01-01.) Each holds the page's animations for a moment, so no more than a tenth of the time goes into
+/// them, and none comes between the agent's own.
+fn renew(app: &AppHandle, tid: &str) {
+    let works = |t: &Tab| t.still && t.holder == "agent";
+    if !app.state::<Web>().tab(tid, |t| works(t) && !std::mem::replace(&mut t.renews, true)) { return }
+    let (app, tid) = (app.clone(), tid.to_string());
+    std::thread::spawn(move || {
+        let (web, mut last, mut pause) = (app.state::<Web>(), vec![], Duration::from_millis(500));
+        loop {
+            std::thread::sleep(pause);
+            let (on, still, looks) = web.tab(&tid, |t| { t.renews = works(t); (t.renews, t.still, t.looks) });
+            if still && !looks {
+                let from = Instant::now();
+                if let Some(shot) = picture(&app, &tid, None, 2., true).ok().filter(|s| s.bytes != last) {
+                    let _ = app.emit_to("main", "tazuna-browser-still", json!({"tid": tid, "src": format!("data:image/jpeg;base64,{}", super::base64(&shot.bytes))}));
+                    last = shot.bytes;
+                    // (the page is back meanwhile: as in `cover`)
+                    if !web.tab(&tid, |t| t.still) { let _ = app.emit_to("main", "tazuna-browser-still", json!({"tid": tid, "src": null})); }
+                }
+                pause = Duration::from_millis(500).max(from.elapsed() * 9);
+            }
+            if !on { return }
+        }
+    });
 }
 
 /// One at a time: of two at once Edge puts back after the second what the first had changed for itself, and the page stayed
@@ -774,7 +803,11 @@ pub fn act(app: &AppHandle, tid: &str, m: &Value) -> Result<Value, String> {
         load(app, tid, &url)?;
     }
     lay(app, tid);
-    let mut said = done(app, tid, what, m, run)?;
+    renew(app, tid);
+    if what == "look" { web.tab(tid, |t| t.looks = true); }
+    let said = done(app, tid, what, m, run);
+    if what == "look" { web.tab(tid, |t| t.looks = false); }
+    let mut said = said?;
     if said.is_object() {
         web.tab(tid, |t| {
             t.used = Some(Instant::now());
