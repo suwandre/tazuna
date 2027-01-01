@@ -55,10 +55,22 @@ those run through Claude Code's own CLI, and tazuna then takes [about as much as
 curl -fsSL https://raw.githubusercontent.com/suwandre/tazuna/main/install.sh | sh
 ```
 
+Or with Homebrew:
+
+```sh
+brew install suwandre/tap/tazuna
+```
+
 **Windows**, in PowerShell with [Git for Windows](https://git-scm.com/download/win) installed
 
 ```powershell
 irm https://raw.githubusercontent.com/suwandre/tazuna/main/install.ps1 | iex
+```
+
+Or with WinGet:
+
+```powershell
+winget install suwandre.tazuna
 ```
 
 **Prefer a desktop app?** Get it for macOS, Windows or Linux on the [releases page](https://github.com/suwandre/tazuna/releases): the builds that start with

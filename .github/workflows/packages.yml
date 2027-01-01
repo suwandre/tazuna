@@ -1,0 +1,127 @@
+# Updates downstream package managers (Homebrew tap and WinGet) when a CLI release (vX.Y.Z) is published.
+# Kept separate from sign.yml so publishing tokens never share a job with TAURI_SIGNING_PRIVATE_KEY.
+name: packages
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        type: string
+        required: true
+        description: "CLI release tag to publish (e.g. v0.39.0)"
+permissions:
+  contents: read
+jobs:
+  homebrew:
+    name: Update Homebrew tap
+    if: startsWith(inputs.tag || github.event.release.tag_name, 'v')
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+      GH_REPO: ${{ github.repository }}
+      TAP_REPO: suwandre/homebrew-tap
+    steps:
+      - name: Check Homebrew tap token
+        id: check
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "HOMEBREW_TAP_TOKEN secret is not set; skipping automatic tap push (suwandre/homebrew-tap can still pull via its own workflow)."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Download release formula
+        if: steps.check.outputs.configured == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p pkg
+          gh release download "$TAG" -D pkg -p tazuna.rb --clobber
+          ruby -c pkg/tazuna.rb
+      - name: Checkout Homebrew tap
+        if: steps.check.outputs.configured == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.TAP_REPO }}
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
+      - name: Commit and push Formula/tazuna.rb
+        if: steps.check.outputs.configured == 'true'
+        run: |
+          mkdir -p tap/Formula
+          cp pkg/tazuna.rb tap/Formula/tazuna.rb
+          cd tap
+          if git diff --quiet Formula/tazuna.rb && [ -z "$(git status --porcelain Formula/tazuna.rb)" ]; then
+            echo "Formula/tazuna.rb is already up to date for $TAG"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/tazuna.rb
+          git commit -m "tazuna ${TAG#v}"
+          git push origin HEAD:main
+
+  winget:
+    name: Submit WinGet manifest PR
+    if: startsWith(inputs.tag || github.event.release.tag_name, 'v')
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+      GH_REPO: ${{ github.repository }}
+      FORK_REPO: suwandre/winget-pkgs
+    steps:
+      - name: Check WinGet PR token
+        id: check
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_PR_TOKEN }}
+        run: |
+          if [ -z "$WINGET_TOKEN" ]; then
+            echo "WINGET_PR_TOKEN secret is not set; skipping automatic microsoft/winget-pkgs PR."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Download and verify WinGet manifests
+        if: steps.check.outputs.configured == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p pkg/winget
+          gh release download "$TAG" -D pkg -p winget-manifests.tar.gz --clobber
+          tar -xzf pkg/winget-manifests.tar.gz -C pkg/winget
+          for f in suwandre.tazuna.yaml suwandre.tazuna.installer.yaml suwandre.tazuna.locale.en-US.yaml; do
+            test -s "pkg/winget/$f"
+          done
+      - name: Push branch and open PR to microsoft/winget-pkgs
+        if: steps.check.outputs.configured == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.WINGET_PR_TOKEN }}
+        run: |
+          v="${TAG#v}"
+          branch="tazuna-$v"
+          existing=$(gh pr list --repo microsoft/winget-pkgs --search "suwandre.tazuna $v" --state open --json number -q '.[0].number')
+          if [ -n "$existing" ]; then
+            echo "PR #$existing is already open for suwandre.tazuna $v"
+            exit 0
+          fi
+          gh repo sync "$FORK_REPO" --source microsoft/winget-pkgs --branch master
+          git clone --depth 1 --branch master "https://x-access-token:${GH_TOKEN}@github.com/${FORK_REPO}.git" winget-pkgs
+          cd winget-pkgs
+          git checkout -b "$branch"
+          dest="manifests/s/suwandre/tazuna/$v"
+          mkdir -p "$dest"
+          cp ../pkg/winget/suwandre.tazuna*.yaml "$dest/"
+          git config user.name "suwandre"
+          git config user.email "suwandre@users.noreply.github.com"
+          git add "$dest"
+          git commit -m "Update: suwandre.tazuna version $v"
+          git push --force-with-lease origin "$branch"
+          gh pr create \
+            --repo microsoft/winget-pkgs \
+            --base master \
+            --head "suwandre:$branch" \
+            --title "Update: suwandre.tazuna version $v" \
+            --body "Automated manifest update for tazuna v$v from https://github.com/suwandre/tazuna/releases/tag/$TAG"
