@@ -731,7 +731,7 @@ fn keep_sound(base: &Path, told: &str, wav: &[u8]) {
 /// count it there, not as the conversation's model.
 pub fn log(base: &Path, paid: &Value) {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let line = json!({"ts": now, "cost_usd": paid["cost"], "meta": {"mode": paid["mode"].as_str().unwrap_or("hear"), "model": paid["model"], "provider": paid["via"], "key_env": paid["key_env"], "plan": false, "claude_version": null, "version": env!("CARGO_PKG_VERSION")}});
+    let line = json!({"ts": now, "cost_usd": paid["cost"], "meta": {"mode": paid["mode"].as_str().unwrap_or("hear"), "model": paid["model"], "provider": paid["via"], "key_env": paid["key_env"], "plan": paid["plan"] == true, "claude_version": paid["claude_version"], "version": env!("CARGO_PKG_VERSION")}});
     let _ = crate::runlog::append(&base.join("runs.jsonl"), &line.to_string());
 }
 

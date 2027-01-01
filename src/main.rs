@@ -70,6 +70,7 @@ mod behave;
 mod beside;
 mod browse;
 mod hear;
+mod see;
 mod make;
 mod sound;
 mod changes;
@@ -475,6 +476,15 @@ fn main() -> Result<()> {
         if let Some(p) = &h.paid { hear::log(&base, p) }
         println!("{}", h.text);
         std::process::exit(i32::from(h.failed));
+    }
+    // `tazuna see FILE [QUESTION]`: what a picture shows, from who looks (see.rs; /see or the app's Settings)
+    if std::env::args().nth(1).as_deref() == Some("see") {
+        let a: Vec<String> = std::env::args().skip(2).collect();
+        let base = labels::dir()?;
+        let s = see::call(&json!({"path": a.first(), "question": a.get(1)}), &std::env::current_dir()?, Some(&base), &|| false);
+        if let Some(p) = &s.paid { hear::log(&base, p) }
+        println!("{}", s.text);
+        std::process::exit(i32::from(s.failed));
     }
     // `tazuna make WORDS [COUNT] [picture|voice|music] [VOICE] [HOW]`: by the model picked for it (make.rs; /image, /music, /speak or the
     // app's Settings)
@@ -3354,6 +3364,16 @@ fn app_server(a: &Args) -> Result<()> {
                             let mut o = out.lock();
                             let _ = writeln!(o, "{}", json!({"type": "jobs", "jobs": cmd["now"]}));
                             let _ = o.flush();
+                        }
+                        // who looks at pictures (see.rs) is shown a test picture first: the jobs go out again as that begins and
+                        // once it is over
+                        Some("jobs") if cmd["job"] == "see" => {
+                            let (id, tx) = (cmd["pick"].as_str().map(String::from), tx.clone());
+                            std::thread::spawn(move || {
+                                let again = || { let _ = tx.send(json!({"op": "jobs", "now": make::view()})); };
+                                let _ = see::pick(id.as_deref(), again);
+                                again();
+                            });
                         }
                         Some("jobs") => {
                             unsaved = match cmd["job"].as_str() {
@@ -8700,6 +8720,30 @@ fn run_live(
                     }
                     continue;
                 }
+                // /see [N|find WORDS|off]: who looks at pictures for a model that takes none (see.rs), as in the app's Settings
+                if text == "/see" || text.starts_with("/see ") {
+                    let arg = text["/see".len()..].trim();
+                    let find = arg.strip_prefix("find").filter(|r| r.is_empty() || r.starts_with(' ')).map(str::trim);
+                    let no = match (arg.parse::<usize>(), arg, find) {
+                        (Ok(n), ..) => match see::numbered(n) {
+                            Some((id, name)) => {
+                                v.toast = Some((format!("Showing {name} a test picture"), Instant::now()));
+                                let tx = status_tx.clone();
+                                std::thread::spawn(move || {
+                                    let said = see::pick(Some(&id), || {}).unwrap_or_else(|e| format!("see: {e}"));
+                                    let _ = tx.send(json!({"type": "tazuna_update", "text": said}));
+                                });
+                                continue;
+                            }
+                            None => Some(format!("There is no {n} in the list shown last.")),
+                        },
+                        (_, "off", _) => see::pick(None, || {}).err(),
+                        (_, "", _) | (.., Some(_)) => None,
+                        _ => Some(format!("/see {arg}: a number picks from the list, /see find and a word searches it, /see off ends it.")),
+                    };
+                    v.list = Some(info_panel("see", see::panel(find.unwrap_or_default(), no.as_deref()).into_iter().map(|(l, dim)| (l, if dim { ui::Tone::Dim } else { ui::Tone::Plain })).collect()));
+                    continue;
+                }
                 // /image, /music, /speak, /transcribe: who makes them (make.rs), as in the app's Settings; with words: made by it, without the agent
                 if let Some((job, arg)) = make::Job::ALL.into_iter().find_map(|j| { let r = text.strip_prefix('/')?.strip_prefix(j.command())?; (r.is_empty() || r.starts_with(' ')).then(|| (j, r.trim())) }) {
                     let find = arg.strip_prefix("find").filter(|r| r.is_empty() || r.starts_with(' ')).map(str::trim);
@@ -10267,6 +10311,7 @@ fn effort_chosen(live: &live::Live) {
 fn app_models(cs: &[models::Choice], live: &live::Live, has_model: bool) -> (Vec<serde_json::Value>, serde_json::Map<String, serde_json::Value>) {
     let mut cautions = serde_json::Map::new();
     let kept = models::efforts_kept();
+    let known = see::known();
     let rows = cs.iter().map(|c| {
         let provider = models::provider_of(c);
         if let Some(l) = models::login_of(c).filter(|l| !l.note.is_empty() && !cautions.contains_key(&provider)) {
@@ -10283,6 +10328,11 @@ fn app_models(cs: &[models::Choice], live: &live::Live, has_model: bool) -> (Vec
                 "model_server": c.route.as_ref().is_some_and(|r| model_servers::is_key(&r.1)),
                 "current": current,
             });
+            // (whether it takes pictures, where that is known: the box says who looks at them for it, see.rs)
+            let route = c.route.as_ref().map(|r| (r.0.as_str(), r.1.as_str()));
+            if let Some(s) = if route.is_some_and(|r| see::refused(r.0, if current { &live.model } else { &c.model })) { Some(false) } else { known.sees(route, &c.model) } {
+                row["sees"] = json!(s);
+            }
             // the model in use's Antseed sellers, for the window's seller menu (only its row's: a list of 46 a model)
             if current && c.pins.first().is_some_and(|p| p.seller.is_some()) {
                 row["sellers"] = c.pins.iter().map(|p| {

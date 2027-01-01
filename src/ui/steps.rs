@@ -16,7 +16,7 @@ const FILES: usize = 4;
 const THOUGHT: u64 = 1_000;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Kind { Read, Searched, Web, Fetched, Recalled, Heard, Made, File, Ran, Asked, Planned, Used, Declined, Stopped, More(&'static str) }
+enum Kind { Read, Searched, Web, Fetched, Recalled, Heard, Seen, Made, File, Ran, Asked, Planned, Used, Declined, Stopped, More(&'static str) }
 
 /// One row: its place among the others, and the calls it stands for (their blocks).
 struct Did<'a> {
@@ -64,6 +64,7 @@ fn kind(t: &Tool, s: &Session) -> (Kind, String) {
         "fetch" | "WebFetch" => (Kind::Fetched, String::new()),
         "earlier" => (Kind::Recalled, String::new()),
         "hear" => (Kind::Heard, String::new()),
+        "see" => (Kind::Seen, String::new()),
         "make" => (Kind::Made, String::new()),
         "Agent" | "Task" | "agent" | "helper" => (Kind::Asked, t.id.clone()),
         "TodoWrite" | "plan" => (Kind::Planned, String::new()),
@@ -100,7 +101,7 @@ fn sorted<'a>(base: usize, blocks: &'a [Block], s: &Session, v: &View) -> Run<'a
             // a failed step a later one of the same kind put right is not told as a failure (review 16: `python` not found,
             // then `python3` passed, and the turn read "1 failed"): a command's row says how its last run went, a file's
             // that it was changed, any other failure has a row of its own unless the same was tried again and worked
-            let own = t.error && matches!(kind, Kind::Read | Kind::Searched | Kind::Web | Kind::Fetched | Kind::Recalled | Kind::Heard | Kind::Made | Kind::Used)
+            let own = t.error && matches!(kind, Kind::Read | Kind::Searched | Kind::Web | Kind::Fetched | Kind::Recalled | Kind::Heard | Kind::Seen | Kind::Made | Kind::Used)
                 && !blocks[k - base + 1..].iter().any(|l| matches!(l, Block::Tool(l) if !l.error && l.result.is_some() && l.name == t.name && named(l, s) == named(t, s)));
             match run.did.iter_mut().find(|d| d.kind == kind && d.key == key && (d.failed == own || matches!(kind, Kind::Ran | Kind::File | Kind::Asked))) {
                 Some(d) => {
@@ -165,7 +166,7 @@ fn named(t: &Tool, s: &Session) -> String {
         "WebSearch" | "search" if !tool_arg(t, "query").is_empty() => quoted("query"),
         "Skill" => format!("the {} skill", tool_summary(t, s)),
         "agent" | "helper" => crate::team::plain(tool_arg(t, "description")).to_string(),
-        "bash" | "fetch" | "WebFetch" | "earlier" | "browser" | "hear" | "make" | "Agent" | "Task" => tool_summary(t, s),
+        "bash" | "fetch" | "WebFetch" | "earlier" | "browser" | "hear" | "see" | "make" | "Agent" | "Task" => tool_summary(t, s),
         // an MCP server's tool: the server's name and its own
         n => n.strip_prefix("mcp__").unwrap_or(n).replacen("__", " ", 1),
     }
@@ -463,6 +464,7 @@ fn head(d: &Did<'_>, s: &Session, th: &Theme, width: usize, open: bool, shown: b
                 Kind::Fetched => (quiet, "fetched"),
                 Kind::Recalled => (quiet, "recalled"),
                 Kind::Heard => (quiet, "heard"),
+                Kind::Seen => (quiet, "seen"),
                 // (the user's own go on after their row: it says how it stands)
                 Kind::Made => match d.calls.last().and_then(|c| s.made.iter().find(|m| m.0 == c.1.id)).map(|m| (m.1["state"].as_str().unwrap_or_default(), m.1["takes"].to_string().contains("\"path\""))) {
                     Some(("making" | "asks", _)) => (quiet, "making"),
@@ -499,6 +501,7 @@ fn doing_now(t: &Tool) -> &'static str {
         "fetch" | "WebFetch" => "fetching",
         "earlier" => "recalling",
         "hear" => "hearing",
+        "see" => "looking at",
         "make" => "making",
         "Agent" | "Task" | "agent" | "helper" => "asking",
         "TodoWrite" | "plan" => "planning",

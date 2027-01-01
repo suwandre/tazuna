@@ -543,7 +543,7 @@ pub struct Summary {
     pub settling: Option<String>,
     /// What recordings listened to on the way cost (hear.rs), by who was paid: in `run_cost`, in none of its model calls,
     /// and paid on a plan too.
-    pub heard: Vec<(String, f64)>,
+    pub heard: Vec<(String, f64, String)>,
     /// No reply: pictures the user asked for, whose card says the rest (make.rs).
     pub made: bool,
     /// What its helpers on other models cost (team.rs), by who was paid, and whether that was a plan: in `run_cost`.
@@ -1027,7 +1027,7 @@ pub struct Session {
     /// can say what its cost went into (a /compact's receipt read "$0.344 | 1 min 2 s" and nothing more, 2026-12-01).
     run_compacted: bool,
     /// What the run in progress has paid listeners (`Summary::heard`).
-    run_heard: Vec<(String, f64)>,
+    run_heard: Vec<(String, f64, String)>,
     /// What a model that makes pictures made here, by the call it belongs to (make.rs): each card whole, as it was last said.
     pub made: Vec<(String, Value)>,
     /// The same of its helpers (team.rs), and whether a plan had it.
@@ -1234,7 +1234,7 @@ const WARM_TIMES: u32 = 2;
 const WARM_LIMIT: f64 = 90.0;
 const WARM_SAID: &str = "Claude's cache kept warm while you were away";
 
-pub const OWN_COMMANDS: [&str; 50] = ["add-dir", "agent", "automations", "good", "bad", "boss", "build", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "exit", "explorer", "firecrawl", "hook", "id", "image", "jira", "keep-warm", "keys", "listen", "login", "loop", "mcp", "mode", "model", "music", "new", "pause-at-limit", "phone", "preset", "profile", "project", "recall", "resume", "review", "route", "verify", "rewind", "speak", "subagents", "sync", "transcribe", "usage", "update", "vim"];
+pub const OWN_COMMANDS: [&str; 51] = ["add-dir", "agent", "automations", "good", "bad", "boss", "build", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "exit", "explorer", "firecrawl", "hook", "id", "image", "jira", "keep-warm", "keys", "listen", "login", "loop", "mcp", "mode", "model", "music", "new", "pause-at-limit", "phone", "preset", "profile", "project", "recall", "resume", "review", "route", "verify", "rewind", "see", "speak", "subagents", "sync", "transcribe", "usage", "update", "vim"];
 
 impl Session {
     pub fn new(prompt: &str, effort: &str) -> Self {
@@ -1814,7 +1814,8 @@ impl Session {
                     v["uncounted"] = json!(d.uncounted);
                 }
                 if !d.heard.is_empty() {
-                    v["heard"] = json!(d.heard);
+                    // (what it was paid for, where that was no listening)
+                    v["heard"] = d.heard.iter().map(|(via, c, what)| if what == "hear" { json!([via, c]) } else { json!([via, c, what]) }).collect();
                 }
                 if !d.helped.is_empty() {
                     v["helped"] = json!(d.helped);
@@ -2831,7 +2832,8 @@ impl Session {
                     "reasoning_dropped" => "the provider refused the reasoning: sent again without it",
                     "reasoning_resent" => "the provider asked for the reasoning: sent again with it",
                     "cache_key_dropped" => "the provider refused the cache key: sent again without it",
-                    "images_dropped" => "the model takes no images: they were left out, it answers blind",
+                    "images_dropped" if e["eyes"] == true => "the model takes no images: another model looks at them for it",
+                    "images_dropped" => "the model takes no images: they were left out, it answers blind. Another model can look at them for it: pick one in Settings, Models by job, or with /see",
                     "call_lost" => "provider",
                     "reasoning_as_text" => "earlier reasoning goes back to the model as text",
                     "resume_failed" => "session",
@@ -2885,9 +2887,10 @@ impl Session {
                     }
                 } else {
                     let via = s(&e["via"]);
-                    match self.run_heard.iter_mut().find(|(v, _)| *v == via) {
-                        Some((_, sum)) => *sum += c,
-                        None if c > 0.0 => self.run_heard.push((via, c)),
+                    let what = e["what"].as_str().unwrap_or("hear");
+                    match self.run_heard.iter_mut().find(|(v, _, w)| *v == via && w == what) {
+                        Some((_, sum, _)) => *sum += c,
+                        None if c > 0.0 => self.run_heard.push((via, c, what.into())),
                         None => {}
                     }
                 }
@@ -6787,12 +6790,18 @@ mod tests {
             on(&mut s, json!({"type": "harness_heard", "cost": n, "model": "m", "via": via}));
         }
         on(&mut s, json!({"type": "harness_heard", "cost": null, "via": "Z"}));
+        on(&mut s, json!({"type": "harness_heard", "cost": 0.0, "via": "Z", "what": "see"}));
         on(&mut s, result(0.15));
         on(&mut s, result(0.15));
         assert!(near(s.exact_cost.unwrap(), 0.182), "one that was free adds nothing: {:?}", s.exact_cost);
         let v = s.view();
         let heard: Vec<&Value> = v["blocks"].as_array().unwrap().iter().filter(|b| b["kind"] == "done").map(|b| &b["heard"]).collect();
         assert_eq!(heard, [&json!([["X", 0.02]]), &json!([["X", 0.005]]), &json!([["X", 0.005], ["Y", 0.002]]), &json!(null)]);
+        // what it was for, where that was no listening
+        for (n, what) in [(0.001, "see"), (0.002, "see"), (0.004, "make")] { on(&mut s, json!({"type": "harness_heard", "cost": n, "model": "m", "via": "X", "what": what})); }
+        on(&mut s, result(0.15));
+        assert_eq!(s.view()["blocks"].as_array().unwrap().last().unwrap()["heard"], json!([["X", 0.003, "see"], ["X", 0.004, "make"]]));
+        let v = s.view();
         // and in a conversation taken from its view (another computer's, one gone back in)
         let (mut there, mut calls) = (Session::new("", ""), vec![]);
         let (from, mut v2) = s.view_since(&mut calls);

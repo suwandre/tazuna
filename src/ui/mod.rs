@@ -3744,6 +3744,7 @@ pub fn tool_summary(t: &Tool, s: &Session) -> String {
         "earlier" => earlier_label(t, s),
         "browser" => crate::browse::label(i),
         "hear" => hear_label(t, s),
+        "see" => rel(s, tool_arg(t, "path").trim_start_matches('@')),
         "make" => i["title"].as_str().filter(|x| !x.is_empty()).or(i["prompt"].as_str()).unwrap_or("pictures").to_string(),
         _ => i.to_string(),
     }
@@ -5096,8 +5097,9 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
                     out.push((Line::from(Span::styled(format!("  {} of it by subagents, {}", usd(*c), if *plan { format!("on your {via} plan, not billed") } else { format!("paid to {via}") }), st(th.dim))), vec![Span::raw("  ")]));
                 }
                 // what listened to a recording is in the sum and in no call; paid on a plan too (hear.rs)
-                for (via, c) in &d.heard {
-                    out.push((Line::from(Span::styled(format!("  {} of it for listening, paid to {via}", usd(*c)), st(th.dim))), vec![Span::raw("  ")]));
+                for (via, c, what) in &d.heard {
+                    let what = match what.as_str() { "see" => "looking at pictures", "make" => "what was made", _ => "listening" };
+                    out.push((Line::from(Span::styled(format!("  {} of it for {what}, paid to {via}", usd(*c)), st(th.dim))), vec![Span::raw("  ")]));
                 }
                 let who = d.bill.as_ref().and_then(|b| b.provider.as_deref()).unwrap_or("the provider");
                 let from = match d.basis {
@@ -9328,6 +9330,12 @@ mod tests {
         assert!(zen(&s).contains("hearing sounds/coin.wav") || zen(&s).contains("hearing  sounds/coin.wav"), "{}", zen(&s));
         s.blocks = vec![Block::Tool(tool(serde_json::json!({"path": "sounds/jump.wav"}), Some(told)))].into();
         assert!(zen(&s).contains("heard    sounds/jump.wav, 0.4 s"), "{}", zen(&s));
+        // a picture that was looked at, likewise (see.rs)
+        let see = |result: Option<&str>| Block::Tool(Tool { name: "see".into(), ..tool(serde_json::json!({"path": "/w/game/shots/a.png", "question": "x"}), result) });
+        s.blocks = vec![see(None)].into();
+        assert!(zen(&s).contains("looking at shots/a.png") || zen(&s).contains("looking at  shots/a.png"), "{}", zen(&s));
+        s.blocks = vec![see(Some("Seen by M through X, free. It can miss a detail.\n\nA page."))].into();
+        assert!(zen(&s).contains("seen     shots/a.png"), "{}", zen(&s));
     }
 
     #[test]
@@ -10251,11 +10259,11 @@ mod tests {
         s.blocks.push(run(0.4, None, Some((4.0, 0.4, 20.0))));
         assert_eq!(recap(&s, &[]).as_deref(), Some("tazuna   2 turns   $0.45 on plans   2 min"));
         // a recording listened to on the way is paid for: not the plan's
-        if let Some(Block::Done(d)) = s.blocks.last_mut() { (d.run_cost, d.heard) = (Some(0.42), vec![("SubRouter".into(), 0.02)]); }
+        if let Some(Block::Done(d)) = s.blocks.last_mut() { (d.run_cost, d.heard) = (Some(0.42), vec![("SubRouter".into(), 0.02, "hear".into()), ("Mortera".into(), 0.0, "see".into())]); }
         assert_eq!(recap(&s, &[]).as_deref(), Some("tazuna   2 turns   $0.02 + $0.45 on plans   2 min"));
         let open = View { design: Design::Zen, expand_all: true, ..live_view() };
         let rows = rows_of(&frame(&s, &open, 100, 40).0);
-        assert!(rows.iter().filter(|r| r.trim() == "$0.02 of it for listening, paid to SubRouter").count() == 1, "{}", rows.join("\n"));
+        assert!(rows.iter().filter(|r| r.trim() == "$0.02 of it for listening, paid to SubRouter").count() == 1 && rows.iter().any(|r| r.trim() == "$0 of it for looking at pictures, paid to Mortera"), "{}", rows.join("\n"));
         let mut k = Session::new("", "medium");
         k.blocks.push(run(0.0, Some("Kimi Code"), None));
         assert_eq!(recap(&k, &[]).as_deref(), Some("tazuna   1 turn   on Kimi Code plan   1 min"));
