@@ -37,8 +37,6 @@ Measured (2027-01-01), a small real `/build` (a word counter in two files with t
 
 So a role at the end of every build is a real cost on a small job: two and a half times here. Looking at pictures: a free model at Mortera read the test picture in 7 s and described a slide for GLM 5.3 at no cost. Which model describes best is not tested.
 
-## Not released yet: speech to text, and every provider's pictures, voices and music
-
 ## 0.39.0 (2027-01-01): speak your message, recordings as text, and every provider's models
 
 What changes for you:
