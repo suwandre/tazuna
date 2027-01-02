@@ -734,7 +734,7 @@ body:has(> #root > [data-quiet]) { background: #fbfaf7; } .dark body:has(> #root
 .tz-dock aside[data-side] .tz-acts { position: absolute; right: 18px; background: var(--card); } .tz-dock aside[data-side] .tz-scroller { padding-bottom: 12px; } .tz-dock aside[data-side] > .px-3:last-child { padding-left: 10px; padding-right: 10px; }
 .tz-dock [role=tabpanel] :is(section, aside > div, .border-t) { border-color: transparent; }
 /* (looked at, not worked in: no box, the dots dimmer behind it; nearly gone, as what varies there is drawn in dots too) */
-.tz-dock:not([data-tall]):not(:has(> aside)) > :first-child { border-radius: 14px; background: var(--haze); box-shadow: var(--haze-out, 0 0 34px 26px) var(--haze); clip-path: inset(-8px -96px -96px); }
+.tz-dock:not([data-tall]):not(:has(> aside)) > :first-child { border-radius: 14px; background: var(--haze); box-shadow: var(--haze-out, 0 0 34px 26px) var(--haze); clip-path: inset(-8px -96px -96px calc(-1 * var(--haze-l, 96px))); }
 .tz-dock .tz-dockhead { margin-top: 0; padding: 0 0 0 2px; height: 32px; }
 .tz-dock .tz-dockhead [role=tablist] { background: none; padding: 0; gap: 2px; } .tz-dock .tz-dockhead .tz-seg-thumb { background: var(--selected); box-shadow: none; border-radius: 9px; }
 .tz-dock .tz-dockhead [role=tab] { height: 30px; padding: 0 10px; border-radius: 9px; } .tz-dock .tz-dockhead [role=tab][aria-selected=false]:hover { background: var(--hover); }

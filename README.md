@@ -113,7 +113,7 @@ then commit and open the pull request.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/app-dark.webp">
-  <img alt="The desktop app. On the left the conversations, one of them waiting for an answer. In the middle a finished task with the file it changed, what it cost and how much came from the cache." src="docs/img/app-light.webp">
+  <img alt="The desktop app: one calm window with a dotted picture on its ground. On the left a slim sidebar, one of its conversations waiting for an answer. In the middle a finished task with the file it changed, what it cost and how much came from the cache." src="docs/img/app-light.webp">
 </picture>
 
 ## Next to other agents

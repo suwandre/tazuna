@@ -112,6 +112,7 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   look, never moves, and is data in the page (the content policy takes no `blob:`).
   - What one types or clicks into (the message box, a side chat, a subagent's own conversation, a web page, the terminal) has a
     box; what is only looked at (the sidebar, the card, Work, Subagents) has none, and stands in a haze of the ground's colour.
+    The haze ends 12 px beside the conversation (`--haze-l`): with the panel open in a narrow window it lay on the last letters.
   - The sidebar is slim (`Sidebar.tsx` `slim`, the same component and the same parts as the full one, so neither can lack
     something): 42 px of icons, its words while it is pointed at or has the keyboard, what runs and waits as a dot each, a dot
     on Automations for what is new. "All conversations" (⌘B) opens the whole list in it, under Search. Nothing beside it moves.

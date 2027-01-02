@@ -1940,8 +1940,10 @@ export default function App() {
   // what stands at the right on one ground, and how far the conversation gives way to it (`--shift-l`, `--shift-r`)
   // (under a whole page, Review or Automations, it is out of sight and as wide as it was: nothing of it is laid out anew)
   const put = !dock || col.over ? null : agentHere ? dockOf(440) : side ? dockOf(380) : panelOpen ? dock : null, piece = over ? null : put;
-  const giveWay = (d: { l: number; r: number } | null) => { for (const [k, v] of [["--shift-l", d?.l], ["--shift-r", d?.r]] as const) document.documentElement.style.setProperty(k, `${v ?? 0}px`); };
-  useLayoutEffect(() => giveWay(piece), [piece?.l, piece?.r]);
+  // (`--haze-l`: how far its haze may reach towards the words, to 12 px beside them, where the picture is clear. It lay on their last letters)
+  const beside = (d: { w: number; l: number; r: number }) => sheetW - d.w + 1 - (sbw ? sbw + 6 : 0) - Math.min((d.l + sheetW - d.r) / 2 + 350, sheetW - d.r - 28);
+  const giveWay = (d: { w: number; l: number; r: number } | null) => { for (const [k, v] of [["--shift-l", d?.l], ["--shift-r", d?.r], ["--haze-l", d ? Math.round(Math.min(96, Math.max(0, beside(d) - 12))) : 96]] as const) document.documentElement.style.setProperty(k, `${v ?? 0}px`); };
+  useLayoutEffect(() => giveWay(piece), [piece?.l, piece?.r, piece?.w, sheetW, sbw]);
   // the rail's list lies over the conversation's words: it shuts on a click beside it, on Esc, and as a conversation is
   // chosen. Where it lies beside them it stays until it is shut
   const textAt = Math.max((piece?.l ?? 0) + 28, ((piece?.l ?? 0) + sheetW - (piece?.r ?? 0)) / 2 - 350) + free.l + 8, tight = slim && textAt < 332, listOver = listOn && slim && (over || tight);
