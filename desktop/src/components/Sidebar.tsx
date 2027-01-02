@@ -7,6 +7,7 @@ import type { Project, Thread } from "../lib/types";
 import { idText } from "../lib/chats";
 import { toClipboard } from "./Copied";
 import { AwayNote, ComputerSwitch, NotShared, OnComputer } from "./Computers";
+import { ALL, ChatsWindow, type Place } from "./ChatsWindow";
 import { Mark } from "./Mark";
 import { RailChats, type RailChat } from "./Quiet";
 import { Parts } from "./Sep";
@@ -137,7 +138,7 @@ type Acts = {
 };
 
 /** A conversation: its name, where it runs and when it last did, or what it does now. `o`: it is open. */
-function Row({ id, t, o, acts, active, sub, lifted, noPlace, indent, dragged, nth, edit, setEdit }: {
+function Row({ id, t, o, acts, active, sub, lifted, noPlace, wide, indent, dragged, nth, edit, setEdit }: {
   /** the row's own (one conversation can be under its day and under its folder) */
   id: string; t: Thread; o?: Open; acts: Acts; active: boolean;
   /** in a folder's or a project's list: one line, and further in (px) */
@@ -146,6 +147,8 @@ function Row({ id, t, o, acts, active, sub, lifted, noPlace, indent, dragged, nt
   lifted?: boolean;
   /** every row of the list is in the same place: the place is not repeated under each title */
   noPlace?: boolean;
+  /** in the window of all conversations: one line with its whole title, where it is (this, or nothing) and when it ran */
+  wide?: { at?: string };
   /** being dragged now: faded where it was */
   dragged?: boolean;
   /** which one from the top it is (1 to 9): ⌘ and that number opens it, said on the row while ⌘ is held (`data-keys`) */
@@ -168,13 +171,13 @@ function Row({ id, t, o, acts, active, sub, lifted, noPlace, indent, dragged, nt
     return (
       <input autoFocus aria-label="Name" value={edit!.text} onChange={(e) => setEdit({ ...edit!, text: e.target.value })} onBlur={(e) => { if (left(e)) { keep(); setEdit(null); } }}
         onKeyDown={(e) => { if (e.nativeEvent.isComposing) return; if (e.key === "Enter") { keep(); leave(); } if (e.key === "Escape") { e.preventDefault(); leave(); } }}
-        style={indent ? { marginLeft: indent - 5 } : undefined} className={`mx-[2px] rounded-md border border-line-strong bg-card px-[7px] ${sub ? "ml-6 py-[5px]" : "py-[11px]"} text-ink outline-none`} />
+        style={indent ? { marginLeft: indent - 5 } : undefined} className={`mx-[2px] rounded-md border border-line-strong bg-card px-[7px] ${wide ? "ml-[18px] py-[5px]" : sub ? "ml-6 py-[5px]" : "py-[11px]"} text-ink outline-none`} />
     );
   }
   if (mode !== "view") {
     // closing one that works or waits for you stops its reply, and one whose first reply has not ended is not saved yet: it
     // asks first (review 18: × on a Working row ended the reply at once and the conversation left every list)
-    const stop = mode === "stop", twoLinesAsk = !stop && !sub && !noPlace && !!t.place;
+    const stop = mode === "stop", twoLinesAsk = !stop && !sub && !wide && !noPlace && !!t.place;
     return (
       // the row's own height and its name stay: it said only "Remove?" and the list jumped by 18 px (design review 11).
       // Esc, Cancel or the focus going elsewhere leaves the question. A press inside it moves no focus: WebKit on a Mac gives
@@ -182,7 +185,7 @@ function Row({ id, t, o, acts, active, sub, lifted, noPlace, indent, dragged, nt
       // (its key: else React turns the row's own buttons into these, and `autoFocus` counts for new ones only: Enter did nothing)
       <div key="ask" onMouseDown={(e) => e.preventDefault()} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); leave(); } }}
         onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setEdit(null); }}
-        className={`rounded-md bg-field px-[9px] ${twoLinesAsk ? "py-[5px]" : "flex items-center gap-2 py-1.5"} ${sub ? "pl-7" : ""}`}>
+        className={`rounded-md bg-field px-[9px] ${twoLinesAsk ? "py-[5px]" : "flex items-center gap-2 py-1.5"} ${wide ? "pl-[27px]" : sub ? "pl-7" : ""}`}>
         <span className={`block min-w-0 flex-1 truncate text-ink ${stop ? "text-[11.5px]" : ""}`}>{!stop ? t.title : o?.id ? "Stop its reply and close?" : "Stop it? It is not saved yet"}</span>
         <span className="flex flex-none items-center gap-2 whitespace-nowrap text-[11.5px]">{twoLinesAsk && <span className="flex-1 text-faint">Remove?</span>}
           <button autoFocus onClick={() => { (stop ? onClose : onHide)?.(); setEdit(null); }} className="font-medium text-bad">{stop ? "Stop" : "Remove"}</button>
@@ -190,7 +193,7 @@ function Row({ id, t, o, acts, active, sub, lifted, noPlace, indent, dragged, nt
       </div>
     );
   }
-  const twoLines = lifted || (!sub && (!!(noPlace ? "" : t.place) || !!t.twin)), pc = o?.pc ?? t.pc;
+  const twoLines = !wide && (lifted || (!sub && (!!(noPlace ? "" : t.place) || !!t.twin))), pc = o?.pc ?? t.pc;
   // one waiting for you: a dot in the warning's colour (an "asks" badge said it a third time, under "Needs you" and over
   // "waiting for your answer", and took the title's room; design review 11)
   const mark = working ? <LoaderCircle size={12} strokeWidth={2} className="flex-none animate-spin text-live" aria-hidden="true" />
@@ -201,7 +204,8 @@ function Row({ id, t, o, acts, active, sub, lifted, noPlace, indent, dragged, nt
     : t.news === "failed" ? <span className="font-medium text-bad" title="Its reply could not finish: open it to see why">Failed</span>
     : t.news === "checks" ? <span className="font-medium text-bad" title="Its reply ended, but the checks fail">Checks fail</span>
     : t.news ? <span className="font-medium text-live-ink" title="A reply you have not seen">New</span> : when(t.at)}</span>;
-  const name = <span data-tip-text className="truncate">{t.title}</span>;
+  // (a title cut short for the sidebar goes on here as it was written: there is room)
+  const name = <span data-tip-text className="truncate">{wide && t.title.endsWith("…") && t.full?.startsWith(t.title.slice(0, -1)) ? t.full.slice(0, 200) : t.title}</span>;
   // (one on another computer goes on there)
   const shut = () => (busy && !o?.far ? ask("stop") : onClose?.());
   // 24 px to hit (WCAG 2.2's minimum; they were 16, design review 5)
@@ -211,9 +215,14 @@ function Row({ id, t, o, acts, active, sub, lifted, noPlace, indent, dragged, nt
     <div className="group relative min-w-0" data-flip={sub ? undefined : t.id} data-nth={nth}>
     <a ref={row} data-nav aria-current={active ? "page" : undefined} data-tip-clip={!lifted && (t.full ?? t.title).toLowerCase() === t.title.toLowerCase() ? "" : undefined} onClick={onClick} {...press(onClick)} tabIndex={-1}
       onPointerDown={onGrab} style={indent ? { paddingLeft: indent } : undefined}
-      onContextMenu={openMenu} onKeyDownCapture={openMenu} aria-haspopup={any ? "menu" : undefined} title={t.shut ? `${t.title} (opens once that computer is back)` : lifted ? `${t.title} (${STATE[o!.state][1]})` : onClick ? t.full ?? t.title : "Example conversation, in the desktop app"} className={`group relative flex items-center gap-2 truncate rounded-md px-[9px] ${twoLines ? "py-[5px]" : "py-1.5"} text-ink-2 transition-colors ${!onClick ? "cursor-default" : active ? "" : "group-hover:bg-hover focus-visible:bg-hover has-[:focus-visible]:bg-hover"} ${sub ? "pl-7" : ""} ${active ? "bg-selected text-ink" : ""} ${dragged ? "opacity-45" : ""}`}>
+      onContextMenu={openMenu} onKeyDownCapture={openMenu} aria-haspopup={any ? "menu" : undefined} title={t.shut ? `${t.title} (opens once that computer is back)` : lifted ? `${t.title} (${STATE[o!.state][1]})` : onClick ? t.full ?? t.title : "Example conversation, in the desktop app"} className={`group relative flex items-center gap-2 truncate rounded-md px-[9px] ${wide ? "min-h-[30px] py-1" : twoLines ? "py-[5px]" : "py-1.5"} text-ink-2 transition-colors ${!onClick ? "cursor-default" : active ? "" : "group-hover:bg-hover focus-visible:bg-hover has-[:focus-visible]:bg-hover"} ${sub ? "pl-7" : ""} ${active ? "bg-selected text-ink" : ""} ${dragged ? "opacity-45" : ""}`}>
       {sub && (working || o?.state === "paused" ? mark : <span className={`size-1.5 flex-none rounded-full ${t.running ? "bg-live shadow-[0_0_0_3px_var(--live-soft)]" : "bg-faint"}`} />)}
-      {twoLines ? (
+      {wide ? <>
+        <span className="-mr-0.5 grid w-3 flex-none place-items-center">{mark}</span>
+        <span className={`flex min-w-0 flex-1 items-baseline gap-2 ${t.shut ? "text-faint" : active || lifted ? "text-ink" : ""}`}>{name}{t.twin && <span className="flex-none text-[11.5px] text-faint">{t.twin}</span>}</span>
+        {pc && <OnComputer name={pc} />}<span className="max-w-[38%] flex-none truncate text-[11.5px] text-faint transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0 group-has-[:focus-visible]:opacity-0">{wide.at}</span>
+        <span className="flex w-[58px] flex-none justify-end">{time}</span>
+      </> : twoLines ? (
         <span className="min-w-0 flex-1">
           <span className={`flex items-center gap-1.5 ${t.shut ? "text-faint" : "text-ink"}`}>{mark}{name}</span>
           <span className="flex gap-2 text-[11.5px] text-faint">{pc && <OnComputer name={pc} />}<Parts className="truncate" items={[!noPlace && t.place, t.twin, o?.state === "asking" && !pc && "waiting for your answer", o?.state === "stopped" && "stopped"]} />{time}</span>
@@ -223,7 +232,9 @@ function Row({ id, t, o, acts, active, sub, lifted, noPlace, indent, dragged, nt
       {any && <span className={`${overlayActs} bg-gradient-to-r from-transparent ${active ? "via-selected to-selected" : "via-hover to-hover"}`}>
         {lifted || busy ? act(X, "Close (the conversation stays in the lists)", `Close ${t.title}`, shut) : <>
           {onRename && act(Pencil, "Rename", `Rename “${t.title}”`, () => ask("rename"))}
+          {wide && onPin && act(t.pinned ? PinOff : Pin, t.pinned ? "Unpin" : "Pin to the top", `${t.pinned ? "Unpin" : "Pin"} “${t.title}”`, onPin)}
           {onHide && act(Trash2, "Remove from the list (its recording stays)", `Remove “${t.title}” from the list`, () => ask("hide"))}</>}
+        {wide && <button tabIndex={-1} title="More" aria-label={`“${t.title}”: more`} aria-haspopup="menu" onClick={(e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.right - 200, y: r.bottom + 2 }); }} className="grid size-6 flex-none place-items-center rounded text-faint hover:bg-hover hover:text-ink"><Ellipsis size={13} strokeWidth={1.5} /></button>}
       </span>}
       {nth && <kbd aria-hidden="true" className="tz-nth">{keysOf(`⌘${nth}`)}</kbd>}
     </div>
@@ -293,7 +304,7 @@ function RemovedGroup({ rows, total, onMore, onRestore }: { rows: Thread[]; tota
   );
 }
 
-const MoreButton = ({ n, indent, go }: { n: number; indent: number; go: () => void }) => <button data-nav tabIndex={-1} onClick={go} style={{ paddingLeft: indent }} className="rounded-md py-1 text-left text-[12px] text-faint hover:bg-hover hover:text-ink">Show {n} more</button>;
+export const MoreButton = ({ n, indent, go }: { n: number; indent: number; go: () => void }) => <button data-nav tabIndex={-1} onClick={go} style={{ paddingLeft: indent }} className="rounded-md py-1 text-left text-[12px] text-faint hover:bg-hover hover:text-ink">Show {n} more</button>;
 
 // in the Tauri window on macOS the title bar is an overlay: the traffic lights sit on the window's top row, beside the brand
 // (or the sheet's header, in a narrow window), moved there by tauri.conf.json's trafficLightPosition
@@ -345,7 +356,8 @@ type Props = {
    * whole history. */
   totals?: Record<string, Record<string, number>>;
   onMore?: (dir: string) => void;
-  /** on one ground: a rail of icons, its list open or not, and what runs or waits (Quiet.tsx `RailChats`) */ slim?: { open: boolean; toggle: () => void; chats: RailChat[] };
+  /** on one ground: a rail of icons, what opens all conversations, and what runs or waits (Quiet.tsx `RailChats`) */ slim?: { all: () => void; chats: RailChat[] };
+  /** all conversations as a window in the middle (ChatsWindow.tsx), which shuts as one is chosen; `onSearch`: what was typed there, looked for in the messages */ win?: { onClose: () => void; onSearch: (q: string) => void };
   /** the user's computers (this one first) once another one is linked, whose list this is (null: this one's), and what goes on
    * at each */
   computers?: { list: Computer[]; at: string | null; now: (id: string | null) => { working: number; asking: number }; onPick: (id: string | null) => void; onAsk?: () => void; onLeave?: () => void };
@@ -353,7 +365,7 @@ type Props = {
 
 /** The sidebar's conversations in the order they stand in: the open ones by what they need (an answer, time to work), then
  * those open that no list has; the pinned ones; the newest twenty, by day. */
-export function standing({ chats, projects, pinned = [], open = [], activeTid }: Pick<Props, "chats" | "projects" | "pinned" | "open" | "activeTid">) {
+export function standing({ chats, projects, pinned = [], open = [], activeTid, most = 20 }: Pick<Props, "chats" | "projects" | "pinned" | "open" | "activeTid"> & { /** of the newest */ most?: number }) {
   const saved = new Map([...chats, ...projects.flatMap((p) => p.threads), ...pinned].map((t) => [t.id, t]));
   // a pinned one stays where it is while it works; only one that waits for you is lifted out of there
   const kept = new Set(pinned.map((t) => t.id));
@@ -363,7 +375,7 @@ export function standing({ chats, projects, pinned = [], open = [], activeTid }:
   // there only.
   const lifted = new Set([...needs, ...working, ...paused].map((o) => o.id).filter(Boolean));
   const top = pinned.filter((t) => !lifted.has(t.id));
-  const recent = twins([...saved.values()].filter((t) => !lifted.has(t.id) && !kept.has(t.id)).sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).slice(0, 20).map((t) => ({ t })));
+  const recent = twins([...saved.values()].filter((t) => !lifted.has(t.id) && !kept.has(t.id)).sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).slice(0, most).map((t) => ({ t })));
   // the open one a row is, for its mark and its Close (one alone, with nothing to do, is the one on screen: no mark)
   const openAs = new Map(open.filter((o) => o.id && (open.length > 1 || o.state !== "idle")).map((o) => [o.id!, o]));
   // an open one the lists do not hold (older than the twenty, or not saved yet) keeps a group of its own
@@ -412,7 +424,11 @@ const FOLDS = "tazuna.folds";
 /** How near an end of the list a drag scrolls it (px), and how long it rests on a folded folder before that opens (ms). */
 const EDGE = 36, REST = 600;
 
-export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, onOpenFolder, onOpenProject, onOpenThread, onSearch, onSettings, onFold, onRename, onHide, onContinue, onOpenCli, pinned = [], onPin, onForget, onReveal, open = [], activeTid, onSwitch, onClose, onDismiss, removed = [], removedTotal = 0, onMoreRemoved, onRestore, chatGroups = [], onMove, onGroup, onNewChatIn, totals = {}, onMore, slim, computers }: Props) {
+export function Sidebar({ chats, projects, active, planLeft, home, onNewChat: newChat, onOpenFolder, onOpenProject: openProject, onOpenThread: openThread, onSearch, onSettings, onFold, onRename, onHide, onContinue: goOnNew, onOpenCli, pinned = [], onPin, onForget, onReveal, open = [], activeTid, onSwitch: switchTo, onClose, onDismiss, removed: takenOff = [], removedTotal = 0, onMoreRemoved, onRestore: restore, chatGroups = [], onMove, onGroup, onNewChatIn: newChatIn, totals = {}, onMore, slim, win, computers }: Props) {
+  // what goes to a conversation shuts the window it was chosen in
+  const away1 = <A extends unknown[]>(f?: (...a: A) => void) => f && win ? (...a: A) => { win.onClose(); f(...a); } : f;
+  const onNewChat = away1(newChat), onOpenProject = away1(openProject), onOpenThread = away1(openThread), onContinue = away1(goOnNew), onSwitch = away1(switchTo), onNewChatIn = away1(newChatIn);
+  const onRestore = restore && ((t: Thread, go: boolean) => { if (go) win?.onClose(); restore(t, go); });
   // a project row's menu: which project, and where
   const [projectMenu, setProjectMenu] = useState<{ p: Project; at: At } | null>(null);
   // the chevron folds and unfolds a project's conversations by itself (until 0.1.57 "open" was only "the active project":
@@ -428,7 +444,9 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
   const spotKey = (sp: Spot) => JSON.stringify([sp.dir, sp.group ?? ""]);
   const spotOf = (key: string): Spot => { const [dir, group] = JSON.parse(key) as [string, string]; return { dir, group: group || undefined }; };
   const fits = (item: Grabbed, sp: Spot) => item.kind === "chat" ? !(sp.dir === item.from && (sp.group ?? "") === (item.t.group ?? "")) : !sp.group && sp.dir !== item.dir;
-  const drop = (item: Grabbed, sp: Spot) => item.kind === "chat" ? onMove?.(item.t, sp) : onGroup?.("move", item.dir, item.name, sp.dir);
+  // the window of all conversations: the place it shows, which a project renamed or moved there takes with it
+  const [place, setPlace] = useState(ALL), follow = (was: Spot, to: Spot) => setPlace((k) => (k === spotKey(was) ? spotKey(to) : k));
+  const drop = (item: Grabbed, sp: Spot) => item.kind === "chat" ? onMove?.(item.t, sp) : (onGroup?.("move", item.dir, item.name, sp.dir), follow({ dir: item.dir, group: item.name }, { dir: sp.dir, group: item.name }));
   const grab = (item: Grabbed) => (e: React.PointerEvent) => {
     if (e.button !== 0 || !(item.kind === "chat" ? onMove : onGroup) || (e.target as Element).closest("button, input")) return;
     const x0 = e.clientX, y0 = e.clientY;
@@ -445,7 +463,7 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
     };
     // held at an end of the list, it scrolls: a folder below the fold could not be reached (review 32)
     const roll = () => {
-      const box = listRef.current, r = box?.getBoundingClientRect();
+      const box = [navRef.current, listRef.current].find((b) => { const r = b?.getBoundingClientRect(); return r && x >= r.left && x <= r.right; }), r = box?.getBoundingClientRect();
       const by = !box || !r || x < r.left || x > r.right ? 0 : y < r.top + EDGE ? y - r.top - EDGE : y > r.bottom - EDGE ? y - r.bottom + EDGE : 0;
       if (by) { const was = box!.scrollTop; box!.scrollTop += Math.max(-EDGE, Math.min(EDGE, by)) / 3; if (box!.scrollTop !== was) aim(); }
       frame = requestAnimationFrame(roll);
@@ -476,6 +494,8 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
     window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("keydown", esc, true);
   };
   const pcNow = computers?.list.find((c) => c.id === computers.at) ?? null, opensIt = !pcNow || opens(pcNow);
+  // (those taken off the lists are this computer's: they stood under another one's conversations too)
+  const removed = pcNow ? [] : takenOff;
   const dropCls = (sp: Spot) => (drag?.over === spotKey(sp) ? "tz-drop" : "");
   const placeName = (dir: string) => { const p = projects.find((p) => p.path === dir); return dir === home ? "Chats" : p ? `${p.before ?? ""}${p.name}` : base(dir); };
   const spotName = (sp: Spot) => (sp.group ? `${placeName(sp.dir)} › ${sp.group}` : placeName(sp.dir));
@@ -488,15 +508,15 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
   const [adding, setAdding] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ dir: string; name: string } | null>(null);
   const places = [...(home ? [{ dir: home, name: "Chats", before: "", groups: chatGroups }] : []), ...projects.filter((p) => p.path && p.path !== home).map((p) => ({ dir: p.path!, name: p.name, before: p.before, groups: p.groups ?? [] }))];
-  const stands = standing({ chats, projects, pinned, open, activeTid }), { saved, needs, working, paused, idle, top, recent, openAs } = stands;
+  const stands = standing({ chats, projects, pinned, open, activeTid, most: win ? Infinity : undefined }), { saved, needs, working, paused, idle, top, recent, openAs } = stands;
   // the first nine, for ⌘1 to ⌘9
-  const nths = new Map(stopsOf(stands).slice(0, 9).map((x, i) => [x.tid ?? x.id, i + 1]));
+  const nths = new Map((win ? [] : stopsOf(stands)).slice(0, 9).map((x, i) => [x.tid ?? x.id, i + 1]));
   // a list where every row says the same place ("tazuna" twenty times) does not repeat it under each title
   const samePlace = recent.length > 1 && recent.every(({ t }) => t.place === recent[0].t.place);
   // rows and headings slide to where they go (a conversation that starts working lifts into Working), not a jump cut: keyed
   // to list membership/order so streaming updates don't force synchronous layout reads every frame
   const flipKey = [...needs, ...working, ...paused, ...idle].map((o) => `${o.state}:${o.id ?? o.tid}`).join(",") + "|" + top.map((t) => t.id).join(",") + "|" + recent.map(({ t }) => t.id).join(",");
-  const listRef = useRef<HTMLDivElement>(null), tops = useRef(new Map<string, number>()), flipped = useRef(flipKey);
+  const listRef = useRef<HTMLDivElement>(null), navRef = useRef<HTMLElement>(null), tops = useRef(new Map<string, number>()), flipped = useRef(flipKey);
   // from where each stands on screen as the list changes, so a slide cut short by the next goes on from there (review 37:
   // it began again from its old end, 34 px in a frame), and neither a scroll nor a folder folded since counts as a move
   const sliding = () => [...listRef.current?.querySelectorAll<HTMLElement>("[data-flip], [data-slide]") ?? []], idOf = (el: HTMLElement) => (el.dataset.flip ?? el.dataset.slide)!;
@@ -521,7 +541,7 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
       // on WebKit's main thread: one of the compositor's that took over from a slide cut short stood halfway again in its
       // last frame, 14 times in 104)
       else {
-        const n = passes(idOf(el)), over = { zIndex: 2 * n + (el.dataset.flip ? 1 : 0), backgroundColor: "var(--desk)", borderRadius: "7px" };
+        const n = passes(idOf(el)), over = { zIndex: 2 * n + (el.dataset.flip ? 1 : 0), backgroundColor: win ? "var(--main)" : "var(--desk)", borderRadius: "7px" };
         if (n || Math.abs(y0 - y) > 1) el.animate([{ transform: `translateY(${y0 - y}px)`, ...over }, { transform: "none", ...over }], { id: "slide", duration: 200, easing: "cubic-bezier(0.2, 0, 0, 1)" });
       }
     }
@@ -537,7 +557,8 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
     for (const x of el.closest(".group")?.querySelectorAll("button") ?? []) if (el.compareDocumentPosition(x) & Node.DOCUMENT_POSITION_FOLLOWING) x.tabIndex = 0;
   };
   const navOf = (e: React.SyntheticEvent) => (e.target as Element).closest<HTMLElement>("[data-nav]") ?? (e.target as Element).closest(".group")?.querySelector<HTMLElement>("[data-nav]");
-  useLayoutEffect(() => { const box = listRef.current, q = (at: string) => box?.querySelector<HTMLElement>(`[data-nav]${at}`); stopAt(wasOn.current?.isConnected ? wasOn.current : q("[aria-current]") ?? q("")); });
+  const settle = () => { const box = listRef.current, q = (at: string) => box?.querySelector<HTMLElement>(`[data-nav]${at}`); stopAt(wasOn.current?.isConnected ? wasOn.current : q("[aria-current]") ?? q("")); };
+  useLayoutEffect(settle);
   const arrows = (e: React.KeyboardEvent) => {
     const el = navOf(e), all = [...listRef.current!.querySelectorAll<HTMLElement>("[data-nav]")], i = el ? all.indexOf(el) : -1;
     if (i < 0 || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -549,10 +570,11 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
   };
   // the conversation on screen in sight, when it was opened from somewhere else than its row (the palette, a notification)
   useEffect(() => {
+    if (win) return; // (it opens at its top)
     const box = listRef.current, rows = [...(box?.querySelectorAll("[aria-current=page]") ?? [])], r = box?.getBoundingClientRect();
     const seen = (e: Element) => { const q = e.getBoundingClientRect(); return q.bottom > r!.top && q.top < r!.bottom; };
     if (r?.height && rows.length && !rows.some(seen)) rows[0].scrollIntoView({ block: "nearest" });
-  }, [active, activeTid, slim?.open]);
+  }, [active, activeTid]);
   // what can be done with a conversation, the same in every list (under its folder it had no Open in CLI, and at work no menu)
   const actsOf = (t: Thread, o?: Open): Acts => {
     const known = saved.has(t.id), id = known || !!o?.id;
@@ -563,7 +585,7 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
         onGrab: o && o.state !== "idle" && o.state !== "stopped" ? undefined : grab(chatGrab(t)), onMoveMenu: onMove && ((at: At) => setDest({ at, item: chatGrab(t) })) }),
     };
   };
-  const rowOf = (t: Thread, where: "day" | "in", more: { sub?: boolean; indent?: number; noPlace?: boolean; lifted?: boolean; o?: Open } = {}) => {
+  const rowOf = (t: Thread, where: "day" | "in", more: { sub?: boolean; indent?: number; noPlace?: boolean; lifted?: boolean; wide?: { at?: string }; o?: Open } = {}) => {
     const o = more.o ?? openAs.get(t.id);
     return <Row key={t.id} id={`${where}:${t.id}`} t={t} nth={where === "day" ? nths.get(o?.tid ?? t.id) : undefined} acts={actsOf(t, o)} active={o ? o.tid === activeTid : t.id === active} dragged={drag?.item.kind === "chat" && drag.item.t.id === t.id} edit={edit} setEdit={setEdit} {...more} o={o} />;
   };
@@ -606,12 +628,34 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
       </div>
     );
   };
+  // the menus of a folder, of a project and of where to move something
+  const menus = <>
+      {projectMenu && (() => { const { p, at } = projectMenu, shut = () => setProjectMenu(null); return <PopMenu at={at} label={p.name} onClose={shut}>{menuGroups([
+        <Item icon={Plus} label="New chat here" go={() => { shut(); (p.path === home ? onNewChat : () => onOpenProject?.(p))?.(); }} />,
+        onGroup && <Item icon={Layers} label="New project here" go={() => { shut(); setAdding(p.path!); setFold((f) => ({ ...f, [p.path!]: true })); }} />,
+      ], p.path !== home && folderItems(p.path && bare(p.path), farOf(p.path) ? undefined : onReveal, shut), p.path !== home && onForget && <Item icon={Trash2} label="Remove from the list" title="Its files and conversations stay; Open folder brings it back" go={() => { shut(); onForget(p.path!); }} />)}</PopMenu>; })()}
+      {groupMenu && (() => { const g = groupMenu, shut = () => setGroupMenu(null); return <PopMenu at={g.at} label={g.name} onClose={shut}>{menuGroups(
+        onNewChatIn && <Item icon={Plus} label="New chat here" go={() => { shut(); onNewChatIn(g.dir, g.name); }} />, [
+        <Item icon={Pencil} label="Rename" go={() => { shut(); setRenaming({ dir: g.dir, name: g.name }); }} />,
+        <Item icon={FolderInput} label="Move to…" go={() => { shut(); setDest({ at: g.at, item: { kind: "group", dir: g.dir, name: g.name } }); }} />,
+      ], <Item icon={Trash2} label="Delete project" title="Its conversations stay in the folder" bad go={() => { shut(); onGroup?.("delete", g.dir, g.name); }} />)}</PopMenu>; })()}
+      {dest && <PopMenu at={dest.at} label="Move to" onClose={() => setDest(null)}>
+        <div className="px-3 pb-0.5 pt-1 text-[11.5px] text-faint">Move to</div>
+        {places.map((pl) => <Fragment key={pl.dir}>
+          <button role="menuitem" disabled={!fits(dest.item, { dir: pl.dir })} onClick={() => { const it = dest.item; setDest(null); drop(it, { dir: pl.dir }); }} className={menuItem}>
+            {pl.dir === home ? <MessageSquare size={14} strokeWidth={1.5} className="text-muted" /> : <FolderOpen size={14} strokeWidth={1.5} className="text-muted" />}<span>{pl.before && <span className="text-faint">{pl.before}</span>}{pl.name}</span></button>
+          {dest.item.kind === "chat" && pl.groups.map((g) => <button key={g} role="menuitem" disabled={!fits(dest.item, { dir: pl.dir, group: g })} onClick={() => { const it = dest.item; setDest(null); drop(it, { dir: pl.dir, group: g }); }}
+            style={{ paddingLeft: 25 }} className={menuItem}><Layers size={14} strokeWidth={1.5} className="text-muted" />{g}</button>)}
+        </Fragment>)}
+      </PopMenu>}
+  </>;
+  const listOn = { onKeyDown: arrows, onFocus: (e: React.FocusEvent) => { const el = navOf(e); if (el) stopAt(wasOn.current = el); } };
   // rows keep their height and the list scrolls (*:shrink-0): a row's truncate hides its overflow, so in a full list the
   // flex column squeezed every row to fit and they overlapped (desktop 0.1.64, with many saved conversations)
   // relative: the rows' offsetTop for the sliding; tz-edges fades the list at its ends, so a row cut by the scroll reads
   // as more to come, not as a sliced heading (design review 10)
   const list = (
-      <div key={computers?.at ?? "here"} ref={listRef} onKeyDown={arrows} onFocus={(e) => { const el = navOf(e); if (el) stopAt(wasOn.current = el); }} className={`tz-edges tz-tiles relative flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pb-[18px] *:shrink-0 ${computers ? "tz-fade" : ""} ${drag ? "tz-dragging" : ""}`}>
+      <div key={computers?.at ?? "here"} ref={listRef} {...listOn} className={`tz-edges tz-tiles relative flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pb-[18px] *:shrink-0 ${computers ? "tz-fade" : ""} ${drag ? "tz-dragging" : ""}`}>
       {pcNow && away(pcNow) && opensIt && <AwayNote c={pcNow} />}
       {pcNow && !opensIt && <NotShared c={pcNow} onAsk={computers?.onAsk} onLeave={computers?.onLeave} />}
       {/* the conversations open now by what they need: an answer from you, time to work, nothing (when more than one is open);
@@ -681,47 +725,52 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
         </div>
         );
       })}
-      {projectMenu && (() => { const { p, at } = projectMenu, shut = () => setProjectMenu(null); return <PopMenu at={at} label={p.name} onClose={shut}>{menuGroups([
-        <Item icon={Plus} label="New chat here" go={() => { shut(); onOpenProject?.(p); }} />,
-        onGroup && <Item icon={Layers} label="New project here" go={() => { shut(); setAdding(p.path!); setFold((f) => ({ ...f, [p.path!]: true })); }} />,
-      ], folderItems(p.path && bare(p.path), farOf(p.path) ? undefined : onReveal, shut), onForget && <Item icon={Trash2} label="Remove from the list" title="Its files and conversations stay; Open folder brings it back" go={() => { shut(); onForget(p.path!); }} />)}</PopMenu>; })()}
-      {groupMenu && (() => { const g = groupMenu, shut = () => setGroupMenu(null); return <PopMenu at={g.at} label={g.name} onClose={shut}>{menuGroups(
-        onNewChatIn && <Item icon={Plus} label="New chat here" go={() => { shut(); onNewChatIn(g.dir, g.name); }} />, [
-        <Item icon={Pencil} label="Rename" go={() => { shut(); setRenaming({ dir: g.dir, name: g.name }); }} />,
-        <Item icon={FolderInput} label="Move to…" go={() => { shut(); setDest({ at: g.at, item: { kind: "group", dir: g.dir, name: g.name } }); }} />,
-      ], <Item icon={Trash2} label="Delete project" title="Its conversations stay in the folder" bad go={() => { shut(); onGroup?.("delete", g.dir, g.name); }} />)}</PopMenu>; })()}
-      {dest && <PopMenu at={dest.at} label="Move to" onClose={() => setDest(null)}>
-        <div className="px-3 pb-0.5 pt-1 text-[11.5px] text-faint">Move to</div>
-        {places.map((pl) => <Fragment key={pl.dir}>
-          <button role="menuitem" disabled={!fits(dest.item, { dir: pl.dir })} onClick={() => { const it = dest.item; setDest(null); drop(it, { dir: pl.dir }); }} className={menuItem}>
-            {pl.dir === home ? <MessageSquare size={14} strokeWidth={1.5} className="text-muted" /> : <FolderOpen size={14} strokeWidth={1.5} className="text-muted" />}<span>{pl.before && <span className="text-faint">{pl.before}</span>}{pl.name}</span></button>
-          {dest.item.kind === "chat" && pl.groups.map((g) => <button key={g} role="menuitem" disabled={!fits(dest.item, { dir: pl.dir, group: g })} onClick={() => { const it = dest.item; setDest(null); drop(it, { dir: pl.dir, group: g }); }}
-            style={{ paddingLeft: 25 }} className={menuItem}><Layers size={14} strokeWidth={1.5} className="text-muted" />{g}</button>)}
-        </Fragment>)}
-      </PopMenu>}
+      {menus}
       {removed.length > 0 && <RemovedGroup rows={removed} total={removedTotal} onMore={onMoreRemoved} onRestore={onRestore} />}
       </div>
   );
+  /** All conversations as a window (ChatsWindow.tsx): the same rows, menus and drags, its places a column of their own. */
+  const chatsWindow = ({ onClose: shut, onSearch: look }: NonNullable<Props["win"]>) => {
+    const count = (dir: string | undefined, n: number, group?: string) => Math.max(n, group !== undefined ? totals[dir ?? ""]?.[group] ?? 0 : Object.values(totals[dir ?? ""] ?? {}).reduce((a, b) => a + b, 0));
+    const inside = (dir: string, groups: string[], all: Thread[]): Place[] => groups.map((g) => { const l = all.filter((t) => t.group === g); return { key: spotKey({ dir, group: g }), kind: "group", name: g, path: dir, threads: l, count: count(dir, l.length, g) }; });
+    const newest = (l: Thread[]) => [...l].sort((a, b) => (b.at ?? 0) - (a.at ?? 0)), chatsAt = pcNow ? pcNow.home ?? undefined : home ?? undefined;
+    const list: Place[] = [...(chats.length || (home && onGroup) ? [{ key: "chats", kind: "chats" as const, name: "Chats", path: chatsAt, threads: newest(chats), count: count(chatsAt, chats.length) }, ...(home ? inside(home, chatGroups, chats) : [])] : []),
+      ...projects.flatMap((p): Place[] => [{ key: p.path ?? p.name, kind: "folder", name: p.name, before: p.before, path: p.path, threads: newest(p.threads), count: count(p.path, p.threads.length), pending: p.pending }, ...(p.path ? inside(p.path, p.groups ?? [], p.threads) : [])])];
+    const spot = (p: Place): Spot | null => (!p.path ? null : p.kind === "group" ? { dir: p.path, group: p.name } : { dir: p.path }), folder = (p: Place) => projects.find((x) => x.path === p.path && x.name === p.name);
+    return <ChatsWindow key={computers?.at ?? "here"} at={place} onAt={setPlace} onClose={shut} onSearch={look} home={home} places={list} open={[["Needs you", needs], ["Working", working], ["Paused", paused], ["Open", idle]]} pinned={top} recent={recent.map(({ t }) => t)}
+      removed={removed} removedTotal={removedTotal} onMoreRemoved={onMoreRemoved} onRestore={onRestore} onMore={(p) => p.path && onMore?.(p.path)}
+      switcher={computers && <ComputerSwitch list={computers.list} at={computers.at} now={computers.now} onPick={(id) => { setPlace(ALL); computers.onPick(id); }} />}
+      blocked={pcNow && !opensIt ? <NotShared c={pcNow} onAsk={computers?.onAsk} onLeave={computers?.onLeave} /> : undefined} note={pcNow && away(pcNow) && opensIt ? <AwayNote c={pcNow} /> : undefined}
+      rowOf={(t, at) => rowOf(t, "day", { wide: { at: at ?? t.place } })} openRow={(o) => rowOf({ ...saved.get(o.id ?? ""), id: o.id ?? o.tid, title: o.title, place: o.place, pc: o.pc }, "day", { o, lifted: true, wide: { at: o.place } })}
+      list={listOn} listRef={listRef} navRef={navRef} settle={settle} dragging={!!drag}
+      dropOf={(p) => { const sp = onMove || onGroup ? spot(p) : null; return { ...(sp && { "data-drop": spotKey(sp), className: dropCls(sp) }), ...(p.kind === "group" && p.path && { onPointerDown: grab({ kind: "group", dir: p.path, name: p.name }) }) }; }}
+      naming={(p) => ({
+        instead: p.kind === "group" && renaming?.dir === p.path && renaming?.name === p.name ? nameInput(p.name, 18, (v) => { setRenaming(null); if (v && v !== p.name) { onGroup?.("rename", p.path!, p.name, v); if (!list.some((x) => x.key === spotKey({ dir: p.path!, group: v }))) follow({ dir: p.path!, group: p.name }, { dir: p.path!, group: v }); } }) : undefined,
+        after: p.kind !== "group" && p.path && adding === p.path ? nameInput("", 18, (v) => { setAdding(null); if (v) onGroup?.("add", p.path!, v); }) : undefined })}
+      onMenu={(p, at) => { if (p.kind === "group") { if (onGroup) setGroupMenu({ at, dir: p.path!, name: p.name }); } else if (p.path && onOpenProject) setProjectMenu({ at, p: folder(p) ?? { name: p.name, path: p.path, open: false, threads: p.threads } }); }}
+      onNew={(p) => (p.kind === "chats" ? onNewChat : p.kind === "group" ? onNewChatIn && (() => onNewChatIn(p.path!, p.name)) : onOpenProject && p.path ? () => onOpenProject(folder(p)!) : undefined)} />;
+  };
   // what is dragged, and where it goes when let go (over the whole window: the sidebar is a level of its own)
   const dragged = drag && createPortal(<div className="pointer-events-none fixed z-50 flex max-w-[280px] items-center gap-1.5 rounded-md px-2.5 py-1 text-[12.5px] text-ink" style={{ left: drag.x + 14, top: drag.y + 10, background: "var(--pop)", boxShadow: "var(--shadow-pop)" }}>
         <span className="truncate">{drag.item.kind === "chat" ? drag.item.t.title : drag.item.name}</span>
         {drag.over && <span className="flex-none text-accent-ink">→ {spotName(spotOf(drag.over))}</span>}
       </div>, floatsOn());
   const ctx = { onNewChat, onOpenFolder, onSettings, planLeft, far: !!pcNow };
-  // slim (lib/chrome.ts SIDEBAR): the same parts in a rail of icons. Its words come with the pointer or the keyboard, and the
-  // whole list opens in it, under Search, where what runs and waits stood; nothing beside it moves
+  if (win) return <>{chatsWindow(win)}{menus}{dragged}</>;
+  // slim (lib/chrome.ts SIDEBAR): the same parts in a rail of icons. Its words come with the pointer or the keyboard; all
+  // conversations are a window of their own (until 2027-01-02 they opened here, and only the same button shut them again)
   if (slim) return (
-    <aside aria-label="Conversations" data-slim="" data-open={slim.open || undefined} className="tz-quiet-rail">
+    // (a pressed one keeps no focus: it came back with the window's Esc, and the rail stood open with its words)
+    <aside aria-label="Conversations" data-slim="" className="tz-quiet-rail" onClickCapture={(e) => { if (e.detail) (e.target as Element).closest<HTMLElement>("button, a")?.blur(); }}>
       <SidebarCtx.Provider value={ctx}>
       <div className="tz-qpart"><Slot name="sidebar.top" props={{}} /></div>
       <div className="tz-qpart">
-        {pcNow && !slim.open && <button className="tz-qrow" onClick={slim.toggle} aria-label={`Conversations of ${pcNow.name}`}><i><Monitor {...icon} className="text-live-ink" /></i><span className="tz-qword">{pcNow.name}</span></button>}
-        <button className="tz-qrow tz-qsearch" onClick={onSearch} aria-label="Search"><i><Search {...icon} /></i><span className="tz-qword">Search<kbd>{keysOf("⌘K")}</kbd></span></button>
-        <button data-side-show className="tz-qrow" onClick={slim.toggle} aria-expanded={slim.open} aria-label="All conversations"><i><List {...icon} /></i><span className="tz-qword">All conversations<kbd>{keysOf("⌘B")}</kbd><ChevronRight size={13} strokeWidth={1.75} aria-hidden="true" className={`self-center text-faint transition-transform duration-150 ${slim.open ? "rotate-90" : ""}`} /></span></button>
+        {pcNow && <button className="tz-qrow" onClick={slim.all} aria-haspopup="dialog" aria-label={`Conversations of ${pcNow.name}`}><i><Monitor {...icon} className="text-live-ink" /></i><span className="tz-qword">{pcNow.name}</span></button>}
+        <button className="tz-qrow tz-qsearch" onClick={onSearch} aria-haspopup="dialog" aria-label="Search"><i><Search {...icon} /></i><span className="tz-qword">Search<kbd>{keysOf("⌘K")}</kbd></span></button>
+        <button data-side-show className="tz-qrow" onClick={slim.all} aria-haspopup="dialog" aria-label="All conversations"><i><List {...icon} /></i><span className="tz-qword">All conversations<kbd>{keysOf("⌘B")}</kbd></span></button>
       </div>
-      {slim.open ? <>{computers && <div className="px-1 pt-1"><ComputerSwitch list={computers.list} at={computers.at} now={computers.now} onPick={computers.onPick} /></div>}{list}</> : <RailChats chats={slim.chats} />}
+      <RailChats chats={slim.chats} />
       <div className="tz-qpart"><Slot name="sidebar.footer" props={{ planLeft }} /></div>
-      {dragged}
       </SidebarCtx.Provider>
     </aside>
   );

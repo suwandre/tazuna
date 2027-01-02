@@ -770,7 +770,7 @@ const flip = () => look(THEME, darkNow() ? "light" : "dark");
 
 /** Cmd-K opens the palette, Cmd-/ the shortcuts. */
 function useOverlay() {
-  const [overlay, setOverlay] = useState<"palette" | "shortcuts" | "settings" | "usage" | "setup" | null>(() => (inTauri && !localStorage.getItem(SETUP) ? "setup" : null));
+  const [overlay, setOverlay] = useState<"palette" | "shortcuts" | "settings" | "usage" | "setup" | "chats" | null>(() => (inTauri && !localStorage.getItem(SETUP) ? "setup" : null));
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (menuKeys || !(e.metaKey || e.ctrlKey) || (e.target as Element | null)?.closest?.(".xterm")) return;
@@ -794,8 +794,8 @@ export default function App() {
   const flipTheme = useTheme();
   const [overlay, setOverlay] = useOverlay();
   // what the palette opens with (`/resume` opens it on the conversations); empty again once it closes
-  const [paletteQ, setPaletteQ] = useState("");
-  useEffect(() => { if (overlay !== "palette") setPaletteQ(""); }, [overlay]);
+  const [paletteQ, setPaletteQ] = useState(""), [paletteIn, setPaletteIn] = useState<"all" | "msgs">("all");
+  useEffect(() => { if (overlay !== "palette") { setPaletteQ(""); setPaletteIn("all"); } }, [overlay]);
   // the provider Settings opens on (the model picker's "No key yet"), its key field open; that opening only
   const [keyFocus, setKeyFocus] = useState<string | null>(null);
   useEffect(() => { if (overlay !== "settings") setKeyFocus(null); }, [overlay]);
@@ -841,6 +841,9 @@ export default function App() {
   useEffect(() => { setPeek(null); setReviewTarget((r) => (r?.tid === active ? r : null)); setAuto(null); }, [active]);
   // the automations: a page over the conversation too, opened on the list, on one, or with a message to send later
   const [auto, setAuto] = useState<AutoStart | null>(null), [autos, setAutos] = useState<Automations | null>(null);
+  // another conversation on screen (⌘N, a notification): the window of all of them has done its part. Not where one was closed or removed in it
+  const stays = useRef(0);
+  useEffect(() => { if (Date.now() > stays.current) setOverlay((o) => (o === "chats" ? null : o)); }, [active, !!auto]);
   const openAuto = (start: AutoStart = {}) => { setReviewTarget(null); setPeek(null); setNavOpen(false); setAuto(start); };
   const autoNews = useRef<(a: Automations) => void>(() => {});
   useEffect(() => { if (!inTauri) return; const off = core.onAutomations((a) => { setAutos(a); autoNews.current(a); }); return () => { off.then((f) => f()); }; }, []);
@@ -1181,9 +1184,9 @@ export default function App() {
   // so the grid keeps the rest free (styles.css `--rim`), and the widths are worked out from what is left
   useLook(GROUND); useLook(GROUND_AS); useLook(GROUND_AT); useLook(SIDEBAR);
   const ground = groundNow(), quiet = ground !== "sheet", rim = quiet && !narrow ? 20 : 0, free = { l: rim && rim - 10, r: rim && rim - 7 }, room = width - free.l - free.r;
-  // the sidebar there: slim (a rail of icons that lies over the conversation with its words, its whole list opens in it), or a
-  // column of its own as on the sheet (Settings, Appearance: Sidebar)
-  const slim = quiet && !narrow && sidebarNow() === "slim", [listOn, setListOn] = useState(false);
+  // the sidebar there: slim (a rail of icons that lies over the conversation with its words; all conversations are a window of
+  // their own), or a column as on the sheet (Settings, Appearance: Sidebar)
+  const slim = quiet && !narrow && sidebarNow() === "slim";
   const [navOpen, setNavOpen] = useState(false);
   const navDialog = useRef<HTMLDialogElement>(null);
   // the sidebar's width, dragged by its edge, and whether it shows (⌘B): the window's, kept like the panel's (review 55: 248
@@ -1192,7 +1195,7 @@ export default function App() {
   const bar = sideSize(sideKept, room), noSide = narrow || !sideOn;
   const foldSide = (on = !sideOn) => {
     if (narrow) { setNavOpen((o) => !o); return; }
-    if (slim) { setListOn((o) => !o); return; }
+    if (slim) { setOverlay((o) => (o === "chats" ? null : "chats")); return; }
     const had = !!document.activeElement?.closest("aside[aria-label=Conversations]");
     setSideOn(on); localStorage.setItem(SIDE_OPEN, on ? "1" : "0");
     // the keyboard goes on from what brings it back, not from the page
@@ -1857,7 +1860,7 @@ export default function App() {
     a.push(...userWidgets.map((w) => ({ id: `edit-panel:${w.id}`, group: "Creator mode", label: `Change the panel "${w.title}"`, keywords: "widget edit", run: () => editPanel(w.id) })));
     void paletteTick;
     a.push(...pluginActions().map((p) => ({ id: p.id, group: "Plugins", label: p.label, hint: p.hint, run: p.run })));
-    a.push({ id: "sidebar", group: "Window", label: slim ? (listOn ? "Hide all conversations" : "Show all conversations") : noSide ? "Show the sidebar" : "Hide the sidebar", keys: "⌘B", keywords: "conversations list left column", run: () => foldSide() },
+    a.push({ id: "sidebar", group: "Window", label: slim ? "All conversations" : noSide ? "Show the sidebar" : "Hide the sidebar", keys: "⌘B", keywords: "conversations list left column", run: () => foldSide() },
       ...([{ id: "terminal", group: "Window", label: termOpen ? "Hide the terminal" : "Open the terminal", keys: "⌘J", hint: onPc ? `on ${onPc.name}` : undefined, keywords: "shell console command line", run: () => act("terminal") },
       { id: "terminal-at", group: "Window", label: termAt === "bottom" ? "Terminal in the work panel" : "Terminal under the conversation", keywords: "shell console move dock side bottom", run: () => { askTerminal(keyOf(folder)); moveTerminal(termAt === "bottom" ? "side" : "bottom"); } },
       { id: "browser", group: "Window", label: "Open the browser", keys: "⌘⇧B", keywords: "web page site localhost internet url address", run: openBrowser }]),
@@ -1944,18 +1947,8 @@ export default function App() {
   const beside = (d: { w: number; l: number; r: number }) => sheetW - d.w + 1 - (sbw ? sbw + 6 : 0) - Math.min((d.l + sheetW - d.r) / 2 + 350, sheetW - d.r - 28);
   const giveWay = (d: { w: number; l: number; r: number } | null) => { for (const [k, v] of [["--shift-l", d?.l], ["--shift-r", d?.r], ["--haze-l", d ? Math.round(Math.min(96, Math.max(0, beside(d) - 12))) : 96]] as const) document.documentElement.style.setProperty(k, `${v ?? 0}px`); };
   useLayoutEffect(() => giveWay(piece), [piece?.l, piece?.r, piece?.w, sheetW, sbw]);
-  // the rail's list lies over the conversation's words: it shuts on a click beside it, on Esc, and as a conversation is
-  // chosen. Where it lies beside them it stays until it is shut
-  const textAt = Math.max((piece?.l ?? 0) + 28, ((piece?.l ?? 0) + sheetW - (piece?.r ?? 0)) / 2 - 350) + free.l + 8, tight = slim && textAt < 332, listOver = listOn && slim && (over || tight);
-  // (and as what opens at the right moves the words under it)
-  useEffect(() => { if (listOver) setListOn(false); }, [active, !!auto, !!side, !!agentHere, panelOpen]);
-  useEffect(() => {
-    if (!listOver) return;
-    const away = (e: MouseEvent) => { if (!(e.target as Element).closest?.("[data-slim], [role=menu], [role=dialog], dialog")) setListOn(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key !== "Escape" || document.querySelector(`${MENUS}, .tz-dragging`) || (e.target as Element).closest?.("[data-slim] input")) return; e.stopPropagation(); e.preventDefault(); setListOn(false); };
-    window.addEventListener("mousedown", away, true); window.addEventListener("keydown", esc, true);
-    return () => { window.removeEventListener("mousedown", away, true); window.removeEventListener("keydown", esc, true); };
-  }, [listOver]);
+  // (the rail's words, pointed at, would lie on the conversation's: it is a card over them then)
+  const textAt = Math.max((piece?.l ?? 0) + 28, ((piece?.l ?? 0) + sheetW - (piece?.r ?? 0)) / 2 - 350) + free.l + 8, tight = slim && textAt < 332;
   // (a terminal as wide as the window ends what floats over it)
   const footWide = (termOpen && termAt === "bottom" && termWide) || undefined;
   // what stands at the right is not said at the message box too: the figures while Work shows them in its Stats, the subagents'
@@ -2012,7 +2005,7 @@ export default function App() {
   // the terminal's panels and switches, typed in the box (or taken from its `/` menu), open the window's own. Before, the
   // menu held only /create and /agent here, and a typed `/mcp` went on to the agent (the user, 2026-11-20).
   // it finds any conversation by its title, not only each folder's newest: all of them are asked for when it opens
-  useEffect(() => { if (overlay === "palette") setFull((f) => { const all = [home, ...projects].filter((d): d is string => !!d); return all.every((d) => f.includes(d)) ? f : all; }); }, [overlay, home, projects.length]);
+  useEffect(() => { if (overlay === "palette" || overlay === "chats") setFull((f) => { const all = [home, ...projects].filter((d): d is string => !!d); return all.every((d) => f.includes(d)) ? f : all; }); }, [overlay, home, projects.length]);
   const settingsAt = (tab: string) => { localStorage.setItem(TAB, tab); setOverlay("settings"); };
   // the models for single jobs, as the settings last said them (the box and an automation offer what is picked)
   const [jobs, setJobs] = useState<Jobs | null>(null);
@@ -2138,6 +2131,8 @@ export default function App() {
     // (a shortcut being recorded in Settings: its keys are its own, the menu bar's too)
     if (document.querySelector("[data-listens]")) return;
     const under = !!document.querySelector("[aria-modal=true]:not(.tz-out)");
+    // (⌘B again shuts the window of all conversations)
+    if (id === "sidebar" && overlay === "chats") { setOverlay(null); return; }
     if (under && /^(next|previous|sidebar|panel|terminal|review|\d)$/.test(id)) return;
     switch (id) {
       case "new-chat": newHere.current(); break;
@@ -2353,7 +2348,7 @@ export default function App() {
   const railChats: RailChat[] = (sideRows.open ?? []).filter((o) => !o.blank && (o.state !== "idle" || o.tid === active || news[o.tid] || lastUsed.includes(o.tid))).slice(0, 8)
     .sort((a, b) => placeIn(a.tid) - placeIn(b.tid))
     .map((o) => ({ key: o.tid, title: o.title, place: o.place ?? "Chat", state: o.state === "idle" && news[o.tid] && o.tid !== active ? "news" : o.state as RailChat["state"], active: o.tid === active && !auto, go: () => { setAuto(null); show(o.tid); } }));
-  const sidebar = <AutomationsCtx.Provider value={{ open: inTauri ? () => openAuto() : undefined, shown: !!auto, unread: autos?.list.flatMap((a) => a.runs).filter((r) => r.unread).length, running: autos?.list.some((a) => a.runs[0]?.how === "running") }}><Part name="The sidebar"><Sidebar home={home} active={auto ? "" : inTauri ? listedId(threads.find((t) => t.tid === active)) ?? folder ?? "" : "t1"}
+  const sidebarOf = (win?: { onClose: () => void; onSearch: (q: string) => void }) => <AutomationsCtx.Provider value={{ open: inTauri ? () => openAuto() : undefined, shown: !!auto, unread: autos?.list.flatMap((a) => a.runs).filter((r) => r.unread).length, running: autos?.list.some((a) => a.runs[0]?.how === "running") }}><Part name={win ? "All conversations" : "The sidebar"} onClose={win?.onClose}><Sidebar win={win} home={home} active={auto ? "" : inTauri ? listedId(threads.find((t) => t.tid === active)) ?? folder ?? "" : "t1"}
     computers={pcs && pcs.list.length > 1 ? { list: pcs.list, at: pcAt, now: nowAt, onPick: setPcAt, onAsk: () => void core.computers({ do: "ask", id: pcAt! }).catch(() => {}), onLeave: () => void core.computers({ do: "leave", id: pcAt! }).catch(() => {}) } : undefined}
     chats={sideRows.chats} chatGroups={inTauri && home && !pc ? groups[home] ?? [] : []}
     onMove={inTauri && !pc ? moveChat : undefined} onGroup={inTauri && !pc ? groupOp : undefined}
@@ -2365,14 +2360,14 @@ export default function App() {
     onPin={inTauri && !pc ? (t, on) => { core.pin(t.id, t.project ?? home ?? "", on).then(() => { refreshSessions(); toast(on ? `Pinned “${cut(t.title)}”` : `Unpinned “${cut(t.title)}”`, { kind: "ok", key: "moved" }); }).catch(couldNot(on ? "pin it" : "unpin it")); } : undefined}
     onForget={inTauri && !pc ? (path) => { const i = projects.indexOf(path); forget(path); toast(`Took “${cut(placeName(path))}” off the list`, { key: "moved", action: { label: "Undo", run: () => unforget(path, i) } }); } : undefined}
     onNewChat={inTauri && (!pc || (!away(pc) && pc.may === "write")) ? () => { setAuto(null); newHere.current(); } : undefined} onOpenFolder={inTauri ? pick : undefined} onOpenProject={inTauri ? (p) => { if (p.path) { setAuto(null); open(p.path); } } : undefined}
-    onOpenThread={inTauri ? (t) => { setAuto(null); open(t.project ?? null, t.id); } : undefined} onSearch={() => setOverlay("palette")} onSettings={inTauri ? () => (pc && !opens(pc) ? settingsAt("Sync") : setOverlay("settings")) : undefined} onFold={narrow ? undefined : () => foldSide(false)} slim={slim ? { open: listOn, toggle: () => foldSide(), chats: railChats } : undefined}
+    onOpenThread={inTauri ? (t) => { setAuto(null); open(t.project ?? null, t.id); } : undefined} onSearch={() => setOverlay("palette")} onSettings={inTauri ? () => (pc && !opens(pc) ? settingsAt("Sync") : setOverlay("settings")) : undefined} onFold={narrow ? undefined : () => foldSide(false)} slim={slim && !win ? { all: () => foldSide(), chats: railChats } : undefined}
     open={sideRows.open}
     activeTid={auto ? "" : active} onSwitch={(tid) => { setAuto(null); const f = farLive.find((c) => tid === `far:${c.id}`); if (f) open(f.dir, f.id); else show(tid); }}
     // the one on screen closed: the open one used before it takes its place (review 18: a blank "New conversation" did, and
     // the closed one seemed to survive a delete); with none, a new one in its folder
     onClose={(tid) => {
       const t = threads.find((x) => x.tid === tid), next = threads.find((x) => x.tid !== tid);
-      close(tid);
+      stays.current = Date.now() + 1500; close(tid);
       if (tid === active) { if (next) show(next.tid); else open(t?.folder ?? null); }
     }}
     onRename={inTauri && (!pc || (!away(pc) && pc.may === "write")) ? (t, title) => farOf(t.project) ? core.renameFar(farOf(t.project)!, t.id, title).then(() => {}, couldNot("rename it")) : core.rename(t.id, title).then(refreshSessions) : undefined}
@@ -2387,7 +2382,7 @@ export default function App() {
     onHide={inTauri && (!pc || (!away(pc) && pc.may === "write")) ? (t) => (farOf(t.project) ? core.hideFar(farOf(t.project)!, t.id) : core.hide(t.id)).then(() => {
       const shown = threads.find((x) => listedId(x) === t.id);
       const was = !!shown && shown.tid === active;
-      if (shown) { close(shown.tid); if (was) open(shown.folder ?? null); }
+      if (shown) { stays.current = Date.now() + 1500; close(shown.tid); if (was) open(shown.folder ?? null); }
       refreshSessions(); refreshRemoved(); dropRecent(t.id);
       // a way back (review 18: Remove had no Undo): listed again, and on screen again if it was; later, from Removed
       toast(`Removed “${t.title}”`, { key: "removed", action: { label: "Undo", run: () => {
@@ -2402,7 +2397,7 @@ export default function App() {
       if (go) open(t.project ?? null, t.id); else toast(`Put back “${t.title}”`, { kind: "ok", key: "removed" });
     }).catch((e) => toast(`Could not put it back: ${e}`, { kind: "error" })) : undefined}
     onDismiss={narrow ? () => setNavOpen(false) : undefined}
-    planLeft={view?.limits ? `${Math.round(100 - view.limits[0])}% left` : inTauri ? "" : "Max, 62% left"} /></Part></AutomationsCtx.Provider>;
+    planLeft={view?.limits ? `${Math.round(100 - view.limits[0])}% left` : inTauri ? "" : "Max, 62% left"} /></Part></AutomationsCtx.Provider>, sidebar = sidebarOf();
   return (
     <JobsCtx.Provider value={jobs}><ChatsCtx.Provider value={chats}><FarPagesCtx.Provider value={farPages}><PicturesCtx.Provider value={pictures}><OnCtx.Provider value={pcHere ? shortName(pcHere.name) : null}>
     {/* paper on the desk (design review 10; subtle tactile desk fiber grain since review 24, S4): the window is the desk;
@@ -2642,13 +2637,14 @@ export default function App() {
         <PanelEdge w={col.w} max={col.max} onSize={sizePanel} className="left-0 w-1.5 before:left-0" /></div>}
       <Slot name="overlay" props={{ data }} />
       {pcs?.asks && inTauri && <AsksHere key={pcs.asks.ask} asks={pcs.asks} onAnswer={(yes, may) => { const ask = pcs.asks!.ask; setPcs((p) => p && { ...p, asks: null }); core.computers({ do: "answer", ask, yes, may }).catch(couldNot("answer it")); }} />}
-      {overlay === "palette" && <Part name="The search" onClose={() => setOverlay(null)}><Palette actions={actions()} query={paletteQ}
+      {overlay === "palette" && <Part name="The search" onClose={() => setOverlay(null)}><Palette actions={actions()} query={paletteQ} within={paletteIn}
         searchDirs={[home, ...projects, ...farDirs].filter((d): d is string => !!d)} placeName={(d) => (d === home ? "chat" : placeName(d))} home={home}
         onOpenHit={inTauri ? (dir, h) => { open(dir, h.id); if (h.n) setLookBack({ handle: "", id: h.id, n: h.n, asked: h.asked ?? undefined, at: Date.now() }); } : undefined} onClose={() => setOverlay(null)} /></Part>}
       {peek && inTauri && folderHere && <Part name="The preview" onClose={() => setPeek(null)}><FilePeek req={peek} cwd={folderHere} extraDirs={view?.add_dirs ?? []}
         editor={editorOf(openApps) && APP_NAMES[editorOf(openApps)!]}
         onOpenEditor={(abs, line) => { const ed = editorOf(openApps); if (ed) core.openFile(abs, line, ed, folderHere, view?.add_dirs ?? []).catch((e) => toast(`Could not open file: ${e}`, { kind: "error" })); }}
         onClose={() => setPeek(null)} /></Part>}
+      {overlay === "chats" && sidebarOf({ onClose: () => setOverlay(null), onSearch: (q) => { setPaletteQ(q); setPaletteIn("msgs"); setOverlay("palette"); } })}
       {overlay === "shortcuts" && <Shortcuts readOnly={!inTauri} onClose={() => setOverlay(null)} />}
       <SharedReceipt />
       {manageServers && <Part name="The model server’s page" onClose={() => setManageServers(false)}><ModelServers key={active} tid={active} servers={models?.servers ?? []} start={models?.servers?.find((s) => s.url === manageServers)} onClose={() => setManageServers(false)}
@@ -2903,7 +2899,8 @@ function WorkPanel({ tab: asked, onTab, folder, tid, onAsk, over, subs, narrow, 
   subs: { body: ReactNode; busy: boolean }; children: ReactNode }) {
   const busy = useTerms(keyOf(folder)).list.some((s) => s.running), tab = asked === "term" && !onMoveTerm ? "work" : asked;
   const pad = over ? "px-4" : "pl-2.5 pr-4", { holder, sound } = usePage(tid);
-  const icon = (I: typeof Bot) => <I size={14} strokeWidth={1.5} className="flex-none [.tz-narrow_&]:hidden" />;
+  // (on one ground the tabs not shown are their icons alone: under 300 px both were hidden, the user, 2027-01-02)
+  const icon = (I: typeof Bot) => <I size={14} strokeWidth={1.5} className={`flex-none ${onShut ? "" : "[.tz-narrow_&]:hidden"}`} />;
   const tip = (w: string) => (onShut ? w : undefined), word = (w: string) => <span className="tz-tabword">{w}</span>;
   const dot = (title: string, waits?: boolean) => <span role="img" aria-label={title} title={title} className={`size-1.5 flex-none rounded-full ${waits ? "bg-warn" : "bg-live shadow-[0_0_0_3px_var(--live-soft)]"}`} />;
   return (

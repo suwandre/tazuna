@@ -350,6 +350,8 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
 [role=dialog][aria-label="Model and effort"] [role=tab] { min-height: 26px; border-radius: 6px; }
 [role=dialog][aria-label="Model and effort"] [data-row] { min-height: 32px; }
 [role=dialog][aria-label="Model and effort"] [data-row]:focus-visible { outline-offset: -2px; }
+/* all conversations: the one Enter opens from the field */
+[role=dialog][aria-label="All conversations"]:has(input:focus) [data-enter] { background: var(--hover); }
 [role=dialog][aria-label=Settings] nav button { min-height: 34px; }
 [role=dialog][aria-label=Settings] nav button[aria-current] { color: var(--accent-ink); }
 [role=dialog][aria-label=Settings] nav button:not([aria-current]):hover { background: var(--hover); }
@@ -748,34 +750,29 @@ body:has(> #root > [data-quiet]) { background: #fbfaf7; } .dark body:has(> #root
 /* the rail and the card: no box; each stands in its own haze */
 [data-quiet] :is(.tz-quiet-rail, .tz-quiet-card) { position: absolute; top: calc(48 * var(--tz-pt) + 10px); border-radius: 14px; background: var(--haze); box-shadow: var(--haze-out, 0 0 34px 26px) var(--haze); animation: tz-fade .2s ease-out;
   /* (the haze stops under the window's top row: it lay over the title) */ clip-path: inset(-8px -96px -96px); }
-/* the sidebar, slim: its own parts, each row as wide as its icon. Its words with the pointer or the keyboard on it, and while its
-   list is open; never as tall as its column, so it is no wall */
+/* the sidebar, slim: its own parts, each row as wide as its icon. Its words with the pointer or the keyboard on it; never as tall as its column, so it is no wall */
 [data-quiet] .tz-quiet-rail { z-index: 22; left: calc(var(--rim) - 5px); width: 42px; max-height: calc(100% - 48 * var(--tz-pt) - 24px); padding: 5px; overflow: hidden; display: flex; flex-direction: column; gap: 10px; transition: width .18s cubic-bezier(.2, 0, 0, 1), background-color .18s, box-shadow .18s; }
 [data-quiet] .tz-quiet-rail:is(:hover, :has(:focus-visible)) { width: 268px; --haze: color-mix(in srgb, var(--main) 94%, transparent); transition-delay: .09s; }
-[data-quiet] .tz-quiet-rail[data-open] { width: 300px; --haze: color-mix(in srgb, var(--main) 94%, transparent); transition-delay: 0s; }
 /* (with the conversation's words right beside it the picture is clear there anyway, and its haze lay on their first letters) */
-[data-near] .tz-quiet-rail:not(:is(:hover, :has(:focus-visible), [data-open])) { background: none; box-shadow: none; }
+[data-near] .tz-quiet-rail:not(:is(:hover, :has(:focus-visible))) { background: none; box-shadow: none; }
 /* where its words would lie on the conversation's it is a card over them, as a menu is */
-[data-tight] .tz-quiet-rail:is(:hover, :has(:focus-visible), [data-open]) { background: var(--pop); box-shadow: var(--shadow-pop); }
-[data-still=review] .tz-quiet-rail:is(:hover, :has(:focus-visible), [data-open]) { background: var(--pop); box-shadow: var(--shadow-pop); }
+[data-tight] .tz-quiet-rail:is(:hover, :has(:focus-visible)) { background: var(--pop); box-shadow: var(--shadow-pop); }
+[data-still=review] .tz-quiet-rail:is(:hover, :has(:focus-visible)) { background: var(--pop); box-shadow: var(--shadow-pop); }
 .tz-qpart { display: flex; flex: none; flex-direction: column; gap: 2px; } .tz-qpart:empty { display: none; } .tz-qchats { flex: 0 1 auto; min-height: 0; overflow: hidden auto; scrollbar-width: none; }
 .tz-qpart :is(button, a) { display: flex; flex: none; align-items: center; gap: 0; width: 258px; min-height: 32px; padding: 0; border-radius: 9px; color: var(--muted); font-size: 13px; text-align: left; white-space: nowrap; overflow: hidden; }
-.tz-quiet-rail[data-open] .tz-qpart :is(button, a) { width: 290px; } .tz-quiet-rail:not(:is(:hover, :has(:focus-visible), [data-open])) .tz-qpart :is(button, a) { width: 32px; }
+.tz-quiet-rail:not(:is(:hover, :has(:focus-visible))) .tz-qpart :is(button, a) { width: 32px; }
 .tz-qpart :is(button, a):enabled:hover { background: var(--hover); color: var(--ink); } .tz-qpart :is(button, a)[aria-current] { background: var(--selected); color: var(--ink); }
 .tz-qpart :is(button, a) > svg:first-child { flex: none; margin: 0 8px; color: inherit; } .tz-qrow > i { flex: none; display: grid; place-items: center; width: 32px; height: 32px; }
 .tz-qpart > .border-t { border: 0; padding: 0; }
 .tz-qpart :is(button, a) > span { padding-left: 4px; } .tz-qpart :is(button, a) > :is(span, kbd):last-child { margin-right: 10px; } .tz-qpart :is(button, a) > kbd { margin-left: auto; }
 .tz-qpart :is(button, a) > :is(span, kbd) { opacity: 0; transition: opacity .12s; }
-.tz-quiet-rail:is(:hover, :has(:focus-visible), [data-open]) .tz-qpart :is(button, a) > span { opacity: 1; transition-delay: .1s; }
+.tz-quiet-rail:is(:hover, :has(:focus-visible)) .tz-qpart :is(button, a) > span { opacity: 1; transition-delay: .1s; }
 .tz-qword { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; }
 .tz-qword kbd, .tz-qword small { margin-left: auto; flex: none; font: 11.5px var(--font-ui); color: var(--faint); } .tz-qword small.asking { color: var(--warn); } .tz-qword small.working { color: var(--live-ink); } .tz-qword small.stopped { color: var(--bad); }
 .tz-qtitle { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* a result that waits or a run, on the icon's corner while the words are away */
 .tz-qbadge { display: none; } .tz-qpart .tz-qbadge { display: block; flex: none; width: 7px; height: 7px; margin: -12px 6px 0 -13px; border-radius: 50%; background: var(--live); box-shadow: 0 0 0 2px var(--main); } .tz-qbadge.running { animation: tz-qpulse 1.6s ease-in-out infinite; }
-.tz-quiet-rail:is(:hover, :has(:focus-visible), [data-open]) .tz-qbadge { opacity: 0; }
-/* its list, under the search that now is a bar */
-.tz-quiet-rail[data-open] .tz-qsearch { box-shadow: inset 0 0 0 1px var(--line-strong); }
-.tz-quiet-rail .tz-edges { margin-top: -6px; padding-top: 4px; width: 290px; scrollbar-width: none; animation: tz-fade .18s ease-out; }
+.tz-quiet-rail:is(:hover, :has(:focus-visible)) .tz-qbadge { opacity: 0; }
 .tz-qdot { width: 8px; height: 8px; border-radius: 50%; background: var(--control); } .tz-qdot.idle, .tz-qdot.paused { background: none; box-shadow: inset 0 0 0 1.5px var(--control); }
 .tz-qdot.asking { background: var(--warn); box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--warn) 24%, transparent); } .tz-qdot.stopped { background: var(--bad); } .tz-qdot.news { background: var(--ok); }
 .tz-qdot.working { background: var(--live); animation: tz-qpulse 1.6s ease-in-out infinite; } @keyframes tz-qpulse { 50% { opacity: .35; } }

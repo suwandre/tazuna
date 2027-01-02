@@ -1,6 +1,6 @@
 // Finding your way among many conversations (design review 32) on a built desktop with a stand-in for the core's lists:
 // hundreds of chats, folders of the same name and inside each other, projects changed here and elsewhere at the same time,
-// the order of every menu, and pinned chats. No model is needed; about 30 seconds an engine.
+// the order of every menu, pinned chats, and the window of all conversations (`win…`). No model is needed; about 30 seconds an engine.
 //   PW=playwright ENGINE=webkit node review/navigation.cjs http://127.0.0.1:1420
 const fs = require('node:fs'), path = require('node:path');
 const url = process.argv[2], engine = process.env.ENGINE || 'chromium', only = process.env.ONLY ? process.env.ONLY.split(',') : null;
@@ -79,8 +79,12 @@ async function open(browser, { data = YEAR, folders = FOLDERS, w = 1440, h = 900
   await p.goto(url);
   await p.evaluate(([data, folders, keys]) => { Object.assign(window.__core, data); localStorage.setItem('tazuna.setup', '1'); localStorage.setItem('tazuna.projects', JSON.stringify(folders)); for (const [k, v] of Object.entries(keys)) localStorage.setItem(k, v); }, [data, folders, keys]);
   await p.reload(); await p.waitForTimeout(900);
-  const wait = (ms) => p.waitForTimeout(ms), side = p.locator('aside[aria-label=Conversations]');
+  const wait = (ms) => p.waitForTimeout(ms), side = p.locator('aside[aria-label=Conversations]'), win = p.locator('[role=dialog][aria-label="All conversations"]:not(.tz-out)');
   const t = { p, context, wait, errors, side, k: p.keyboard, m: p.mouse,
+    /** the window of all conversations: whether it is open, opened, one of its rows, its places, one of them, and the names of the rows shown */
+    win, isWin: () => win.count().then((n) => n === 1), all: async () => { if (!(await win.count())) { await p.keyboard.press('Control+b'); await wait(250); } }, wrow: (text) => win.locator('.tz-edges [data-nav]', { hasText: text }).first(),
+    places: () => win.locator('nav [data-nav]').allInnerTexts().then((l) => l.map((s) => s.replace(/\s+/g, ' ').trim())), place: (name) => win.locator('nav [data-nav]', { hasText: name }).first(), go: async (name) => { await t.place(name).click(); await wait(120); },
+    names: () => win.locator('.tz-edges [data-nav] [data-tip-text]').allInnerTexts(), field: win.getByLabel('Find a conversation'), title: () => p.locator('main > header h1').innerText().catch(() => ''),
     row: (text) => side.locator('a', { hasText: text }).first(),
     /** the chats' list order as it reads: headings, folders, rows */
     lines: () => side.evaluate((e) => [...e.querySelectorAll('[data-flip], [data-drop], .text-muted.font-semibold')].map((x) => x.innerText.replace(/\s+/g, ' ').trim())),
@@ -272,8 +276,69 @@ const parts = {
     await button('Stop').click({ timeout: 1500 }).catch(() => {}); await t.wait(300); same('Stop stops it', [await stopped(), await button('Stop').count()], [1, 0]);
   },
 };
+const SLIM = { 'tazuna.ground': 'dots', 'tazuna.sidebar': 'slim' };
+Object.assign(parts, {
+  // all conversations in a window: it opens over the slim sidebar, and every way out of it
+  async win(t) {
+    const rail = () => t.side.evaluate((e) => [Math.round(e.getBoundingClientRect().width), e.querySelectorAll('[data-flip]').length]), box = () => t.p.locator('[data-composer]').evaluate((e) => { const r = e.getBoundingClientRect(); return [r.left, r.top]; }), at = await box();
+    await t.side.getByRole('button', { name: 'All conversations' }).click(); await t.wait(400); same('its button opens it', await t.isWin(), true); await t.p.mouse.move(1400, 880); await t.wait(400); same('the sidebar stays as slim as it was, the conversation where it was', [await rail(), await box()], [[42, 0], at]);
+    same('what is typed goes to its field', await t.field.evaluate((e) => e === document.activeElement), true);
+    const shut = async (how, f) => { await t.all(); await f(); await t.wait(350); same(`${how} shuts it`, await t.isWin(), false); };
+    await shut('Esc', () => t.k.press('Escape')); same('and the keyboard is back in the message box, not on the sidebar', [await t.p.evaluate(() => document.activeElement?.getAttribute('aria-label')), (await rail())[0]], ['Message', 42]);
+    await shut('a press beside it', () => t.p.mouse.click(40, 860)); await shut('×', () => t.win.getByRole('button', { name: 'Close', exact: true }).click()); await shut('⌘B again', () => t.k.press('Control+b')); await shut('⌘W', () => t.k.press('Control+w'));
+    await shut('choosing one', () => t.wrow('Question number 2').click()); await t.wait(200); check('and it is the one on screen', /^Question number 2/.test(await t.title()), await t.title()); await shut('choosing the one on screen', () => t.win.locator('.tz-edges [aria-current=page]').click());
+    await shut('a new chat (⌘N)', () => t.k.press('Control+n')); await t.all(); await t.k.press('Control+k'); await t.wait(300); same('⌘K goes from it to the search', [await t.isWin(), await t.p.locator('[role=dialog][aria-label=Commands]').count()], [false, 1]);
+  },
+  // found by its name or its folder, by keyboard alone; what was said in one is the search's
+  async winfind(t) {
+    await t.all(); await t.k.type('gateway task 64'); await t.wait(150); same('one of 394 by its name', await t.names(), ['Gateway task 64']); await t.k.press('Enter'); await t.wait(500); check('Enter opens it', !(await t.isWin()) && /^Gateway task 64/.test(await t.title()), await t.title());
+    await t.all(); await t.k.type('client-b'); await t.wait(150); same('by its folder', await t.names(), ['Fix the login page']); await t.field.fill('stripes zebra'); await t.wait(150); same('by both', await t.names(), ['Count the stripes']); await t.field.fill(''); await t.wait(150);
+    const on = () => t.p.evaluate(() => { const e = document.activeElement; return e.tagName === 'INPUT' ? 'field' : e.closest('nav') ? `place ${e.innerText.split('\n')[0]}` : (e.querySelector('[data-tip-text]') ?? e).innerText; });
+    await t.k.press('ArrowDown'); const one = await on(); await t.k.press('ArrowDown'); const two = await on(); await t.k.press('ArrowUp'); same('↓ ↓ ↑ goes over the rows', [one !== two, await on()], [true, one]); await t.k.press('ArrowUp'); same('↑ from the first is the field', await on(), 'field');
+    await t.k.press('ArrowDown'); await t.k.press('ArrowLeft'); same('← is the places', await on(), 'place All'); await t.k.press('ArrowDown'); await t.k.press('ArrowDown'); same('↓ there chooses', [await on(), (await t.names()).length > 30], ['place Travel', true]); await t.k.press('ArrowRight'); check('→ its conversations', /^Question number/.test(await on()), await on());
+    await t.k.type('311'); await t.wait(150); same('what is typed on a row goes to the field, and looks in this place', [await t.field.inputValue(), await t.names()], ['311', ['Question number 311']]); await t.field.fill('no such thing'); await t.wait(150); check('nothing found says so', /No conversation here has “no such thing”/.test(await t.win.innerText()), await t.win.innerText());
+    await t.field.fill('round the'); await t.wait(100); await t.win.getByRole('button', { name: /^Look for “round the” in the messages/ }).click(); await t.wait(500); same('and leads to the search of the messages', [await t.p.getByLabel('Search messages').inputValue(), await t.p.locator('[role=dialog][aria-label=Commands] [data-i]').count()], ['round the', 1]);
+  },
+  // the places: every folder told apart, its projects, its menus, everything in it
+  async winplaces(t) {
+    await t.all(); same('every place with its count', await t.places(), ['All 394', 'Chats 320', 'Travel 36', 'Empty', 'api-gateway 70', 'Rewrite 35', 'Docs', 'api-gateway/packages/ui 1', 'client-a/app 1', 'client-b/app 1', 'zebra 1']);
+    const n = async () => { for (let i = 0; i < 12; i++) { const b = t.win.locator('button', { hasText: /^Show \d+ more$/ }); if (!(await b.count())) break; await b.click(); await t.wait(150); } return (await t.names()).length; };
+    const first = (await t.names()).length; check('it starts short', first <= 60, first); same('all of them by Show more', await n(), 394); await t.go('Chats'); same('the chats', await n(), 320); await t.go('Rewrite'); same('a project', await n(), 35); await t.go('Empty'); check('an empty one says so', /No conversations here yet/.test(await t.win.innerText()));
+    await t.place('api-gateway').click({ button: 'right' }); await t.wait(150); same("a folder's menu", await t.menu(), ['New chat here', 'New project here', '-', 'Open in the file manager', 'Copy path', '-', 'Remove from the list']); await t.k.press('Escape'); await t.wait(150); same('Esc shuts the menu only', [await t.isWin(), await t.p.locator('[role=menu]:not(.tz-out)').count()], [true, 0]);
+    await t.place('Chats').click({ button: 'right' }); await t.wait(150); same("the chats' menu", await t.menu(), ['New chat here', 'New project here']); await t.k.press('Escape'); await t.place('Docs').click({ button: 'right' }); await t.wait(150); same("a project's menu", await t.menu(), ['New chat here', '-', 'Rename', 'Move to…', '-', 'Delete project']);
+    await t.pick('Rename'); await t.wait(150); await t.k.press('Escape'); await t.wait(150); same('Esc in a name ends the naming only', [await t.isWin(), await t.win.getByLabel('Project name').count()], [true, 0]); await t.go('Docs'); await t.win.getByRole('button', { name: 'Docs: more' }).click(); await t.wait(150); await t.pick('Rename'); await t.k.press(ALL); await t.k.type('Guides'); await t.k.press('Enter'); await t.wait(400);
+    same('renamed, and still the place shown', [(await t.places()).includes('Guides'), await t.win.locator('h2').innerText()], [true, 'Guides']); await t.go('zebra'); await t.win.getByRole('button', { name: 'zebra: more' }).click(); await t.wait(150); await t.pick('New project here'); await t.k.type('Stripes'); await t.k.press('Enter'); await t.wait(400); same('a new project', await t.p.evaluate((d) => window.__core.projects[d], Z), ['Stripes']);
+    await t.win.getByRole('button', { name: 'New chat here' }).click(); await t.wait(500); same('a new chat in the folder', [await t.isWin(), await t.p.evaluate(() => [...window.__SENT__].reverse().find((x) => x[0] === 'start')[1].cwd ?? null)], [false, Z]);
+  },
+  // what a row can do, and that the window stays for it
+  async winrows(t) {
+    await t.all(); await t.wrow('Question number 1').click({ button: 'right' }); await t.wait(150); same("a chat's menu", await t.menu(), PLAIN); await t.k.press('Escape'); await t.wait(120); await t.wrow('Round the corners').click({ button: 'right' }); await t.wait(150); same("a folder chat's menu", await t.menu(), CHAT_MENU); await t.pick('Rename'); await t.wait(150);
+    await t.k.press(ALL); await t.k.type('Half'); await t.k.press('Escape'); await t.wait(150); same('Esc in a name ends the naming only', [await t.isWin(), await t.win.getByLabel('Name', { exact: true }).count(), (await t.sent('rename')).length], [true, 0, 0]);
+    const row = t.wrow('Round the corners'), act = async (name) => { await row.hover(); await t.win.getByRole('button', { name }).first().click(); await t.wait(250); }; await act('Rename “Round the corners”'); await t.k.press(ALL); await t.k.type('Round them'); await t.k.press('Enter'); await t.wait(250); same('renamed', (await t.sent('rename')).pop()?.title, 'Round them'); same('it is still open', await t.isWin(), true);
+    await t.p.evaluate(() => window.dispatchEvent(new Event('focus'))); await t.wait(250); await t.wrow('Count the stripes').hover(); await t.win.getByRole('button', { name: 'Pin “Count the stripes”' }).click(); await t.wait(300); same('pinned to the top', (await t.names())[0], 'Count the stripes');
+    await t.wrow('Question number 3').hover(); await t.win.getByRole('button', { name: '“Question number 3”: more' }).click(); await t.wait(150); same('its menu by a button too', await t.menu(), PLAIN); await t.k.press('Escape'); await t.wait(120);
+    await t.wrow('Question number 2').click(); await t.wait(400); await t.all(); await t.win.locator('.tz-edges [aria-current=page]').hover(); await t.win.getByRole('button', { name: 'Remove “Question number 2” from the list' }).click(); await t.wait(150); await t.k.press('Escape'); await t.wait(120); same('Esc leaves the question only', [await t.isWin(), (await t.sent('hide')).length], [true, 0]);
+    await t.win.locator('.tz-edges [aria-current=page]').hover(); await t.win.getByRole('button', { name: 'Remove “Question number 2” from the list' }).click(); await t.wait(150); await t.win.getByRole('button', { name: 'Remove', exact: true }).click(); await t.wait(600); same('the one on screen removed: the window stays', [await t.isWin(), (await t.names()).includes('Question number 2')], [true, false]);
+    check('with a way back over it', await t.p.getByRole('button', { name: 'Undo' }).evaluate((e) => { const r = e.getBoundingClientRect(); return e === document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('button'); })); await t.go('Removed'); await t.win.locator('.tz-edges [data-nav]', { hasText: 'Question number 2' }).hover(); await t.win.getByRole('button', { name: 'Put back “Question number 2”' }).click(); await t.wait(400); same('put back from Removed', [await t.isWin(), (await t.sent('hide')).pop()?.hidden], [true, false]);
+  },
+  // a row dragged onto a place, one out of sight too
+  async windrag(t) {
+    await t.all(); const from = await t.wrow('Question number 1').boundingBox(), nav = await t.win.locator('nav').boundingBox(), to = async (text) => { const b = await t.place(text).boundingBox(); await t.m.move(b.x + 60, b.y + b.height / 2, { steps: 4 }); await t.wait(80); };
+    await t.m.move(from.x + 90, from.y + 12); await t.m.down(); await t.m.move(from.x + 60, from.y + 40, { steps: 4 }); await to('Docs'); await t.k.press('Escape'); await t.m.up(); await t.wait(250); same('Esc in a drag ends the drag only', [await t.isWin(), (await t.sent('move')).length], [true, 0]);
+    await t.m.move(from.x + 90, from.y + 12); await t.m.down(); await t.m.move(from.x + 60, from.y + 40, { steps: 4 }); await t.m.move(nav.x + 60, nav.y + nav.height - 6, { steps: 6 }); await t.wait(700); await to('zebra'); same('the place says it', await t.place('zebra').evaluate((e) => e.classList.contains('tz-drop')), true); await t.m.up(); await t.wait(400);
+    same('dropped there, the window still open', [await t.p.evaluate(() => window.__core.chats.find((c) => c.id === 'h0').dir), await t.isWin()], [Z, true]);
+  },
+  // another computer's: its conversations and folders, and what stands there when it is away or not shared yet
+  async winfar(t) {
+    const pc = (id, name, more) => ({ id, name, system: 'Windows 11', on: true, may: 'write', ours: 'write', known: true, able: true, home: `@${id}|~`, folders: [], kept: [], ...more }), say = (b) => t.p.evaluate((list) => window.__raw(window.__tid(), { type: 'computers', list, live: [], rev: 1 }), [pc('a', 'This Mac', { here: true, home: HOME }), pc('b', 'DESKTOP-4F', { folders: ['@b|C:\\work\\shop'], ...b })]).then(() => t.wait(300));
+    await t.p.evaluate(() => { window.__core.chats.push({ id: 'w1', first: 'Chat on the desk', dir: '@b|~', at: 1700000000 }, { id: 'w2', first: 'Sort the shop', dir: '@b|C:\\work\\shop', at: 1700000100 }); }); await say({}); await t.all();
+    const tab = (k) => t.win.getByRole('tab').nth(k); await tab(1).click(); await t.wait(500); same("the other computer's", [await t.names(), (await t.places()).map((x) => x.replace(/ \d+$/, ''))], [['Sort the shop', 'Chat on the desk'], ['All', 'Chats', 'shop']]); await t.field.fill('desk'); await t.wait(150); same('found there too', await t.names(), ['Chat on the desk']); await t.field.fill('');
+    await say({ on: false }); check('offline: said over the list', /DESKTOP-4F is offline/.test(await t.win.innerText()), await t.win.innerText()); await say({ may: 'off' }); check('not shared yet: why', !/Sort the shop/.test(await t.win.innerText()) && await t.win.getByRole('button').count() > 1, await t.win.innerText()); await say({}); await tab(0).click(); await t.wait(300); check('and back', (await t.names()).includes('Question number 1'));
+  },
+});
 const many = (n, f) => Array.from({ length: n }, (_, i) => f(i));
 const setups = {
+  ...Object.fromEntries(['win', 'winfind', 'winplaces', 'winrows', 'windrag', 'winfar'].map((k) => [k, { keys: SLIM }])),
   folders: { folders: many(30, (i) => `${HOME}/repo-${String(i).padStart(2, '0')}`), data: { chats: many(30, (i) => chat(`r${i}`, `Task in ${i}`, `${HOME}/repo-${String(i).padStart(2, '0')}`, H + i * H)), projects: {} } },
   removed: { data: { chats: [...many(90, (i) => chat(`x${i}`, `Old question ${i + 1}`, HOME, D + i * H, { hidden: true })), chat('h0', 'Question number 1', HOME, 60)], projects: {} } },
 };

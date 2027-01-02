@@ -106,11 +106,10 @@ if (navigator.userAgent.includes("Mac")) addEventListener("DOMContentLoaded", ()
 let tour = false; type Find = HTMLElement | null | undefined;
 const $ = (s: string) => document.querySelector<HTMLElement>(s), named = (s: string, re: RegExp) => [...document.querySelectorAll<HTMLElement>(s)].filter((e) => (re.test(e.title) || re.test(e.textContent!)) && e.offsetParent).at(-1), press = async (e: Find, ms = 60) => { e?.click(); await later(ms); }, esc = () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 const until = async (f: () => Find, ms = 3000) => { for (const end = Date.now() + ms; Date.now() < end; await later(30)) { const v = f(); if (v) return v; } }, row = (re: RegExp) => named("aside a[title]", re), over = () => $("[role=dialog]:not(.tz-out), [role=menu]"), back2 = () => named("button", /^(Back to the )?conversation/i), panel = () => named("button", /^Close the work panel/), side = () => $("[data-side]");
-/** To a conversation by its row. The slim sidebar has its rows in a list of its own, opened for it and shut again. */
-const all = () => named("aside button", /^All conversations/), to = async (re: RegExp) => {
-  const shut = !row(re) && !!all(); if (shut) await press(all());
-  const r = await until(() => row(re), 1500); if (r && r.getAttribute("aria-current") == null) await press(r);
-  if (shut && $("aside[data-slim][data-open]")) await press(all());
+/** To a conversation: by its dot in the slim sidebar once it is open, else by its row, there or in the window of all conversations (it shuts as one is chosen). */
+const all = () => named("aside button", /^All conversations/), CHATS = "[role=dialog][aria-label='All conversations']:not(.tz-out)", to = async (re: RegExp) => {
+  const open = named("aside .tz-qchats button", re) ?? row(re); if (open) { if (open.getAttribute("aria-current") == null) await press(open); return; }
+  if (all()) await press(all()); const r = await until(() => row(re) ?? named(`${CHATS} .tz-edges [data-nav]`, re), 1500); if (r) await press(r); else if ($(CHATS)) esc();
 };
 const home = async () => { for (let i = 0; i < 4 && (over() || back2()); i++) { esc(); await later(90); } if (back2() || !/^The retry test/.test($("main > header h1")?.textContent ?? "")) await to(/^The retry test/); await until(() => named("button", /^Review$/)); };
 const WAYS: Record<string, () => Promise<unknown>> = {

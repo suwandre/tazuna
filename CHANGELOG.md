@@ -16,6 +16,16 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.42.0 (not released yet): all conversations in a window of their own
+
+In the desktop app:
+
+- **"All conversations" (`⌘B`) opens a window in the middle, as Settings does.** It opened a wide list in the slim sidebar, which cut the titles short and could only be shut with the button that had opened it. Now Esc, a click beside it, × or choosing a conversation shuts it. At the left are the places (all, your chats, each folder and its projects, what you removed), at the right what is in the one you picked, a line each with its whole title. Type at once to find one by its name, its folder or its ID; Enter opens the first. Everything the list could do is there: rename, pin, move (or drag onto a folder), remove, its menu. The slim sidebar stays slim.
+- **Browser and Subagents have their icons again in a narrow work panel.** Dragged under 300 px wide, the panel showed only "Work": the other tabs were there to click, but nothing was drawn.
+- **"Removed" no longer shows this computer's conversations while another computer's list is open.**
+
+No measurable metric changes: the program is the same, and with 4,000 conversations the window opens in about 0.1 s.
+
 ## 0.41.0 (2027-01-02): one calm window, and tazuna inside your editor
 
 In the desktop app:

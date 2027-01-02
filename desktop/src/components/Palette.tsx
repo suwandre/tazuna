@@ -42,13 +42,13 @@ export function demo() {
   console.log("palette ok");
 }
 
-export function Palette({ actions, onClose, query = "", searchDirs = [], placeName = base, home, onOpenHit }: {
-  actions: Action[]; onClose: () => void; query?: string;
+export function Palette({ actions, onClose, query = "", within = "all", searchDirs = [], placeName = base, home, onOpenHit }: {
+  actions: Action[]; onClose: () => void; query?: string; /** "msgs": opened on the messages */ within?: "all" | "msgs";
   /** folders to scan when the user switches ⌘K to Messages full-text search (review 24, S3) */
   searchDirs?: string[]; placeName?: (dir: string) => string; home?: string | null; onOpenHit?: (dir: string | null, hit: SearchHit) => void;
 }) {
   const [q, setQ] = useState(query);
-  const [mode, setMode] = useState<"all" | "msgs">("all");
+  const [mode, setMode] = useState<"all" | "msgs">(within);
   const [sel, setSel] = useState(0);
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
@@ -192,7 +192,7 @@ const SHORTCUTS: [string, [string, string][]][] = [
   ["Writing", [["↵", "Send"], ["⇧↵", "New line"], ["⌘↵", "Send now, while a reply runs"], ["↑ ↓", "Your earlier messages"], ["⌘⇧M", "Next permission mode"], ["Esc", "Close a menu, or stop the reply"]]],
   ["When it asks", [["y a n", "Allow, always allow, decline"], ["⇧Tab", "To the question's buttons"]]],
   ["Review", [["⌃⇧G", "Open or close Review"], ["j k", "Next, previous change"], ["] [", "Next, previous file"], ["v", "File viewed"], ["c", "Commit, or open a pull request"]]],
-  ["Window", [["⌘B", "Sidebar"], ["⌘\\", "Work panel"], ["⌘J", "Terminal"], ["⌘⇧B", "Browser"], ["F6", "Out of the terminal"], ["⌘F", "Find in what is on screen"], ["⌘⇧U", "Usage"], ["⌘,", "Settings"], ["⌘⇧L", "Light or dark"], ["⌘+ ⌘-", "Text size"], ["⌘/", "This sheet"]]],
+  ["Window", [["⌘B", "Sidebar or all conversations"], ["⌘\\", "Work panel"], ["⌘J", "Terminal"], ["⌘⇧B", "Browser"], ["F6", "Out of the terminal"], ["⌘F", "Find in what is on screen"], ["⌘⇧U", "Usage"], ["⌘,", "Settings"], ["⌘⇧L", "Light or dark"], ["⌘+ ⌘-", "Text size"], ["⌘/", "This sheet"]]],
 ];
 const DEMO = ["⌘K", "⌘/", "⇧↵", "⌘\\", "⌘⇧L"];
 

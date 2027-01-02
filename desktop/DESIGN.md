@@ -115,10 +115,14 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
     The haze ends 12 px beside the conversation (`--haze-l`): with the panel open in a narrow window it lay on the last letters.
   - The sidebar is slim (`Sidebar.tsx` `slim`, the same component and the same parts as the full one, so neither can lack
     something): 42 px of icons, its words while it is pointed at or has the keyboard, what runs and waits as a dot each, a dot
-    on Automations for what is new. "All conversations" (⌘B) opens the whole list in it, under Search. Nothing beside it moves.
-    Where the list lies over the conversation's words it is a card, as a menu is (its haze faded their first letters), and shuts
-    on a click beside it, on Esc, as one is chosen and as what opens at the right moves the words under it; where it lies beside
-    them it stays. Settings › Appearance › Sidebar: Full is the column of before.
+    on Automations for what is new. Where its words lie over the conversation's it is a card, as a menu is (its haze faded their
+    first letters). Settings › Appearance › Sidebar: Full is the column of before.
+  - "All conversations" (⌘B) is a window in the middle, as Settings is (`ChatsWindow.tsx`; until 2027-01-02 the whole list
+    opened in the slim sidebar, and only the same button shut it again: the user). At the top a field that takes what is typed at
+    once, the computers and ×; at the left the places (all, the chats, each folder, their projects, what was removed); at the
+    right the conversations of the chosen one, a line each: what it does now, its whole title, where it is, when it ran. Enter
+    opens the first one found. It shuts on Esc, a press beside it, ×, ⌘B and as a conversation is chosen, and stays for what is
+    done to one (a name, a pin, a move, a removal). Its rows, menus and drags are the full sidebar's (`Sidebar.tsx` `win`).
   - The conversation's figures stand under the message box and nowhere else (the user, 2027-01-01: alone in a card at the top
     right they looked empty, and a side chat sent them back to the box anyway). Only while Work stands beside the conversation
     with its Stats do they fold away, for the Stats say all of them, the cache's warmth and Compact too. They fold in 0.18 s and
