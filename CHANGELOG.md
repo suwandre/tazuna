@@ -36,6 +36,16 @@ In both apps:
 - **A refused commit to a new branch puts the folder back on its old one**, also when another git command is running at that moment.
 - **A phone you remove is told why**, also when it is sending something just then.
 
+Measured (2027-01-02) on a Mac, optimized builds, two rounds in turn:
+
+| | 0.40.2 | 0.41.0 |
+|---|---|---|
+| size of the program | 13.58 MB | 13.66 MB |
+| start | 7.8 and 7.9 ms | 8.1 and 7.7 ms |
+| processor while it draws a reply | 1.5 and 1.2% of a core | 1.6 and 1.3% |
+
+The desktop's window at rest, in the look of before and in the new one (test builds, two starts each): 174 and 178 MB against 177 and 187 MB.
+
 ## 0.40.2 (2027-01-01): what you send does not wait for the model lists
 
 In the desktop app:
