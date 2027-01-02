@@ -1,6 +1,6 @@
 import { RIBBON, silk, type View } from "./silk.ts";
 import film from "./film.json";
-import { app, before, beside, from, idle, loops, NEEDS, newest, pairs, pc, tasks, type Line, type System } from "./numbers.ts";
+import { app, before, beside, from, idle, loops, NEEDS, newest, pairs, pc, tasks, weighs, type Line, type System } from "./numbers.ts";
 import { threads, type End } from "./threads.ts";
 import talkDark from "./img/talk-dark.avif"; import talkLight from "./img/talk-light.avif"; import reviewDark from "./img/review-dark.avif"; import reviewLight from "./img/review-light.avif"; import usageDark from "./img/usage-dark.avif"; import usageLight from "./img/usage-light.avif";
 import { dots, plan, tiles } from "./tiles.ts";
@@ -39,7 +39,7 @@ const OS: Record<string, { cmd: string; file: string; app?: string; line?: strin
   Windows: { cmd: `irm ${RAW}install.ps1 | iex`, file: "x64-setup.exe", line: "The command is for PowerShell and needs Git for Windows." },
   Linux: { cmd: `curl -fsSL ${RAW}install.sh | sh`, file: "amd64.AppImage", app: 'As an AppImage. <a href="https://github.com/suwandre/tazuna/releases">Packages for Debian and Fedora</a>' },
 }, gets = $$(".get:not(.small)"), apps = $$<HTMLAnchorElement>(".get .app"), agent = navigator.userAgent;
-const system = (os: string) => { apps.forEach((a) => { a.href = APP + OS[os].file; if (a.closest(".small")) say($("span", a), `Download for ${os}`); }); gets.forEach((g) => { const o = OS[os], brief = g.matches(".brief"); say($(brief ? ".app span" : ".os span", g), brief ? `Desktop app for ${os}` : os); say($("code", g), o.cmd); if (!brief) $(".hint", g).innerHTML = (o.app ?? o.line)!; $$(".pick li", g).forEach((l) => (l.ariaSelected = String(l.textContent === os))); }); };
+const system = (os: string) => { apps.forEach((a) => { a.href = APP + OS[os].file; if (a.closest(".bar")) a.ariaLabel = `Download for ${os}`; else if (a.closest(".small")) say($("span", a), `Download for ${os}`); }); gets.forEach((g) => { const o = OS[os], brief = g.matches(".brief"); say($(brief ? ".app span" : ".os span", g), brief ? `Desktop app for ${os}` : os); say($("code", g), o.cmd); if (!brief) $(".hint", g).innerHTML = (o.app ?? o.line)!; $$(".pick li", g).forEach((l) => (l.ariaSelected = String(l.textContent === os))); }); };
 for (const g of gets) {
   const open = $<HTMLButtonElement>(".os", g), list = $(".pick", g), copy = $<HTMLButtonElement>(".copy", g); list.append(...Object.keys(OS).map((os) => Object.assign(document.createElement("li"), { role: "option", tabIndex: -1, textContent: os })));
   const show = (on: boolean, back = true) => { list.hidden = !on; open.ariaExpanded = String(on); if (on) ($("[aria-selected=true]", list) as HTMLElement).focus({ preventScroll: true }); else if (back) open.focus({ preventScroll: true }); };
@@ -51,11 +51,20 @@ for (const g of gets) {
   copy.addEventListener("click", async () => { clearTimeout(t); const code = $("code", g); try { await navigator.clipboard.writeText(code.textContent!); word("Copied"); } catch { getSelection()?.selectAllChildren(code); word("Selected"); } t = window.setTimeout(() => word("Copy"), 1800); });
 }
 // (in the opening the line stays away until it is asked for; then it is copied already. What to know about the file comes with the file)
-const slip = $(".slip"), way = $(".line-way"), tellIt = (of: "app" | "line" | "") => {
-  const o = OS[$(".brief .pick [aria-selected=true]").textContent!], text = of === "app" ? o.app : (o.line ?? "Paste it into your terminal. It is a 4.8 MB download."); slip.hidden = !of || !text; way.ariaExpanded = String(of === "line"); if (slip.hidden) return; slip.dataset.of = of; $(".hint", slip).innerHTML = text!; if (of === "line") $(".copy", slip).click();
+const picked = () => $(".brief .pick [aria-selected=true]").textContent as System, slip = $(".slip"), way = $(".line-way"), tellIt = (of: "app" | "line" | "") => {
+  const os = picked(), o = OS[os], text = of === "app" ? o.app : `${o.line ?? "Paste it into your terminal."} It is a ${weighs[os]} MB download.`; slip.hidden = !of || !text; way.ariaExpanded = String(of === "line"); if (slip.hidden) return; slip.dataset.of = of; $(".hint", slip).innerHTML = text!; if (of === "line") $(".copy", slip).click();
 };
 slip.hidden = true; way.addEventListener("click", () => tellIt(way.ariaExpanded === "true" ? "" : "line")); $(".brief a.app").addEventListener("click", () => { if (!root.classList.contains("pocket")) tellIt("app"); });
 addEventListener("keydown", (e) => { if (e.key === "Escape" && !slip.hidden) { const inside = slip.contains(document.activeElement); tellIt(""); if (inside) way.focus({ preventScroll: true }); } }); addEventListener("pointerdown", (e) => { const t = e.target as Element; if (!slip.hidden && !t.closest(".slip, .line-way")) tellIt(""); });
+// (the two other buttons, in the header and above the window, start the same download: what to know about the file comes with it there too)
+for (const g of $$(".get.small")) {
+  const note = Object.assign(make("p", "hint note"), { role: "status", hidden: true }), shut = () => { note.hidden = true; }; g.append(note);
+  $(".app", g).addEventListener("click", () => { const { app } = OS[picked()]; note.hidden = !app; note.innerHTML = app ?? ""; }); addEventListener("pointerdown", (e) => { if (!g.contains(e.target as Node)) shut(); }); addEventListener("keydown", (e) => { if (e.key === "Escape") shut(); });
+}
+// where there is no room for the header's links they are behind a button
+const more = $<HTMLButtonElement>(".more"), menu = $("#menu"), unfold = (on: boolean) => { menu.classList.toggle("shown", on); more.ariaExpanded = String(on); };
+more.addEventListener("click", () => unfold(more.ariaExpanded !== "true")); menu.addEventListener("click", () => unfold(false)); addEventListener("pointerdown", (e) => { const t = e.target as Node; if (!menu.contains(t) && !more.contains(t)) unfold(false); });
+addEventListener("keydown", (e) => { if (e.key !== "Escape" || more.ariaExpanded !== "true") return; unfold(false); more.focus({ preventScroll: true }); });
 const mine: System = /Windows/.test(agent) ? "Windows" : /Linux/.test(agent) && !/Android/.test(agent) ? "Linux" : "macOS"; system(mine);
 tools(Object.keys(OS), mine, (os) => ({ terminal: OS[os].cmd, desktop: APP + OS[os].file, note: OS[os].line, guide: GUIDE }));
 // (nobody installs it on a phone: there the page is sent to the computer instead)
@@ -114,16 +123,15 @@ const view = (): View => {
 const free = (e: PointerEvent) => e.button === 0 && e.pointerType === "mouse" && !(e.target as Element).closest?.("a, button, .word, code, p, .get, .device, header") && !!(e.target as Element).closest?.(".ride, .last");
 const reins = silk($("canvas"), view, (e) => { if (!free(e)) return false; root.classList.add("pulled"); return true; }); if (!reins.ok) root.classList.add("plain");
 
-// the last word of the first and of the last headline: the mark runs open into it and closes again, over and over, while it is seen. A click turns it, a finger or the
-// mouse pulls it either way; then it stays like that for a while, and it rests once nobody has moved anything for a minute and a half. In the first one, what the name
-// means shows when the pointer rests on it or it is opened by hand; under the last one it is written out
-let awake = 0; for (const e of ["pointermove", "scroll", "keydown"]) addEventListener(e, () => { awake = performance.now(); }, { passive: true });
-const turning = (line: HTMLElement, OPEN: number, means?: Element) => {
-  const word = $(".word", line), SHUT = 2200, LEFT = 9000; let hush = 0, due = 0, ticks = 0, asked = 0, over = false, drawn = false; new ResizeObserver(([e]) => word.style.setProperty("--wide", `${e.contentRect.width}px`)).observe($("b", word));
+// the last word of the first and of the last headline is there to be read. Once, a while after it came into sight, it closes into the mark and opens again; from then on it
+// does so under the pointer, a click turns it, and a finger or the mouse pulls it either way, until it opens again by itself. In the first one, what the name means shows
+// with it; under the last one it is written out
+const turning = (line: HTMLElement, means?: Element) => {
+  const word = $(".word", line), READ = 3600, SHUT = 2200, LEFT = 9000; let hush = 0, due = 0, ticks = 0, asked = 0, turned = false, over = false, drawn = false; new ResizeObserver(([e]) => word.style.setProperty("--wide", `${e.contentRect.width}px`)).observe($("b", word));
   const isOpen = () => line.classList.contains("out"), still = () => means?.classList.remove("on"), tell = () => { means?.classList.add("on"); clearTimeout(hush); hush = window.setTimeout(still, 5600); };
-  const swing = (open: boolean, stay = open ? OPEN : SHUT) => { line.classList.toggle("out", open); due = performance.now() + stay; if (open) reins.send(1); else still(); }, byHand = (open: boolean) => { swing(open, LEFT); if (open) window.setTimeout(tell, 700); };
-  if (calm.matches) line.classList.add("out", "seen"); else new IntersectionObserver(([e]) => { clearInterval(ticks); if (!e.isIntersecting) return; if (!due) { due = performance.now() + 2100; line.classList.add("seen"); } ticks = window.setInterval(() => { if (document.hidden || over || performance.now() < due || performance.now() - awake > 90_000) return; swing(!isOpen()); }, 120); }, { threshold: 0.5 }).observe(word);
-  word.addEventListener("pointerenter", (e) => { over = e.pointerType === "mouse"; if (over) asked = window.setTimeout(() => { if (!isOpen()) swing(true); tell(); }, 260); }); word.addEventListener("pointerleave", () => { over = false; clearTimeout(asked); still(); due = Math.max(due, performance.now() + 900); });
+  const swing = (open: boolean, stay = SHUT) => { line.classList.toggle("out", open); due = performance.now() + stay; turned = true; if (open) reins.send(1); }, byHand = (open: boolean) => { swing(open, LEFT); window.setTimeout(tell, 700); };
+  if (calm.matches) line.classList.add("out", "seen"); else new IntersectionObserver(([e]) => { clearInterval(ticks); if (!e.isIntersecting) return; if (!due) { due = performance.now() + READ; line.classList.add("seen"); } ticks = window.setInterval(() => { if (document.hidden || over || performance.now() < due || (turned && isOpen())) return; swing(!isOpen()); }, 120); }, { threshold: 0.5 }).observe(word);
+  word.addEventListener("pointerenter", (e) => { over = e.pointerType === "mouse"; if (over) asked = window.setTimeout(() => { if (isOpen()) swing(false); tell(); }, 260); }); word.addEventListener("pointerleave", () => { over = false; clearTimeout(asked); still(); due = Math.max(due, performance.now() + 900); });
   word.addEventListener("click", () => { if (drawn) return void (drawn = false); if (calm.matches) return tell(); byHand(!isOpen()); });
   word.addEventListener("pointerdown", (e) => {
     drawn = false; if (calm.matches || e.button) return; const from = e.clientX, start = isOpen() ? 1 : 0, way = word.offsetWidth * 0.66; let go = start; word.setPointerCapture(e.pointerId);
@@ -132,7 +140,7 @@ const turning = (line: HTMLElement, OPEN: number, means?: Element) => {
     word.addEventListener("pointermove", move); word.addEventListener("pointerup", up); word.addEventListener("pointercancel", up);
   });
 };
-turning($("h1"), 3900, $(".means")); turning($(".last h2"), 6500);
+turning($("h1"), $(".means")); turning($(".last h2"));
 
 // what the three numbers mean, each in a small drawing of what stands further down (the balance is in the page itself), and the numbers count along
 const cell = (name: string, i = 0) => { const s = make("s", name); s.style.setProperty("--i", String(i)); return s; }, some = (n: number, name: string) => Array.from({ length: n }, (_, i) => cell(name, i)), group = (...c: HTMLElement[]) => { const e = make("em"); e.append(...c); return e; };
@@ -161,7 +169,7 @@ const inSight = (e: Element) => { const r = e.getBoundingClientRect(); return !d
 /** Plays a part; it stands still while nobody can see it, and stops when another part begins. */
 const play = async (part: Reel) => { const me = ++take; if (calm.matches) { part.forEach((f) => draw(f)); return true; } let due = performance.now(); for (const f of part) { due += f[0]; const left = due - performance.now(); if (left > 3) await wait(left); while (me === take && !seenNow()) { await wait(250); due = performance.now(); } if (me !== take) return false; draw(f); } return me === take; };
 const button = (name: string, key: string, words: string, go: () => void) => { const b = make("button", `btn ${name}`, words) as HTMLButtonElement; b.type = "button"; if (key) b.append(make("kbd", "", key)); b.addEventListener("click", go); return b; };
-const question = () => { waits = true; saying.textContent = "It wants to rewrite your branch."; buttons.replaceChildren(button("line", "n", "Decline", () => void answer(false)), button("full", "y", "Allow", () => void answer(true))); ask.classList.add("on"); reins.send(-1); };
+const question = () => { waits = true; saying.replaceChildren("It wants to rewrite your branch.", make("code", "", "git push --force-with-lease")); buttons.replaceChildren(button("line", "n", "Decline", () => void answer(false)), button("full", "y", "Allow", () => void answer(true))); ask.classList.add("on"); reins.send(-1); };
 const answer = async (yes: boolean) => { if (!waits) return; waits = false; two.is(0); ask.classList.remove("on"); reins.send(1); if (!(await play(yes ? reel.yes : reel.no))) return; saying.textContent = yes ? "Pushed, because you said yes." : "Not pushed, because you said no."; buttons.replaceChildren(button("line", "", "Play it again", () => void begin()), button("line", "", "See the desktop app", () => two.go(1, true))); ask.classList.add("on"); };
 const begin = async () => { waits = false; ask.classList.remove("on"); if (!calm.matches) pre.querySelectorAll("div").forEach((d) => (d.innerHTML = "")); if (await play(reel.ask)) { await wait(calm.matches ? 0 : 120); question(); } };
 addEventListener("keydown", (e) => { if (waits && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === "y" || e.key === "n") && seenNow() && !(e.target as Element).closest?.("[role=listbox]")) void answer(e.key === "y"); });

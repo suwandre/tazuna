@@ -43,7 +43,7 @@ const drawings = async (look) => {
 /** 1200 by 630, what every place that shows a link takes: the page's first screen, with only what can still be read when it is a few centimetres wide. */
 const link = async () => {
   const p = await open(SITE, "dark", 1200, 630, 1); await p.addStyleTag({ content: `
-    header :is(nav, .look, .hub, .btn), .get, .duo, .means, .ask kbd { display: none !important; } header { padding: 34px 60px 0 !important; } header .name { background: none !important; box-shadow: none !important; backdrop-filter: none !important; font-size: 30px !important; gap: 14px !important; } header .mark { width: 46px !important; height: 46px !important; border-radius: 11px !important; }
+    header :is(nav, .look, .hub, .btn), .get, .duo, .means, .ask :is(kbd, code) { display: none !important; } header { padding: 34px 60px 0 !important; } header .name { background: none !important; box-shadow: none !important; backdrop-filter: none !important; font-size: 30px !important; gap: 14px !important; } header .mark { width: 46px !important; height: 46px !important; border-radius: 11px !important; }
     .ride { --h1: 182px !important; padding-inline: 60px !important; } h1 { padding-top: 6px !important; margin-bottom: 24px !important; } .open .lead { max-width: none !important; font-size: 33px !important; line-height: 1.34 !important; }
     /* the terminal runs out of the picture to the right and below, with two of its lines: what was asked, and what waits for an answer */
     .device { width: 1560px !important; margin: 32px 0 0 !important; } .glass pre { padding: 21px 24px !important; font-size: 22.4px !important; } .glass pre div:not(:nth-child(3), :nth-child(12)) { display: none; } .glass pre div:nth-child(12) { margin-top: 5px; }

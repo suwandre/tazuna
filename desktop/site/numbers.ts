@@ -77,3 +77,6 @@ export const beside: Record<System, number> = { macOS: 54.4, Windows: 55.9, Linu
 
 /** The desktop app's newest release: its files carry the number in their names (set it when one comes out, before the site is built). */
 export const app = "0.41.0";
+/** What the terminal's install line downloads, in MB (millions of bytes): the sizes of that release's `tazuna-…` archives. They change with every
+ *  release, so set them together with `app`. */
+export const weighs: Record<System, number> = { macOS: 6.8, Windows: 7.8, Linux: 7.3 };
