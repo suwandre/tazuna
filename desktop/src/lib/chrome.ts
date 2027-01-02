@@ -122,6 +122,8 @@ export function installExits() {
       ghost.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
       // strip roles on fading ghosts so rapid double-Esc (within 130 ms) never matches a closing [role=menu]/[role=dialog]
       ghost.querySelectorAll("[role]").forEach((el) => el.removeAttribute("role"));
+      // nor counts as a dialog that is open: ⌘B right after one shut did nothing
+      for (const el of [ghost, ...ghost.querySelectorAll("[aria-modal]")]) el.removeAttribute("aria-modal");
       // a plugin's panel keeps its place, blank: its copy would run the plugin again
       ghost.querySelectorAll("iframe").forEach((el) => el.removeAttribute("src"));
       ghost.classList.add("tz-out");

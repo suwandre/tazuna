@@ -23,6 +23,7 @@ In the desktop app:
 - **"All conversations" (`⌘B`) opens a window in the middle, as Settings does.** It opened a wide list in the slim sidebar, which cut the titles short and could only be shut with the button that had opened it. Now Esc, a click beside it, × or choosing a conversation shuts it. At the left are the places (all, your chats, each folder and its projects, what you removed), at the right what is in the one you picked, a line each with its whole title. Type at once to find one by its name, its folder or its ID; Enter opens the first. Everything the list could do is there: rename, pin, move (or drag onto a folder), remove, its menu. The slim sidebar stays slim.
 - **Browser and Subagents have their icons again in a narrow work panel.** Dragged under 300 px wide, the panel showed only "Work": the other tabs were there to click, but nothing was drawn.
 - **"Removed" no longer shows this computer's conversations while another computer's list is open.**
+- **A shortcut pressed right after a window shut works.** For about 0.1 s after Settings, the search or this window had gone, `⌘B` and the keys for the next conversation, the work panel, the terminal and the review did nothing.
 
 No measurable metric changes: the program is the same, and with 4,000 conversations the window opens in about 0.1 s.
 
