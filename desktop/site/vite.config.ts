@@ -20,7 +20,7 @@ const owner = () => {
   const text = (t: string) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
   return o ? `${[o.name, ...o.address].map(text).join("<br>")}<br><br><a href="mailto:${text(o.email)}">${text(o.email)}</a>` : '<span class="open">Not filled in yet: name, address and email of whoever runs this website (desktop/site/owner.json).</span>';
 };
-const parts: Plugin = { name: "parts", transformIndexHtml: { order: "pre", handler: (html, c) => { const h = html.replace("<!--terminal-->", () => readFileSync(here("terminal.html"), "utf8").trimEnd()).replace(/<!--(cockpit|place)-->/g, (_, n) => readFileSync(here(`${n}.html`), "utf8").trimEnd()).replaceAll("<!--cells-->", cells).replace("<!--owner-->", owner); return c.server ? last(h) : h.replaceAll('href="./you/index.html"', `href="${APP}"`); } } };
+const parts: Plugin = { name: "parts", transformIndexHtml: { order: "pre", handler: (html, c) => { const h = html.replace("<!--terminal-->", () => readFileSync(here("terminal.html"), "utf8").trimEnd()).replace(/<!--(cockpit|place)-->/g, (_, n) => readFileSync(here(`${n}.html`), "utf8").trimEnd()).replaceAll("<!--cells-->", cells).replace("<!--mug-->", () => readFileSync(here("scenes/mug.svg"), "utf8").trimEnd()).replace("<!--foxes-->", () => readFileSync(here("scenes/foxes.html"), "utf8").trimEnd()).replace("<!--owner-->", owner); return c.server ? last(h) : h.replaceAll('href="./you/index.html"', `href="${APP}"`); } } };
 /** The desktop app's window (`npm run site:window` builds it) stands under /window/, here and in what is put online. */
 const KIND: Record<string, string> = { html: "text/html", js: "text/javascript", css: "text/css", woff2: "font/woff2", svg: "image/svg+xml" };
 const live: Plugin = { name: "live", configureServer: (s) => void s.middlewares.use("/window", (q, a, next) => { const f = `${app}${q.url!.split("?")[0]}`; if (f.includes("..") || !existsSync(f) || !statSync(f).isFile()) return next(); a.setHeader("content-type", KIND[f.split(".").at(-1)!] ?? "application/octet-stream"); a.end(readFileSync(f)); }) };
@@ -32,7 +32,7 @@ const weight: Plugin = { name: "weight", apply: "build", closeBundle() {
   if (!existsSync(app)) throw new Error("the desktop window comes first: npm run site:window"); cpSync(app, `${out}/window`, { recursive: true });
   const page = readFileSync(`${out}/index.html`, "utf8"), used = [...page.matchAll(/(?:src|href)="(?:\.\/|\/)(assets\/[^"]+)"/g)].map((m) => m[1]);
   const css = used.filter((f) => f.endsWith(".css")).map((f) => readFileSync(`${out}/${f}`, "utf8")).join(""), fonts = [...css.matchAll(/url\((?:\.\/|\/assets\/)?([^)]+\.woff2)\)/g)].map((m) => `assets/${m[1].split("/").at(-1)}`);
-  const js = readdirSync(`${out}/assets`).filter((f) => f.endsWith(".js"));
+  const js = readdirSync(`${out}/assets`).filter((f) => f.endsWith(".js") && !/^numbers-/.test(f));
   const size = (f: string) => (/\.(css|js|html)$/.test(f) ? gzipSync(readFileSync(`${out}/${f}`), { level: 9 }).length : statSync(`${out}/${f}`).size), sum = (all: string[]) => Math.round(all.reduce((n, f) => n + size(f), 0) / 1000);
   const every = [...new Set(["index.html", ...used, ...fonts, ...js.map((f) => `assets/${f}`)])].filter((f) => !/-light-|silk.*avif/.test(f)), large = every.filter((f) => !/(side|automations|models)-dark/.test(f));
   // (what the window asks for when it opens: its page, its script and style, and the fonts it writes in)
@@ -48,7 +48,7 @@ const top: Plugin = { name: "top", apply: "build", transformIndexHtml: { order: 
 /** What the browser may do on these pages, as `_headers` (Cloudflare reads it): our own files and nothing else, no script in the page but the one that
  *  sets the look (by its hash). Behind the sign-in it is stricter: nothing may be written into the page as HTML, and no other page may hold it. */
 const rules: Plugin = { name: "rules", apply: "build", closeBundle() {
-  const hashes = ["index.html", "legal/index.html", "404.html"].filter((f) => existsSync(`${out}/${f}`)).flatMap((f) => [...readFileSync(`${out}/${f}`, "utf8").matchAll(/<script>([^]*?)<\/script>/g)].map((m) => `'sha256-${createHash("sha256").update(m[1]).digest("base64")}'`));
+  const hashes = ["index.html", "numbers/index.html", "legal/index.html", "404.html"].filter((f) => existsSync(`${out}/${f}`)).flatMap((f) => [...readFileSync(`${out}/${f}`, "utf8").matchAll(/<script>([^]*?)<\/script>/g)].map((m) => `'sha256-${createHash("sha256").update(m[1]).digest("base64")}'`));
   const own = (more: string) => `default-src 'none'; script-src 'self' ${[...new Set(hashes)].join(" ")}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; ${more}`;
   writeFileSync(`${out}/_headers`, `/*\n  Content-Security-Policy: ${own(part === "app" ? "frame-ancestors 'none'; require-trusted-types-for 'script'" : "frame-src 'self'; frame-ancestors 'self'")}\n  X-Content-Type-Options: nosniff\n${part === "public" ? "" : "  X-Robots-Tag: noindex\n"}  Referrer-Policy: no-referrer\n  Strict-Transport-Security: max-age=31536000\n  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()\n  Cross-Origin-Opener-Policy: same-origin\n`
     + `/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n/window/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n`
@@ -93,5 +93,5 @@ export default defineConfig({
   esbuild: { jsx: "automatic", jsxImportSource: "preact" },
   // (the accounts: `npm run dev` in accounts/)
   server: { port: 1422, strictPort: true, fs: { allow: ["../.."] }, proxy: { "/api": { target: "http://localhost:8788", ws: true }, "/.well-known": "http://localhost:8788" } },
-  build: { target: "es2022", outDir: out, emptyOutDir: true, assetsInlineLimit: 0, modulePreload: { polyfill: false }, rollupOptions: { input: part === "app" ? { you: here("you/index.html") } : part === "closed" ? { closed: here("closed.html") } : { index: here("index.html"), legal: here("legal/index.html"), gone: here("404.html") } } },
+  build: { target: "es2022", outDir: out, emptyOutDir: true, assetsInlineLimit: 0, modulePreload: { polyfill: false }, rollupOptions: { input: part === "app" ? { you: here("you/index.html") } : part === "closed" ? { closed: here("closed.html") } : { index: here("index.html"), numbers: here("numbers/index.html"), legal: here("legal/index.html"), gone: here("404.html") } } },
 });

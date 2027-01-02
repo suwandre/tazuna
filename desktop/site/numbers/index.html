@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Every number, tazuna</title>
+<meta name="description" content="What tazuna costs, passes and weighs next to Claude Code, Codex, OpenCode, OMP, pi and Freehand: the same model, the same tasks, measured from October to December 2026, with every run to check.">
+<link rel="canonical" href="https://tazuna.fyi/numbers/">
+<meta name="theme-color" content="#0f0e0c">
+<link rel="icon" href="../../phone/public/icon.svg" type="image/svg+xml">
+<link rel="preload" href="../fonts/sans.woff2" as="font" type="font/woff2" crossorigin>
+<script>document.documentElement.classList.add("js"); try { if (localStorage.getItem("look") === "light") document.documentElement.dataset.look = "light"; } catch {}</script>
+<link rel="stylesheet" href="../base.css"><link rel="stylesheet" href="../site.css"><link rel="stylesheet" href="./numbers.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+
+<header data-soon="1">
+  <a class="name" href="../index.html" aria-label="tazuna, the first page"><svg class="mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 5h3V4h3v1h-3v1h-3zM5.5 7h3v1h-3zM4.5 9h4v1h-4zM9.5 6h1v6h-4v-1h3z"/></svg>tazuna</a>
+  <button class="more" type="button" aria-label="Menu" aria-expanded="false" aria-controls="menu"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 7h13"/><path d="M3.5 13h13"/></svg></button>
+  <nav id="menu" aria-label="This page"><a href="../index.html#desktop">Desktop</a><a href="../index.html#browser">Features</a><a href="../index.html#terminal">Terminal</a><a href="./index.html" aria-current="page">Numbers</a><a href="https://github.com/suwandre/tazuna/blob/main/docs/GUIDE.md">Guide</a><a class="also" href="https://github.com/suwandre/tazuna">GitHub</a><a class="also" href="../you/index.html">Sign in</a></nav>
+  <span class="gap"></span>
+  <button class="look" type="button" aria-label="Switch between dark and light"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.25"/><path d="M10 3.75a6.25 6.25 0 0 1 0 12.5z"/></svg></button>
+  <a class="hub" href="https://github.com/suwandre/tazuna">GitHub</a><a class="hub" href="../you/index.html">Sign in</a>
+  <div class="get small bar"><a class="btn full app" href="https://github.com/suwandre/tazuna/releases"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg><span>Download</span></a></div>
+</header>
+
+<main id="main" class="figures">
+<section class="intro" id="top">
+  <h1>Every number.</h1>
+  <p class="lead">The same model, the same tasks, measured from October to December 2026. Where somebody else is ahead, it says so.</p>
+  <nav aria-label="The numbers"><a href="#cost"><b>Cost</b><span>next to other agents, and to Claude Code</span></a><a href="#tests"><b>Hidden tests</b><span>five agents on one model</span></a><a href="#memory"><b>Memory</b><span>what each one holds while it waits</span></a><a href="#from"><b>Your tool</b><span>side by side with the one you use</span></a></nav>
+</section>
+
+<section class="cost" id="cost">
+  <div class="top"><h2>Same model, same work. <span>A smaller bill.</span></h2><div><p>Each thread is a bill, growing with every task. They all start from nothing. The lower one ends, the less you paid.</p></div></div>
+  <div class="bill">
+    <div class="sum"><div class="tabs seg" role="tablist" aria-label="The round"><button role="tab">20 tasks</button><button role="tab">14 tasks</button></div><p class="off"><span>36</span><small>%</small></p><h3>less than OMP, <span>for the same twenty tasks</span></h3><p class="how">Real issues from real projects, twice each, all on DeepSeek V4.1 Flash. All three solved 35 or 36 of 40. Next to pi, the whole bill is 16% less.</p></div>
+    <div class="spun"><canvas role="img"></canvas><svg aria-hidden="true"></svg><div class="ends"></div><p class="span"><span></span><span></span></p></div>
+  </div>
+  <div class="top too"><h3>Next to Claude Code? <span>Up to 27% less.</span></h3><div><p>That's for one-off runs: eight tasks with the same Claude model at the same effort. A judge who didn't know whose work it read found tazuna's no worse. In projects with a CLAUDE.md or AGENTS.md, it's up to 12% less. Everyday sessions save less.</p></div></div>
+  <div class="pairs"></div>
+  <p class="fine">At API prices for the tokens used, not the price of a subscription. The 12% is from five harder tasks in Go. We measured on a Claude subscription. In everyday sessions there we estimate up to 14% less, and no saving we can show in projects with a CLAUDE.md or AGENTS.md. With an API key it's less, too. We had used all of these tasks while building tazuna. <a href="https://github.com/suwandre/tazuna/blob/main/docs/BENCHMARKS.md#claude-score-and-cost">Every figure with its range</a>, <a href="https://github.com/suwandre/tazuna/blob/main/docs/BENCHMARKS.md#one-off-runs-and-everyday-sessions">why everyday sessions save less</a>, <a href="https://github.com/suwandre/tazuna/blob/main/CHANGELOG.md#tazuna-0424-against-claude-code-on-the-claude-plan-and-five-own-loops-on-deepseek-v41-flash-2026-12-18-to-12-19-bench-only">every run beside Claude Code</a>, <a href="https://github.com/suwandre/tazuna/tree/main/bench/realwork/round-0150">every run beside the others</a></p>
+</section>
+
+<section class="tests" id="tests">
+  <div class="top"><h2>Five agents, one model. <span>One missed nothing.</span></h2><div><p>With non-Claude models tazuna runs its own agent, so we put it against four others: same eight tasks, same model, six runs each. Every dot is a test the agents never saw. A red one was missed.</p></div></div>
+  <div class="five"></div>
+  <p class="fine">All five on DeepSeek V4.1 Flash. On six harder pull requests in Go they finished close together, with 109 to 118 of 144 tests. <a href="https://github.com/suwandre/tazuna/blob/main/CHANGELOG.md#tazuna-0424-against-claude-code-on-the-claude-plan-and-five-own-loops-on-deepseek-v41-flash-2026-12-18-to-12-19-bench-only">Check the full two-round benchmarks</a></p>
+</section>
+
+<section class="memory" id="memory">
+  <div class="top"><h2>One tile is one tazuna. <span class="says"><b>OpenCode</b> is <b>63</b>.</span></h2>
+    <div><p>What each tool holds in memory while it sits open and does nothing, counted in tazunas. One is <b class="now">4.42</b> MiB.</p><div class="tabs seg" role="tablist" aria-label="System"><button role="tab">macOS</button><button role="tab">Windows</button><button role="tab">Linux</button></div></div></div>
+  <div class="piles"><canvas aria-hidden="true"></canvas></div>
+  <p class="fine"><span class="lowest"></span> <span class="which"></span>, own loop, medians of ten 30-second windows. A Claude model adds the weight of Claude's own CLI. <a href="https://github.com/suwandre/tazuna/blob/main/docs/PC-0424.md">Every number</a></p>
+</section>
+
+<section class="from" id="from">
+  <h2>Coming from <span class="whom"><b>Claude Code</b></span>?</h2>
+  <div class="tabs" role="tablist" aria-label="What you use now"></div>
+  <table>
+    <thead><tr><th scope="col"></th><th scope="col">tazuna</th><th scope="col" class="them">Claude Code</th><th scope="col"></th></tr></thead>
+    <tbody class="does"></tbody>
+    <tbody class="part"><tr><th scope="rowgroup" colspan="4"><div><b>On your computer</b><div class="tabs seg" role="tablist" aria-label="System"><button role="tab">macOS</button><button role="tab">Windows</button><button role="tab">Linux</button></div></div></th></tr></tbody>
+    <tbody class="needs"></tbody>
+  </table>
+  <div class="notes"><p></p><a href="https://github.com/suwandre/tazuna/tree/main/bench">How it was measured</a></div>
+</section>
+
+</main>
+<footer><nav aria-label="More"><a href="https://github.com/suwandre/tazuna/blob/main/docs/GUIDE.md">Guide</a><a href="https://github.com/suwandre/tazuna/blob/main/CHANGELOG.md">Changelog</a><a href="https://github.com/suwandre/tazuna/blob/main/SECURITY_MODEL.md">Security model</a><a href="https://github.com/suwandre/tazuna">GitHub</a><a href="../legal/index.html">Impressum and privacy</a></nav><p>It sets no cookies and asks nobody else for anything.</p></footer>
+<script type="module" src="./page.ts"></script>
+</body>
+</html>
