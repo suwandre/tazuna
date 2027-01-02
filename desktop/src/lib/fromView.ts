@@ -358,7 +358,7 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
     else if (b.kind === "tool" && b.name === "ToolSearch") { /* nothing */ }
     else if (b.kind === "tool") {
       const t: ToolStep = { kind: "tool", id: b.id, name: b.name, verb: verb(b.name, b.input), target: b.input ? target(b.input, v.cwd) : "", secs: b.secs ?? 0, ok: !b.error && !b.tests?.[1],
-        running: b.running, stopped: b.stopped, declined: b.declined, refused: b.refused, unclear: b.unclear, input: b.input, result: b.declined && !b.refused ? undefined : b.result ?? undefined,
+        running: b.running, since: b.since, stopped: b.stopped, declined: b.declined, refused: b.refused, unclear: b.unclear, input: b.input, result: b.declined && !b.refused ? undefined : b.result ?? undefined,
         waiting: !!(b.running && v.asking), paused: !!(b.running && v.paused), cwd: v.cwd, sub: byCall.get(b.id), tests: b.tests };
       if (isBrowser(b.name)) { const { verb: did, target: to, detail } = browsedSaid(b.input, b.result); t.verb = did; t.target = to; t.detail = detail; }
       // what a model for the job made: a card of its own over the answer, and its step in the fold
@@ -579,6 +579,8 @@ export function demoView() {
     .flatMap((x) => (x.role === "agent" ? [[x.routedChat, x.ask]] : []));
   if (JSON.stringify(routed) !== JSON.stringify([[true, "a sci-fi novel?"], [undefined, undefined]])) throw new Error(`routed chat: ${JSON.stringify(routed)}`);
   // design review 12: prose before a later step is in the fold, in order; an answer that repeats its error once; a switch's divider
+  const runs = messages({ ...v, calls: [], blocks: [{ kind: "prompt", text: "a" }, { kind: "tool", id: "1", name: "bash", input: { command: "ls" }, error: false, running: true, since: 1_001_000 }] } as View).at(-1);
+  if (runs?.role !== "agent" || runs.tools?.[0].since !== 1_001_000) throw new Error(`a running step's start: ${JSON.stringify(runs)}`);
   const bash = { kind: "tool", id: "1", name: "bash", input: { command: "ls" }, result: "", error: false, secs: 1, running: false } as const;
   const shaped = messages({ ...v, calls: [], blocks: [{ kind: "prompt", text: "a" }, { kind: "text", text: "I'll look first.", live: false }, bash, { kind: "text", text: "Done.", live: false }, done,
     { kind: "prompt", text: "c" }, { kind: "text", text: "All set.", live: false }, bash, done,
