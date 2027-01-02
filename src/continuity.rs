@@ -85,6 +85,10 @@ fn bring_in(live: &mut live::Live, s: &mut Session, n: usize) -> bool {
     // (it stands under them: "1 message came in" was looked for below it, review 48)
     let said = if n == 1 { "The last message came in from another window".to_string() } else { format!("The last {n} messages came in from another window") };
     let before = s.sitting;
+    // (a profile the user took by hand stays)
+    if live.prev_profile.is_none() {
+        as_it_ran(live, s, Some(&e));
+    }
     if let Err(err) = restart_session_saying(live, s, Some(&e), Some(said)) {
         live.seen_elsewhere();
         s.apply(&json!({"type": "harness_info", "text": format!("{err:#}")}), live.elapsed_ms());
@@ -138,6 +142,31 @@ pub fn mode_left(e: &Earlier, shown: Option<&str>, in_git: bool, profile: route:
     let left = if e.mode.1.is_empty() { shown } else { &e.mode.1 };
     let m = session::mode_from(left)?;
     (left == shown || (m != "bypassPermissions" && start_mode(m, in_git, profile) == m)).then_some(m)
+}
+
+/// What the process of a plain chat (the window's for everything outside a project, an automation's without one) goes on
+/// with conversation `e` as: the agent, where an agent had it. The window started every such conversation as a chat: one
+/// begun on the phone or on another computer, where it is an agent's from the start, had no tools once it was opened here,
+/// and the model told the user that it can no longer run commands (2027-01-02: 6 replies in two days, none handed over). A
+/// new conversation there is a chat again. Before the mode is set: an agent outside git begins by asking, as in `start_mode`.
+pub fn as_it_ran(live: &mut live::Live, s: &mut Session, e: Option<&Earlier>) {
+    use route::Profile::{Chat, Lean};
+    if !(live.was_chat || live.profile == Chat) || !live.idle() {
+        return;
+    }
+    // (the lean one, as for what a chat hands over: it loads no settings, which could run code)
+    let agent = e.is_some_and(|e| e.agent == Some(true)).then(|| live.prev_profile.filter(|p| *p != Chat).unwrap_or(Lean));
+    live.was_chat = agent.is_some();
+    let goes_on = agent.unwrap_or(Chat);
+    if goes_on == live.profile {
+        return;
+    }
+    live.profile = goes_on;
+    live.checks_held = checks_held(live);
+    if start_mode(&live.permission_mode, live::in_git_repo(), goes_on) != live.permission_mode {
+        let (t, ev) = live.set_mode("default");
+        s.apply(&ev, t);
+    }
 }
 
 /// The pick kept with conversation `e`, where it is newer than its last run. What the conversation can go on with as it is
@@ -305,6 +334,69 @@ mod tests {
         // what this sitting came to counts from where it began
         assert_eq!((s.sitting, s2.sitting, s2.runs_ended()), (0, 1, 3));
         drop((here, there, third));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// What an agent had goes on with an agent where the window starts a plain chat's process: with its tools, in a side chat
+    /// too, and also where an older tazuna opened it as a chat meanwhile. A chat stays one, whatever it handed over, and so
+    /// does the next new one.
+    #[cfg(unix)]
+    #[test]
+    fn a_conversation_goes_on_as_what_it_was() {
+        use route::Profile::{Chat, Lean, Repo};
+        let has_tools = |dir: &Path| { let a = live::stub::started(dir); (a.iter().any(|x| x.contains("\"lean\"")), live::stub::flag(&a, "--resume")) };
+        let (mut phone, dir) = live::stub::live("as-it-ran");
+        let mut s = Session::new("", "medium");
+        phone.profile = Lean;
+        turn(&mut phone, &mut s, "a-1", "one", true);
+        live::stub::started(&dir);
+        // as the window starts one outside a project
+        let mut here = live::stub::in_dir(&dir, "here.jsonl");
+        (here.profile, here.page) = (Chat, true);
+        let mut s2 = Session::new("", "medium");
+        restart_session(&mut here, &mut s2, sessions_of(&dir, &dir).first()).unwrap();
+        assert_eq!((here.profile, s2.profile.as_str()), (Lean, "lean"));
+        turn(&mut here, &mut s2, "a-1", "two", true);
+        assert_eq!(has_tools(&dir), (true, Some("a-1".into())));
+        // a new one there is a chat again, and its own hand-off leaves it one
+        restart_session(&mut here, &mut s2, None).unwrap();
+        assert_eq!((here.profile, s2.profile.as_str()), (Chat, "chat"));
+        turn(&mut here, &mut s2, "c-1", "three", true);
+        assert_eq!(has_tools(&dir), (false, None));
+        here.send_agent("four").unwrap();
+        live::stub::started(&dir);
+        live::stub::feed(&here, json!({"type": "system", "subtype": "init", "session_id": "h-1"}));
+        live::stub::feed(&here, json!({"type": "result", "subtype": "success", "is_error": false, "result": "done", "total_cost_usd": 0.0}));
+        here.poll();
+        let agents = |dir: &Path| { let mut l: Vec<_> = sessions_of(dir, dir).into_iter().map(|e| (e.id, e.agent)).collect(); l.sort(); l };
+        assert_eq!(agents(&dir), [("a-1".to_string(), Some(true)), ("c-1".into(), Some(false))]);
+        // the user's own pick holds: a chat from here on
+        here.set_profile(Lean).unwrap();
+        turn(&mut here, &mut s2, "c-1", "five", true);
+        assert_eq!(agents(&dir)[1].1, Some(true), "made an agent's by hand");
+        here.set_profile(Chat).unwrap();
+        turn(&mut here, &mut s2, "c-1", "six", true);
+        assert_eq!(agents(&dir)[1].1, Some(false), "and a chat again");
+        // a project's process is not touched
+        let mut project = live::stub::in_dir(&dir, "project.jsonl");
+        project.profile = Repo;
+        as_it_ran(&mut project, &mut s2, sessions_of(&dir, &dir).iter().find(|e| e.id == "a-1"));
+        assert_eq!((project.profile, project.was_chat), (Repo, false));
+        drop((phone, here, project));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The same from logs that do not say what was handed over (until 0.42.1).
+    #[test]
+    fn an_older_log_says_who_had_a_conversation_by_its_first_run() {
+        let dir = std::env::temp_dir().join(format!("tazuna-older-log-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let rows = [("a", "lean", "live"), ("a", "chat", "live"), ("c", "chat", "live"), ("c", "lean", "live"), ("r", "lean", "routed_chat")];
+        let log: String = rows.iter().enumerate().map(|(i, (id, profile, mode))| format!("{}\n", json!({"id": i.to_string(), "ts": i, "prompt": "x", "meta": {"session_id": id, "cwd": dir, "profile": profile, "mode": mode}}))).collect();
+        std::fs::write(dir.join("runs.jsonl"), log).unwrap();
+        let mut l: Vec<_> = sessions_of(&dir, &dir).into_iter().map(|e| (e.id, e.agent)).collect();
+        l.sort();
+        assert_eq!(l, [("a".to_string(), Some(true)), ("c".into(), Some(false)), ("r".into(), None)], "opened as a chat by mistake; a chat's hand-off; the router's answer");
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -71,7 +71,7 @@ export const BOX = `document.querySelector("[data-composer] textarea:not([aria-h
 export const say = async (t) => { await js(`${write(BOX, "HTMLTextAreaElement", t)} return 1`); await later(250); if (!(await until(`const b = document.querySelector("[data-composer] button[aria-label=Send]"); if (!b || b.disabled) return false; b.click(); return true`, 15000))) ok(`"${t}" can be sent`, false, await text()); };
 export const go = (url) => js(`${write(`document.querySelector("[data-address]")`, "HTMLInputElement", url)} b.form.requestSubmit(); return 1`);
 // (these go to a conversation by its row: with the sidebar that always shows them. The others have the slim one, as it comes)
-const ROWS = /[\\/](branches|kept|far)\.mjs$/.test(process.argv[1]) && !process.env.SLIM;
+const ROWS = /[\\/](branches|kept|far|afar)\.mjs$/.test(process.argv[1]) && !process.env.SLIM;
 /** The window with one project, started anew; the project opened in it. */
 export const project = async (dir) => {
   // (on the Mac the window before this one left where its notices were dragged to)

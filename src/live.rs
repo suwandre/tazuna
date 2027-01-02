@@ -237,14 +237,24 @@ pub fn hands_off(reply: &str) -> bool {
 /// handing it over: marked as the hand-off it should have been, so that all that follows takes it for one. The user met it
 /// as "4.0.0 came out after my training data, so I don't know its exact changes", where another harness would have looked
 /// (2026-12-25). Tried on 3,155 recorded chat answers and the 1,123 ordinary ones of bench/handoff.py: two and none caught,
-/// both questions to be looked up. Never for the agent's own answer, which may well open so before what it found.
-pub fn past_training(reply: &str) -> Option<String> {
+/// both questions to be looked up. Never for the agent's own answer, which may well open so before what it found. And one
+/// that says it has no browser, shell or command here, which the agent has ("I no longer have browser or command access in
+/// this chat", 2027-01-02): on 1,926 recorded chat answers and the 1,825 of the bench 28 caught, all asked for such a thing
+/// and none of 1,198 ordinary ones.
+pub fn missed_hand_off(reply: &str) -> Option<String> {
     let head: String = reply.trim_start().chars().take(400).collect::<String>().to_lowercase().replace('\u{2019}', "'");
     const UNKNOWN: [&str; 9] = ["don't know", "do not know", "didn't know", "haven't ", "have not ", "hadn't ", "not aware", "can't ", "cannot "];
     const PAST: [&str; 12] = ["after my training", "after my knowledge", "past my training", "past my knowledge", "beyond my training", "beyond my knowledge",
         "since my training", "my knowledge stops", "my knowledge ends", "my training stops", "my training ends", "my training data ends"];
     const NOT_LOOKED: [&str; 8] = ["i haven't looked it up", "i haven't looked that up", "i haven't looked this up", "i have not looked it up", "i can't look it up", "i can't look that up", "i can't look up", "i cannot look up"];
-    let says = |s: &str| NOT_LOOKED.iter().any(|p| s.contains(p)) || (UNKNOWN.iter().any(|u| s.contains(u)) && PAST.iter().any(|p| s.contains(p)));
+    // (what it lacks right after: "I have no strong preference, but a browser game…" is an answer)
+    const LACKS: [&str; 14] = ["i no longer have ", "i don't have ", "i do not have ", "i have no ", "i currently have no ", "i still have no ", "i don't actually have ", "given this chat ",
+        "this chat has no ", "this chat doesn't have ", "this session has no ", "this session currently has no ", "this session doesn't have ", "this conversation has no "];
+    const TOOL: [&str; 17] = ["access to your", "browser", "command", "shell", "terminal", "file access", "file tool", "tools", "any tools", "a way to run", "any way to run",
+        "a browser", "a shell", "a terminal", "any browser", "any shell", "any terminal"];
+    const CANNOT_RUN: [&str; 7] = ["i can't run commands", "i cannot run commands", "i can't run any commands", "i can no longer run", "i can't execute commands", "i cannot execute commands", "i'm unable to run commands"];
+    let lacks = |s: &str| LACKS.iter().filter_map(|l| s.split_once(l)).any(|(_, what)| TOOL.iter().any(|t| what.starts_with(t)));
+    let says = |s: &str| [&NOT_LOOKED[..], &CANNOT_RUN].concat().iter().any(|p| s.contains(p)) || lacks(s) || (UNKNOWN.iter().any(|u| s.contains(u)) && PAST.iter().any(|p| s.contains(p)));
     (!hands_off(reply) && head.split(['.', '!', '?', ';', '\n']).any(says)).then(|| format!("{HANDOFF} {}", reply.trim_start()))
 }
 
@@ -287,6 +297,11 @@ const COVER_ALL_RULE: &str = "Make your change, and its tests, cover every comma
 /// block as a diagram, and since 2026-12-31 play a sound there; without a word of it the agent said where the file was. About
 /// 101 tokens a request, cached. With it Opus 5.6 low and DeepSeek V4.1 Flash drew in 20 of 20 answers a picture helps, and in none of 20 others (bench/drawings).
 const WINDOW_RULE: &str = "Your answers show in a window that draws pictures and diagrams and plays sounds in place: write an image or sound file as ![what it is](path) on a line of its own, and a diagram as a ```mermaid block (flowchart, sequence, state, class, ER or Gantt). Use them only where seeing or hearing says more than reading.";
+
+/// A conversation the phone or another computer began (phone/host.rs `core`) has no browser, since no window shows its page
+/// (0.40.3): asked for "tazuna's browser", the agent knew of none and told the user to set up another one (2027-01-02).
+/// About 70 tokens a request, cached, in those conversations alone.
+const NO_PAGE_RULE: &str = "The user writes from their phone or another computer, where you have no browser. tazuna's own browser is in its desktop app on the computer you run on. If a task needs it (signing in, clicking, a page that fetch cannot read), say so and that they can open this conversation in that app and ask again there; do not set up another browser for it.";
 
 /// Live sessions in the repo profile (2026-12-01): claude refused git and edits outside a worktree it had entered, and the
 /// agent told the user to open a session in the other repository and paste a prompt there. ExitWorktree (keep) leaves the
@@ -1204,6 +1219,8 @@ pub struct Live {
     pub window: bool,
     /// The window has a page of the web in its work panel, the agent's too (browse.rs), and this conversation's side of it.
     pub page: bool,
+    /// It was begun from the user's phone or another computer: no page here, and the agent is told so (`NO_PAGE_RULE`).
+    pub from_afar: bool,
     /// Whether the process that runs was given a listener for recordings (hear.rs; `hears` when it was started).
     ears: bool,
     /// Whether it was given one that looks at pictures (see.rs; `looks` when it was started).
@@ -1283,6 +1300,9 @@ pub struct Live {
     pub profile: Profile,
     /// The profile before the last `/profile` or `/chat` switch: where `/chat` goes back to.
     pub prev_profile: Option<Profile>,
+    /// A plain chat's process (the window's chats outside a project) that goes on with a conversation an agent had: that
+    /// agent's for as long as it is open (continuity.rs `as_it_ran`).
+    pub was_chat: bool,
     /// A turn a chat handed to the agent runs (`hand_off`): the session's profile, conversation and last reply, back after it.
     handoff: Option<(Profile, Option<String>, Option<String>)>,
     /// A chat's exchanges, oldest first (question, answer: the chat's own, or the agent's in its place; `heard`), and how many
@@ -1520,6 +1540,7 @@ impl Live {
             alone_note: String::new(),
             window: false,
             page: false,
+            from_afar: false,
             ears: false,
             eyes: false,
             maker: false,
@@ -1542,6 +1563,7 @@ impl Live {
             instruction_files: Some(listing),
             profile: Profile::Lean,
             prev_profile: None,
+            was_chat: false,
             handoff: None,
             said: Vec::new(),
             told: 0,
@@ -2406,7 +2428,7 @@ impl Live {
             note = " (ask mode: this folder is not a git repo, so nothing changed here could be undone)";
         }
         self.prev_profile = Some(self.profile);
-        self.profile = p;
+        (self.profile, self.was_chat) = (p, false);
         (self.said, self.told) = (Vec::new(), 0);
         self.respawn(self.model.clone(), self.effort.clone());
         let what = match p {
@@ -4058,7 +4080,7 @@ impl Live {
                             self.settling.push((id.into(), None, Some(self.generation)));
                         }
                         if self.profile == Profile::Chat && self.handoff.is_none() && self.mode != "headless" && e["subtype"] == "success" && e["is_error"] != true
-                            && handoff_on() && let Some(r) = e["result"].as_str().and_then(past_training) {
+                            && handoff_on() && let Some(r) = e["result"].as_str().and_then(missed_hand_off) {
                             e["result"] = json!(r);
                         }
                         // the message it answers, for the conversation's exchanges (`track`)
@@ -4661,6 +4683,8 @@ impl Live {
             "verify": match &self.verify { verify::Mode::Auto if self.checks_held.is_some() => "held", verify::Mode::Auto => "auto", verify::Mode::Command(_) => "command", verify::Mode::Off => "off" },
             "bash_cap": self.bash_cap, "diagnostics": self.diagnostics, "repo_map": self.repo_map, "explorer": self.explorer, "tester": self.tester, "cache_ttl": self.ttl(), "self_review": self.self_review, "repo_tools": if self.repo_tools_core { "core" } else { "all" }, "rtk": self.rtk, "batch_calls": self.batch_calls, "test_scope": self.test_scope, "lessons": self.lessons, "history": self.history, "boss_effort": self.boss_effort, "boss_pick": self.boss_pick, "boss_escalate": self.boss_escalate, "review_model": self.review_model.as_ref().map(|(m, e)| format!("{m} {e}")),
             "profile": self.profile.name(), "setting_sources": self.setting_sources(),
+            // a chat's turn by the agent: the conversation stays a chat (main.rs `SessionList`)
+            "handed": self.handoff.is_some(),
             "project_instructions": {"bytes": self.instructions_used.0, "files": self.instructions_used.1},
             "lane": self.lane.0, "lane_reason": self.lane.1, "escalated": self.escalated,
             "claude_version": self.claude_version, "cwd": self.cwd, "session_id": self.session_id(), "recording": self.rec_path,
@@ -4869,6 +4893,10 @@ impl Live {
         if self.window {
             p.push_str("\n- ");
             p.push_str(WINDOW_RULE);
+        }
+        if self.from_afar {
+            p.push_str("\n- ");
+            p.push_str(NO_PAGE_RULE);
         }
         self.with_note(p)
     }
@@ -5189,7 +5217,7 @@ impl Live {
                 // live only (a bench task stays in its repository), where claude has its worktree tools
                 let worktree = (self.mode != "headless" && !boss && !self.repo_tools_core).then_some(WORKTREE_RULE);
                 let rule = led.is_some_and(|l| l.auto).then(|| self.team.as_ref().map(|t| t.rule())).flatten();
-                let append: Vec<&str> = [direct, callers, self.self_review.then_some(FINISH_RULES), boss.then_some(BOSS_RULE), pick.as_deref(), explore_rule.filter(|_| !boss), self.tester.as_ref().filter(|_| !boss).map(|_| TESTER_RULE), self.batch_calls.then_some(BATCH_RULE), (scoped && std::env::var_os("TAZUNA_TEST_SCOPE_RULE").is_some()).then_some(TEST_SCOPE_RULE), narrow, quick, write_tests, cover_all, lessons.as_deref(), (self.history && has_history(&self.cwd)).then_some(HISTORY_RULE), worktree, self.window.then_some(WINDOW_RULE), rule.as_deref(), Some(self.alone_note.as_str()).filter(|n| !n.is_empty())]
+                let append: Vec<&str> = [direct, callers, self.self_review.then_some(FINISH_RULES), boss.then_some(BOSS_RULE), pick.as_deref(), explore_rule.filter(|_| !boss), self.tester.as_ref().filter(|_| !boss).map(|_| TESTER_RULE), self.batch_calls.then_some(BATCH_RULE), (scoped && std::env::var_os("TAZUNA_TEST_SCOPE_RULE").is_some()).then_some(TEST_SCOPE_RULE), narrow, quick, write_tests, cover_all, lessons.as_deref(), (self.history && has_history(&self.cwd)).then_some(HISTORY_RULE), worktree, self.window.then_some(WINDOW_RULE), self.from_afar.then_some(NO_PAGE_RULE), rule.as_deref(), Some(self.alone_note.as_str()).filter(|n| !n.is_empty())]
                     .into_iter()
                     .flatten()
                     .collect();
@@ -6291,15 +6319,20 @@ mod tests {
     fn a_chat_that_says_it_does_not_know_what_is_past_its_training_hands_off() {
         for yes in ["I don\u{2019}t know about it from memory, since my knowledge stops around mid-2026. If it happened later, tell me more.",
             "Set `FLASH_SIZE` first. One caveat: 4.0.0 came out after my training data, so I don't know its exact changes.",
-            "I haven't looked it up, but the usual answer is 12.", "Honest answer: I can't look up today's headlines."] {
-            let r = past_training(yes).unwrap_or_else(|| panic!("{yes}"));
+            "I haven't looked it up, but the usual answer is 12.", "Honest answer: I can't look up today's headlines.",
+            // nor that it has nothing to do it with, which the agent has (the user's chats, 2027-01-02)
+            "Good idea, and it should fix the weakest part: reading full threads. I can't start it right now though, because I no longer have browser or command access in this chat, so **nothing has been run yet**.",
+            "I can't release it from here: I no longer have a way to run commands in this chat.", "Still no luck: full access hasn't given this chat a way to run commands, so I can't merge anything.",
+            "I can't run commands in this session anymore, so **nothing has been deleted yet**.", "I still can't run it: your permission is clear, but this session currently has no shell or file tool connected for me to use."] {
+            let r = missed_hand_off(yes).unwrap_or_else(|| panic!("{yes}"));
             assert!(hands_off(&r) && r.ends_with(yes));
         }
         for no in ["My knowledge stops in October 2026.", "Models can't answer what came after their training.", "You can't look up a key by its value in a HashMap; keep a second map.",
-            "I don't know your budget, so here are three plans.", "[[agent]]", ""] {
-            assert!(past_training(no).is_none(), "{no}");
+            "I don't know your budget, so here are three plans.", "[[agent]]", "",
+            "You can't run commands in a container that has exited: start it again first.", "If you don't have a terminal open, press Cmd+Space and type Terminal.", "I have no strong preference, but a browser game needs a loud first second."] {
+            assert!(missed_hand_off(no).is_none(), "{no}");
         }
-        assert!(past_training(&format!("{} I don't know what came after my training.", "Halvings cut issuance. ".repeat(20))).is_none(), "past the opening: an answer");
+        assert!(missed_hand_off(&format!("{} I don't know what came after my training.", "Halvings cut issuance. ".repeat(20))).is_none(), "past the opening: an answer");
     }
 
     #[test]
@@ -8736,6 +8769,26 @@ mod tests {
             assert!(card.1["text"].as_str().is_some_and(|t| went.starts_with(&t[..9])) && card.1["tool"] == true, "{lookup:?}: {card:?}");
             std::fs::remove_dir_all(&dir).ok();
         }
+    }
+
+    /// Begun from the phone or another computer the agent has no browser, and knows where it is; in the window it has it and
+    /// reads nothing of that.
+    #[cfg(unix)]
+    #[test]
+    fn an_agent_without_the_windows_page_knows_where_it_is() {
+        let (mut live, dir) = stub::live("from-afar");
+        for (afar, profile) in [(true, Profile::Lean), (true, Profile::Repo), (true, Profile::RepoLean), (false, Profile::Lean), (false, Profile::Repo)] {
+            (live.page, live.from_afar, live.profile) = (!afar, afar, profile);
+            live.spawn().unwrap();
+            let a = stub::started(&dir);
+            let told = match stub::flag(&a, "--system-prompt-file") {
+                Some(f) => std::fs::read_to_string(f).unwrap(),
+                None => a.join("\n"),
+            };
+            assert_eq!((told.contains(NO_PAGE_RULE), stub::flag(&a, "--allowedTools").unwrap_or_default().contains(crate::browse::TOOL)), (afar, !afar), "{afar} {profile:?}");
+            live.kill("again");
+        }
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// The page in the window's work panel: its tool comes over claude's own channel, only where the window has one and the

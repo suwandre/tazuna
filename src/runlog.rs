@@ -496,6 +496,11 @@ pub struct Meta {
     pub effort: Option<String>,
     #[serde(deserialize_with = "as_text")]
     pub permission: Option<String>,
+    #[serde(deserialize_with = "as_text")]
+    pub profile: Option<String>,
+    /// A turn a chat handed to the agent (None: from before 0.42.1, which did not say).
+    #[serde(deserialize_with = "as_bool")]
+    pub handed: Option<bool>,
     /// On a plan (`"plan": true`).
     #[serde(deserialize_with = "is_true")]
     pub plan: bool,
@@ -509,6 +514,10 @@ fn as_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::
         Value::String(s) => Some(s),
         _ => None,
     })
+}
+
+fn as_bool<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
+    <Value as serde::Deserialize>::deserialize(d).map(|v| v.as_bool())
 }
 
 fn as_pairs<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<(String, String)>, D::Error> {
