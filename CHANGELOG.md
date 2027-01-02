@@ -46,6 +46,11 @@ Measured (2027-01-02) on a Mac, optimized builds, two rounds in turn:
 
 The desktop's window at rest, in the look of before and in the new one (test builds, two starts each): 174 and 178 MB against 177 and 187 MB.
 
+## 0.40.3 (2027-01-02): a chat from another computer goes on, and a running step keeps its time
+
+- **A chat you start on another computer no longer hangs on the browser.** Its agent was offered the browser, but no window there could show the page, so the reply waited forever. It uses fetch and search now.
+- **A running step keeps its time when you leave a chat and come back.** It started again at 1 s. From a minute up it now reads "40 min 2 s".
+
 ## 0.40.2 (2027-01-01): what you send does not wait for the model lists
 
 In the desktop app:
