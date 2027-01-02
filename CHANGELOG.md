@@ -16,6 +16,11 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.40.3 (2027-01-02): a chat from another computer goes on, and a running step keeps its time
+
+- **A chat you start on another computer no longer hangs on the browser.** Its agent was offered the browser, but no window there could show the page, so the reply waited forever. It uses fetch and search now.
+- **A running step keeps its time when you leave a chat and come back.** It started again at 1 s. From a minute up it now reads "40 min 2 s".
+
 ## 0.40.2 (2027-01-01): what you send does not wait for the model lists
 
 In the desktop app:
