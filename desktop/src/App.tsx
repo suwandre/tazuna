@@ -2352,7 +2352,7 @@ export default function App() {
   const lastUsed = threads.filter((t) => t.tid !== active).sort((a, b) => b.used - a.used).slice(0, 3).map((t) => t.tid);
   const railChats: RailChat[] = (sideRows.open ?? []).filter((o) => !o.blank && (o.state !== "idle" || o.tid === active || news[o.tid] || lastUsed.includes(o.tid))).slice(0, 8)
     .sort((a, b) => placeIn(a.tid) - placeIn(b.tid))
-    .map((o) => ({ key: o.tid, title: o.title, place: o.place ?? "Chat", state: o.state === "idle" && news[o.tid] && o.tid !== active ? "news" : o.state as RailChat["state"], active: o.tid === active, go: () => { setAuto(null); show(o.tid); } }));
+    .map((o) => ({ key: o.tid, title: o.title, place: o.place ?? "Chat", state: o.state === "idle" && news[o.tid] && o.tid !== active ? "news" : o.state as RailChat["state"], active: o.tid === active && !auto, go: () => { setAuto(null); show(o.tid); } }));
   const sidebar = <AutomationsCtx.Provider value={{ open: inTauri ? () => openAuto() : undefined, shown: !!auto, unread: autos?.list.flatMap((a) => a.runs).filter((r) => r.unread).length, running: autos?.list.some((a) => a.runs[0]?.how === "running") }}><Part name="The sidebar"><Sidebar home={home} active={auto ? "" : inTauri ? listedId(threads.find((t) => t.tid === active)) ?? folder ?? "" : "t1"}
     computers={pcs && pcs.list.length > 1 ? { list: pcs.list, at: pcAt, now: nowAt, onPick: setPcAt, onAsk: () => void core.computers({ do: "ask", id: pcAt! }).catch(() => {}), onLeave: () => void core.computers({ do: "leave", id: pcAt! }).catch(() => {}) } : undefined}
     chats={sideRows.chats} chatGroups={inTauri && home && !pc ? groups[home] ?? [] : []}
