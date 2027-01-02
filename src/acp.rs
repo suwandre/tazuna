@@ -554,10 +554,28 @@ impl Server {
                 pending_perm = None;
             }
 
-            // 4. Exit once the turn has produced its result (or backend went idle after cancel).
+            // 4. The agent's process ended without a result (no price for a model, not signed in, killed): the editor is told
+            // why. Waiting for the result would leave its prompt open for good.
+            if let Some(why) = turn.ended.take()
+                && !turn.saw_result
+            {
+                turn.close_open_tools(&sid, out)
+                    .map_err(|e| (ERR_INTERNAL, format!("io error: {e}")))?;
+                if turn.cancelled {
+                    return Ok(json!({ "stopReason": "cancelled" }));
+                }
+                return Err((ERR_INTERNAL, why));
+            }
+
+            // 5. Exit once the turn has produced its result (or backend went idle after cancel).
             if turn.saw_result || (turn.cancelled && entry.backend.idle()) {
                 turn.close_open_tools(&sid, out)
                     .map_err(|e| (ERR_INTERNAL, format!("io error: {e}")))?;
+                if let Some(why) = turn.failed.take()
+                    && !turn.cancelled
+                {
+                    return Err((ERR_INTERNAL, why));
+                }
                 let reason = if turn.cancelled {
                     "cancelled"
                 } else {
@@ -566,7 +584,7 @@ impl Server {
                 return Ok(json!({ "stopReason": reason }));
             }
 
-            // 5. Wait briefly for either another client message or more backend events.
+            // 6. Wait briefly for either another client message or more backend events.
             match rx.recv_timeout(Duration::from_millis(15)) {
                 Ok(InMsg::Eof) => {
                     if let Some(entry) = self.sessions.get_mut(&sid) {
@@ -962,6 +980,10 @@ struct TurnState {
     stop_reason: Option<&'static str>,
     saw_result: bool,
     cancelled: bool,
+    /// Why the agent's process ended, once it has.
+    ended: Option<String>,
+    /// What went wrong, where the turn ended with an error (a refused key): "refusal" alone told nobody anything.
+    failed: Option<String>,
 }
 
 impl TurnState {
@@ -975,6 +997,8 @@ impl TurnState {
             stop_reason: None,
             saw_result: false,
             cancelled: false,
+            ended: None,
+            failed: None,
         }
     }
 
@@ -1089,6 +1113,19 @@ impl TurnState {
                     )?;
                 }
             }
+            // a provider that is not there is tried for minutes: what it waits for shows meanwhile
+            Some("system") if e["subtype"] == "call_retry" => {
+                if let Some(m) = e["message"].as_str() {
+                    write_update(
+                        out,
+                        sid,
+                        json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": format!("{m}\n") } }),
+                    )?;
+                }
+            }
+            Some("harness_notice") if e["exited"] == true => {
+                self.ended = Some(e["text"].as_str().unwrap_or("the agent's process ended").to_string());
+            }
             Some("result") => {
                 self.close_open_tools(sid, out)?;
                 if self.last_context > 0 || e["total_cost_usd"].as_f64().is_some() {
@@ -1109,6 +1146,9 @@ impl TurnState {
                 } else if e["stop_reason"].as_str() == Some("max_tokens") {
                     "max_tokens"
                 } else if e["is_error"].as_bool() == Some(true) {
+                    let why = e["result"].as_str().unwrap_or_default().trim();
+                    let why = why.strip_prefix('[').and_then(|w| w.strip_suffix(']')).unwrap_or(why);
+                    self.failed = Some(why.to_string()).filter(|w| !w.is_empty());
                     "refusal"
                 } else {
                     "end_turn"
@@ -1881,6 +1921,96 @@ mod tests {
         assert!(factory.created.lock().unwrap()[0].lock().unwrap().stopped);
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// A process that ended without a result left the prompt open for good (found before 0.41.0 went out).
+    #[test]
+    fn a_process_that_ends_ends_the_prompt_and_says_why() {
+        let tmp = std::env::temp_dir().join(format!("tazuna-acp-exit-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let state = FakeState {
+            mode: "auto".into(),
+            prompts: Vec::new(),
+            events: VecDeque::from(vec![
+                json!({"type": "harness_notice", "text": "one that ends nothing", "error": true}),
+                json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}]}}),
+                json!({"type": "harness_notice", "text": "x lists y without a price", "error": true, "exited": true}),
+            ]),
+            pending_ask: None,
+            answers: Vec::new(),
+            stopped: false,
+            extra_mcp: None,
+            add_dirs: Vec::new(),
+            finish_on_stop: true,
+        };
+        let factory = FakeFactory::with(vec![state]);
+        let (tx, rx) = mpsc::channel::<String>();
+        struct Pipe(mpsc::Receiver<String>, Vec<u8>);
+        impl std::io::Read for Pipe {
+            fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+                while self.1.is_empty() {
+                    let Ok(l) = self.0.recv() else { return Ok(0) };
+                    self.1 = l.into_bytes();
+                }
+                let n = b.len().min(self.1.len());
+                b[..n].copy_from_slice(&self.1[..n]);
+                self.1.drain(..n);
+                Ok(n)
+            }
+        }
+        // (the editor's side stays open, as it does; a closed one would end the prompt by itself)
+        struct Out(Vec<u8>, mpsc::Sender<String>, Option<String>);
+        impl Write for Out {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                let said = String::from_utf8_lossy(&self.0).to_string();
+                if self.2.is_none()
+                    && let Some(v) = said.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).find(|v| v["id"] == 1)
+                {
+                    let sid = v["result"]["sessionId"].as_str().unwrap().to_string();
+                    let ask = json!({"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":sid,"prompt":[{"type":"text","text":"hi"}]}});
+                    self.1.send(format!("{ask}\n")).unwrap();
+                    self.2 = Some(sid);
+                }
+                if said.contains("\"id\":2") {
+                    self.1 = mpsc::channel().0; // answered: the editor leaves
+                }
+                Ok(())
+            }
+        }
+        let new = json!({"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":tmp.to_string_lossy()}});
+        tx.send(format!("{new}\n")).unwrap();
+        let (done_tx, done) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut out = Out(Vec::new(), tx, None);
+            serve_io(Pipe(rx, Vec::new()), &mut out, &factory).unwrap();
+            let _ = done_tx.send(out.0);
+        });
+        let out = done.recv_timeout(Duration::from_secs(10)).expect("the prompt is never answered");
+        let all: Vec<Value> = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let answer = all.iter().find(|v| v["id"] == 2).unwrap();
+        assert_eq!(answer["error"]["message"], "x lists y without a price", "{answer}");
+        // the step it was at is not left running
+        assert!(all.iter().any(|v| v["params"]["update"]["toolCallId"] == "t1" && v["params"]["update"]["status"] == "failed"), "{all:?}");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn a_turn_that_failed_says_why_and_a_retry_shows() {
+        let mut out = Vec::new();
+        let mut turn = TurnState::new(std::env::temp_dir(), 200_000);
+        turn.process_event(&json!({"type": "system", "subtype": "call_retry", "message": "HTTP 503, trying again in 8s"}), "s", &mut out).unwrap();
+        turn.process_event(&json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "result": "[provider error: HTTP 401: Incorrect API key provided]"}), "s", &mut out).unwrap();
+        assert_eq!(turn.failed.as_deref(), Some("provider error: HTTP 401: Incorrect API key provided"));
+        let said = String::from_utf8(out).unwrap();
+        assert!(said.contains("agent_thought_chunk") && said.contains("trying again in 8s"), "{said}");
+        // one that only ran out of steps is no error
+        let mut turn = TurnState::new(std::env::temp_dir(), 200_000);
+        turn.process_event(&json!({"type": "result", "subtype": "error_max_turns", "is_error": true, "result": "x"}), "s", &mut Vec::new()).unwrap();
+        assert!(turn.failed.is_none() && turn.stop_reason == Some("max_turn_requests"));
     }
 
     #[test]
