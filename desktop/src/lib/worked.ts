@@ -1,6 +1,9 @@
 // What a reply's steps did, said in a few words (the transcript's fold, and the phone's).
-import { BROWSED_NOW, NOT } from "./onpage";
+import { BROWSED_NOW, isBrowser, NOT, openedIn } from "./onpage";
 import { EARLIER_NOW } from "./earlier";
+import { HEARD } from "./hearing";
+import { SEEN } from "./seeing";
+import { MADE_NOW } from "./making";
 import { mark, once } from "./once";
 import type { ToolStep } from "./types";
 
@@ -42,9 +45,19 @@ export function workSummary(tools: ToolStep[]): string {
   let back = 0;
   for (const v of Object.keys(EARLIER_NOW)) { back += n.get(v) ?? 0; n.delete(v); }
   if (back) parts.push("looked up earlier conversations");
+  if (n.has("Planned")) parts.push("made a plan");
+  n.delete("Planned");
+  if (n.has(HEARD)) parts.push(`listened to ${plural(n.get(HEARD)!, "recording")}`);
+  n.delete(HEARD);
+  if (n.has(SEEN)) parts.push(`looked at ${plural(n.get(SEEN)!, "picture")}`);
+  n.delete(SEEN);
+  // (what was made by its kind, the step's own words: "made 4 pictures", "wrote down call.m4a")
+  for (const v of Object.keys(MADE_NOW)) { if (n.has(v)) parts.push(...new Set(tools.filter((t) => t.verb === v && !t.waiting && !t.declined && !t.running).map((t) => `${v.charAt(0).toLowerCase()}${v.slice(1)} ${t.target}`))); n.delete(v); }
   let pages = 0;
   for (const v of [...Object.keys(BROWSED_NOW), ...Object.values(NOT)]) { pages += n.get(v) ?? 0; n.delete(v); }
-  if (pages) parts.push("used the browser");
+  // (several sites by their number: one page is open at a time, and whether all of them were is what one wants to know)
+  const sites = pages ? new Set(tools.flatMap((t) => (t.name && isBrowser(t.name) && !t.declined ? openedIn(t.input, t.result) : []))).size : 0;
+  if (pages) parts.push(sites > 1 ? `opened ${sites} sites` : "used the browser");
   const known = ["Asked a subagent", "Fetched", "Used skill", "Searched the web"];
   for (const [verb, count] of n) if (known.includes(verb)) parts.push(`${verb.toLowerCase()}${count > 1 ? ` ×${count}` : ""}`);
   const other = [...n].filter(([v]) => !known.includes(v)).reduce((a, [, c]) => a + c, 0);

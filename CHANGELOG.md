@@ -16,6 +16,731 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.41.0 (2027-01-02): one calm window, and tazuna inside your editor
+
+In the desktop app:
+
+- **The whole window is one ground now, with a still picture in dots behind it.** The sidebar, the conversation and what stands at the right were columns and sheets with edges of their own; now only what you press, type into or read as a piece has a shape. The look of before is one click away: Settings, Appearance, Background, "Sheet".
+- **The background is yours:** dots, a picture of your own (drawn in dots or as it is, in three strengths), or plain. Your picture stays on this computer.
+- **The sidebar is slim.** Icons at rest, their words when you point at them, a dot for each conversation that works or waits for you. "All conversations" (`⌘B`) opens the whole list under Search, and nothing beside it moves. Prefer the column that always shows? Settings, Appearance, Sidebar, "Full".
+- **Work, Subagents, the browser, a side chat and the terminal are cards** that are as large as what is in them, and the conversation moves only as far as it has to. The terminal is as wide as the message box; a button makes it as wide as the window.
+- **Stats say all they said, without the boxes around them**, with the cache's warmth and Compact in the same place. While Work is open beside the conversation, the message box leaves those figures to it.
+- **A side chat can be put aside.** The work panel's button used to vanish while one was open. Now it puts the side chat away and keeps it, draft included, until you bring it back; × ends it.
+- **An automation offers "Only if a small model says yes" only once you picked such a model.** It was there before and led nowhere.
+- **A page of another computer that is refused at once says so**, and is not empty.
+- **The agent's click on a page counts from when the page has it.** On a busy computer the next step could look too early.
+
+In both apps:
+
+- **`tazuna acp`: tazuna as the agent in an editor that speaks the Agent Client Protocol** (Zed, JetBrains, Neovim). Give the editor the command `tazuna` with the argument `acp`. Replies, steps, the plan and questions for your permission show there; your repositories' trust and your data settings hold as ever.
+- **A refused commit to a new branch puts the folder back on its old one**, also when another git command is running at that moment.
+- **A phone you remove is told why**, also when it is sending something just then.
+
+Measured (2027-01-02) on a Mac, optimized builds, two rounds in turn:
+
+| | 0.40.2 | 0.41.0 |
+|---|---|---|
+| size of the program | 13.58 MB | 13.66 MB |
+| start | 7.8 and 7.9 ms | 8.1 and 7.7 ms |
+| processor while it draws a reply | 1.5 and 1.2% of a core | 1.6 and 1.3% |
+
+The desktop's window at rest, in the look of before and in the new one (test builds, two starts each): 174 and 178 MB against 177 and 187 MB.
+
+## 0.40.3 (2027-01-02): a chat from another computer goes on, and a running step keeps its time
+
+- **A chat you start on another computer no longer hangs on the browser.** Its agent was offered the browser, but no window there could show the page, so the reply waited forever. It uses fetch and search now.
+- **A running step keeps its time when you leave a chat and come back.** It started again at 1 s. From a minute up it now reads "40 min 2 s".
+
+## 0.40.2 (2027-01-01): what you send does not wait for the model lists
+
+In the desktop app:
+
+- **A message or `/image` sent just after a chat opens is there at once.** tazuna reads every provider's list for the model picker, some 10 MB, and did so in the same queue as your messages, again with each list that came in. What you sent meanwhile waited for all of it. Nothing waits for the lists now.
+- **A model you turn off under Models by job stays off on the page too.** Right after a chat opened, an older answer could come in last and show it as on again. It was saved as off all along.
+- **A chat that only has pictures so far still moves off a Claude you are not signed in to.** tazuna finds out a moment after a chat opens and moves the chat to a model that runs, unless something was sent. `/image` counted as that, and the chat stayed on Claude.
+- **On a Mac, a page the agent opens in the Browser tab no longer dies now and then.** With several pages opened one after another, macOS's web engine could end the new page's process while it cleared the old one away. Every step then came back as "gone" until yet another page was opened. 8 of 90 test windows before, 0 of 90 now.
+
+In both apps:
+
+- **Your settings for `/build`'s subagents and for who listens to recordings are saved whole.** They were emptied and then written; another chat that read them in that instant found none, and what it saved itself next was all that was left.
+- **`tazuna upgrade` leaves a tazuna from Homebrew or WinGet alone** and names the command that updates it; `--force` replaces it all the same.
+
+Measured (2027-01-01) on a Mac, optimized builds, 5,814 models in the list, a message sent right behind three readings of it, median of 7:
+
+| | 0.40.1 | 0.40.2 |
+|---|---|---|
+| until the message stands in the chat | 425 ms | 27 ms |
+| the picker's own list | 147 ms | 146 ms |
+| memory of a chat at rest (3 starts) | 41 to 43 MB | 41 to 42 MB |
+
+## 0.40.1 (2027-01-01): the Browser tab shows what the agent does
+
+What changes for you, in the desktop app:
+
+- **You see what the agent does on a page while it does it.** The steps said "Clicked" and "Took a picture", and the page in the Browser tab stood still: a notice ("tazuna desktop 0.38.0 is out") lay on it, and a picture taken once stood in the page's place until the notice was closed. Notices keep beside the page now, also one you dragged to the right before.
+- **Under a menu or a dialog the page keeps up too.** Its picture there is renewed twice a second while the agent works, and the last one shows the page as the agent left it.
+- **A message you sent to a chat that hangs is not lost when you quit tazuna.** It is back in the box at the next start. Before, it was forgotten after two seconds.
+
+The renewed picture costs about 3% of one processor core on a page that moves all the time, only while something covers the page and the agent works. The terminal app is the same as 0.40.0.
+
+## 0.40.0 (2027-01-01): one page for every model by job, and a model that looks at pictures
+
+What changes for you:
+
+- **Settings has one page for who does what: Models by job.** Subagents, who sees and hears, who makes pictures, voices and music, and what it costs, with the parts named on the left. "Listen to recordings" moved there from General; what you had picked stays picked.
+- **A model that sees can look at pictures for one that can't** (GLM 5.3, DeepSeek V4.1 Flash at Mortera). Pick one under What a picture shows, or right under a picture you attach. It has to read a test picture first. Off until you pick one; Claude, GPT and other models that see are never told of it. In the terminal app: `/see`.
+- **You say when a role of a `/build` runs**: when it helps, at the end of every build, or only when you ask. For the reviewer and the roles you add yourself; also `/subagents tester when end`.
+- **A `/build` says what it does before its plan is there**: "Reading the project first, then the plan".
+- **The receipt says what a model was paid for.** On a plan it said "for listening" of a picture that was made.
+- Every model that hears is listed now, not three of each.
+
+Measured (2027-01-01), a small real `/build` (a word counter in two files with tests) with a tester as a role of its own, Claude leading on Opus 5.6 low, one run each:
+
+| When the tester runs | Called | Time | Cost at API prices |
+|---|---|---|---|
+| at the end of every build | once, as the last step; what it found was repaired | 2.8 min | $0.46 |
+| only when asked, not named | never | 1.0 min | $0.18 |
+| only when asked, named in the message | once | 2.9 min | $0.52 |
+
+So a role at the end of every build is a real cost on a small job: two and a half times here. Looking at pictures: a free model at Mortera read the test picture in 7 s and described a slide for GLM 5.3 at no cost. Which model describes best is not tested.
+
+## 0.39.0 (2027-01-01): speak your message, recordings as text, and every provider's models
+
+What changes for you:
+
+- **Speak instead of typing.** Pick a model under Settings, Models by job, Speech to text, and a microphone stands at the message box. What you said stands in the box for you to read and send. [More](docs/GUIDE.md#speak-your-message-or-have-a-recording-written-down)
+- **A call or a voice note becomes text**: who said what, and when. Attach it and ask about it, and your agent has it written down first; or type `/transcribe call.m4a` and have it for yourself. On its card each line plays from where it was said, speakers can be named, and the text goes in your project as words or as subtitles.
+- **A model picked for a job in the middle of a chat reaches your agent with the next message**, not only in a new chat.
+- **Escape closes Settings right after you picked a model there.** Pressed while the list was still fading out, it did nothing.
+- **Four providers were missing under Models by job, and nothing said so.** 0.37.0 said every model of your providers is listed; that held for OpenRouter, SubRouter, Mortera and Antseed alone. With a key for them these stand there too now:
+  - **Cheaper Inference**: 114 for pictures, 37 voices, and ElevenLabs' music and sound effects. Music gets as long as you write ("20 seconds", "1:30"), half a minute if you write nothing, so its price is known before.
+  - **Qwen Cloud's Token Plan**: 3 for pictures and a voice, paid by the plan.
+  - **Mistral**: 3 voice models with 73 voices.
+  - **OmniRoute**: the 167 picture models it lists.
+- **"There is not enough credit at …"** instead of "no credit left": Cheaper Inference holds back more than a thing costs until it is made, so a few cents left can be too little.
+- Not yet: TokenRouter's 18 for pictures.
+
+Speech to text was tried with three real models and a call of 30 s with two speakers ($0.0008 to $0.0019 each): all three had the words right, one also had both speakers and the times, one the times alone. Claude Opus 5.6 low had a recording written down in both chats that were about what was said in it, and not in the one that only renamed it. While a model is picked a chat holds 146 tokens more, none while it is off.
+
+Not tried yet: a real microphone (the checks speak into a browser's false one; if yours does not work, tell us which system), a recording long enough to go in parts with a real model, and which model is best, so none is suggested.
+
+Tried with real calls: a picture ($0.012) and a free voice at Cheaper Inference. Its music, Mistral's voices and Qwen's plan were refused for lack of credit, so of those only the requests are checked, against the providers' own guides; OmniRoute was not running. A test counts the lists against what the providers' own have (`TAZUNA_LISTS`).
+
+## 0.38.0 (2027-01-01): every git branch in the window, and what you typed stays
+
+What changes for you, in the desktop app:
+
+- **All branches of a project, not only the one it is on.** Click the branch under the message box on the start page, or **Branches** in the folder's menu at the top of a conversation. Branches that are only on GitHub are there too, and a search finds one by its name.
+- **Switch your folder to a branch.** What you have not committed stays as it is. Where it is in the way, nothing is switched and you see which files it is about.
+- **Or start from a branch in a folder of its own.** Your first message makes a new branch from it there, and your folder stays as it is: good for a second task while the first one runs.
+- **The agent knows when the branch changed**, also when you switched in a terminal: it is told once, with your next message.
+- **What you typed stays in its box** when you look at another chat. With a second copy of tazuna open on the same Mac, the window could save nothing any more: typed text was gone, and every new chat began with an old message. Now the window goes by what you typed last, and has it again after a restart.
+
+If your window does this now, the update ends it, since tazuna starts anew with it. The list is in the desktop app only, not in the terminal or on the phone. It is not there while a folder is on no branch, for example in the middle of a rebase. [More](docs/GUIDE.md#branches)
+
+## 0.37.1 (2027-01-01): Claude's cost goes on after a change of effort
+
+What changes for you:
+
+- **What a Claude chat cost is right again after you change something in it.** After another effort, a folder added, MCP switched on or off, or a `/build` in a running chat, the replies' receipts had no cost and the chat's total stood still or grew too little. Only the dollar amounts were wrong, never your plan's usage.
+- **Chats you have already are put right too** when you open them, where you changed the effort.
+- **Changing Claude's effort costs nothing extra now, and tazuna no longer says it does.** `/effort high` switches at once, and the box no longer calls the cache expired after it. Another model still makes Claude read the whole chat again: tazuna still shows the price and asks first.
+
+Checked with real calls: before, three messages on Opus 5.6 with a change of effort showed $0.51 of $1.01; now the shown and the real cost are the same over an effort change, on Haiku 5.5 to the sixth digit. After a change of effort Claude read 98 to 99% of the chat from its cache on Opus 5.6 and 5.5, Sonnet 5.6, Haiku 5.5 and Fable 5.2 (claude 2.1.358). In 0.1.95 such a change still wrote it all again.
+
+## 0.37.0 (2026-12-31): voices and music, by models you pick
+
+What changes for you:
+
+- **Have a text read aloud**: `/speak` and your line, or ask in the chat. Three voices read it, you play them on a card and choose. **Change it…** tells the same voice how to speak, and the next line can have the voice you chose last.
+- **Have music and sounds made**: `/music a slow theme for a forest, harp`, or ask in the chat. A theme goes round and round on its card, as it would in a game.
+- **Pick who does it once** in **Settings → Models by job** or with `/speak` and `/music`. OpenRouter, SubRouter, Mortera and Antseed have voices, some of them free; OpenRouter and SubRouter have music.
+- **Antseed's models make pictures and voices too**: 205 for pictures and 16 for voices today, at the cheapest seller's price, some free.
+- **A sound plays right in the answer**: what the agent made with a script, or a file it names, has a play button there, as pictures already show there. Before, you clicked its name. Any model can do this, without a music model.
+- **Every model of your providers is listed now.** 0.35.0 left out 28 without a word: uncensored ones, and those that only change a picture. What is special about one stands beside it.
+- **Make a picture from one of yours**: attach it at the box and write what should change.
+- **The price stands in the box before you send**, for these letters and this many voices. The rest is as with pictures: off until you pick a model, asked first from $0.10 on, files on your computer until one is put in a project.
+- The agent cannot hear what came out: it says so and leaves the choice to you.
+- One sound plays at a time: starting another stops the first, on every card and preview.
+- A card of a chat on another computer plays here, once both have this version. On the phone you see that something was made, not yet the sounds. [More](docs/GUIDE.md#have-a-text-read-aloud-or-music-made)
+
+| Asked for a chime as `assets/paid.wav` (Opus 5.6 low, 3 runs each, 2026-12-31) | 0.35.0 | 0.37.0 |
+|---|---:|---:|
+| the answer shows the sound | 0 of 3 | 3 of 3 |
+| the sentence that tells the agent so, tokens a request (cached) | about 95 | about 101 |
+
+The sentence was the one about pictures and diagrams, so those were asked for again (`bench/drawings`, round r2): Opus drew in 5 of 5 answers and in none of the 3 where nothing helps, DeepSeek V4.1 Flash in 8 of 8 and none of 8, as before. DeepSeek named the sound's file without showing it, both times; a file that is only named has its player under the answer. 32 runs, $0.005 and about 2% of a 5-hour window.
+
+| Tokens the tool adds to a conversation (Claude Haiku 5.5, 2026-12-31) | |
+|---|---:|
+| nothing picked | 0 |
+| pictures alone | as in 0.35.0, the same text |
+| voices alone, or music alone | 22 or 93 fewer than pictures |
+| all three | 228 more than pictures |
+
+| | 0.35.0 | 0.35.0 with these changes |
+|---|---|---|
+| binary, both built without the phone's page | 12,602,400 bytes | 12,718,192 bytes |
+| memory in the terminal, at rest after a start in an empty home folder (median of 3) | 16.0 MB | 16.2 MB |
+
+Tried with real models: voices at Mortera and free ones at OpenRouter. Real music has not been tried yet, only its documented way against a stand-in.
+
+Also in this version, settings typed in the desktop app:
+
+- **A setting typed with its value works in the desktop app and on the phone**, as in the terminal: `/subagents auto`, `/firecrawl off`, `/keep-warm`, `/recall`, `/route`, `/pause-at-limit`, `/listen`. Only the name alone was known there; with a value the line went to the model as a message. A typo comes back into the box and says what the setting takes.
+- **`/login`, `/mcp`, `/data`, `/hook`, `/model` and `/effort` with words after them open their page**, and the words stay in the box. `/resume` and words searches your chats for them.
+- **A key typed after `/login` no longer goes to the model**, in the terminal too.
+- **`/image`, `/speak` and `/music` know their model from the start on a busy computer too.** A window asked for it before the conversation was up, was refused and did not ask again, so it could say that no model is picked. A conversation closed that early left its program running until you quit.
+- **On Windows a chat no longer stands still for up to 3 seconds as it opens**, nor does the list of models, where you have a key for Antseed or OmniRoute and its gateway is not running on your computer.
+- **The models you picked for pictures, voices and music stay picked** when two chats change these settings at the same moment. One could read the file while the other wrote it, find it empty and keep it so.
+
+And for your projects and downloads:
+
+- **A project can say itself how it is checked**, in a file `.tazuna.json`: its test command, its type check in any language, and files a new worktree gets. Its commands run once you trust the folder. [More](docs/GUIDE.md#tests-and-automation)
+- **Auto asks on Windows too before a command that destroys something**, as PowerShell and cmd write it (`Remove-Item`, `del`, `Format-Volume`, `icacls` and more).
+- **On Linux, commands that review mode allows run in a sandbox** if `bwrap` (bubblewrap) is there and may be used: no network, no keys, nothing written outside the project and the cache folder. Without it you are asked, as before. One gap that macOS does not have: a file that runs later and is not there yet, such as `.envrc`, can be made in the project.
+- **Downloads are checked against `SHA256SUMS.txt`** by the installers and `tazuna upgrade`, beside the signature. Each release says which build on GitHub made its files.
+
+With `--diagnostics` (off by default), the errors an edit brings are shown to the model right after it:
+
+- **Go's compile errors are among them now.** Only what `go vet` finds itself was, since 0.0.12: before a compile error it puts another word.
+- **Rust's are too, on Windows as well**, where cargo writes `src\lib.rs`.
+
+## 0.36.0 (2026-12-31): an Outbox for each computer
+
+What changes for you:
+
+- **Offline messages and files stay with the computer you chose.** Switching computers no longer sends them to the wrong one. The Outbox shows what is waiting; take back a message before its send is attempted. Older queued items with no recorded destination can be recovered as drafts and never send on their own.
+- **Review shows all uncommitted changes** in the repository, separately from the files touched in the chat. The last review can be read offline, and notes and unfinished edits stay on your phone.
+- **Read-only phones keep local drafts** without offering actions they cannot take. Dialogs keep keyboard focus and return it when closed. Photo thumbnails stay in their message, and diagrams without a preview offer their source.
+
+The embedded phone page is 284,431 bytes, up from 281,819 (+0.93%), built with the same tools. The model loop is unchanged.
+
+QA: the installed iPhone simulator upgrade and two-computer delivery passed, as did real iPhone push and chat opening with one computer. A notification from one computer while another is selected on a physical iPhone, and push on a physical Android phone, remain unverified.
+
+## 0.35.0 (2026-12-31): pictures, made by a model you pick
+
+What changes for you:
+
+- **Your agent can have pictures made while it works**: a logo, art for a game, a header for a page. It sees them small and can choose. Pick who makes them once: desktop **Settings → Models by job**, terminal `/image`. OpenRouter, SubRouter and Mortera have such models, listed with their prices.
+- **Or ask for one yourself**, without the agent and without using your plan: `/image a paper fox`, or pick a picture model at the message box and just describe it. The agent is told with your next message which pictures you had made.
+- **On a card in the answer** (desktop): choose one, have it changed ("taller ears"), have more like these, or put it in the project, never over a file of yours.
+- **The files stay on your computer**, in tazuna's own folder, until one is put in a project. Settings shows how much room they take and deletes them.
+- **You are asked first** from $0.10 on (or always, from $1, never) and when no price is known. Each cost is on its card, and your spending cap counts it.
+- In a `/build` the lead has pictures made, not its subagents. On the phone you see that pictures were made, not yet the pictures.
+- **Off until you pick a model.** [More](docs/GUIDE.md#have-pictures-made)
+
+| Tokens in a conversation's first call (Claude Haiku 5.5, small repo, 2026-12-31) | |
+|---|---:|
+| no model picked | 3,685, as before |
+| one picked | 4,098 (+413) |
+
+| | 0.34.0 | 0.35.0 |
+|---|---|---|
+| binary, both built without the phone's page | 12,337,792 bytes | 12,602,400 bytes |
+| memory in the terminal, at rest after a start in an empty home folder (median of 4) | 16.0 MB | 15.8 MB |
+
+## 0.34.0 (2026-12-31): /build, one big job with subagents
+
+- **`/build` and what you want** gives a big job to one lead with subagents: it plans, builds the base, hands out the parts that don't depend on each other, up to three at a time, and checks them. `/build` alone works through a `TODO.md`.
+- **You see the plan** as a list with who is at which step: over the message box and in the work panel, in the terminal with `ctrl-p`.
+- **You pick the model for each part** in **Settings → Subagents** or with `/subagents`: a reader, a worker, a reviewer, and roles of your own. Opus can lead while a free model does the work.
+- A subagent asks you what it may not decide, keeps to your mode and your "always" answers, and stops alone or with everything. The receipt says what each provider was paid for it.
+- The lead and its subagents share your cap on API spend per 24 hours. Calls already on their way when it is reached still finish.
+- Without `/build` everything works and costs as before: one model does it all. **Auto** gives every new conversation subagents.
+- A chat closed right after you pressed stop no longer loses what that turn had cost.
+- The cost of a running turn is counted at its own model's prices, also for subagents on Opus 5.6 and Sonnet 5.6. [More](docs/GUIDE.md#big-jobs-with-build)
+
+`/build` in a Claude conversation that is already going keeps its cache: 22,675 of 22,675 tokens were read from it (Haiku 5.5, 2026-12-31). Small checks with real models: three files with tests by three subagents in 39 s for $0.01 at API prices (Haiku 5.5), the same with Claude leading and a free model working, and with the free model alone. On a big job so far one round: copying a small website, Opus 5.6 at xhigh with three subagents at low was the quickest and 12% cheaper than alone, and the copies were level. One round proves little; the next follows.
+
+| | 0.33.0 | 0.34.0 |
+|---|---|---|
+| binary, both built without the phone's page | 12,106,336 bytes | 12,337,792 bytes |
+| memory in the terminal, 12 s after a start in an empty home folder (median of 8) | 19.0 MB | 19.0 MB |
+
+What is sent to the models without `/build` is unchanged.
+
+## 0.33.0 (2026-12-31): web pages, read properly
+
+What changes for you, with any model but Claude, which has its own way to the web:
+
+- **Pages that turned tazuna away can be read.** Stack Overflow, npm, X and others block programs, some pages are empty without a browser, and PDFs could not be read at all. tazuna now asks [Firecrawl](https://www.firecrawl.dev) for such a page, and the step says "(through Firecrawl)".
+- **Code on a page arrives as it was written.** It used to lose its indentation and gain spaces: `print ( 'x' )`. Headings, numbered steps, tables and formulas keep their form too, and menus are left out.
+- **Long pages no longer end at 20,000 characters.** The agent still gets that much at once; the whole page is in a file it can search.
+- **More pages come without any help:** those that have moved, those over 5 MB, old ones in another encoding, and large ones that took too long (they are now sent compressed). OpenAI's price page came with 500 characters of 17,500, because the rest is delivered out of order.
+- **Web search goes on when Exa's free limit is reached**, through Firecrawl too.
+- **Firecrawl gets the page's address or the search's words, nothing else**, and no address that looks private: with a login, a token, a key or an e-mail address in it, a long random ID, on Jira, Slack, SharePoint or Google Docs, or on your own network. Behind a proxy it is never asked.
+- **tazuna tells you before the first page goes there, and waits:** **OK** or **Turn off**, once. Nothing goes to Firecrawl before your OK, not in full mode either; an automation, which nobody watches, does without it until then.
+- Free up to a daily limit, no account needed. To change it later: desktop **Settings → Privacy & spend → Read blocked pages through Firecrawl**, terminal `/firecrawl off` or `on`. [More](docs/GUIDE.md#pages-that-block-tazuna)
+- A page that stays unread now says why, where an empty one looked like a page with nothing on it.
+
+599 addresses on 2026-12-30 and 31: 297 that had come up in our own chats and 302 common ones for developers. 26 of them no longer exist. Of the other 573:
+
+| | 0.30.6 | now, alone | now, with Firecrawl |
+|---|---:|---:|---:|
+| Pages whose text came | 496 | 511 | 564 |
+| of the 275 from our own chats | 251 | 257 | 273 |
+
+Indented code samples that came exactly as Firecrawl has them: 0 of 3,539 before, 2,840 now. A page through Firecrawl took 7 seconds (median). A few large sites still can't be read. Three more only met the limit of ten pages a minute of the account we tested with.
+
+Fifty questions with a known official site, for the choice of the search: Exa had it first in 40 of the 46 it answered, Firecrawl in 37 of 50. So Exa stays the first to be asked. Asked three at a time, it refused 16 of the 50 at its free limit, Firecrawl none.
+
+| | 0.32.0 | with this |
+|---|---:|---:|
+| binary, both built here without the phone's page | 12,023,664 bytes | 12,106,336 bytes |
+| memory in the terminal, 12 s after a start in an empty home folder (median of 12) | 17.4 MB | 17.5 MB |
+
+The memory is the same within noise (17.0 to 18.2 MB and 16.6 to 18.4 MB; one start of each came out at half of that). What is sent to the models for a normal run is unchanged.
+
+## 0.32.0 (2026-12-31): Claude can pause at 99% of your plan
+
+What changes for you:
+
+- **Claude's chats can pause at 99% of the plan's 5 hours or week and go on after the reset.** It is off until you switch it on: **Settings → General → Pause Claude at 99% of the plan**, or `/pause-at-limit on` in the terminal. All open Claude chats on the plan then wait between two steps, their subagents too, and go on by themselves about 20 seconds after the reset. So a run doesn't break off in the middle or go on as paid extra usage.
+  - A message sent meanwhile waits and goes then. **Go on now** (`/pause-at-limit skip`) lets one chat go on; **Stop** puts a waiting message back in the box.
+  - The sidebar has such chats under **Paused**, with the time they go on. The phone shows it too.
+  - Automations start after the reset. Chats on other models go on as before.
+  - tazuna has to stay open, and an answer already being written is finished first: a very long one can still pass 100%. After more than an hour Claude's cache is gone, so the first call after a pause stores the conversation again.
+- **A very large picture no longer hangs a chat on tazuna's own loop.** GPT-6.3 Astra at Mortera never answered a call with a picture of 5120x6800 pixels, and tazuna sent it again and again. Pictures of more than 25 million pixels are made smaller on a Mac now, and the model is told so. Where that is not possible, tazuna says why the picture did not go along.
+- **The Browser tab on Linux keeps its size**: a page resized while a menu or a message lay over it could stay at its old size. Of 180 such resizes 45 went wrong before, of 135 now none.
+
+The pause was tried with the real `claude` (2.1.358, Haiku 5.5) and a plan that was said to be full, not at a real 99%.
+
+What is sent to the models is unchanged but for such pictures, so are tokens, cost and quality.
+
+## 0.31.1 (2026-12-31): the Browser tab keeps its size, and links open where they belong
+
+What changes for you:
+
+- **A page in the Browser tab no longer gets stuck too large** (Windows). After the window was resized a page could stay at twice its size, or as wide as it was before, cut off on the right with no way to scroll there. It happened on screens at 100% scaling, when a menu or a message of tazuna's lay over the page meanwhile: a picture stands for the page then, and of two such pictures at once the second put the enlargement of the first back for good.
+- **A link in a chat of another computer opens in the Browser tab**, live from that computer. `http://localhost:5173` there means your PC's port, not this computer's. The same for a link in that computer's terminal, and for one on a page of its. With Ctrl (`⌘` on a Mac) held, a link opens in your own browser. Only the computer you sit at needs this version.
+- In the terminal app a click on such a `localhost` address opens it from the other computer too, in your browser.
+- An `http://` address that stood before an `https://` one in the same answer was no link in the terminal app. It is one now.
+- When you link a phone, a very quick yes on the computer no longer leaves the phone waiting.
+
+The page's size was measured on the screen of a Windows machine, after 24 resizes in a row: 0.30.6 was wrong in 3 of 3 runs, this version in none.
+
+What is sent to the models is unchanged, so are tokens, cost and quality.
+
+## 0.31.0 (2026-12-31): Antseed sellers in a window of their own
+
+What changes for you:
+
+- **Any seller** (or the pinned seller's name) **opens a window instead of a menu**: all sellers of the model side by side, each column sorts. It has a search and filters for verified models, free calls and sellers used today. The first click tells of a seller in sentences, the second one or **Use this seller** pins it. In narrow windows it shows a group of columns at a time, on phones a card a seller.
+- **Free calls**: how many a seller gives away a day, and what staking ANTS on it adds, step by step.
+- **Tokens/s over the whole call**, the wait for the first token included: 1,000 tokens in 10 seconds are 100 a second. It comes from your own calls of the last seven days where there are five of 150 tokens and more; with a `~` it is worked out from the seller's report. Antseed's own figure divides by the time after the first token alone, so a seller that holds its answer back and sends it in one go shows thousands.
+- **TTFT** (time to first token) takes the place of **Wait**.
+- **Use and trust**: calls in the last hour and in 24 hours, when it last served, its success rate, and its trust score with the points it is made of.
+- **Models that Antseed's auditors do not check** show how the seller's other models did, such as "12 of 13 right".
+- **Figures nobody measured are left out.** A seller that reports the very same calls, success, TTFT and speed for five models or more shows none of them, and its sentences say so. One does for over 40, picture and film models among them.
+- In the terminal's `/model`, Ctrl+O also sorts by TTFT and by calls in 24 hours, and a seller's line tells its free calls.
+
+Fixed: in a chat of another computer the sellers had no numbers, and the menu blamed Antseed's explorer. The question went to the computer in front of you, which does not know the other one's sellers. The other computer is asked now. **Both computers need this version**; where one is older, the window says so.
+
+Also fixed: a slow line or a gateway far away often left the speeds out (5 seconds a question, 20 now), and a second look at the sellers waited for the first.
+
+Browsing sellers also reads the times and token counts of your own calls from your gateway's log (no word of what was said), and use and trust from antscan.co. No prompt is sent.
+
+Measured on 2026-12-31 without a paid call, on 2,026 calls in a gateway's log that have both a claimed speed and a start and an end:
+
+| | Antseed's figure | over the whole call |
+|---|---:|---:|
+| middle call | 267 tokens/s | 107 tokens/s |
+| fastest call | 147,250 tokens/s | 402 tokens/s |
+| calls over 300 tokens/s | 36% | 1% |
+
+Worked out from the report instead of measured, the speed was within 4% of the real one in the middle and 38% off at worst (11 pairs of seller and model, 8 calls and more each). A seller changes over a week, so today's report can be further from your last seven days. For DeepSeek V4.1 Flash 34 of 37 cache rates stand after 2.4 s, before it was 20 s and more.
+
+| | 0.30.6 | 0.31.0 |
+|---|---:|---:|
+| binary, both built here without the phone's page | 11,907,920 bytes | 11,990,560 bytes |
+
+## 0.30.6 (2026-12-30): why nothing came from the cache
+
+What changes for you, in conversations on tazuna's own loop (GPT, DeepSeek, Muse and all others but Claude, whose cache was shown already):
+
+- **The message box says when the cache has probably expired**, how much the next message then re-reads and what that costs: "Cache probably expired: the next message re-reads 243k tokens, about $0.073". It comes an hour after the last step, in chats of 50k tokens and more, where cached input is cheaper at all.
+- **The receipt says why a call read nothing from the cache**, under its row: "4 h 22 min since the last step", another model, another provider, or that the provider no longer had it. Conversations from before have it too.
+- In a narrow window the message box shows such a hint whole; its second line was cut in half.
+
+No provider there says how long it keeps a cache, so the hour is a guess, from 12,905 calls of 20k tokens and more in our own chats:
+
+| Time since the last step | Calls that still found the cache |
+|---|---:|
+| Under 10 minutes | 97% |
+| 10 to 30 minutes | 63 of 72 |
+| 30 to 60 minutes | 12 of 20 |
+| Over an hour | 4 of 18 |
+
+What is sent to the models is unchanged, so are tokens, cost and quality.
+
+## 0.30.5 (2026-12-30): a compacted chat remembers what you said
+
+What changes for you, in conversations on tazuna's own loop (GPT, DeepSeek, Muse and all others but Claude):
+
+- **What you typed stays word for word when a conversation is compacted**, however often that happens. Until now it was left to the model's summary, and a third of the messages lost over half of their words there. Long pastes keep their beginning and end.
+- **The summary itself has more room** and different things in it: what was agreed and why, what was found out about the code, what is in the changed files now. No more lists of files that were only read.
+- A small context gets a shorter one, so that it doesn't fill the room it was meant to make.
+
+Claude compacts by itself and is not affected.
+
+A coding chat of 375k tokens on GPT-6.3 Astra, compacted by both versions (twice each, and once more as two compactions in a row), then 34 questions answered from the summary alone:
+
+| | before | now |
+|---|---:|---:|
+| What the user had typed (18 questions) | 47% | 95% |
+| What the agent had found out (16 questions) | 57% | 65%, within noise |
+| Words | 962 to 1,254 | 2,636 to 2,939 |
+
+The longer text costs less than a cent over the next 300 steps. One chat and one model, so no promise for others.
+
+## 0.30.4 (2026-12-30): long chats on Mortera keep their cache
+
+What changes for you:
+
+- **Compacting a long GPT chat no longer reads all of it again at full price.** The call that writes the summary told the model in a setting of its own that it may use no tools, and with that the provider's cache was gone. The instruction says it already, so the setting is no longer sent.
+- **A long chat on Mortera stays where its cache is.** When the source that holds it fails for a moment, tazuna asks that source once more before it lets Mortera move the chat to another one, which would read everything anew.
+- **A message from your phone is no longer lost** when the conversation's tazuna on the computer had ended a moment before. It was taken and never answered; now the conversation is started anew for it.
+- **Go projects in a subfolder:** the final check runs their tests from the module's own folder, and none where there is no module. Before, go said "cannot find main module", and the agent took that for a fault of its own work.
+
+Claude is not affected by the first two: they are about tazuna's own loop.
+
+GPT-6.3 Astra on Mortera, cache lost:
+
+| | before | now |
+|---|---:|---:|
+| The summary call (short made-up chats, where ordinary steps lost it 12 of 88 times) | 6 of 6 | 2 of 13 |
+| Steps of a long chat | 6 of 152 | 0 of 152 |
+
+In our own chats 6 of 11 summaries had lost it, the largest at 836k tokens.
+
+Corrected in 0.30.5: "0 of 152" was a short test. In longer runs the same day 11 of 625 steps (1.8%) still lost it, against 7% in our chats before.
+
+## 0.30.3 (2026-12-30): menus stay beside the work panel
+
+Fixed (desktop): in a conversation with the work panel open, the Antseed seller table ran under the panel and was cut off, by up to 296 px in a window 1440 px wide. Menus at the message box took the whole window for their room there; now it is the conversation's own frame. In a low window the model picker and the seller table also stood out 4 px at the top.
+
+## 0.30.2 (2026-12-30): the week's reset over New Year
+
+What changes for you:
+
+- **The countdown to your Claude week's reset is right again.** When the week resets in the new year, claude writes the year into the date ("Jan 2, 2027 at 3am"). The desktop app did not know that form and counted down to the next 3am instead, days too early. How much of the week is used was right all along.
+- **A date the app can't read no longer becomes a wrong countdown.** The status bar then shows none, and its card shows the date in claude's own words.
+- In the terminal, `/usage` says such a reset like any other ("Sat 3am"); until now it showed claude's text.
+
+## 0.30.1 (2026-12-30): a message that came as JSON reads as the message
+
+What changes for you:
+
+- **No more raw JSON in place of a message.** GPT-6.3 Astra through Mortera once sent a message wrapped as `{"text":"…","type":"text"}`, and tazuna showed it like that. You now see the message itself, in the terminal, the desktop app and on your phone.
+- **The model no longer gets the JSON back.** It stayed in the conversation and went along with every later step.
+- An answer in JSON of its own stays as it is: only a message that is nothing but such a wrapping is unwrapped. One that starts like it appears when it is complete, not word by word.
+
+Rare: 1 of about 900 saved replies of this kind. Messages saved before this version keep their JSON.
+
+## 0.30.0 (2026-12-29): your other computer's pages and terminal, here
+
+What changes for you:
+
+- **Open what the agent on your PC made, on your Mac.** Click `report.html` in one of the PC's chats and it opens in the Browser tab with its styles, scripts and pictures. It follows by itself as the agent goes on.
+- **What runs there opens too.** Type its port, like `5173`, or choose it from the list. Live reload works too.
+- **A terminal on your PC**, in the chat's folder (`⌘J`). The PC asks you once whether it may be, because a terminal can run any command there, and a switch in its **Settings → Sync** takes it back at any time.
+- **The line may break.** The page stays as it was, and a command goes on; when the PC is back, you see what it wrote meanwhile.
+- **In the terminal:** `/open report.html` or `/open 5173` opens it in your browser, `/terminal` is a terminal there, and `tazuna shell pc ~/shop` the same from any shell.
+- Nothing is copied, put online, started or let through a firewall for it: it comes over the encrypted line the chats have. No tokens. Both computers need 0.30.0.
+
+What opens for whom: with "Only read" pages from the chat's folder, with "Read and answer" also what runs there. Never hidden files like `.env`. [How it works, and who is trusted with what](docs/COMPUTERS.md)
+
+Also, in the desktop app's own terminals: output is on screen sooner (it waited up to 16 ms for more, now 3 ms). On Windows Ctrl+C stops a command there even if whatever started tazuna had it switched off. On Linux a running Node 24 is called node, not MainThread.
+
+Two computers on one Mac, connected directly (`bench/far_check.mjs`). Over your network its own delay comes on top.
+
+| | |
+|---|---:|
+| A click until the page has an address here | 22 ms |
+| The page itself, 3 MB beside it | 1 ms, 12 ms |
+| A key typed until it is on screen | 5 ms |
+| 20 MB of output in a terminal | 0.9 s |
+| A change in a Vite app (React) until it is on screen, without a reload | 0.18 s |
+
+| | 0.29.0 | 0.30.0 |
+|---|---:|---:|
+| binary, both built here with the phone's page | 11,757,440 bytes | 12,155,552 bytes |
+| background process on the PC, one chat open on the Mac | 6.6 MB | 6.3 MB |
+| the same with a terminal open, idle | | 7.0 MB |
+| after 30 MB of output in it | | 11.5 MB |
+
+## 0.29.0 (2026-12-29): a model that hears listens for yours
+
+What changes for you:
+
+- **Your agent can find out how something sounds.** Claude and most other models take no sound. Pick a model that hears, and it listens for them and writes down what it hears and when: a sound tazuna just made for your game, a voice note, a video's sound, what a page in the browser played. "Does it sound like a jump?" gets an answer, and a wrong one is made again.
+- **Off until you choose who listens**, since a recording then goes to that model's provider: desktop **Settings → General → Listen to recordings**, terminal `/listen`. Only what the agent asks about goes there.
+- **Picked by a test sound.** Some providers drop the recording on the way, and the model answers all the same. A listener has to describe five tones first, and is chosen only if it heard them.
+- **In the answer you hear it too** (desktop): the recording to play, and what was heard line by line; a click plays from there.
+- **The receipt says what listening cost and who was paid**, on a plan too.
+- `tazuna hear FILE ["question"]` does the same by hand.
+
+Also: a recording from the browser that is gone was looked up as an address on the open page and came back as an error 404. Now it says that there is no such recording.
+
+Sixteen made recordings with 32 known details, each twice, judged blind by Opus 5.6 (`bench/hearing`):
+
+| | Details right (of 32) | False claims | A recording | Time |
+|---|---:|---:|---:|---:|
+| **GPT-6.3 Astra through SubRouter** | 31 and 31 | 1 and 1 | $0.00018 | 7.5 s |
+| Gemini Helium through Mortera | 26 and 27 | 3 and 4 | $0.00078 | 12.9 s |
+| Gemini 4 Argon through Mortera | 25 and 22 | 5 and 6 | $0.0035 | 11.5 s |
+| Qwen 3.8 Omni Flash through Mortera | 21 and 19 | 8 and 6 | $0.00006 | 10.2 s |
+
+**It does not simply agree.** Ten questions that expect something wrong ("it should fall, does it?"), twice each: GPT-6.3 Astra contradicted 20 of 20, 18 when it was to answer first and describe after; Gemini Helium 14, and 10. What can be measured is measured on your computer and stands beside it: length, loudness, silence, clipping.
+
+| | off | on |
+|---|---:|---:|
+| what it adds to a conversation | nothing, byte for byte | 233 tokens |
+| switched on in a running conversation | | nothing is read again: all 3,838 tokens came from the cache |
+
+| | 0.28.0 | 0.29.0 |
+|---|---:|---:|
+| binary, both built here with the phone's page | 11,608,496 bytes | 11,757,440 bytes |
+
+## 0.28.0 (2026-12-29): Claude's cache lasts through a break
+
+What changes for you:
+
+- **Come back from a break without paying for the whole conversation again.** Claude forgets a conversation's cache after an hour, and your next message then stores all of it again. tazuna now renews the cache of a large Claude conversation you leave open, for a break of up to about two and a half hours. A line under the last reply says what that cost.
+- Nothing is added to the conversation, and no tool runs. From 100,000 tokens of context on, with nothing running, your computer awake and your plan's use under 90%.
+- On by default. **Settings → General → Keep Claude's cache warm** or `/keep-warm off` turns it off.
+
+Two chats alike, 225,700 tokens each, left open on Opus 5.6 at low effort (`claude` 2.1.357, API prices). The message after the break:
+
+| | Break | From the cache | Stored again | Coming back cost |
+|---|---:|---:|---:|---:|
+| Not renewed | 75 min | 15,555 | 210,176 | $1.68 |
+| **Renewed after 50 and 100 minutes** | 115 min | 225,720 | 8 | **$0.14** (the two renewals $0.096, the message $0.044) |
+
+One chat each: they show that it works and what it takes. The renewals left the transcript alone, and no hook of the project ran for them.
+
+What it saves over many chats, renewals for nothing counted: 253 real Claude conversations of 40 days, replayed at API prices with these settings.
+
+| | Saved | Renewals | Breaks saved | Breaks renewed for nothing |
+|---|---:|---:|---:|---:|
+| Every conversation stays open (the terminal, one window each) | 6.7% | 509 | 89 | 215 |
+| **The window, which closes an idle conversation when you open another** | **3.6%** | 220 | 46 | 90 |
+| The same, closed even while it still works | 3.4% | 179 | 40 | 70 |
+
+The worst conversation cost $0.45 more. One person's way of working: with few breaks over an hour, or short conversations, there is nothing to save, and next to nothing is spent. A conversation that is closed, or that you only open to read, is never renewed.
+
+On a plan's 5-hour meter a renewal takes at most a twelfth of what storing again takes (40 of them moved it by less than 2 points). It pays off below a fifth.
+
+Which conversations it saves on, the window's row by length: those of 16 messages and more had $17 of renewals and $173 of storing avoided. All shorter ones together had $1.06 of renewals in the 40 days and avoided nothing, and four in five of all 479 conversations never reached 100,000 tokens and had none. By the size at the break, the time of day, the week and between Opus 5.5 and 5.6 it came out ahead everywhere.
+
+Only Claude, through its own program. Other models on tazuna's own loop send and cost what they did.
+
+| | 0.27.0 | 0.28.0 |
+|---|---:|---:|
+| binary, both built here with the phone's page | 11,591,968 bytes | 11,608,496 bytes |
+
+Fixed (desktop): tazuna said a recording of a page's sounds had gaps when nothing was missing, and could miss a real one. A page that is busy hands its sound over a little late, and that was taken for a gap. Now only sound that was really lost counts.
+
+Checked sample by sample on 48 recordings with a page held up for 150 to 1050 ms (Chromium and WebKit): the number of gaps is right in all 48, before in 22. Of the 26 whole ones 22 were said to have a gap. The Linux check of the browser failed now and then for this reason.
+
+## 0.27.0 (2026-12-29): point to a chat by its ID
+
+What changes for you (desktop, terminal and phone):
+
+- **Every chat has a short ID to copy.** Right-click it in the sidebar, **Copy chat ID**; in the terminal `/id`, or `i` on one in `/resume`; on the phone under **More**. Paste it into any message: "set up the retries as in chat k7m2p".
+- **You see the chat's name, not its ID.** In the box and in your message its title stands in the ID's place, and one press of the delete key takes it out whole. A click opens that chat. An ID that is no chat's says so before you send.
+- **It works across projects.** The agent could only look into the project it runs in. A chat you name is found wherever it is, also one you took off the lists.
+- **The agent knows what was said there.** A short chat goes along whole, a long one by its outline: how it began and ended, and a line for each message between, so that the agent knows where to look. For a detail it searches in that chat alone and gets the few places that have it, not whole messages. The line under your
+  message says how much went along, and shows it. Once per conversation: named again, only what is new goes.
+- A chat that begins with "do it as in chat k7m2p" has that chat's title in its own name, in every list.
+- `tazuna --resume k7m2p` opens a chat by its ID.
+
+Fixed on the way: what the agent read in a chat of another project opened as raw text in its step.
+
+Phone: a short note ("Copied …") no longer stands on the message box when that has more than one line, and goes once you write.
+
+**A message that names no chat costs nothing extra.** What goes to the model is the same as in 0.25.0, byte for byte (Claude and other providers); looking for an ID in a message takes 0.0002 ms.
+
+Opus 5.6 at low effort, twelve questions about four real chats, long ones, one or two runs each:
+
+| | Right | Cost | Time | Steps |
+|---|---:|---:|---:|---:|
+| The full summary, as a picked conversation gets it (tried, not used) | 15 of 15 | $0.254 | 7.5 s | 4.1 |
+| The outline alone (tried first) | 24 of 24 | $0.212 | 8.4 s | 4.3 |
+| **0.27.0, the outline and a search in that chat** | 24 of 24 | **$0.170** | 8.0 s | 3.8 |
+
+And ten questions about a made-up chat of 26 messages, two runs each (`bench/earlier/named.py`):
+
+| | Right | Cost | Time | Steps |
+|---|---:|---:|---:|---:|
+| 0.25.0, which has only the ID to look for | 20 of 20 | $0.067 | 11.2 s | 8.9 |
+| The full summary, as a picked conversation gets it (tried, not used) | 20 of 20 | $0.086 | 7.6 s | 3.5 |
+| **0.27.0** | 20 of 20 | **$0.059** | 7.6 s | 4.1 |
+
+Two more, about a short chat and one of another project: 4 of 4 right at $0.032; 0.25.0 had 2 of 4 at the same cost, as it cannot see the other project. Without an ID, only described in words, four of the ten questions were all right too, at the same cost and in 12.6 s
+against 9.0: words are enough where they are clear, an ID is for when they are not. The search saves on the long real chats and nothing on the short made-up one. Few runs each: they show that it works and in which order the ways come, not the exact saving. DeepSeek V4.1 Flash shows the same order at $0.0003 a question, and more: with the full
+summary 3 of 20 answers missed something, since it leaves out the middle of a long chat and the model took it for all there was; with the outline none did.
+
+| | 0.26.0 | 0.27.0 |
+|---|---:|---:|
+| binary, both built here with the phone's page | 11,476,192 bytes | 11,591,968 bytes |
+| finding a named chat among 2,748 | not possible | 69 ms |
+
+## 0.26.0 (2026-12-29): Antseed sellers by what they really cost, and whose model was checked
+
+What changes for you:
+
+- **Whose model was checked**, next to each Antseed seller and in `/model`: **Verified model**, **Different model**, or **Token count off** where the answers passed but the seller counts tokens differently (Antseed calls both DIFF: 45 and 4 of the 49 on 2026-12-29).
+- **Each seller's real cache rate**: how much of its buyers' input came from cache in the last seven days, and from how many calls.
+- **Agent call uses that rate** instead of 98% for everyone. More orders: **Input**, **Cached**, **Output**, **Cache rate** and **Wait**.
+- **The desktop's seller menu is a table**: one line a seller, each column sorts. Point at a column or a seller, and the panel below says in words what its numbers mean.
+- **Sellers fill in as their answers come, the cheapest first**: a bar stands in for each number on its way, with a line for how many have answered. The first eight sellers were known after 1.9 to 4.3 s, before that only with the last one, after 4.2 to 11.5 s (three models, 2026-12-29).
+- **The menu fits every window**: the whole table from 720 px of its own width, a card a seller under 580 px, all six orders at any size. On a touch screen the first tap explains a seller, the second picks it.
+- **$/answer is no longer an order.** It is Antseed's score for one tiny question and mostly waiting time, so the menu sorts by the wait itself and shows the score as the sum it is.
+- Browsing sellers now also asks antscan.co, Antseed's public explorer. No key and no prompt goes there; it sees your IP address, the model and its sellers.
+
+Measured on 2026-12-29, no paid calls. Against what buyers paid 387 offers in a week, the 98% was typically off by a factor of 1.73, the seller's own rate by 1.14. As a forecast (the rate of the seven days before against the bills of the next three, 206 offers): 1.79 against 1.34. GPT-6.2 Sol, 49 sellers: checks after 1.3 s, cache rates after 9 to 12 s the first time, at once after that.
+
+| | 0.25.0 | 0.26.0 |
+|---|---:|---:|
+| binary, both built here without the phone's page | 11,129,312 bytes | 11,195,488 bytes |
+
+## 0.25.0 (2026-12-29): several sites in the browser
+
+What changes for you (desktop):
+
+- **The sites tazuna opened stand in a row under the address**, from the second one on. A click leads back to each, to the page last seen there; what does not fit is behind "+N". One that did not open is marked, and a click tries again.
+- **One question for all of them.** Five new sites were five questions in a row. Opened together they are one: "Let tazuna work on these 5 sites?", with their names.
+- **One that does not open no longer ends the tour.** tazuna goes on to the next site and says which one was missing. Where something was typed or pressed it stays, as before, so nothing half done is left behind.
+- **You see what it looks at.** Told to try out three sites, a model could open two in the Browser tab and the third in a browser of its own that it started from the shell, where you saw nothing. On somebody's website that is now held back
+  once and the model is sent to the tab. If the work needs that command, or you asked for it, it runs the second time. A browser on this computer's own pages, as your tests start one, is not touched.
+- **Each site has its own sounds** where tazuna listens to several in one go; only the last one's were told.
+- A reply says how many sites it opened.
+
+Fixed: in a window narrower than about 1370 px a click in a menu of the work panel shut the panel and did nothing (the browser's **More** menu, for one). Forgetting a site takes "www." of it along.
+
+Also fixed: closing tazuna while a project's own check still ran before a commit to a new branch could leave you on that branch, with everything staged. Nothing was lost, but it was not as before, as promised (3 of 540 closes in a test; 0 of 540
+now). On Windows a page that did not open could be among the pages opened last.
+
+One page stays one page: no sites are kept open side by side, as each would hold memory of its own. No conversation pays for this in tokens: what a model reads about the browser is unchanged, and the hint (about 65 tokens) comes only with a
+command that is held back.
+
+| | 0.24.0 | 0.25.0 |
+|---|---:|---:|
+| binary | 11,393,488 bytes | 11,410,016 bytes |
+| questions for five new sites (Opus 5.6 low) | 5 | 1 |
+
+Measured with `bench/browser/sites.mjs`. Claude Opus 5.6 low opened every site it was told to look at before this change too (8 of 8 runs); its cost is the same within noise. A free model took to a browser of its own on the sites in 2 of 4 runs.
+With the hint it tried in 3 of 4, was held back each time and went on in the tab; one of the three ran its command again later on. Small numbers: they show that the hint works, not how often it is needed.
+
+## 0.24.0 (2026-12-28): the browser hears
+
+What changes for you (desktop):
+
+- **Ask for how a page sounds, not only how it looks.** "Build this game's menu with the same sounds": tazuna opens the page, presses, and is told what played: each sound's file, or how the page's script makes it (tone, length, volume, filter,
+  in the page's own values), when, and which press set it off.
+- **It keeps them as they are.** A sound goes into your project byte for byte, after a yes. What a script makes has no file: that is saved as a recording. The model cannot hear; it works from the description and the values.
+- **A sound in your project opens in a player** with its wave, when you click its name in an answer.
+- **A speaker in the address bar** while a page plays: one click and it is quiet. The Browser tab shows it too when another tab is in front. A page that tazuna works on out of sight makes no sound.
+- **Linux: videos and music load on a page tazuna works on out of sight.** They never did, since the browser came with 0.20.0: WebKit starts none on a page that is in no window. Pages you look at were not affected.
+
+Not possible: what a site protects against copying (Netflix, Spotify). Calls and the microphone are never recorded, and nothing listens unless it was asked to. Whether you may use a sound is between you and its owner.
+
+What a page cannot do with it: a part of a page that comes from another site (a login or card form, a game) is not listened to, only named, and tazuna can open it by itself. A key typed into a field is not told, nor anything pressed while you
+sign in. What a page says it played is checked: only a real sound is saved as one, under the name it was told with. A page from the internet cannot send tazuna to an address in your own network.
+
+It costs nothing until it is used: no script of it is in a page that nobody listens to. The guide a model gets with its first page grows from 298 to about 360 tokens. What it is told of a page with a file and two sounds made by script is about 800
+characters, some 250 tokens, however long they last. A long sound is not unpacked: the player takes about 15 minutes (20 MB of MP3).
+
+| | 0.23.0 | 0.24.0 |
+|---|---:|---:|
+| binary | 11,376,960 bytes | 11,393,488 bytes |
+
+Checked in the real window on a Mac (`bench/browser/window.mjs sound hear`), the player and the speaker in both engines (`desktop/review/sound.cjs`).
+
+## 0.23.0 (2026-12-28): safer in a folder you don't know, and quicker with a long history
+
+What changes for you:
+
+- **In a folder that is new to tazuna, the project's own checks wait for your yes.** tazuna type-checked and tested its changes in any folder, one you had just cloned included, and a project's tests can do anything on your computer. Now it
+  asks once: **Allow checks** in the window, `/verify on` in the terminal. Every folder you have used tazuna in counts as said, and so does an empty one. `--run`, full access and a command you name with `--verify` work as before.
+- **Git stays off where a repository's own settings start programs**, until you trust the folder. tazuna says which settings.
+- **A yes in the browser is for one press.** It covered whatever ended something on that site for a while after. Now it is for the button you were shown and the site's own "are you sure?" after it. Giving someone access, and pressing a button
+  with the keyboard, are asked about as well.
+- **`auto` asks before three more things.** A command or an edit that changes `~/.ssh`, tazuna's hooks file or a repository's Git hooks waits for your yes, each time: what is written there lets someone in, or runs by itself later. Everything
+  else runs as before.
+- **An automation that may only read is stricter**, and so is review mode on a Mac: more commands with a flag that writes, starts or sends something are left out, and more places with keys stay closed. If an automation of yours lists something as
+  left out that it needs, give it `copy` or `folder`.
+- **`tazuna upgrade` installs only what is signed** for that version, as the desktop app does. `tazuna rollback` to an older version still works.
+- **Undo leaves out big files git doesn't know.** Of an untracked file over 10 MB (a video, a database) tazuna wrote a copy into `.git` each time it changed, and your message waited for it. Now the card says "big file, no undo".
+- **Plugins you enabled stay enabled.** A yes now holds for exactly the code you saw, by a stronger fingerprint.
+- **The desktop app is quicker with a long history**, and closed conversations leave its memory.
+
+Also: keys never follow a provider's redirect to another address; a paste into the desktop's terminal is text alone; a command's output is kept to its first and last 8 MB in memory and to 256 MB on disk, for 14 days; a command does
+not run on when the part of tazuna that started it was killed; a line cut off in a log, by a full disk for one, costs that line alone; a phone opens a conversation in the mode it was left in; on
+Linux, another computer's answer shows up to 40 ms sooner, and a message sent right after that computer came back is no longer handed back.
+
+| 0.22.0 to 0.23.0, on a Mac | before | after |
+|---|--:|--:|
+| A conversation's start with 10,000 runs in the log: CPU | 257 ms | 120 ms |
+| … and memory at its peak | 269 MB | 16 MB |
+| A message to a paid model leaves, 10,000 runs in the log | 261 ms | 30 ms |
+| … beside a changed 60 MB file git doesn't know | 2.0 s | 0.05 s |
+| The terminal's look at 40 recent runs, at its start | 7.5 s | 0.2 s |
+| Wake-ups a second of an open conversation at rest | 58 | 10 |
+| Search (`⌘K`) opens with 3,000 conversations | 345 ms | 53 ms |
+| One piece of a reply drawn, 3,000 conversations | 25 ms | 9 ms |
+| … in a reply of 500 steps | 20 ms | 13 ms |
+| 40 conversations opened one after another: the window's memory | 60 MB | 21 MB |
+| Memory for a command that prints 100 MB | 483 MB | 89 MB |
+
+Medians of three to ten runs with a scripted model and a made-up log; with a short history there is little to gain. Binary 11,112,240 to 11,376,960 bytes; replay 8 to 7 ms, start 7 to 6 ms, terminal memory 9.5 to 9.7 MB, tool server 3.1 to
+3.2 MB. The prompts are the same. No paid model calls.
+
+## 0.22.0 (2026-12-28): the chats of your other computers
+
+What changes for you:
+
+- **The chats on your PC, live on your Mac, and the other way round.** In the desktop app each computer has a tab over the list of chats; in the terminal `/resume` has them side by side, `Tab` goes from one to the next. Open one and read along,
+  answer its questions, send a message, stop it, look at what it changed, undo a turn, start a new one. It works there, with that computer's files, keys and models.
+- **Nothing is copied.** Each chat stays on the computer it was started on, and is shown on the other one as it happens. The 50 last opened from each computer can still be read while that one is off.
+- **You allow it, on the computer whose chats they are.** Linking computers for usage shows no chat to anybody. One asks, both show a number, and if it is the same you choose "Read and answer" or "Only read". The other direction has a yes of its
+  own, and each can be taken back at any time. Full access, trusting a folder, commits, the terminal, the browser, settings and keys stay with the computer itself.
+- **They find each other** as your phone finds them: through your Tailscale network, or a relay. A computer that has no relay takes the one your other one has. [How to set it up](docs/GUIDE.md#the-chats-of-your-other-computers),
+  [how it works, and who is trusted with what](docs/COMPUTERS.md).
+- **A short break does not matter, for them and for your phone.** After a connection that worked the next one is tried within 2 to 4 seconds. Before, each break made the wait longer (18 s after the fourth). A message on its way when the line
+  goes arrives once: 15 of 15 in a test that cut the line right after sending.
+- **A page in the Browser tab no longer freezes when a menu over it closes at once** (desktop). A still picture stands in for the page while something lies over it, and could stay when the menu was gone before the picture was taken.
+
+It needs 0.22.0 on both computers. No token is spent on it and the prompts are the same.
+
+On a Mac, two computers played by two home folders, 10 s in each state (`bench/computers_footprint.mjs`):
+
+| | 0.21.0 | 0.22.0 |
+|---|---:|---:|
+| binary | 11,820,288 bytes | 11,112,240 bytes |
+| start (`--version`, 200 runs each) | 2.9 ms | 2.9 ms |
+| CPU while drawing, medians of six runs side by side | 2.2% | 2.4% |
+| memory of a terminal, no other computer | 49.1 to 50.6 MB | 48.8 to 50.3 MB |
+| the process that answers the others, once two are linked | | 5.1 MB, under 0.1% of a core |
+| the same, its chats listed or one of them open | | 5.8 to 6.5 MB, under 0.1% of a core |
+
+With no other computer linked that process does not run (unless you use the phone, which has it already).
+
+The binary is smaller although it does more: tazuna's own code is now built for size, what it stands on still for speed. Built as before it would be 1.5 MB larger. Start and memory are the same. Drawing takes about a tenth more of very little,
+and opening a conversation of 210 to 250 MB 7 to 9% longer (0.52, 0.98 and 1.36 s to 0.57, 1.05 and 1.47 s).
+
+## 0.21.0 (2026-12-28): Antseed seller estimates and context windows
+
+What changes for you:
+
+- **Pin a seller to use its advertised context window.** The meter and auto-compaction now follow that seller's limit, so longer chats may use more tokens before summarising. Any seller, or a seller that gives no limit, keeps the conservative model window.
+- **Sort Antseed sellers by $/answer** in the desktop seller menu or with Ctrl+O in `/model` (Tab cycles sellers). The estimate includes waiting and failures, not just token prices. Sorting doesn't pin a seller or change billing. Cache-weighted stays the default.
+- Browsing sellers briefly signs in to the configured gateway's console with your Antseed key to preview that model. No prompt goes with it. If the preview isn't available, you can still pick by token price.
+
+On one gateway (2026-12-28), the built core matched estimates for 54 of 54 DeepSeek V4.1 Flash 1214 sellers. The lowest was $0.0002/answer. GPT-6.3 Astra started with 150,000 tokens on Any seller and 1,050,000 pinned to a seller offering that window. No inference calls. Mac release core vs 0.20.2: 11,489,984 → 11,556,096 bytes; replay 9 → 8 ms, startup 7.6 → 7.1 ms, UI RSS 9.8 MB both (one screen, not a speed claim).
+
 ## 0.20.2 (2026-12-28): updates on Windows go through, and a paid model is always asked about
 
 What changes for you:

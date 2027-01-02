@@ -1,6 +1,8 @@
 // The bridge to tazuna's core (src-tauri/src/main.rs runs one `tazuna app-server` per open conversation, a "thread").
 // Commands go to the thread on screen (`use`); views come from every thread, tagged. Outside the Tauri window (a plain
 // browser preview) there is no core: the app shows its demo data instead.
+import type { Computers } from "./computers";
+import { farPageIs, type FarPage } from "./farpages";
 import type { Asked } from "./onpage";
 import type { Automations, Draft } from "./automations";
 import { savedPick, type StartPick } from "./startPick";
@@ -20,7 +22,24 @@ export type Earlier = { id: string; title: string };
 
 /** The thread commands go to: the one on screen. */
 let current = "";
-const to = <T = unknown>(cmd: string, args: Record<string, unknown> = {}) => invoke<T>(cmd, { tid: current, ...args });
+const to = <T = unknown>(cmd: string, args: Record<string, unknown> = {}) => tell<T>(cmd, { tid: current, ...args });
+/** The threads whose core is being started, until it is there. An op meant for one waits for it, as does its end: the shell
+ * refused the op ("that conversation is not running") and nobody asked again, so on a busy computer a conversation stood
+ * there without knowing who makes its pictures; an end that came that early left the core running. A message does not wait:
+ * refused, it is back in the box. */
+const starting = new Map<string, Promise<void>>();
+const tell = <T = unknown>(cmd: string, args: Record<string, unknown> & { tid: string }): Promise<T> => {
+  const there = cmd === "op" || cmd === "stop" ? starting.get(args.tid) : undefined;
+  return there ? there.then(() => invoke<T>(cmd, args)) : invoke<T>(cmd, args);
+};
+const begun = (tid: string, up: Promise<unknown>) => {
+  const there: Promise<void> = new Promise((go) => {
+    // (what waited goes a moment later: first what the starter has to say, the conversation it resumes)
+    const end = () => { if (starting.get(tid) === there) starting.delete(tid); setTimeout(go, 0); };
+    up.then(end, end);
+  });
+  starting.set(tid, there);
+};
 export type Handed = { id: string | null; dir: string; home?: boolean; mode: string; model: string; effort: string; url: string | null; key_env: string | null };
 
 /** A message from a thread's core, unwrapped: `type` says what it is (view, models, diff, settings, sessions). */
@@ -39,7 +58,7 @@ const answered = async (type: string, msg: Record<string, unknown>, tid = curren
   // listening before it is sent: a quick answer is not missed. Its own answer: of two asked at once, each took the first
   const off = await on<Moved>(type, (m, from) => { if (from === tid && m.req === req) answer(m); });
   try {
-    await invoke("op", { tid, msg: { ...msg, req } });
+    await tell("op", { tid, msg: { ...msg, req } });
     const m = await reply;
     if (!m.ok) throw new Error(m.error ?? "not done");
     return m;
@@ -68,17 +87,22 @@ export type ViewBlock =
   /** `queued`: a message the core holds while a reply (or its checks) runs, drawn at the end until it starts (core 0.1.228) */
   | { kind: "prompt"; text: string; queued?: boolean }
   /** an earlier conversation picked for the message before it (core 0.3.0, recap.rs): the summary that went in front of it,
-   * whole, and its size at about 4 characters a token */
-  | { kind: "earlier"; id: string; title: string; text: string; tokens: number }
+   * whole, and its size at about 4 characters a token. `chats`: the ones the message names by their IDs, where it is for those */
+  | { kind: "earlier"; id: string; title: string; text: string; tokens: number; chats?: { handle: string; id: string; title: string }[] | null }
   /** `check`: the reply's answer to the own loop's pass note, split off its words (newer cores): a quiet line in the fold */
   | { kind: "text"; text: string; live: boolean; check?: string }
   | { kind: "thinking"; tokens: number; live: boolean; text?: string }
   | { kind: "tool"; id: string; name: string; input: Record<string, unknown> | null; result?: string; error: boolean; declined?: boolean; secs?: number; running: boolean; stopped?: boolean;
+      /** when a running one began, Unix ms (newer cores) */
+      since?: number;
       /** a command's tests, passed and failed, where its output sums them up (newer cores) */
       tests?: [number, number] | null;
       /** not allowed, and not by you; a command whose exit code a pipe hides (session.rs `no`, `unclear`) */
-      refused?: boolean; unclear?: boolean }
+      refused?: boolean; unclear?: boolean;
+      /** what a model for that job made here, while it does and after (lib/making.ts) */
+      made?: import("./making").Made | null }
   | { kind: "done"; ok: boolean; secs: number; turns: number; cost: number; usage: Usage; stopped: boolean;
+      /** the end of what the user had made at the box (`/image`): no reply */ made?: boolean;
       routed_chat?: boolean;
       /** a failed turn that waits for something of the user's: another key, signing in again, money on the account */
       need?: import("./types").Need;
@@ -90,6 +114,8 @@ export type ViewBlock =
       /** `run_cost` is tazuna's estimate at list prices (nobody reported it: a stopped turn, a hard stop, a crash);
        * `uncounted`: tries the provider may have billed that are not in it (empty replies sent again, timed-out ones) */
       estimate?: boolean; uncounted?: number;
+      /** what recordings listened to on the way cost, by who was paid (hear.rs): in `run_cost`, in none of the calls, paid on a plan too */ heard?: [who: string, cost: number, /** "see": a picture looked at, "make": something made, else a recording listened to */ what?: string][];
+      /** what subagents on other models cost (team.rs), by who was paid, and whether on a plan: in `run_cost`, in none of the calls */ helped?: [string, number, boolean][];
       /** on a provider that names neither who answered nor the cost (SubRouter): the account's balance before and after, or
        * the cheapest price there */ basis?: "balance" | "at_least" | "rest_next";
       /** how this turn was paid, as it ran (a receipt takes nothing from the conversation's model of now): the model's id,
@@ -120,9 +146,11 @@ export type View = {
   cost: number; usage: Usage; turns: number; context: number; context_window?: number | null;
   /** the model's whole window where `context_window` is what of it a request may fill (the own loop: less the output the
    * provider counts against it), else absent */
-  context_window_full?: number | null; tasks?: Task[]; subagents?: Sub[]; limits?: [number, number]; limits_at?: number | null; limits_reset?: number | null; balance?: number | null;
+  context_window_full?: number | null; tasks?: Task[]; subagents?: Sub[]; /** what the agent means to do, in its own words */ plan?: PlanItem[]; /** a `/build` that reads before it sets its plan */ planning?: boolean; /** its model sent a picture back: it takes none */ blind?: boolean; limits?: [number, number]; limits_at?: number | null; limits_reset?: number | null; balance?: number | null;
   /** what an untrusted folder's config would run (it runs lean until trusted) */
   untrusted?: string | null;
+  /** the project's own checks that wait for the user's yes in a folder tazuna is new in (core 0.22.0 on) */
+  unchecked?: string | null;
   /** the conversation's session: claude's id, or the own loop's ("own-...") (null before the first reply, and right after a
    * change of model or a first message's Retry until the new session has its id: never a new conversation then) */
   session_id?: string | null;
@@ -134,9 +162,12 @@ export type View = {
   asking?: { id?: string; tool: string; what: string; note: string; once: boolean; queued: number; reviewing?: boolean; risky?: boolean; risky_why?: string; /** the agent that asks: "the agent “check the tests”" */ by?: string;
     /** Claude's own questions, answered with a choice for each (`answerWith`), and a plan to be read before it is approved */ questions?: Question[]; plan?: string;
     /** in the browser: whether the agent may use a site at all, or press something there that sends, buys or deletes (`shot`: a
-     * picture of that place on the page) */ page?: Asked } | null;
+     * picture of that place on the page) */ page?: Asked;
+    /** no permission but something to know, with its own two answers: Firecrawl is about to be asked for the first time */
+    notice?: { title: string; text: string; yes: string; no: string; /** what is to be made (making.ts) */ job?: string };
+    /** before something dear is made (lib/making.ts) */ make?: import("./making").MakeAsk } | null;
   /** the turns that changed files: where their card goes (`at_block`, a done block) and what they changed */
-  changes?: { turn: number; at_block: number; undone: boolean; can_undo: boolean; can_redo?: boolean; files: { path: string; added: number | null; removed: number | null; status: string; /** another conversation in the folder may have written it: Undo leaves it alone (newer cores) */ shared?: boolean }[] }[];
+  changes?: { turn: number; at_block: number; undone: boolean; can_undo: boolean; can_redo?: boolean; files: { path: string; added: number | null; removed: number | null; status: string; /** another conversation in the folder may have written it: Undo leaves it alone (newer cores) */ shared?: boolean; /** over 10 MB and not in git: no copy of it, `shared` too */ big?: boolean }[] }[];
   /** the messages "edit from here" can go back to: checkpoint and the message's block */
   edit_points?: { cp: number; block: number }[];
   /** each model call: the block it began at, its tokens (fresh: sent uncached or written into the cache), its cost at the
@@ -149,7 +180,7 @@ export type View = {
   calls?: { block: number; fresh: number; cached: number; out: number; cost: number | null; first_ms: number | null; tps: number | null; total_ms: number | null;
     model?: string; role?: string | null; provider?: string | null; estimate?: boolean;
     /** it ran on a plan (at API prices, not billed; newer cores) */
-    plan?: boolean }[];
+    plan?: boolean; /** it read next to nothing back of what the step before had sent, and why (the own loop; newer cores) */ lost?: { why: string; idle_ms: number | null } }[];
   /** the model call in flight (null between calls and while it waits to be tried again; newer cores): when it began (its
    * answering try) and its first token came (epoch ms), its output so far as the core estimates it while it streams and the
    * pieces streamed, its input and the cached part (exact on Claude, else from the context), the input's cost and the
@@ -162,6 +193,10 @@ export type View = {
    * the plan pays (not an API key, Bedrock or a gateway), and whether claude takes /compact here (none in a plain chat or
    * the Lean profile: claude starts there with no commands) */
   cache?: { ttl_ms: number; warm_until: number; rebuild: number | null; rebuild_usd: number | null; plan: boolean } | null;
+  /** the own loop's cache, which no provider gives a life (null on Claude, with a small context, while a call runs, where
+   * cached input costs no less, and after a change of model or provider; newer cores): from when on it has probably expired
+   * (epoch ms), what the next message re-reads then, and what that costs (null on a plan) */
+  own_cache?: { cold_from: number; tokens: number; usd: number | null } | null;
   /** the session takes /compact: the own loop always (its engine compacts, 2026-11-27), Claude where its claude lists it
    * (none in a plain chat or the Lean profile) */
   compact?: boolean;
@@ -176,6 +211,9 @@ export type View = {
   quiet_since?: number | null;
   /** your Stop went and the reply has not ended yet (newer cores): Stop and Send now say "Stopping…" */
   stopping?: boolean;
+  /** it waits for the plan's next window (core pause.rs): the full one ("5-hour window", "week"), when it starts again (Unix
+   * seconds) and that as the core says it. The step or the message it holds goes on then */
+  paused?: { window: string; until: number; at: string } | null;
   /** the worktree claude keeps this session in (its refusals, EnterWorktree, its ~/.claude.json; newer cores): git and edits
    * outside it are refused until it leaves (ExitWorktree, keep) */
   worktree_isolated?: { path: string } | null;
@@ -216,6 +254,16 @@ export type SignIn = { provider: string; ok?: boolean | null; text: string; firs
 /** Claude Code as the core finds it: its version (null: not installed) and whether it is signed in (`claude_login`; null
  * or absent: not known, a core before 0.1.198). */
 export type ClaudeSetup = { claude: string | null; claude_login?: boolean | null };
+/** Who does a role's part (core team.rs): the lead's own model ("same"), nobody ("off") or one of the user's, on its provider
+ * (`url` null: Claude through its CLI); `effort` "": the lead's, or the model's start. */
+export type TeamPick = { model: string; url?: string | null; key_env?: string | null; name?: string; via?: string; effort?: string };
+/** When a role that builds no part runs: as the lead sees fit, once at the end of every build, or only where the user names it. */
+export type TeamWhen = "helps" | "end" | "asked";
+/** `best`: what tazuna suggests, `suggested`: that is what it has; `own`: a role of the user's own; `when`: for the reviewer and
+ * those (absent: the reader and the worker, whose time the way of working gives; a core before it), the same for every lead. */
+export type TeamRole = TeamPick & { id: string; title: string; does: string; suggested: boolean; own: boolean; best: TeamPick; when?: TeamWhen };
+/** `most`: how many work at once; the roles where Claude leads and where another model does. */
+export type Team = { auto: boolean; most: number; claude: TeamRole[]; other: TeamRole[] };
 export type Settings = { providers: Provider[]; data_any: boolean; route: boolean; version: string;
   /** dollars of paid API spend allowed per 24 hours (null: no cap), and what was spent */
   spend_cap?: number | null; spent_24h?: number;
@@ -225,6 +273,16 @@ export type Settings = { providers: Provider[]; data_any: boolean; route: boolea
   reasoning_as_text?: "auto" | "off" | "on";
   /** whether the agent may look up a project's earlier conversations (core 0.13.0 on) */
   recall?: boolean;
+  /** the models for single jobs: pictures, voices, finding by meaning (lib/making.ts) */
+  jobs?: import("./making").Jobs | null;
+  /** whether a paused Claude conversation's cache is kept warm (absent: a core before it) */
+  keep_warm?: boolean;
+  /** whether Firecrawl reads the pages tazuna cannot (absent: a core before it) */
+  firecrawl?: boolean;
+  /** whether Claude's conversations pause at 99% of the plan and go on after the reset (absent: a core before it) */
+  pause_at_limit?: boolean;
+  /** the helpers of a big job: whether every conversation has them, and which model does which part (absent: a core before it) */
+  team?: Team;
   /** core 0.11 on: why the last setting sent was not kept (said once); why keys.json cannot be read; the model in use is not
    * one the data policy lets see the code, so nothing is sent */
   unsaved?: string | null; keys_error?: string | null; model_blocked?: boolean };
@@ -234,7 +292,7 @@ export type Mcp = { on: boolean; claude: boolean; servers: { name: string; targe
 export type McpStatus = { name: string; ok?: boolean; text: string };
 export type GalleryItem = { file: string; id: string; kind: "panel" | "plugin"; title: string; about: string; author: string };
 export type Hook = { cwd: string; after_turn: string | null; note: string };
-export type WorktreeMade = { ask_setup?: boolean; script?: string; id?: string; setup_skipped?: string; error?: string; path?: string; branch?: string; port?: number; copied?: string[]; setup?: { ok: boolean; tail: string } | null };
+export type WorktreeMade = { /** the branch it starts from, sent back with the answer about its script */ from?: string | null; far?: string | null; ask_setup?: boolean; script?: string; id?: string; setup_skipped?: string; error?: string; path?: string; branch?: string; port?: number; copied?: string[]; setup?: { ok: boolean; tail: string } | null };
 /** `path`: the one file asked for (a step's line numbers), `prefix`: the project's folder in the repository ("pkg/"; the
  * diff's paths are the repository's), both for a turn (newer cores) */
 export type Review = { scope: string; turn?: number | null; base?: string | null; text: string; path?: string | null; prefix?: string | null;
@@ -253,7 +311,7 @@ export type ReviewAct = { do: "stage" | "unstage" | "revert"; path: string; from
 export type Diff = { turn: number; path: string; text: string };
 /** A conversation ⌘K found: its latest message with the words (`n`, from 1; `asked`, how its question begins), none when only
  * its name has them. */
-export type SearchHit = { id: string; dir: string; title: string; named?: boolean; snippet: string; at: number; n?: number | null; asked?: string | null };
+export type SearchHit = { /** found by what it means, not by its words */ near?: boolean; id: string; dir: string; title: string; named?: boolean; snippet: string; at: number; n?: number | null; asked?: string | null };
 export type SessionRow = { id: string; first: string; last_at: number; messages: number;
   /** its latest run's model (core 0.1.178 on; empty for an older core) */
   model?: string;
@@ -263,8 +321,8 @@ export type SessionRow = { id: string; first: string; last_at: number; messages:
   project?: string | null;
   /** kept at the top of the list since then (core 0.11.0 on) */
   pinned?: number | null;
-  /** what the agent's `earlier` tool calls it (core 0.13.0 on): a conversation it found is opened by it */
-  handle?: string };
+  /** what the agent's `earlier` tool calls it (core 0.13.0 on): a conversation it found is opened by it; null: on another computer */
+  handle?: string | null };
 /** `removed`: the conversations taken off the lists, asked for with `removed` (core 0.2.0 on), for the Removed group;
  * `projects`: each folder's projects (core 0.4.20 on); `folder`: its one real path; `pinned`: the pinned ones in their order,
  * of any folder (`dir`; both core 0.11.0 on) */
@@ -277,11 +335,31 @@ export type ModelChoice = {
   model: string; provider: string; price: string; why_not: string | null;
   label?: string; place?: string; url?: string | null; key_env?: string | null; efforts?: string[]; effort?: string | null; bench?: string; current?: boolean;
   no_key?: boolean; model_server?: boolean;
+  /** false: it takes no pictures, by its provider's list or since it refused one */ sees?: boolean;
   /** The model in use's Antseed sellers (core app_models, its row only): each pinned by its `model` id on the same key. */
-  sellers?: Seller[]; seller?: string | null;
+  sellers?: Seller[]; seller?: string | null; seller_model?: string | null;
 };
-/** An Antseed seller as its gateway reports it: trust 0-100, success 0-1, median first token (ms) and tokens a second. */
-export type Seller = { model: string; name: string; price: string; trust: number | null; success: number | null; first_token_ms: number | null; tps: number | null; health: string };
+/** An Antseed seller as its gateway reports it: trust 0-100, success 0-1, median first token (ms). Its tokens a second: `SellerFacts`. */
+export type Seller = { model: string; name: string; price: string; /** $ per M: input, cached, output */ prices?: [number, number | null, number]; trust: number | null; success: number | null; first_token_ms: number | null; health: string; context_window?: number | null };
+/** What the gateway expects of an answer of 400 tokens at a seller, by the id that pins it: Antseed's score (`costs`, its "$/answer") and what
+ * that is made of (`waits`; `first_ms`: as the gateway measured it; `own`: when its own calls there last worked and failed; `whole`: the tokens a second of
+ * the user's own `calls` there of 150 tokens and more in seven days, over the whole call). */
+export type SellerCosts = { costs: Record<string, number>; waits: Record<string, { price: number | null; seconds: number; success: number | null; first_ms?: number | null; own?: { worked: number | null; failed: number | null } | null; whole?: { tps: number; calls: number } | null }> };
+/** What Antseed's public explorer says of a model's sellers (core `antseed::facts`), by the id that pins each: whether auditors found the model it
+ * names ("tokens": only its count of tokens is off), the audit that is from (test answers `wrong` of `asked`, and how many the real model gets wrong
+ * at most), the share of input its cache served over seven days and the calls that is from (null: too little to tell), and what an agent's call
+ * costs there per M of input (`guess`: at the other sellers' usual cache rate; `pending`: its rate is still being asked for). `audited`: whether
+ * anybody checks this model at all; `rates`: while they are asked for, how many sellers of how many have answered; `live`: how much each is used is
+ * known (`more`: at least so much); `gone`: the explorer answered nothing, what there is is from earlier. */
+export type SellerFacts = { audited: boolean | null; rates?: [number, number] | null; live?: number | null; more?: boolean | null; gone?: boolean; sellers: Record<string, { check: "same" | "diff" | "tokens" | null; audit?: { state: string | null; asked: number | null; wrong: number | null; usual: number | null; at: number | null } | null; cached: number | null; calls: number | null; per_m: number | null; guess: boolean; pending?: boolean; days?: number | null; reported?: number | null;
+  /** its tokens a second over the whole call, worked out from its report, and what it `claims`, the wait left out; `copied`: it reports the very same for so many models, which nobody measured */
+  speed?: { tps: number; claims: number } | null; copied?: number | null;
+  /** its free calls: `calls` in `ms` for whoever comes (null: `stakers` only), `each` buyer's and one `ip`'s limit, and the ANTS that staked for a year give so many instead (null: no limit) */
+  free?: { calls: number | null; each: number | null; ip: number | null; ms: number; stakers: boolean; tiers: [number, number | null][] } | null;
+  /** its calls of this model in the last hour and 24 (`free` of them), the latest settled; its buyers, for all models */
+  live?: { h1: number; h24: number; free: number; last: number | null; buyers: number | null; since: number | null } | null;
+  /** what Antseed's trust score is made of, in points; of its audited models, how many are the `right` one */
+  trust?: { score: number | null; stake: number | null; use: number | null; identity: number | null; kind: string | null; free: number | null; checks?: number | null; right?: number | null; wrong?: number | null; wash: boolean } | null }> };
 export type ModelServer = { name: string; url: string; count: number; has_key: boolean; efforts?: string[] };
 export type ModelServerResult = { req: number; ok: boolean; text: string };
 export type Accounts = {
@@ -313,6 +391,8 @@ export type Models = { choices: ModelChoice[]; rebuild: string | null;
 /** A provider's model list: "ready" with a copy to show, read `at` (seconds); `refreshing` while a newer one is on its way,
  * `failed` why the last try to renew it did not work (all three core 0.11.0 on). */
 export type Catalog = { provider: string; state: "loading" | "ready" | "unavailable"; at?: number | null; refreshing?: boolean; failed?: string | null };
+/** A step of the agent's plan; `by`: the helper (a Sub's id) at it; `secs`: how long a done one took. */
+export type PlanItem = { text: string; status: "todo" | "doing" | "done" | "dropped"; by?: string | null; secs?: number | null };
 /** A background task of claude's (a subagent, a command), as the core's view lists them: `calls` are the calls that
  * started and continued it (a step's id), `secs` how long it took once ended. */
 export type Task = { id: string; kind: string; agent: string; description: string; status: string; running: boolean; doing: string; tokens: number; tools: number; calls: string[]; secs: number | null };
@@ -350,31 +430,58 @@ const turnDiffs = new Map<string, Promise<TurnFile | null> & { done?: TurnFile |
 /** A thread's turns are not what they were (closed, undone, rewound, run again, another conversation in it): asked anew. */
 const forgetDiffs = (tid: string) => { for (const k of [...turnDiffs.keys()]) if (k.startsWith(`${tid}\n`)) turnDiffs.delete(k); };
 
+// what each thread's core has sent, whole (onView). A closed one's goes: 40 conversations opened after each other held 60 MB,
+// and one opened again counted twice (2026-12-28)
+const held = { blocks: new Map<string, ViewBlock[]>(), calls: new Map<string, NonNullable<View["calls"]>>(), subs: new Map<string, Sub[]>() };
+const forgetView = (tid: string) => { held.blocks.delete(tid); held.calls.delete(tid); held.subs.delete(tid); };
+
+/** A file of the conversation on another computer, over there: its media type and its bytes, one a letter. */
+async function fromFar(path: string): Promise<[string, string]> {
+  const tid = current, parts: string[] = [];
+  type Part = { of: number; type: string; when: number; at: number; data: string };
+  let head: Part | null = null;
+  for (let at = 0; !head || at < head.of;) {
+    const p = ((await answered("pic", { op: "pic", path, at }, tid)) as unknown as { part: Part }).part;
+    if (head && p.when !== head.when || p.at <= at) throw new Error("it changed meanwhile");
+    head ??= p;
+    parts.push(atob(p.data));
+    at = p.at;
+  }
+  return [head.type, parts.join("")];
+}
+
 export const core = {
   /** Commands from now on go to thread `tid`. */
   use: (tid: string) => { current = tid; },
   /** the conversation on screen, for what may be taken back after another one came up (Undo) */
   now: () => current,
   /** Starts thread `tid`'s core; resolves to the folder it runs in. */
-  start: (tid: string, cwd?: string, profile?: string, savedModel?: StartPick | null) =>
-    (forgetSeqs(tid), invoke<string>("start", { tid, cwd, profile, savedModel })),
+  start: (tid: string, cwd?: string, profile?: string, savedModel?: StartPick | null) => {
+    forgetSeqs(tid);
+    const up = invoke<string>("start", { tid, cwd, profile, savedModel }); begun(tid, up);
+    return up.then((dir) => {
+      // (each core says how the user's other computers stand, now and as that changes: the one that did may close)
+      void core.opIn(tid, { op: "computers", do: "look" }).catch(() => {});
+      return dir;
+    });
+  },
   /** Ends thread `tid`'s core. */
-  stop: (tid: string) => (forgetDiffs(tid), forgetSeqs(tid), invoke("stop", { tid })),
+  stop: (tid: string) => (forgetView(tid), forgetDiffs(tid), forgetSeqs(tid), tell("stop", { tid })),
   /** Resumes a conversation in thread `tid` (right after its start, before it is the current one). */
   /** `mode`: the permission mode its page here says ("" with none of it on screen): the core goes on in the one it was left
    * in, in full only where that page still said so (continuity.rs `mode_left`) */
-  resumeIn: (tid: string, id: string, mode = "") => (forgetDiffs(tid), invoke("op", { tid, msg: { op: "resume", id, mode } })),
+  resumeIn: (tid: string, id: string, mode = "") => (forgetDiffs(tid), tell("op", { tid, msg: { op: "resume", id, mode } })),
   /** A message to thread `tid` whether or not it is on screen (creator mode's first message). */
   sendIn: (tid: string, text: string, agent = true) => invoke("send", { tid, text, agent }),
-  modeIn: (tid: string, mode: string) => invoke("op", { tid, msg: { op: "mode", mode } }),
+  modeIn: (tid: string, mode: string) => tell("op", { tid, msg: { op: "mode", mode } }),
   /** any of the window's ops to thread `tid` (the side chat's) */
-  opIn: (tid: string, msg: Record<string, unknown>) => invoke("op", { tid, msg }),
+  opIn: (tid: string, msg: Record<string, unknown>) => tell("op", { tid, msg }),
   interruptIn: (tid: string) => invoke("interrupt", { tid, clickedW: Date.now() }),
   /** a conversation's model changed, its last message asked again (on screen or not) */
-  setModelIn: (tid: string, c: ModelChoice, effort?: string) => invoke("op", { tid, msg: { op: "model", model: c.model, url: c.url, key_env: c.key_env, effort } }),
-  retryIn: (tid: string) => (forgetDiffs(tid), invoke("op", { tid, msg: { op: "retry" } })),
+  setModelIn: (tid: string, c: ModelChoice, effort?: string) => tell("op", { tid, msg: { op: "model", model: c.model, url: c.url, key_env: c.key_env, effort } }),
+  retryIn: (tid: string) => (forgetDiffs(tid), tell("op", { tid, msg: { op: "retry" } })),
   /** creator mode: writes inside this folder (a panel's or plugin's own) need no question; the core checks the real path */
-  allowRootIn: (tid: string, path: string) => invoke("op", { tid, msg: { op: "allow_root", path } }),
+  allowRootIn: (tid: string, path: string) => tell("op", { tid, msg: { op: "allow_root", path } }),
   setMode: (mode: string) => to("op", { msg: { op: "mode", mode } }),
   /** `id`: the question it is for. A phone may have answered it a moment ago, and another be open by now */
   answer: (allow: boolean, always = false, id?: string) => to("op", { msg: { op: "answer", allow, always, id } }),
@@ -386,6 +493,22 @@ export const core = {
   /** Settings > Sync (lib/sync.ts): `do` look, link, stop, send, unlink; how it stands comes back as `sync`, and each step of linking */
   sync: (msg: { do: string }) => to("op", { msg: { op: "sync", ...msg } }),
   onSync: (cb: (s: SyncState) => void) => on<SyncState>("sync", cb),
+  /** the user's other computers and their conversations (lib/computers.ts): `do` look, ask, ours (what one may do here) */
+  computers: (msg: { do: string; id?: string; may?: string; ask?: number; yes?: boolean; on?: boolean }) => to("op", { msg: { op: "computers", ...msg } }),
+  /** a conversation there gets another name, or goes off its list (`hidden: false`: is listed again); throws with why not */
+  renameFar: (pc: string, id: string, title: string) => done({ op: "computers", do: "rename", id: pc, c: id, title }),
+  hideFar: (pc: string, id: string, hidden = true) => done({ op: "computers", do: "hide", id: pc, c: id, hidden }),
+  /** a page of another computer's, by an address of its own on this one (src/phone/tunnel.rs): a file there, or a server */
+  farPage: async (pc: string, what: { dir: string; file: string } | { server: string; path: string }) => {
+    const r = (await answered("far_page", { op: "computers", do: "page", id: pc, ...what })) as unknown as { page: FarPage; url: string };
+    farPageIs(r.page);
+    return r.url;
+  },
+  /** what runs on it and answers a browser */
+  farServers: async (pc: string) => ((await answered("far_servers", { op: "computers", do: "servers", id: pc })) as unknown as { servers: { port: number; what: string }[] }).servers,
+  /** whether a file that page was made of has changed there since it was loaded */
+  farChanged: async (page: FarPage) => !!((await answered("far_changed", { op: "computers", do: "changed", id: page.pc, origin: page.origin })) as unknown as { yes: boolean }).yes,
+  onComputers: (cb: (c: Computers) => void) => on<Computers>("computers", cb),
   /** what new conversations start on here, for those a phone starts */
   phoneStart: () => void to("op", { msg: { op: "phone", do: "start", pick: savedPick("project") ?? savedPick("chat") } }).catch(() => {}),
   diff: (turn: number, path: string) => to("op", { msg: { op: "diff", turn, path } }),
@@ -424,7 +547,7 @@ export const core = {
         resolve((got.done = f));
       };
       const late = setTimeout(() => end(null), 15_000);
-      off.then(() => invoke("op", { tid, msg: { op: "review", scope: "turn", turn, path } })).catch(() => end(null));
+      off.then(() => tell("op", { tid, msg: { op: "review", scope: "turn", turn, path } })).catch(() => end(null));
     });
     turnDiffs.set(id, got);
     if (turnDiffs.size > 64) turnDiffs.delete(turnDiffs.keys().next().value!);
@@ -448,19 +571,20 @@ export const core = {
   /** another folder for this conversation (claude's --add-dir; the core refuses the home folder, / and system folders), or
    * one taken off (`remove`) */
   addDir: (path: string, remove = false) => to("op", { msg: { op: "add_dir", path, remove } }),
-  /** a new worktree of this project (src/worktree.rs); runSetup: the user's answer about .tazuna/setup.sh (null: ask) */
-  worktreeNew: (runSetup: boolean | null, id?: string) => to("op", { msg: { op: "worktree_new", run_setup: runSetup, id } }),
+  /** a new worktree of this project (src/worktree.rs); runSetup: the user's answer about .tazuna/setup.sh (null: ask);
+   * from: the branch it starts from (none: the one the folder is on; `far`: only that remote has it) */
+  worktreeNew: (runSetup: boolean | null, id?: string, from?: { name: string; far?: string | null } | null) => to("op", { msg: { op: "worktree_new", run_setup: runSetup, id, from: from?.name, far: from?.far } }),
   /** one of tazuna's worktrees removed (its branch stays); force: with uncommitted changes */
   worktreeRemove: (path: string, force = false) => to("op", { msg: { op: "worktree_remove", path, force } }),
   onWorktree: (cb: (w: WorktreeMade, tid: string) => void) => on<WorktreeMade>("worktree", cb),
   onWorktreeRemoved: (cb: (w: { path: string; error?: string }, tid: string) => void) => on<{ path: string; error?: string }>("worktree_removed", cb),
   /** /create for behaviour (src/create.rs): a command, skill or tool made in thread `tid`'s fresh conversation; enable or
    * discard what it made */
-  createIn: (tid: string, ask: string) => invoke("op", { tid, msg: { op: "create", ask } }),
-  createDoneIn: (tid: string, enable: boolean) => invoke("op", { tid, msg: { op: enable ? "create_enable" : "create_discard" } }),
+  createIn: (tid: string, ask: string) => tell("op", { tid, msg: { op: "create", ask } }),
+  createDoneIn: (tid: string, enable: boolean) => tell("op", { tid, msg: { op: enable ? "create_enable" : "create_discard" } }),
   onCreation: (cb: (c: { state: string; dir?: string }, tid: string) => void) => on<{ state: string; dir?: string }>("creation", cb),
   /** the pull request of thread `tid`'s branch (gh) */
-  prIn: (tid: string) => invoke("op", { tid, msg: { op: "pr" } }),
+  prIn: (tid: string) => tell("op", { tid, msg: { op: "pr" } }),
   onPr: (cb: (p: import("./pr").Pr, tid: string) => void) => on<import("./pr").Pr>("pr", cb),
   /** A commit's, push's or pull request's steps in the thread on screen as this is called (lib/commit.ts), whichever is on
    * screen by the time one is done. Its answer comes as it is, a refusal too; `said` hears what git or a hook prints. A core
@@ -476,7 +600,7 @@ export const core = {
         on<{ req: number; line: string }>("git_said", (r, from) => { if (from === tid && r.req === req) said?.(r.line); }),
         listen<string>("tazuna-exit", (e) => { if (e.payload === tid) answer({ ok: false, why: "gone", error: "tazuna's core for this conversation stopped. Look at the changes again before you go on." }); })]);
       try {
-        await invoke("op", { tid, msg: { op: "git", ...msg, req } });
+        await tell("op", { tid, msg: { op: "git", ...msg, req } });
         return await reply;
       } catch (e) { return { ok: false, error: String(e) }; } finally { offs.forEach((off) => off()); }
     };
@@ -487,8 +611,28 @@ export const core = {
   setSpendCap: (value: number | null) => to("op", { msg: { op: "spend_cap", value } }),
   /** Claude's auto-compact threshold, a percent (null: Claude's default); taken as each claude process starts */
   setAutocompact: (value: number | null) => to("op", { msg: { op: "autocompact", value } }),
+  /** a paused Claude conversation's cache kept warm: every open conversation follows it */
+  setKeepWarm: (on: boolean) => to("op", { msg: { op: "keep_warm", on } }),
+  /** Firecrawl for the pages tazuna cannot read: taken at the next page */
+  setFirecrawl: (on: boolean) => to("op", { msg: { op: "firecrawl", on } }),
+  /** Pause Claude at 99% of the plan, and the paused conversation on screen going on now all the same (until that window ends) */
+  /** One change of the helpers' settings (SubagentSettings.tsx `TeamChange`). */
+  setTeam: (change: object) => to("op", { msg: { op: "team", ...change } }),
+  setPauseAtLimit: (on: boolean) => to("op", { msg: { op: "pause_at_limit", on } }),
+  goOn: () => to("op", { msg: { op: "go_on" } }),
   /** reasoning as text where a provider drops it: auto (the default), off or on; taken as each own-loop engine starts */
   setRecall: (on: boolean) => to("op", { msg: { op: "recall", on } }),
+  /** who listens: played a test sound first (the answer is the next settings) */
+  /** what is picked for each job: asked as a conversation opens (`onJobs`), and in each settings answer */
+  askJobs: () => to("op", { msg: { op: "jobs", ask: true } }),
+  pickJob: (job: string, pick: string | null) => to("op", { msg: { op: "jobs", job, pick } }),
+  askFrom: (dollars: number | null) => to("op", { msg: { op: "jobs", ask_from: dollars } }),
+  /** the files made so far, all of them (what was put in a project stays there) */
+  clearMade: () => to("op", { msg: { op: "jobs", clear: true } }),
+  /** something a model made (`id`: its step): used, changed, made again, stopped, its question answered; `new` from the box */
+  make: (what: "use" | "back" | "change" | "more" | "stop" | "answer" | "new" | "save" | "names", id: string | null, more: Record<string, unknown> = {}) => to("op", { msg: { op: "make", do: what, id, ...more } }),
+  /** a made or a watched film, where the page may play it from */
+  filmUrl: (path: string) => invoke<string>("film_url", { path }),
   setReasoningAsText: (value: "auto" | "off" | "on") => to("op", { msg: { op: "reasoning_as_text", value } }),
   /** MCP servers (src/mcpc.rs), as the terminal's /mcp: list, on or off, add (a URL, or a command and its arguments), remove,
    * check (login: log in again first) */
@@ -497,7 +641,7 @@ export const core = {
   mcpAdd: (name: string, target: string) => to("op", { msg: { op: "mcp_add", name, target } }),
   mcpRemove: (name: string) => to("op", { msg: { op: "mcp_remove", name } }),
   /** the server last removed in conversation `tid`, back in its place with its login */
-  mcpRestoreIn: (tid: string) => invoke("op", { tid, msg: { op: "mcp_restore" } }),
+  mcpRestoreIn: (tid: string) => tell("op", { tid, msg: { op: "mcp_restore" } }),
   mcpCheck: (name: string, login = false) => to("op", { msg: { op: "mcp_check", name, login } }),
   onMcp: (cb: (m: Mcp) => void) => on<Mcp>("mcp", cb),
   onMcpStatus: (cb: (m: McpStatus) => void) => on<McpStatus>("mcp_status", cb),
@@ -535,6 +679,13 @@ export const core = {
   /** a conversation the terminal's /desktop handed over just now (once): its id (null: a new one on that model), its folder */
   handed: () => invoke<Handed | null>("handed"),
   /** read-only UTF-8 text file preview inside `cwd` or `extraDirs` (`Add folder…`) for Quick File Peek (review 24 S1 + review 25 D3) */
+  /** the recording a step had listened to, as it was then (the file may have changed since): kept by what was told of it */
+  heardData: (told: string) => invoke<ArrayBuffer>("heard_data", { told }),
+  /** how long a recording is, in seconds */
+  soundSecs: (path: string, cwd?: string) => invoke<number>("sound_secs", { path, cwd }),
+  /** what was said into the microphone, a WAV, as text (src-tauri dictate) */
+  dictate: (wav: Uint8Array) => invoke<string>("dictate", wav),
+  soundData: (path: string, cwd?: string, extraDirs?: string[]) => invoke<ArrayBuffer>("sound_data", { path, cwd, extraDirs }),
   readFile: (path: string, cwd?: string, extraDirs?: string[]) => invoke<{ path: string; abs: string; text: string; lines: number }>("read_file", { path, cwd, extraDirs }),
   /** open a project file directly at `line` in an installed editor (review 25, D3) */
   openFile: (path: string, line: number | undefined, app: string, cwd?: string, extraDirs?: string[]) => invoke("open_file", { path, line, app, cwd, extraDirs }),
@@ -544,10 +695,15 @@ export const core = {
     on<{ cwd: string; instructions: { label: string; tokens: number }[]; instructions_tokens: number; mcp_on: boolean; mcp_servers: string[]; mcp_tokens: number; hook: string | null }>("context_info", cb),
   /** full-text search across saved conversations in `dirs` (review 24, S3) */
   searchSessions: (dirs: string[], query: string) => to("op", { msg: { op: "search_sessions", dirs, query } }),
-  onSessionSearch: (cb: (r: { query: string; hits: SearchHit[] }) => void) => on<{ query: string; hits: SearchHit[] }>("session_search", cb),
+  /** (`pc`: another computer's answer, each comes by itself) */
+  onSessionSearch: (cb: (r: { query: string; hits: SearchHit[]; pc?: string }) => void) => on<{ query: string; hits: SearchHit[]; pc?: string }>("session_search", cb),
+  /** chats of any folder of this computer by their IDs (lib/chats.tsx); `found` lacks the IDs no chat has */
+  chats: (ids: string[]) => to("op", { msg: { op: "chats", ids } }),
+  onChats: (cb: (r: { ids: string[]; found: (SessionRow & { dir: string })[] }) => void) => on<{ ids: string[]; found: (SessionRow & { dir: string })[] }>("chats", cb),
   /** the branch checked out in a folder's repository (null outside one, or on a detached HEAD): the header's chip */
   gitBranch: (path: string) => invoke<string | null>("git_branch", { path }),
   onSettings: (cb: (s: Settings) => void) => on<Settings>("settings", cb),
+  onJobs: (cb: (j: import("./making").Jobs) => void) => on<{ jobs: import("./making").Jobs }>("jobs", (m) => cb(m.jobs)),
   rename: (id: string, title: string) => to("op", { msg: { op: "rename", id, title } }),
   hide: (id: string) => to("op", { msg: { op: "hide", id } }),
   /** a removed conversation listed again (Undo after Remove, Put back in the Removed group) */
@@ -597,14 +753,14 @@ export const core = {
   /** a console window closed (Done, its own close, a reading's end) */
   onConsoleClosed: (cb: (provider: string) => void) => listen<string>("console-closed", (e) => cb(e.payload)),
   /** a subagent's own conversation, by the call that started it (the step's id): answered as an `agent` line */
-  agentIn: (tid: string, call: string) => invoke("op", { tid, msg: { op: "agent", call } }),
+  agentIn: (tid: string, call: string) => tell("op", { tid, msg: { op: "agent", call } }),
   onAgent: (cb: (a: { call: string; view: View & { from?: number } }, tid: string) => void) => on<{ call: string; view: View & { from?: number } }>("agent", cb),
   /** a subagent the window shows whole (its detail): its transcript read on, its steps from `from` on */
-  subIn: (tid: string, id: string, from: number) => invoke("op", { tid, msg: { op: "sub", id, from } }),
+  subIn: (tid: string, id: string, from: number) => tell("op", { tid, msg: { op: "sub", id, from } }),
   onSub: (cb: (m: { id: string; sub: Sub & { steps: SubStep[]; steps_from: number; prompt: string; result: string } }, tid: string) => void) =>
     on<{ id: string; sub: Sub & { steps: SubStep[]; steps_from: number; prompt: string; result: string } }>("sub", cb),
   /** stops one background task; the reply and the other tasks go on */
-  taskStopIn: (tid: string, task: string) => invoke("op", { tid, msg: { op: "task_stop", task } }),
+  taskStopIn: (tid: string, task: string) => tell("op", { tid, msg: { op: "task_stop", task } }),
   onAccounts: (cb: (a: Accounts) => void) => on<Accounts>("accounts", cb),
   /** the plan alone, a second or so before the rest of an accounts reading (the credits and OmniRoute ask other servers) */
   onAccountsPlan: (cb: (a: Pick<Accounts, "plan" | "plan_notes">) => void) => on<Pick<Accounts, "plan" | "plan_notes">>("accounts_plan", cb),
@@ -617,6 +773,8 @@ export const core = {
    * 0.17.0 on). */
   onResumed: (cb: (tid: string) => void) => on<{ id: string }>("resumed", (_, tid) => cb(tid)),
   trust: () => to("trust"),
+  /** a smaller yes than `trust`: tazuna may run this project's own checks by itself */
+  allowChecks: () => to("op", { msg: { op: "allow_checks" } }),
   /** the automations (lib/automations.ts): the list, answered as `automations` and sent again whenever one changes or runs;
    * saved (with no id a new one: the answer has its id), switched, run now, a run stopped, one taken off and put back, a
    * run's result read, and whether they run with tazuna closed */
@@ -641,6 +799,10 @@ export const core = {
   onComplete: (cb: (c: { commands: [string, string][]; files: string[] }, tid: string) => void) => on<{ commands: [string, string][]; files: string[] }>("complete", cb),
   /** an image file as a data URL (the page may not read files): `cwd` for a path an answer gives from its folder */
   imageData: (path: string, cwd?: string) => invoke<string>("image_data", { path, cwd }).then(sized),
+  /** the same for a conversation on another computer, over there: in pieces (src/far.rs) */
+  farImage: async (path: string) => { const [type, data] = await fromFar(path); return sized(`data:${type};base64,${btoa(data)}`); },
+  /** a sound on a card of such a conversation */
+  farSound: async (path: string) => Uint8Array.from((await fromFar(path))[1], (c) => c.charCodeAt(0)).buffer as ArrayBuffer,
   /** a picture on the web as a data URL, on the user's click alone (Pictures.tsx) */
   webImage: (url: string) => invoke<string>("web_image", { url }).then(sized),
   /** a pasted image's bytes saved as a file (src-tauri paste_image): its path, for the message */
@@ -675,11 +837,36 @@ export const core = {
   newChat: () => (forgetDiffs(current), to("new_chat")),
   setProfile: (name: string) => to("set_profile", { name }),
   models: () => to("op", { msg: { op: "models" } }),
+  /** Antseed route preview for this menu only, keyed by the seller's full model id. An older core may never reply. */
+  sellerCosts: (model: string, url: string) => {
+    const tid = current, req = ++asks;
+    return new Promise<SellerCosts | null>((resolve) => {
+      if (!inTauri) return resolve(null);
+      const off = on<{ req: number; costs: SellerCosts["costs"] | null; waits?: SellerCosts["waits"] | null }>("seller_costs", (m, from) => {
+        if (from === tid && m.req === req) end(m.costs && { costs: m.costs, waits: m.waits ?? {} });
+      });
+      const end = (costs: SellerCosts | null) => { clearTimeout(late); off.then((u) => u(), () => {}); resolve(costs); };
+      const late = setTimeout(() => end(null), 60_000); // (a gateway elsewhere: up to 13 s seen)
+      off.then(() => tell("op", { tid, msg: { op: "seller_costs", model, url, req } })).catch(() => end(null));
+    });
+  },
+  /** Told in steps, as they come: what was kept, the checks, how much each is used, the cache rates (null: none to be had, `error` why). Returns the stop; an older core never replies. */
+  sellerFacts: (model: string, url: string, say: (facts: SellerFacts | null, done: boolean, error?: string) => void) => {
+    const tid = current, req = ++asks;
+    if (!inTauri) { say(null, true); return () => {}; }
+    const off = on<{ req: number; facts: SellerFacts | null; done: boolean; error?: string }>("seller_facts", (m, from) => {
+      if (from === tid && m.req === req) { say(m.facts, m.done, m.error); if (m.done) end(); }
+    });
+    const end = () => { clearTimeout(late); off.then((u) => u(), () => {}); };
+    const late = setTimeout(() => { say(null, true); end(); }, 60_000);
+    off.then(() => tell("op", { tid, msg: { op: "seller_facts", model, url, req } })).catch(() => { say(null, true); end(); });
+    return end;
+  },
   /** one provider's model list again, or every one (free requests: the providers' lists alone) */
   refreshModelList: (provider?: string) => to("op", { msg: { op: "refresh_model_list", ...(provider ? { provider } : {}) } }),
   saveModelServer: (tid: string, req: number, server: { name: string; url: string; key?: string; model?: string; efforts?: string[] }) =>
-    invoke("op", { tid, msg: { op: "model_server", req, ...server } }),
-  removeModelServer: (tid: string, req: number, url: string) => invoke("op", { tid, msg: { op: "model_server", req, url, remove: true } }),
+    tell("op", { tid, msg: { op: "model_server", req, ...server } }),
+  removeModelServer: (tid: string, req: number, url: string) => tell("op", { tid, msg: { op: "model_server", req, url, remove: true } }),
   onModelServer: (cb: (m: ModelServerResult, tid: string) => void) => on<ModelServerResult>("model_server", cb),
   setModel: (c: ModelChoice, effort?: string) => to("op", { msg: { op: "model", model: c.model, url: c.url, key_env: c.key_env, effort } }),
   setEffort: (effort: string) => to("op", { msg: { op: "effort", effort } }),
@@ -698,11 +885,11 @@ export const core = {
   /** Each thread's session as its core sends it: a view carries the blocks from `from` on (the ones that changed), merged
    * here with that thread's blocks from before. */
   onView: (cb: (v: View, tid: string) => void) => {
-    const blocks = new Map<string, ViewBlock[]>(), calls = new Map<string, NonNullable<View["calls"]>>(), subs = new Map<string, Sub[]>();
+    const { blocks, calls, subs } = held;
     return on<View & { from?: number; calls_from?: number; subagents_from?: number }>("view", (p, tid) => {
       const old = blocks.get(tid) ?? [], from = p.from ?? 0, oldCalls = calls.get(tid) ?? [], callsFrom = p.calls_from ?? 0;
       const mergedSubs = mergeList(subs.get(tid) ?? [], p.subagents ?? [], p.subagents_from ?? 0);
-      if (from > old.length || callsFrom > oldCalls.length || !mergedSubs) { invoke("op", { tid, msg: { op: "full" } }); return; }
+      if (from > old.length || callsFrom > oldCalls.length || !mergedSubs) { tell("op", { tid, msg: { op: "full" } }).catch(() => {}); return; } // (one just closed may still have sent this)
       const merged = old.slice(0, from).concat(p.blocks), mergedCalls = oldCalls.slice(0, callsFrom).concat(p.calls ?? []);
       blocks.set(tid, merged);
       calls.set(tid, mergedCalls);

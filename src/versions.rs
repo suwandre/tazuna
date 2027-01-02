@@ -19,6 +19,84 @@ pub(crate) fn older(a: &str, b: &str) -> bool {
 /// GitHub's releases of tazuna, which CI builds per version tag (.github/workflows/release.yml, 2026-11-08): `tazuna
 /// upgrade` replaces the running binary with the newest, and a live session says once a day when one is out.
 const REPO: &str = "suwandre/tazuna";
+const CHECKSUMS_ASSET: &str = "SHA256SUMS.txt";
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let d = ring::digest::digest(&ring::digest::SHA256, bytes);
+    let mut out = String::with_capacity(d.as_ref().len() * 2);
+    for b in d.as_ref() {
+        use std::fmt::Write;
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
+/// Looks up the expected 64-char hex SHA-256 for `asset` in a `sha256sum`-format manifest.
+fn checksum_for<'a>(manifest: &'a str, asset: &str) -> Option<&'a str> {
+    for line in manifest.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        let hash = parts.next()?;
+        let name = parts.next()?.trim_start_matches('*').trim_start_matches("./");
+        if name == asset && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Some(hash);
+        }
+    }
+    None
+}
+
+/// Verifies `bytes` against `SHA256SUMS.txt` when present (or fails when `required` is set and the manifest is missing).
+fn verify_checksum(bytes: &[u8], asset: &str, manifest: Option<&str>, required: bool) -> anyhow::Result<()> {
+    let Some(text) = manifest else {
+        if required {
+            anyhow::bail!("release has no {CHECKSUMS_ASSET} (TAZUNA_REQUIRE_CHECKSUM is set)");
+        }
+        return Ok(());
+    };
+    let expected = checksum_for(text, asset)
+        .ok_or_else(|| anyhow::anyhow!("{CHECKSUMS_ASSET} has no valid entry for {asset}"))?;
+    let actual = sha256_hex(bytes);
+    anyhow::ensure!(
+        actual.eq_ignore_ascii_case(expected),
+        "checksum mismatch for {asset}: expected {expected}, got {actual}"
+    );
+    Ok(())
+}
+
+fn require_checksum_env() -> bool {
+    std::env::var_os("TAZUNA_REQUIRE_CHECKSUM").is_some_and(|v| !v.is_empty() && v != "0")
+}
+
+/// The public half of the key every release is signed with (.github/workflows/sign.yml), the same as the desktop's updater
+/// has (tauri.conf.json, `pubkey`), and the first version whose terminal archives carry a signature. A connection to GitHub
+/// says where a file came from; the signature says who built it, and for which system and version.
+const RELEASE_KEY: &str = "RWQSnU4L6GU3gxQ/U70TCJjFLMBEyqEAR8n46CTKnXuGPxwV/FXfhxST";
+const SIGNED_FROM: &str = "0.23.0";
+
+/// Whether an archive is the one CI signed for `version`: `sig` as Tauri's signer writes it (minisign's text in base64).
+fn signed(key: &str, bytes: &[u8], sig: &str, asset: &str, version: &str) -> Result<(), &'static str> {
+    let text = crate::browse::unbase64(sig.trim()).and_then(|b| String::from_utf8(b).ok()).ok_or("its signature cannot be read")?;
+    let sig = minisign_verify::Signature::decode(&text).map_err(|_| "its signature cannot be read")?;
+    minisign_verify::PublicKey::from_base64(key).and_then(|k| k.verify(bytes, &sig, false)).map_err(|_| "its signature does not match: the file is not what tazuna's release built")?;
+    let says = |what: String| sig.trusted_comment().split('\t').any(|n| n == what);
+    if says(format!("file:{asset}")) && says(format!("version:{version}")) { Ok(()) } else { Err("its signature is for another version or system") }
+}
+
+/// Refuses an archive that is not signed, but for the versions from before there were signatures (`tazuna rollback`).
+fn trusted(bytes: &[u8], sig: Option<&str>, asset: &str, version: &str) -> anyhow::Result<()> {
+    let why = match sig {
+        None if older(version, SIGNED_FROM) => return Ok(()),
+        None => "it has no signature",
+        Some(s) => match signed(RELEASE_KEY, bytes, s, asset, version) {
+            Ok(()) => return Ok(()),
+            Err(why) => why,
+        },
+    };
+    anyhow::bail!("tazuna {version} was not installed: {why}. The tazuna you have is as it was; please report this at https://github.com/{REPO}/issues")
+}
 
 /// This platform's release archive, as CI names it; None where CI builds none (build from source there).
 fn asset_name() -> Option<&'static str> {
@@ -62,7 +140,7 @@ fn github_get(url: &str, accept: &str, token: Option<&str>) -> anyhow::Result<ur
     let r = q.call()?;
     match r.status().as_u16() {
         200 => Ok(r),
-        404 => anyhow::bail!("no tazuna release yet ({url})"),
+        404 => Err(anyhow::Error::from(GithubStatus(404, url.to_string())).context(format!("no tazuna release yet ({url})"))),
         s => Err(GithubStatus(s, url.to_string()).into()),
     }
 }
@@ -72,6 +150,16 @@ fn latest_download_version<'a>(location: &'a str, asset: &str) -> Option<&'a str
     let (version, name) = location.strip_prefix(&prefix)?.split_once('/')?;
     (name == asset && version.split('.').count() == 3 && version.split('.').all(|n| n.bytes().all(|b| b.is_ascii_digit())
         && n.parse::<u64>().is_ok())).then_some(version)
+}
+
+
+/// A signature's text; None where the release has none.
+fn signature(url: &str, token: Option<&str>) -> anyhow::Result<Option<String>> {
+    match github_get(url, "application/octet-stream", token) {
+        Ok(mut r) => Ok(Some(r.body_mut().with_config().limit(8 << 10).read_to_string()?)),
+        Err(e) if matches!(e.downcast_ref::<GithubStatus>(), Some(GithubStatus(404, _))) => Ok(None),
+        Err(e) => Err(e.context("could not read the release's signature")),
+    }
 }
 
 fn latest_download(asset: &str) -> anyhow::Result<(String, String)> {
@@ -329,21 +417,39 @@ fn pick_back(current: &str, want: Option<&str>, previous: Option<&str>, list: &[
     list.iter().find(|r| r.1 && older(&r.0, current)).map(|r| r.0.clone()).ok_or_else(|| format!("there is no release older than {current} to go back to"))
 }
 
+/// If `exe` lives inside a package manager's managed tree, return its name and upgrade command so `tazuna upgrade` does
+/// not overwrite a file owned by Homebrew or WinGet unless `--force` is passed.
+fn managed_install(exe: &Path) -> Option<(&'static str, &'static str)> {
+    let norm = exe.to_string_lossy().replace('\\', "/");
+    let lower = norm.to_ascii_lowercase();
+    if lower.contains("/cellar/tazuna/") || lower.contains("/homebrew/opt/tazuna/") || lower.contains("/linuxbrew/") {
+        return Some(("Homebrew", "brew upgrade tazuna"));
+    }
+    if lower.contains("/microsoft/winget/packages/suwandre.tazuna") || lower.contains("/microsoft/winget/links/") {
+        return Some(("WinGet", "winget upgrade suwandre.tazuna"));
+    }
+    None
+}
+
 /// `tazuna upgrade [VERSION] [--wait] [--force]` (or `update`) and `tazuna rollback [VERSION]` (`back`): the newest
 /// release CI has finished for this platform, or VERSION, in place of this binary. While CI still builds the newest, the one before it comes, with a word that a
-/// newer one is on its way; `--wait` waits for that build instead. A source build (under a cargo target/ directory) is
-/// left alone unless --force: `git pull && cargo build --release` updates that one.
+/// newer one is on its way; `--wait` waits for that build instead. A source build (under a cargo target/ directory) or
+/// a Homebrew/WinGet install is left alone unless --force.
 pub fn upgrade_cli(args: &[String], back: bool) -> anyhow::Result<()> {
     use anyhow::Context;
     let ui = Ui::new();
     let current = env!("CARGO_PKG_VERSION");
     let want = args.iter().find(|a| !a.starts_with('-')).map(|v| v.trim_start_matches('v').to_string());
     let wait = args.iter().any(|a| a == "--wait");
+    let force = args.iter().any(|a| a == "--force");
     let asset = asset_name().with_context(|| format!("no tazuna build for {}-{}: build it from source", std::env::consts::OS, std::env::consts::ARCH))?;
     let exe = std::env::current_exe()?.canonicalize()?;
     let shown = exe.to_string_lossy().replace('\\', "/");
-    if (shown.contains("/target/release/") || shown.contains("/target/debug/")) && !args.iter().any(|a| a == "--force") {
+    if (shown.contains("/target/release/") || shown.contains("/target/debug/")) && !force {
         anyhow::bail!("this tazuna is a source build ({}): update it with `git pull && cargo build --release`, or `tazuna upgrade --force` to put a release there", exe.display());
+    }
+    if let Some((mgr, cmd)) = managed_install(&exe).filter(|_| !force) {
+        anyhow::bail!("this tazuna was installed with {mgr} ({}): update it with `{cmd}`, or `tazuna upgrade --force` to replace it in place", exe.display());
     }
     let token = github_token();
     let spin = ui.spin(if back { "Looking for the version to go back to…" } else { "Checking for a new tazuna…" });
@@ -357,9 +463,13 @@ pub fn upgrade_cli(args: &[String], back: bool) -> anyhow::Result<()> {
             return Ok(());
         }
         ui.line(&ui.paint("1", &format!("Upgrading tazuna {current} → {version}")));
+        let sums_url = format!("https://github.com/{REPO}/releases/download/v{version}/{CHECKSUMS_ASSET}");
+        let sums = github_get(&sums_url, "text/plain", None)
+            .ok()
+            .and_then(|mut r| r.body_mut().read_to_string().ok());
         let r = github_get(&url, "application/octet-stream", None)?;
         let size = r.headers().get("content-length").and_then(|h| h.to_str().ok()).and_then(|n| n.parse().ok()).unwrap_or(0);
-        install_archive(&ui, &exe, asset, &version, r, size)?;
+        install_archive(&ui, &exe, asset, &version, r, size, signature(&format!("{url}.sig"), None)?.as_deref(), sums.as_deref())?;
         ui.line(&format!("{} Upgraded to tazuna {version} {}", ui.paint("32", "✓"), ui.paint("2", &format!("({})", exe.display()))));
         record_upgrade(current, &version);
         return Ok(());
@@ -410,8 +520,12 @@ pub fn upgrade_cli(args: &[String], back: bool) -> anyhow::Result<()> {
         note = None;
     }
     let (url, size) = built(&release, asset).context("no archive")?;
+    let sums = built(&release, CHECKSUMS_ASSET)
+        .and_then(|(u, _)| github_get(&u, "application/octet-stream", token.as_deref()).ok())
+        .and_then(|mut r| r.body_mut().read_to_string().ok());
     let r = github_get(&url, "application/octet-stream", token.as_deref())?;
-    install_archive(&ui, &exe, asset, &version, r, size)?;
+    let sig = built(&release, &format!("{asset}.sig")).map_or(Ok(None), |(url, _)| signature(&url, token.as_deref()))?;
+    install_archive(&ui, &exe, asset, &version, r, size, sig.as_deref(), sums.as_deref())?;
     ui.line(&format!("{} {} {}", ui.paint("32", "✓"), if back { format!("Rolled back to tazuna {version}") } else { format!("Upgraded to tazuna {version}") },
         ui.paint("2", &format!("({})", exe.display()))));
     if back {
@@ -442,7 +556,7 @@ pub fn upgrade_cli(args: &[String], back: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn install_archive(ui: &Ui, exe: &Path, asset: &str, version: &str, mut r: ureq::http::Response<ureq::Body>, size: u64) -> anyhow::Result<()> {
+fn install_archive(ui: &Ui, exe: &Path, asset: &str, version: &str, mut r: ureq::http::Response<ureq::Body>, size: u64, sig: Option<&str>, checksums: Option<&str>) -> anyhow::Result<()> {
     use anyhow::Context;
     let mut reader = r.body_mut().with_config().limit(200 << 20).reader();
     let mut bytes = Vec::with_capacity(size as usize);
@@ -472,6 +586,9 @@ fn install_archive(ui: &Ui, exe: &Path, asset: &str, version: &str, mut r: ureq:
     if ui.tty {
         ui.line(&format!("{label}  {} 100%  {}", ui.paint("36", &"█".repeat(28)), mb(bytes.len() as u64)));
     }
+    // before a byte of it is unpacked or run
+    trusted(&bytes, sig, asset, version)?;
+    verify_checksum(&bytes, asset, checksums, require_checksum_env())?;
     let spin = ui.spin(&format!("Installing tazuna {version}…"));
     // unpacked beside the binary: the rename that swaps it in stays on one filesystem
     let dir = exe.parent().context("the binary's folder")?.join(format!(".tazuna-upgrade-{}", std::process::id()));
@@ -748,6 +865,37 @@ mod tests {
         assert!(super::older("0.1.75", "0.1.76") && !super::older("0.1.76", "0.1.76") && super::older("0.1.9", "0.1.10"));
     }
 
+    /// An archive is what CI signed for this system and this version, or it is not installed.
+    #[test]
+    fn an_archive_is_installed_only_with_its_own_signature() {
+        // made with a key of its own: `tauri signer sign --app-version 9.8.7` on "a small archive"
+        let (key, sig) = ("RWQdg4V3oCWFDdHY4zIIb45himKhZNUUKg1foH3BlUFLFJzZwn/nF8bf", "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRZGc0VjNvQ1dGRGYyMUdpdmdHQkJESWdRM2FmWnJ1cWFyVHA5RHZtR2FhSUh6V21EcVd1bnA2MS9hWUR0RFVQWkRZci94VGh6RlYxOXBwTzljbDUwTmloMm96eDgvd2c4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDc1NjkwCWZpbGU6dGF6dW5hLXg4Nl82NC11bmtub3duLWxpbnV4LWdudS50YXIuZ3oJdmVyc2lvbjo5LjguNwpOaFVTNE9LYVBva2V1VHdUb3NSYVJDMkdaVnZHVGxCM2pMZTY5U2JyR3RuRmxaS0RNUlJPQUpqVjdtVGszTHp6RFBGZVViY3J5QzA3N3VCTmxpNFFEdz09Cg==");
+        let (asset, bytes) = ("tazuna-x86_64-unknown-linux-gnu.tar.gz", b"a small archive".as_slice());
+        assert_eq!(signed(key, bytes, sig, asset, "9.8.7"), Ok(()));
+        assert_eq!(signed(key, bytes, &format!("{sig}\n"), asset, "9.8.7"), Ok(()));
+        for (key, bytes, sig, asset, version, what) in [
+            (key, b"a small Archive".as_slice(), sig, asset, "9.8.7", "another file"), (key, b"".as_slice(), sig, asset, "9.8.7", "an empty one"), (RELEASE_KEY, bytes, sig, asset, "9.8.7", "another key"),
+            (key, bytes, sig, asset, "9.9.0", "an old build as a new version"), (key, bytes, sig, "tazuna-aarch64-apple-darwin.tar.gz", "9.8.7", "another system's"),
+            (key, bytes, "", asset, "9.8.7", "nothing"), (key, bytes, "<html>", asset, "9.8.7", "a page"), (key, bytes, &sig[..200], asset, "9.8.7", "half a signature"),
+        ] {
+            assert!(signed(key, bytes, sig, asset, version).is_err(), "{what}");
+        }
+        // the version's own note cannot be written anew: it is signed with the file's signature
+        let text = String::from_utf8(crate::browse::unbase64(sig).unwrap()).unwrap().replace("9.8.7", "9.9.0");
+        assert!(signed(key, bytes, &crate::platform::base64(text.as_bytes()), asset, "9.9.0").is_err());
+        // without one: only the versions from before there were any
+        assert!(trusted(bytes, None, asset, "0.20.2").is_ok());
+        for v in [SIGNED_FROM, "0.99.0", "1.0.0"] {
+            assert!(trusted(bytes, None, asset, v).unwrap_err().to_string().contains("no signature"), "{v}");
+        }
+        assert!(trusted(bytes, Some(sig), asset, "0.20.2").is_err(), "one that is there has to be right");
+        // the desktop's updater and `tazuna upgrade` trust the same key
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../desktop/src-tauri/tauri.conf.json")).unwrap();
+        let text = String::from_utf8(crate::browse::unbase64(conf["plugins"]["updater"]["pubkey"].as_str().unwrap()).unwrap()).unwrap();
+        assert_eq!(text.lines().last(), Some(RELEASE_KEY));
+        assert_eq!(conf["plugins"]["updater"]["requireSignedVersion"], true);
+    }
+
     #[test]
     fn latest_download_redirect_must_name_a_cli_release_and_the_requested_asset() {
         let asset = "tazuna-aarch64-apple-darwin.tar.gz";
@@ -860,5 +1008,52 @@ mod tests {
         assert!(notices(None, None, &state, SystemTime::UNIX_EPOCH).iter().any(|n| n.starts_with("tazuna was rebuilt")));
         assert!(older("2.1.99", "2.1.292") && !older("2.1.318", "2.1.292") && !older("2.2.0", "2.1.292"));
         let _ = std::fs::remove_file(&state);
+    }
+
+    #[test]
+    fn verifies_release_sha256_checksums() {
+        let empty_sha = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        let abc_sha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert_eq!(sha256_hex(b""), empty_sha);
+        assert_eq!(sha256_hex(b"abc"), abc_sha);
+
+        let manifest = format!(
+            "# comment\n{empty_sha}  tazuna-x86_64-unknown-linux-gnu.tar.gz\n{abc_sha} *./tazuna-aarch64-apple-darwin.tar.gz\nnot-hex  bad.tar.gz\n"
+        );
+        assert_eq!(checksum_for(&manifest, "tazuna-x86_64-unknown-linux-gnu.tar.gz"), Some(empty_sha));
+        assert_eq!(checksum_for(&manifest, "tazuna-aarch64-apple-darwin.tar.gz"), Some(abc_sha));
+        assert_eq!(checksum_for(&manifest, "bad.tar.gz"), None);
+
+        assert!(verify_checksum(b"abc", "tazuna-aarch64-apple-darwin.tar.gz", Some(&manifest), true).is_ok());
+        assert!(verify_checksum(b"xyz", "tazuna-aarch64-apple-darwin.tar.gz", Some(&manifest), false).is_err());
+        assert!(verify_checksum(b"abc", "missing.tar.gz", Some(&manifest), false).is_err());
+        assert!(verify_checksum(b"abc", "tazuna-aarch64-apple-darwin.tar.gz", None, false).is_ok());
+        assert!(verify_checksum(b"abc", "tazuna-aarch64-apple-darwin.tar.gz", None, true).is_err());
+    }
+
+    #[test]
+    fn detects_homebrew_and_winget_managed_installs() {
+        assert_eq!(
+            managed_install(Path::new("/opt/homebrew/Cellar/tazuna/0.39.0/bin/tazuna")),
+            Some(("Homebrew", "brew upgrade tazuna"))
+        );
+        assert_eq!(
+            managed_install(Path::new("/usr/local/Cellar/tazuna/0.39.0/bin/tazuna")),
+            Some(("Homebrew", "brew upgrade tazuna"))
+        );
+        assert_eq!(
+            managed_install(Path::new("/home/linuxbrew/.linuxbrew/Cellar/tazuna/0.39.0/bin/tazuna")),
+            Some(("Homebrew", "brew upgrade tazuna"))
+        );
+        assert_eq!(
+            managed_install(Path::new(r"C:\Users\alice\AppData\Local\Microsoft\WinGet\Packages\suwandre.tazuna_Microsoft.Winget.Source_8wekyb3d8bbwe\tazuna.exe")),
+            Some(("WinGet", "winget upgrade suwandre.tazuna"))
+        );
+        assert_eq!(
+            managed_install(Path::new(r"C:\Users\alice\AppData\Local\Microsoft\WinGet\Links\tazuna.exe")),
+            Some(("WinGet", "winget upgrade suwandre.tazuna"))
+        );
+        assert_eq!(managed_install(Path::new("/usr/local/bin/tazuna")), None);
+        assert_eq!(managed_install(Path::new("/Users/alice/.local/bin/tazuna")), None);
     }
 }

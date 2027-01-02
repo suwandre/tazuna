@@ -13,8 +13,8 @@ const cores = (given) => {
   Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (X11; Linux x86_64) Chrome/140' });
   const HOME = '/Users/x', APP = '/Users/x/app', WT = '/Users/x/.tazuna/worktrees/app/wt-one';
   // how long each thing takes, a folder whose core cannot start, one that is not trusted, git's answers, messages set for later
-  const S = window.__S = { start: 60, read: 40, reply: 300, stop: 60, git: 300, fail: {}, untrusted: {}, answer: null, autos: [], choices: null, refuses: null, log: [], cores: {}, ...given };
-  if (!sessionStorage.on) { sessionStorage.on = 1; localStorage.setItem('tazuna.setup', '1'); localStorage.setItem('tazuna.projects', JSON.stringify([APP, WT])); }
+  const S = window.__S = { start: 60, read: 40, reply: 300, stop: 60, git: 300, fail: {}, untrusted: {}, unchecked: {}, answer: null, autos: [], choices: null, refuses: null, log: [], cores: {}, ...given };
+  if (!sessionStorage.on) { sessionStorage.on = 1; localStorage.setItem('tazuna.setup', '1'); localStorage.setItem('tazuna.sidebar', 'full'); localStorage.setItem('tazuna.projects', JSON.stringify([APP, WT])); }
   const sec = () => Math.floor(Date.now() / 1000), u = (i, c, o) => ({ input: i, cache_write: 0, cache_read: c, output: o }), clone = (x) => JSON.parse(JSON.stringify(x));
   const end = (ok, stopped = false) => ({ kind: 'done', ok, secs: 3, turns: 1, cost: 0.01, usage: u(300, 0, 40), stopped }), talk = (q, a) => [{ kind: 'prompt', text: q }, { kind: 'text', text: a, live: false }, end(true)];
   // what is on the disk: the conversations, and the mode each was left in (src/continuity.rs `keep_mode`)
@@ -27,7 +27,7 @@ const cores = (given) => {
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener(event, id) { T.h[event] = (T.h[event] || []).filter((x) => x !== id); } };
   const on = (c) => S.cores[c.tid] === c, say = (c, msg, ms = 5) => setTimeout(() => { if (on(c)) T.emit('tazuna-view', { tid: c.tid, msg }); }, ms), rest = (c) => ['Ready', 'Done'].includes(c.activity);
   const view = (c) => { if (on(c)) T.emit('tazuna-view', { tid: c.tid, msg: { type: 'view', from: 0, model: c.model, effort: 'high', cwd: c.cwd, profile: c.cwd === HOME ? 'chat' : 'repo', mode: c.mode, cost: 0.01, usage: u(300, 0, 40), turns: 1, context: 9000, context_window: 200000, changes: [], edit_points: [], calls: [],
-    blocks: c.blocks, activity: c.activity, session_id: c.session, limits: [36, 79], limits_at: sec(), limits_reset: sec() + 7200, balance: 1, untrusted: c.untrusted, asking: null, stopping: !!c.stopping, compact: true } }); };
+    blocks: c.blocks, activity: c.activity, session_id: c.session, limits: [36, 79], limits_at: sec(), limits_reset: sec() + 7200, balance: 1, untrusted: c.untrusted, unchecked: S.unchecked[c.cwd] ?? null, asking: null, stopping: !!c.stopping, compact: true } }); };
   const close = (c, ok, stopped, words) => { c.session ??= `new${++ids}`; c.blocks = [...c.blocks.filter((b) => !b.retry_at), ...(words ? [{ kind: 'text', text: words, live: false }] : []), end(ok, stopped)]; c.activity = 'Done'; c.stopping = false; saved[c.session] = { dir: c.cwd, blocks: c.blocks }; left[c.session] = c.mode; view(c); };
   const reply = (c, text) => { c.blocks = [...c.blocks, { kind: 'prompt', text }]; c.activity = 'Waiting'; view(c); const n = c.turn = (c.turn ?? 0) + 1;
     if (c.model === S.refuses) { setTimeout(() => { if (on(c) && c.turn === n) { c.session ??= `new${++ids}`; c.blocks = [...c.blocks, { kind: 'notice', text: 'OpenRouter is rate limiting this model: 2 tries failed', error: false, retry_at: Date.now() + 20000, tries: 2 }]; view(c); } }, 60); return; }
@@ -36,6 +36,7 @@ const cores = (given) => {
     const done = (more = {}) => say(c, { type: 'moved', ok: true, req: m.req, ...more }, 10);
     switch (m.op) {
       case 'resume': setTimeout(() => { const s = saved[m.id]; if (!on(c)) return; if (s) { Object.assign(c, { blocks: [...s.blocks], session: m.id, activity: 'Done', model: S.of?.[m.id] ?? c.model }); const was = left[m.id] || m.mode; if (m.mode != null && was && (was !== 'full' || m.mode === 'full')) c.mode = was; } T.emit('tazuna-view', { tid: c.tid, msg: { type: 'resumed', id: m.id } }); view(c); }, S.read); return;
+      case 'allow_checks': delete S.unchecked[c.cwd]; view(c); return;
       case 'mode': c.mode = m.mode; if (c.session) left[c.session] = m.mode; view(c); return;
       case 'model': c.model = m.model ?? c.model; if (S.slow) { c.till = Date.now() + S.slow; setTimeout(() => { view(c); models(c); }, S.slow); } else { view(c); models(c); } return;
       case 'retry': { const p = c.blocks.findLast((b) => b.kind === 'prompt'); c.blocks = c.blocks.slice(0, c.blocks.lastIndexOf(p)); reply(c, p.text); return; }
@@ -56,7 +57,7 @@ const cores = (given) => {
   const need = (tid) => { if (!S.cores[tid]) throw 'that conversation is not running'; return S.cores[tid]; };
   T.invoke = async (cmd, a = {}) => {
     if (cmd === 'plugin:event|listen') { (T.h[a.event] ??= []).push(a.handler); return a.handler; }
-    if (/^(start|stop|send|interrupt|trust|leave|plugin:window\|close)$/.test(cmd) || (cmd === 'op' && /^(resume|mode|model|retry|git)$/.test(a.msg.op))) S.log.push([cmd === 'op' ? a.msg.op : cmd, cmd === 'op' ? a.msg : cmd === 'send' ? { text: a.text, mode: S.cores[a.tid]?.mode, model: S.cores[a.tid]?.model } : a, a.tid]);
+    if (/^(start|stop|send|interrupt|trust|leave|plugin:window\|close)$/.test(cmd) || (cmd === 'op' && /^(resume|allow_checks|mode|model|retry|git)$/.test(a.msg.op))) S.log.push([cmd === 'op' ? a.msg.op : cmd, cmd === 'op' ? a.msg : cmd === 'send' ? { text: a.text, mode: S.cores[a.tid]?.mode, model: S.cores[a.tid]?.model } : a, a.tid]);
     switch (cmd) {
       case 'start': { delete S.cores[a.tid]; const cwd = a.cwd ?? HOME; await new Promise((r) => setTimeout(r, S.start)); if (S.fail[cwd]) throw S.fail[cwd];
         const c = S.cores[a.tid] = { tid: a.tid, cwd, mode: 'auto', model: a.savedModel?.model ?? 'claude-opus-5-5', session: null, blocks: [], activity: 'Ready', untrusted: S.untrusted[cwd] ?? null }; setTimeout(() => view(c), 5); if (S.autos.length) say(c, { type: 'automations', list: S.autos, closed: null }, 12); return cwd; }
@@ -84,8 +85,8 @@ async function open(browser, given = {}, { w = 1440, h = 900 } = {}) {
   await box.waitFor(); await until(() => p.locator('aside a').count()); await wait(250);
   const row = (s) => p.locator('aside[aria-label=Conversations] a', { hasText: s }).first(), pill = p.locator('button[title^="Permission mode"]').first();
   const t = { p, box, wait, until, row, k: p.keyboard, flat, core: (f, a) => p.evaluate(f, a), text: async () => flat(await p.locator('main').innerText()),
-    // (the start page names the last conversations too: which one is on screen, its header says)
-    title: async () => flat(await p.locator('main > header').innerText()),
+    // (the start page names the last conversations too: which one is on screen, its header says, out of sight under Review too)
+    title: async () => flat(await p.locator('main > header').evaluate((h) => h.innerText || h.textContent)),
     log: (what) => p.evaluate((what) => window.__S.log.filter((x) => x[0] === what).map((x) => x[1]), what), sent: async () => (await t.log('send')).map((m) => m.text),
     // to one of the list, until its messages are there; a message; a mode, and the one the pill says
     to: async (s) => { await row(s).click(); await until(() => p.evaluate((s) => Object.values(window.__S.cores).some((c) => c.blocks.some((b) => b.text === s)), s)); await until(() => pill.count()); await wait(150); }, send: async (s) => { await box.fill(s); await box.press('Enter'); await wait(60); },
@@ -138,6 +139,14 @@ const parts = {
     same('not under a reply', await trust.isDisabled(), true); await t.until(async () => /Answer to “add/.test(await t.text())); await trust.click(); await t.wait(700); check('what was said is still there', /add a login page.*Answer to “add/.test(await t.text()) && !(await trust.count()), await t.text());
     await t.send('now style it'); await t.wait(150); same('it goes on, in the same mode', [(await t.log('resume')).length, (await t.log('send')).at(-1)], [1, { text: 'now style it', mode: 'plan', model: 'claude-opus-5-5' }]); await t.done();
     const v = await open(b, { untrusted: { '/Users/x/app': 'hooks' } }); await v.p.locator('aside button[title="~/app"]').click(); await v.wait(500); await v.mode('Plan'); await v.p.getByRole('button', { name: 'Trust folder' }).click(); await v.wait(500); await v.send('begin'); await v.wait(150); same('nothing said yet: the mode picked stays', (await v.log('send')).at(-1)?.mode, 'plan'); await v.done();
+  },
+  // a folder tazuna is new in: its checks wait, said once and quietly; a yes is told to the core and starts nothing again
+  async checks(b) {
+    const APP = '/Users/x/app', WAITS = { [APP]: 'npm run typecheck, npm test' }, go = async (given) => { const t = await open(b, given); await t.p.locator('aside button[title="~/app"]').click(); await t.wait(500); return [t, t.p.getByRole('button', { name: 'Allow checks' })]; };
+    const [t, allow] = await go({ unchecked: WAITS }); check('it says what waits', /new in this folder.*\(npm run typecheck, npm test\)/.test(await t.text()), await t.text()); if (process.env.SHOT) await t.p.screenshot({ path: `${process.env.SHOT}-${engine}.png` });
+    const starts = (await t.log('start')).length; await allow.click(); await t.wait(150); same('allowed: gone, told once, nothing started again', [await allow.count(), (await t.log('allow_checks')).length, (await t.log('start')).length - starts], [0, 1, 0]); await t.done();
+    const [v, later] = await go({ unchecked: WAITS }); await v.p.getByRole('button', { name: 'Not now' }).click(); await v.wait(100); same('not now: gone, nothing told', [await later.count(), (await v.log('allow_checks')).length], [0, 0]); await v.send('hello'); await v.until(async () => /Answer to “hello/.test(await v.text())); same('and it stays away', await later.count(), 0); await v.done();
+    const [u, both] = await go({ unchecked: WAITS, untrusted: { [APP]: 'hooks' } }); same('trust is the larger question, and the only one', [await both.count(), await u.p.getByRole('button', { name: 'Trust folder' }).count()], [0, 1]); await u.done();
   },
   // a snackbar keeps over what stands above the message box: "Claude Code … is out" lay on the notice that names the folder
   // whose settings run code (review 56)

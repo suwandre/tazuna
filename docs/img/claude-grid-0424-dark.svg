@@ -2,7 +2,7 @@
 <defs><linearGradient id="g-hi" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6aa8f5"/><stop offset="1" stop-color="#3987e5"/></linearGradient><linearGradient id="g-lo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#656d79"/><stop offset="1" stop-color="#545d68"/></linearGradient></defs>
 <text x="2.0" y="22.0" font-size="18" font-weight="700" text-anchor="start" fill="#f0f6fc">The Claude path against Claude Code</text>
 <text x="2.0" y="44.0" font-size="12.5" font-weight="400" text-anchor="start" fill="#9198a1">tazuna 0.4.24 and Claude Code on the same model and effort, three runs a task and side (2026-12-18/19):</text>
-<text x="2.0" y="61.0" font-size="12.5" font-weight="400" text-anchor="start" fill="#9198a1">eight work-shape tasks and six merged Go PRs. Same quality, lower cost; all 408 shape tests passed on both sides.</text>
+<text x="2.0" y="61.0" font-size="12.5" font-weight="400" text-anchor="start" fill="#9198a1">eight work-shape tasks and six merged Go PRs. Judge means within 0.75, lower cost; all 408 shape tests passed on both sides.</text>
 <rect x="652.6" y="11" width="12" height="12" rx="3" fill="url(#g-lo)"/>
 <text x="669.6" y="21.5" font-size="12" font-weight="400" text-anchor="start" fill="#9198a1">Claude Code</text>
 <rect x="584.2" y="11" width="12" height="12" rx="3" fill="url(#g-hi)"/>

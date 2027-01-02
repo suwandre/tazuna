@@ -106,7 +106,13 @@ if (navigator.userAgent.includes("Mac")) addEventListener("DOMContentLoaded", ()
 let tour = false; type Find = HTMLElement | null | undefined;
 const $ = (s: string) => document.querySelector<HTMLElement>(s), named = (s: string, re: RegExp) => [...document.querySelectorAll<HTMLElement>(s)].filter((e) => (re.test(e.title) || re.test(e.textContent!)) && e.offsetParent).at(-1), press = async (e: Find, ms = 60) => { e?.click(); await later(ms); }, esc = () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 const until = async (f: () => Find, ms = 3000) => { for (const end = Date.now() + ms; Date.now() < end; await later(30)) { const v = f(); if (v) return v; } }, row = (re: RegExp) => named("aside a[title]", re), over = () => $("[role=dialog]:not(.tz-out), [role=menu]"), back2 = () => named("button", /^(Back to the )?conversation/i), panel = () => named("button", /^Close the work panel/), side = () => $("[data-side]");
-const home = async () => { for (let i = 0; i < 4 && (over() || back2()); i++) { esc(); await later(90); } const r = row(/^The retry test/); if (r && r.getAttribute("aria-current") == null) await press(r); await until(() => named("button", /^Review$/)); };
+/** To a conversation by its row. The slim sidebar has its rows in a list of its own, opened for it and shut again. */
+const all = () => named("aside button", /^All conversations/), to = async (re: RegExp) => {
+  const shut = !row(re) && !!all(); if (shut) await press(all());
+  const r = await until(() => row(re), 1500); if (r && r.getAttribute("aria-current") == null) await press(r);
+  if (shut && $("aside[data-slim][data-open]")) await press(all());
+};
+const home = async () => { for (let i = 0; i < 4 && (over() || back2()); i++) { esc(); await later(90); } if (back2() || !/^The retry test/.test($("main > header h1")?.textContent ?? "")) await to(/^The retry test/); await until(() => named("button", /^Review$/)); };
 const WAYS: Record<string, () => Promise<unknown>> = {
   talk: async () => { await home(); if (side()) await press(named("[data-side] button", /^Close the side chat/)); await press(named("button", /^Close$/)); if (!panel()) await press(named("button", /^Open the work panel/)); },
   side: async () => { await home(); if (!side()) { tour = true; await press(named("button", /^Side chat/)); } },
@@ -121,5 +127,5 @@ here.tazuna = {
   go: (way: string) => { const me = ++last; going++; return (line = line.then(() => (me === last ? WAYS[way]() : null)).catch(() => {}).then(() => later(300)).then(() => { going--; })); },
   look: (look: string) => { localStorage.setItem("tazuna.theme", look); document.documentElement.classList.toggle("dark", look === "dark"); dispatchEvent(new Event("tz-looks")); }, moved: null,
   /** The window is up: one conversation waits for an answer, the recorded one is open. */
-  ready: (async () => { await until(() => row(/^Bump/), 9000); await press(row(/^Bump/)); await until(() => named("button", /^Allow/)); await WAYS.talk(); await later(500); })(),
+  ready: (async () => { await until(() => row(/^Bump/) ?? all(), 9000); await to(/^Bump/); await until(() => named("button", /^Allow/)); await WAYS.talk(); await later(500); })(),
 };

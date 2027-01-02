@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- the Mac shows this when it asks; without it the app would be ended at the first try (components/Dictate.tsx) -->
+  <key>NSMicrophoneUsageDescription</key>
+  <string>To speak a message instead of typing it. tazuna listens only while you do.</string>
+</dict>
+</plist>

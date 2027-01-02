@@ -1,20 +1,30 @@
-import { ArrowUp, Check, ChevronDown, Clock, FileText, FolderOpen, Gauge, GitBranch, LoaderCircle, MessageCircle, Paperclip, Plus, Shield, Square, SquareMousePointer, Store, X, Zap } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Clock, FileText, FolderOpen, Gauge, GitBranch, Images, LoaderCircle, MessageCircle, MessageCircleOff, Mic, Music, Paperclip, Plus, Shield, Square, SquareMousePointer, Store, Video, X, Zap } from "lucide-react";
 import type { Picked } from "../lib/onpage";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ask as askFor, chatsIn, ChatsCtx, idsIn, idText, openEarlier, useAsked, type ChatRef } from "../lib/chats";
+import { edited, shown, snapped, toShown, toText, type Piece, type Shown } from "../lib/chatbox";
+import { OnCtx } from "../lib/computers";
+import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { DRAFT, attachSaved, attachTo, boxFor, draftFiles, draftFrom, joined, keep, moveDraft, saveDraftFiles, saveDraftFrom, typed, useSaving } from "../lib/drafts";
 import { undoHistory, type Snap } from "../lib/undo";
-import { composed, quotePath, type Earlier, type ModelChoice, type Models, type Seller, type SendDraft, type View } from "../lib/tazuna";
+import { composed, core, quotePath, type Earlier, type ModelChoice, type Models, type SendDraft } from "../lib/tazuna";
 import { timeSaid, type When } from "../lib/automations";
-import { short } from "../lib/fromView";
 import { boxGlide } from "../lib/glide";
-import { useCold } from "../lib/live";
-import { IMAGE_FILE, capital, generated, keysOf, modelLabel, onMac, type Session } from "../lib/types";
+import { coldSaid, useCold, type Cache } from "../lib/live";
+import { IMAGE_FILE, SOUND_FILE, capital, generated, keysOf, modelLabel, onMac, type Session } from "../lib/types";
 import { Guard, Slot, slots, useSlots } from "../lib/slots";
 import { toast } from "../lib/toast";
 import { EffortMenu, Menu, ModelPicker, PickerFailed, usePlace } from "./ModelPicker";
-import { Parts, Sep } from "./Sep";
+import { Sellers } from "./Sellers";
+import { Sep } from "./Sep";
+import { Branches, type BranchPlace } from "./Branches";
+import { Part } from "./Stopped";
 import { cutWord, KeyHints, MenuRule, menuItem, menuRow, word, wordAt } from "./Controls";
+import { Dictation, Heard } from "./Dictate";
+import { recorder, spoken } from "../lib/mic";
+import { directAbout, directOf, jobOf, JobsCtx, modelOf, noteOf, stuck, WRITE_IT, type JobModel, type MakeId, type Making } from "../lib/making";
+import { DIRECT, MakeSentence, toMake, type Direct } from "./MakeSentence";
 import { Viewer } from "./Pictures";
+import { Sight } from "./Sight";
 
 /** What the controls under the message box get (the `composer.pills` spot's props): the session, the catalog and the
  * calls they make, and `attach` to put file paths into the box. */
@@ -24,7 +34,9 @@ export type Where = { label: string; folder: boolean; choices: { label: string; 
   path?: string | null;
   /** the branch the folder is on, where it is a repository */
   branch?: string | null;
-  pick: (path: string | null) => void; pickFolder: () => void;
+  /** every branch of its repository, to work on or to start from */
+  branches?: BranchPlace;
+  pick: (path: string | null) => void; pickFolder?: () => void;
   /** a new conversation in a worktree of the project chosen (the palette's action, under the project: design review 14) */
   worktree?: () => void };
 
@@ -40,8 +52,11 @@ export type ComposerBag = {
   /** a model whose provider has no key: Settings on that provider */
   onAddKey?: (provider: string) => void;
   onPickEffort?: (e: string) => void; onMode?: (mode: string) => void; onPickFiles?: () => Promise<string[]>; attach: (paths: string[]) => void;
-  /** counts the `/model` (or `/effort`) asks: the model picker opens at each new one */
-  picker?: number;
+  /** counts the `/model` (or `/effort`) asks: the model picker opens at each new one, `pickerAt` a job's models */
+  picker?: number; pickerAt?: MakeId | null;
+  /** speak the message instead of typing it (none: nobody records here) */ onSpeak?: () => void;
+  /** the model for making things that what is written goes to, in place of the one you talk to (null: none) */
+  making?: { job: MakeId; m: JobModel } | null; onMaking?: (m: Making | null) => void;
   /** the palette's "Try on several models…", the model picker's last row in a project (design review 14) */
   onBestOf?: (models?: ModelChoice[]) => void;
   /** what is in the box, sent later: at a time, or on the automations page to pick one (`null`) or to repeat it ("repeat").
@@ -56,14 +71,16 @@ type Props = {
    * never answer it, design review 13) */
   asking?: boolean;
   session: Session; threadCost: number; busy?: boolean;
+  /** Claude waits until the plan has room again: what is typed goes then */
+  paused?: boolean;
   /** your Stop went and the reply has not ended yet: Stop says so (a click again stops it at once) */
   stopping?: boolean; sendBlocked?: boolean; onSend?: (text: string, draft: SendDraft) => void; onStop?: () => void;
   /** the box's message at a time of its own (`later` of the bag); `resetAt`: when the plan's 5 hours start anew */
   onLater?: (text: string, when: When | null | "repeat") => void; resetAt?: number;
   /** ⌘↩ during a reply: stop it and send this message at once, instead of after it */
   onSendNow?: (text: string, draft: SendDraft) => void;
-  /** Claude's cache (the view's `cache`): once cold, the placeholder says what the next message re-reads, as the terminal's */
-  cache?: View["cache"];
+  /** the cache (lib/live.ts `cacheOf`): once cold, the placeholder says what the next message re-reads, as the terminal's */
+  cache?: Cache | null;
   /** a new conversation: where it runs (a chat or a project), changed from the box */
   where?: Where;
   /** a plain chat (no project) */
@@ -98,8 +115,9 @@ type Props = {
   /** where the box's text is kept (the conversation's id, or "new" before it has one, wherever it is to go): it comes back after a
    * restart, and goes along when the conversation gets its id */
   draftKey?: string;
-  /** the window's own commands (`/mcp`, `/model`…): what each does, and what runs when one is taken or sent alone */
-  commands?: Record<string, [about: string, run: () => void]>;
+  /** the window's own commands (`/mcp`, `/model`…): what each does, and what runs when one is taken or sent alone, or with
+   * words after it where it is one of `WITH_WORDS` */
+  commands?: Record<string, [about: string, run: (words?: string) => void]>;
   onBestOf?: (models?: ModelChoice[]) => void;
   /** the project's earlier conversations, newest first, for `@`: one picked goes with the message as a summary (core
    * recap.rs); `ago` says when it was last used */
@@ -122,10 +140,20 @@ const pushHistory = (prompt: string) => {
 };
 
 export type Completions = { commands: [string, string][]; files: string[] };
+const MAKING = "tazuna.making.";
 // the window's own commands, there before (and without) the core's list
-const FIRST = ["/model", "/compact", "/review", "/mcp", "/agent", "/create"];
-const OWN: [string, string][] = [["/create", "Make a command, skill, tool, panel or plugin"], ["/agent", "Send to the coding agent, past the chat router"]];
+const FIRST = ["/model", "/compact", "/build", "/review", "/image", "/mcp", "/agent", "/create"];
+const OWN: [string, string][] = [["/create", "Make a command, skill, tool, panel or plugin"], ["/build", "Carry out a big job: a plan, the base, then subagents for the parts"], ["/agent", "Send to the coding agent, past the chat router"]];
 const IMAGE = IMAGE_FILE;
+// the terminal takes words after these. Here each opens its page or menu, words or not: with them the line went on to the
+// model as a message, a key after `/login` too. A switch and its value (`/subagents auto`, `/firecrawl off`) goes to the core,
+// which carries it out (src/switches.rs); any other name with words after it may be a command of the project's
+const WITH_WORDS = ["model", "effort", "login", "mcp", "data", "hook", "resume"];
+/** The window's command a line in the box is, and the words after it. */
+export function windowCommand(line: string, mine: Record<string, unknown>): { name: string; words: string } | null {
+  const m = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(line.trim()), name = m?.[1] ?? "", words = m?.[2] ?? "";
+  return Object.hasOwn(mine, name) && (!words || WITH_WORDS.includes(name)) ? { name, words } : null;
+}
 /** `earlier`: an earlier conversation, taken as the message's chip (its `@` word goes) */
 type Pick = { text: string; label: string; about: string; earlier?: Earlier };
 const CONVS = 5;
@@ -167,6 +195,9 @@ export const MODES: [string, string, string][] = [
   ["full", "never asks", "never asks"],
 ];
 
+/** The ones to choose here: a conversation on another computer is let go of every question only there. */
+const useModes = () => (useContext(OnCtx) ? MODES.filter(([m]) => m !== "full") : MODES);
+
 /** A copied file as one a message can name. An image the models take is saved from its contents; one they do not (HEIC, TIFF)
  * as the PNG this engine makes of it, where it can (they were saved under .png as they were, and refused); anything else
  * goes by its own path, `copied` (each taken once: two files can share a name). */
@@ -195,13 +226,29 @@ async function png(f: File): Promise<File> {
 // The same controls are the words of the start page's sentence (`word`, Controls.tsx)
 const pill = "tz-pill inline-flex flex-none items-center gap-1.5 whitespace-nowrap rounded-full border border-transparent px-2 py-[3px] text-[12px] text-ink-2 enabled:hover:bg-transparent enabled:hover:text-ink disabled:cursor-default disabled:text-faint";
 
-export function Composer({ session, where, chat, noModel, busy, stopping, sendBlocked, onSend, onSendNow, onStop, cache, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, onPasteImage, onPasteClipboardImage, onCopiedFiles, onDrop, draft, above, below, numbers, numbersTop, draftKey, complete, onComplete, onImage, onBestOf, onLater, resetAt, earlier, picks, onUnpick, commands = {}, readOnly = false, asking = false }: Props) {
+export function Composer({ session, where, chat, noModel, busy, paused, stopping, sendBlocked, onSend, onSendNow, onStop, cache, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, onPasteImage, onPasteClipboardImage, onCopiedFiles, onDrop, draft, above, below, numbers, numbersTop, draftKey, complete, onComplete, onImage, onBestOf, onLater, resetAt, earlier, picks, onUnpick, commands = {}, readOnly = false, asking = false }: Props) {
   const [text, setText] = useState(() => (draftKey && localStorage.getItem(DRAFT + draftKey)) || "");
   // attachments are chips over the text, with a thumbnail for an image (until desktop 0.1.87 their paths were typed into
   // the message, and a screenshot was a line of path)
   const [files, setFiles] = useState<string[]>(() => draftKey ? draftFiles(draftKey) : []);
   // the earlier conversation the message continues from (`@`, "Continue from…"): a chip over the text (persisted with draft)
   const [from, setFrom] = useState<Earlier | null>(() => draftKey ? draftFrom(draftKey) : null);
+  // a chat the message names by its ID is its title in the box, in one piece (lib/chatbox.ts); `text` keeps the ID
+  // (in a chat of another computer they stand as written: the agent there has that computer's chats, not these)
+  const chats = useContext(ChatsCtx), { none } = useAsked(), there = useContext(OnCtx), known = there ? NO_CHATS : chats, view = useMemo(() => shown(text, known, none), [text, known, none]);
+  const notThere = useMemo(() => (there ? chatsIn(text, chats).filter((x) => x.chat).map((x) => x.handle) : []), [text, there, chats]);
+  // the lists have the newest: any other is asked for once you rest
+  useEffect(() => {
+    if (there || text.length > 200_000) return;
+    const ids = idsIn(text).filter((id) => !known.has(id));
+    if (!ids.length) return;
+    const t = setTimeout(() => askFor(ids, true), 200);
+    return () => clearTimeout(t);
+  }, [text, there, known]);
+  const names = useRef(new Map<string, string>());
+  for (const p of view.pieces) names.current.set(p.label, p.chat.handle);
+  // the selection in the box's words; one chat's name selected alone has a card over it
+  const [range, setRange] = useState<[number, number]>([0, 0]), [, nudge] = useState(0), under = useRef<HTMLDivElement>(null), about = useRef<HTMLDivElement>(null);
   // visual drag-over affordance when files are dragged over the composer
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
@@ -213,11 +260,28 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
   const [caret, setCaret] = useState(text.length), [sel, setSel] = useState(0), [shut, setShut] = useState(!!text), [away, setAway] = useState(false);
   // the box's own: `/model` and `/effort` open the model pill's picker (the effort levels are at its top)
   const [picker, setPicker] = useState(0);
-  const ask = () => setPicker((n) => n + 1);
+  const [pickerAt, setPickerAt] = useState<MakeId | null>(null), ask = () => { setPickerAt(null); setPicker((n) => n + 1); };
   // "Choose another model" from a refused send or a call being tried again (App, the transcript): the same picker
   useEffect(() => { window.addEventListener(PICK_MODEL, ask); return () => window.removeEventListener(PICK_MODEL, ask); }, []);
-  const mine: Record<string, [string, () => void]> = onPickModel ? { model: ["Pick the model and its effort", ask], effort: ["The model's effort level", ask], ...commands } : commands;
-  const extra = useMemo(() => Object.entries(mine).map(([n, [about]]) => [`/${n}`, about] as [string, string]), [commands, !!onPickModel]);
+  const mine: Record<string, [string, (words?: string) => void]> = onPickModel ? { model: ["Pick the model and its effort", ask], effort: ["The model's effort level", ask], ...commands } : commands;
+  // (what a model for one job makes straight from the box: lib/making.ts)
+  const jobs = useContext(JobsCtx), typed_ = jobs && !there ? directOf(text) : null, typedJob = typed_ && jobOf(jobs, typed_.job) ? typed_ : null, [how, setHow] = useState<Direct>(DIRECT);
+  // or a model for it was picked as the box's own: no command then, all that is written is for it, until the one you talk to is
+  // picked again. Kept with the conversation: what was picked never goes back by itself
+  const [picked, setPicked] = useState<Making | null>(() => { try { return draftKey ? JSON.parse(localStorage.getItem(MAKING + draftKey) ?? "null") : null; } catch { return null; } }), pickedAt = useRef(draftKey);
+  useEffect(() => {
+    if (pickedAt.current && pickedAt.current !== draftKey) localStorage.removeItem(MAKING + pickedAt.current);
+    pickedAt.current = draftKey;
+    if (draftKey) { if (picked) keep(MAKING + draftKey, JSON.stringify(picked)); else localStorage.removeItem(MAKING + draftKey); }
+  }, [picked, draftKey]);
+  const modelIn = (job: MakeId, id: string | null) => jobOf(jobs, job)?.models.find((m) => m.id === id);
+  // ("/transcribe": a recording written down, for you alone)
+  const note = jobs && !there && jobOf(jobs, "write") ? noteOf(text) : null, noted = note ? [note] : note == null ? [] : files.filter((f) => SOUND_FILE.test(f));
+  const making = useMemo(() => { const m = picked && !there && modelIn(picked.job, picked.model); return m ? { job: picked.job, m } : null; }, [picked, jobs, there]);
+  const direct = typedJob ?? (making && !text.startsWith("/") ? { job: making.job, words: text.trim() } : null);
+  const maker = !direct ? undefined : typedJob ? modelIn(direct.job, how.model) ?? modelOf(jobOf(jobs, direct.job)) : making!.m;
+  const onMaking = (m: Making | null) => { if (m && typedJob?.job === m.job) return setHow({ ...how, model: m.model }); if (m && typedJob) setText(typedJob.words); setPicked(m); };
+  const extra = useMemo(() => [...Object.entries(mine).map(([n, [about]]) => [`/${n}`, about] as [string, string]), ...(there ? [] : directAbout(jobs))], [commands, !!onPickModel, jobs?.list.map((j) => j.id).join(), !!there]);
   const found = useMemo(() => (shut || away || readOnly ? null : completions(text, caret, complete, extra, earlier)), [text, caret, complete, shut, away, extra, readOnly, earlier]);
   // show explicit "No command/file matches" when a `/` or `@` token has zero matches (matching CLI)
   const tokenWord = useMemo(() => {
@@ -229,14 +293,25 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
   const asked = useRef(false);
   // asked for at the first `/` or `@` of each message: a conversation's commands are known once its first turn ran
   useEffect(() => { if (!text) asked.current = false; else if (!asked.current && /(^\/|(^|\s)@)/.test(text)) { asked.current = true; onComplete?.(); } }, [text]);
-  // a window command runs when taken: it opens a panel, and has nothing to type after it
-  const run = (cmd: string) => { const name = cmd.startsWith("/") ? cmd.slice(1) : ""; if (!Object.hasOwn(mine, name)) return false; setText(""); put(0); mine[name][1](); return true; };
+  // a window command runs when taken: it opens a panel. Words after it stay in the box, for a field there or to be read again
+  // (the search takes them along)
+  const run = (cmd: string) => {
+    const c = windowCommand(cmd, mine);
+    if (!c) return false;
+    if (!c.words || c.name === "resume") { setText(""); put(0); }
+    mine[c.name][1](c.words || undefined);
+    return true;
+  };
   // the box's own undo (lib/undo.ts): every change of its words, its files and its conversation chip
   const [steps] = useState(() => undoHistory({ text, files, from, at: text.length })), composing = useRef(false);
   const back = (s: Snap | null) => { if (!s) return; setText(s.text); setFiles(s.files); setFrom(s.from); setShut(true); histIdx.current = null; put(s.at); };
   // where the caret goes once a text set from here is in the box (`useLayoutEffect` below)
   const caretTo = useRef<number | null>(null);
   const put = (at: number) => { setCaret(at); caretTo.current = at; };
+  const held = away || readOnly ? undefined : view.pieces.find((p) => p.from === range[0] && p.to === range[1]);
+  const takeOut = (p: Piece) => { const a = text.slice(0, p.a), b = text.slice(p.b); setText(a + (/(^|\s)$/.test(a) ? b.replace(/^[ \t]/, "") : b)); put(p.a); box.current?.focus(); };
+  /** The chat's name under the pointer. */
+  const nameAt = (x: number, y: number) => { const all = [...(under.current?.querySelectorAll<HTMLElement>("[data-chat]") ?? [])], i = all.findIndex((s) => [...s.getClientRects()].some((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)); return i < 0 ? null : { el: all[i], piece: view.pieces[i] }; };
   const take = (p: Pick) => {
     const el = box.current;
     if (!el || !menu) return;
@@ -259,11 +334,18 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
     const el = box.current, m = mirror.current;
     if (!el || !m) return;
     m.style.width = `${el.clientWidth}px`;
-    m.value = el.value;
+    // (the cold cache's words are to be read whole: a narrow box takes two lines for them)
+    m.value = el.value || el.dataset.hint || "";
     const h = `${Math.min(m.scrollHeight, Math.round(window.innerHeight * 0.4))}px`;
     if (el.style.height !== h) el.style.height = h;
+    beside();
   }, []);
-  useLayoutEffect(resize, [text, resize]);
+  // what is drawn behind the words lies as they do (a scrollbar beside them makes them narrower)
+  const beside = () => { const el = box.current, u = under.current; if (!el || !u) return; u.style.top = `${el.offsetTop}px`; u.style.width = `${el.clientWidth}px`; u.style.height = `${el.clientHeight}px`; u.scrollTop = el.scrollTop; };
+  const cold = useCold(cache), hint = cold && !busy && !readOnly ? coldSaid(cache) ?? undefined : undefined;
+  useLayoutEffect(resize, [view.value, hint, resize]);
+  // the words changed without an edit (a chat's title came or changed): the caret stays where it was
+  useLayoutEffect(() => { const el = box.current!, at = toShown(view, caret); if (caretTo.current == null && el === document.activeElement && el.selectionStart === el.selectionEnd && el.selectionStart !== at) el.setSelectionRange(at, at); }, [view.value]);
   /** The caret's line, from the top of the box's text (measured on the twin). */
   const lineAt = (at: number) => {
     const el = box.current!, m = mirror.current!, look = getComputedStyle(el);
@@ -284,8 +366,9 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
     const l = lineAt(at);
     if (l.top < el.scrollTop) el.scrollTop = l.top; else if (l.bottom > el.scrollTop + el.clientHeight) el.scrollTop = at === el.value.length ? el.scrollHeight : l.bottom - el.clientHeight;
   };
-  useLayoutEffect(() => reveal(text.length), []);
-  useLayoutEffect(() => { if (caretTo.current == null) return; reveal(caretTo.current); caretTo.current = null; });
+  useLayoutEffect(() => reveal(view.value.length), []);
+  useLayoutEffect(() => { if (caretTo.current == null) return; reveal(toShown(view, caretTo.current)); caretTo.current = null; });
+  useLayoutEffect(beside);
   // Undo and Redo of the Edit menu, which reach the box as edits of the browser's own: several at once for one press, where
   // macOS took a few of them as one (two steps went back, review 30)
   useEffect(() => {
@@ -367,7 +450,8 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
     }, (over) => setDragging(over && !covered()));
     return () => { off.then((f) => f()); };
   }, [onDrop]);
-  const nextMode = useCallback(() => { const i = MODES.findIndex(([m]) => m === session.mode); onMode?.(MODES[(i + 1) % MODES.length][0]); }, [session.mode, onMode]);
+  const modes = useModes();
+  const nextMode = useCallback(() => { const i = modes.findIndex(([m]) => m === session.mode); onMode?.(modes[(i + 1) % modes.length][0]); }, [session.mode, onMode, modes]);
   // ⌘⇧M (Ctrl+Shift+M) cycles permission mode consistently regardless of where the numbers strip sits
   useEffect(() => {
     if (readOnly || !onMode || asking) return;
@@ -380,7 +464,8 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [readOnly, onMode, asking, nextMode]);
-  const bag: ComposerBag = { readOnly, where, chat, noModel, session, busy, sendBlocked, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, attach: (p) => { attachTo(kept, p); box.current?.focus(); }, picker, onBestOf,
+  const [speaks, setSpeaks] = useState(false);
+  const bag: ComposerBag = { onSpeak: recorder() && !readOnly && !there ? () => setSpeaks(true) : undefined, making, onMaking: jobs && !there ? onMaking : undefined, pickerAt, readOnly, where, chat, noModel, session, busy, sendBlocked, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, attach: (p) => { attachTo(kept, p); box.current?.focus(); }, picker, onBestOf,
     later: onLater && { ready: !pasting && !from && (!!text.trim() || files.length > 0), resetAt, send: (when) => { onLater(composed({ text, files }), when); setText(""); setFiles([]); put(0); } } };
   // a message sent during a reply waits behind it (the core queues it, as the terminal does)
   // attachments go in the message as paths after its text (quoted when they hold a space): the core sends images as images
@@ -388,6 +473,21 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
   // keeps words alone)
   const send = (now = false) => {
     if (readOnly || pasting || (!files.length && !from && run(text.trim())) || sendBlocked || (from && busy)) return;
+    if (note != null) {
+      if (!noted.length || !modelOf(jobOf(jobs, "write"))) return;
+      pushHistory(text); for (const f of noted) void core.make("new", null, { job: "write", ...(note ? { words: f } : { from: [f] }), said: text.trim() });
+      setText(""); if (!note) setFiles(files.filter((f) => !noted.includes(f))); put(0); window.dispatchEvent(new Event("tazuna-sent"));
+      if (draftKey) keep(DRAFT + draftKey, "");
+      return;
+    }
+    if (direct) {
+      if (!direct.words || !maker || stuck(direct.job, maker, files.length)) return;
+      // (pictures attached are what it goes by; a voice is given words alone, and they stay in the box)
+      const from = files.length > 0 && direct.job !== "voice" ? files : undefined;
+      pushHistory(text); void core.make("new", null, { ...toMake(direct.job, how, maker), words: direct.words, said: text.trim(), from }); setText(""); if (from) setFiles([]); put(0); window.dispatchEvent(new Event("tazuna-sent"));
+      if (draftKey) keep(DRAFT + draftKey, "");
+      return;
+    }
     const t = composed({ text, files });
     if (!t) return;
     if (text.trim()) pushHistory(text);
@@ -399,7 +499,6 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
     if (draftKey) { keep(DRAFT + draftKey, ""); saveDraftFiles(draftKey, []); saveDraftFrom(draftKey, null); }
   };
   const ready = !readOnly && !pasting && !sendBlocked && (!!text.trim() || files.length > 0) && !(from && busy);
-  const cold = useCold(cache);
   // from the start page's middle to the conversation's foot, and back up for a new one
   useLayoutEffect(() => boxGlide(card.current!, !!where), []);
   // on the start page tazuna's own pills are said in a sentence; one a plugin put in the place of its own stands in the row
@@ -417,7 +516,7 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
             {stopping ? <LoaderCircle size={14} strokeWidth={2} className="animate-spin" /> : <Square size={12} strokeWidth={2} fill="currentColor" />}</button>}
           {busy && !ready ? null
             // solid only when there is something to send (a faded accent read as broken)
-            : <button tabIndex={0} onClick={() => send()} aria-label="Send" title={readOnly ? "Read-only demo — no agent connected" : busy ? `Send after this reply (Enter; ${keysOf("⌘↵")} sends now)` : "Send (Enter)"} disabled={!ready}
+            : <button tabIndex={0} onClick={() => send()} aria-label="Send" title={readOnly ? "Read-only demo — no agent connected" : paused ? "Send once Claude goes on (Enter)" : busy ? `Send after this reply (Enter; ${keysOf("⌘↵")} sends now)` : "Send (Enter)"} disabled={!ready}
                 className={`grid size-[30px] flex-none place-items-center rounded-full ${ready ? "bg-accent text-on-accent" : "border border-line bg-field text-faint"}`}><ArrowUp size={16} strokeWidth={1.75} /></button>}
     </>
   );
@@ -452,6 +551,8 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
             </span>
           </div>
         )}
+        {view.missing.length > 0 && <p role="status" className="tz-fade mb-2 flex items-center gap-1.5 text-[12px] text-muted"><MessageCircleOff size={13} strokeWidth={1.5} className="flex-none text-faint" />No {[...new Set(view.missing.map((m) => idText(m.handle)))].join(", ")} on this computer</p>}
+        {notThere.length > 0 && <p role="status" className="tz-fade mb-2 flex items-center gap-1.5 text-[12px] text-muted"><MessageCircleOff size={13} strokeWidth={1.5} className="flex-none text-faint" />{notThere.map((id, i) => (i ? idText(id) : `C${idText(id).slice(1)}`)).join(", ")} {notThere.length > 1 ? "are" : "is"} on this computer, not on {there}</p>}
         {!!picks?.length && (
           <div role="group" aria-label="Picked on the page" className="mb-2 flex flex-wrap gap-1.5">
             {picks.map((p) => <span key={p.id} title={`${p.tag}, ${p.size[0]} × ${p.size[1]} px, on ${p.url}`} className="tz-fade inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-field py-1 pl-2 pr-1 text-[12px] text-ink-2">
@@ -465,8 +566,37 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
             {files.map((f) => <Chip key={f} path={f} onImage={onImage} onRemove={() => { setFiles((all) => all.filter((x) => x !== f)); box.current?.focus(); }} />)}
           </div>
         )}
-        <textarea ref={box} rows={1} autoFocus aria-label={readOnly ? "Demo draft" : "Message"} aria-describedby={readOnly ? "demo-draft-help" : undefined} value={text} onChange={(e) => { composing.current = (e.nativeEvent as InputEvent).isComposing; histIdx.current = null; if (draftKey) typed(draftKey, e.target.value); setText(e.target.value); setCaret(e.target.selectionStart); setShut(false); }}
-          onSelect={(e) => setCaret(e.currentTarget.selectionStart)} onFocus={() => setAway(false)} onBlur={() => setAway(true)} aria-autocomplete="list" aria-controls={menu ? "tz-complete" : undefined} aria-activedescendant={menu?.items[sel] ? `tz-option-${sel}` : undefined}
+        {!making && !!currentOf(bag) && (currentOf(bag)!.sees === false || bag.session.blind) && files.some((f) => IMAGE.test(f)) && <Sight name={modelLabel(currentOf(bag)!.model)} n={files.filter((f) => IMAGE.test(f)).length} />}
+        <div className="relative">
+        {/* behind the words: what makes a chat's title one thing in the sentence */}
+        {view.pieces.length + view.missing.length > 0 && <div ref={under} aria-hidden="true" className="tz-under"><Under view={view} held={held} /></div>}
+        <textarea ref={box} rows={1} autoFocus aria-label={readOnly ? "Demo draft" : "Message"} aria-describedby={readOnly ? "demo-draft-help" : undefined} value={view.value} onChange={(e) => {
+            const { value, selectionStart: at } = e.target, by = e.nativeEvent as InputEvent;
+            composing.current = by.isComposing; histIdx.current = null;
+            const next = edited(view, value, at, names.current, by.inputType === "insertFromPaste");
+            if (draftKey) typed(draftKey, next.text);
+            setText(next.text); setCaret(next.at); setShut(false); setRange([at, at]);
+            // (the box's words are other ones than were typed: an ID became a title, or a title went)
+            if (shown(next.text, known, none).value !== value) { put(next.at); nudge((n) => n + 1); }
+          }}
+          onSelect={(e) => {
+            const el = e.currentTarget, { selectionStart: s, selectionEnd: t } = el, to = snapped(view, s, t, range);
+            if (to) el.setSelectionRange(to[0], to[1], el.selectionDirection);
+            const [a, b] = to ?? [s, t];
+            setCaret(toText(view, a)); if (a !== range[0] || b !== range[1]) setRange([a, b]);
+          }}
+          onClick={(e) => { const el = e.currentTarget, hit = view.pieces.length && el.selectionStart === el.selectionEnd ? nameAt(e.clientX, e.clientY)?.piece : null; if (hit) { el.setSelectionRange(hit.from, hit.to); setCaret(hit.a); setRange([hit.from, hit.to]); } }}
+          onMouseMove={(e) => {
+            if (!view.pieces.length && !e.currentTarget.title) return;
+            const el = e.currentTarget, hit = nameAt(e.clientX, e.clientY), title = hit ? `${hit.piece.chat.title}\n${whereOf(hit.piece.chat)}` : "";
+            if (el.title !== title) { el.title = title; el.style.cursor = hit ? "pointer" : ""; }
+            under.current?.querySelectorAll("[data-chat]").forEach((x) => x.toggleAttribute("data-over", x === hit?.el));
+          }}
+          onMouseLeave={() => under.current?.querySelectorAll("[data-over]").forEach((x) => x.removeAttribute("data-over"))} onScroll={beside}
+          // copied and cut as the message has it: a chat by its ID
+          onCopy={(e) => { const el = e.currentTarget, t = view.pieces.length ? text.slice(toText(view, el.selectionStart), toText(view, el.selectionEnd, true)) : ""; if (t) { e.preventDefault(); e.clipboardData.setData("text/plain", t); } }}
+          onCut={(e) => { const el = e.currentTarget, a = toText(view, el.selectionStart), b = toText(view, el.selectionEnd, true); if (!view.pieces.length || a === b || readOnly) return; e.preventDefault(); e.clipboardData.setData("text/plain", text.slice(a, b)); setText(text.slice(0, a) + text.slice(b)); put(a); }}
+          onFocus={() => setAway(false)} onBlur={(e) => { if (!about.current?.contains(e.relatedTarget)) setAway(true); }} aria-autocomplete="list" aria-controls={menu ? "tz-complete" : undefined} aria-activedescendant={menu?.items[sel] ? `tz-option-${sel}` : undefined}
           // Cmd-V of an image: an attachment, as a picked or dropped one (until desktop 0.1.114 the paste went nowhere).
           // Files copied in Finder bring their names as text too: the files alone go in, each kind (until review 30 the
           // images alone, the others dropped without a word)
@@ -490,6 +620,7 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
             if (readOnly) return;
             if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             const key = e.key.toLowerCase();
+            if (held && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); put(held.b); setRange([held.to, held.to]); return; }
             if ((e.metaKey || e.ctrlKey) && !e.altKey && (key === "z" || (key === "y" && e.ctrlKey && !onMac))) {
               e.preventDefault(); back(key === "y" || e.shiftKey ? steps.redo() : steps.undo());
               return;
@@ -505,8 +636,8 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
             if (!menu && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
               const ta = e.currentTarget, ss = ta.selectionStart, se = ta.selectionEnd;
               const collapsed = ss === se;
-              const onFirstLine = collapsed && !text.slice(0, ss).includes("\n");
-              const onLastLine = collapsed && !text.slice(se).includes("\n");
+              const onFirstLine = collapsed && !ta.value.slice(0, ss).includes("\n");
+              const onLastLine = collapsed && !ta.value.slice(se).includes("\n");
               const hist = readHistory();
               if (e.key === "ArrowUp" && hist.length && onFirstLine && (text === "" || histIdx.current != null)) {
                 e.preventDefault();
@@ -516,7 +647,7 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
                 setText(next); setShut(true); put(next.length);
                 return;
               }
-              if (e.key === "ArrowDown" && histIdx.current != null && onLastLine && ss === text.length) {
+              if (e.key === "ArrowDown" && histIdx.current != null && onLastLine && ss === ta.value.length) {
                 e.preventDefault();
                 if (histIdx.current + 1 < hist.length) {
                   histIdx.current++;
@@ -533,15 +664,21 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
             // Shift+Tab: to a question's buttons when one asks, else normal reverse keyboard navigation (⌘⇧M cycles mode)
             if (e.key === "Tab" && e.shiftKey && asking) { e.preventDefault(); [...document.querySelectorAll<HTMLButtonElement>("[data-asking] button:not(:disabled)")].pop()?.focus(); }
             if (e.key === "Escape" && busy && !document.querySelector("[role=dialog]:not(.tz-out), [role=menu], .tz-pop:not(.tz-out)")) onStop?.();
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(busy && (e.metaKey || e.ctrlKey)); } }}
-          placeholder={readOnly ? "Try writing here. Nothing will be sent." : busy ? `Type your next message: it goes after this reply. ${keysOf("⌘↵")} sends it now`
-            : cold && cache?.rebuild ? `Cache cold: the next message re-reads ${short(cache.rebuild)} tokens` : earlier?.length ? "/ for commands, @ for files and earlier conversations" : "/ for commands, @ for files"} className="max-h-[40vh] w-full resize-none overflow-y-auto bg-transparent pb-3 pt-0.5 text-ink outline-none placeholder:text-faint" />
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(busy && !paused && (e.metaKey || e.ctrlKey)); } }}
+          data-hint={hint} placeholder={speaks ? "Say it. Enter writes it here, and you send it" : readOnly ? "Try writing here. Nothing will be sent." : paused ? "Type your next message: it goes once Claude goes on" : busy ? `Type your next message: it goes after this reply. ${keysOf("⌘↵")} sends it now`
+            : making ? `${WRITE_IT[making.job]}. / for commands` : hint ?? (earlier?.length ? "/ for commands, @ for files and earlier conversations" : "/ for commands, @ for files")} className="relative max-h-[40vh] w-full resize-none overflow-y-auto bg-transparent pb-3 pt-0.5 text-ink outline-none placeholder:text-faint" />
+        {held && <ChatCard ref={about} piece={held} at={() => under.current?.querySelectorAll<HTMLElement>("[data-chat]")[view.pieces.indexOf(held)]} onLeave={() => setAway(true)} onRemove={() => takeOut(held)} />}
+        </div>
+        {!direct && !there && (note != null || files.length > 0) && <Heard files={note == null ? files : noted} alone={note != null} talks={modelLabel(models?.choices.find((m) => m.current)?.model ?? session.model)} />}
+        {direct && <MakeSentence job={direct.job} model={maker} words={direct.words} given={files.length} how={how} onHow={(h) => { setHow(h); box.current?.focus(); }} onModel={() => { setPickerAt(direct.job); setPicker((n) => n + 1); }}
+          back={typedJob ? undefined : [modelLabel(models?.choices.find((m) => m.current)?.model ?? session.model), () => { setPicked(null); box.current?.focus(); }]} />}
         {/* a container: the mode pill says more where the row has room (design review 13, D4). A narrow box has the sentence in
             its whole width, its buttons under it */}
-        <div className={`tz-pills @container flex gap-1.5 ${said.length ? "flex-wrap items-end justify-end" : "items-center"}`}>
+        {speaks ? <Dictation onEnd={(t) => { setSpeaks(false); const el = box.current; if (t && el) { const got = spoken(text, [toText(view, el.selectionStart), toText(view, el.selectionEnd, true)], t); setText(got.text); put(got.at); } el?.focus(); }} />
+          : <div className={`tz-pills @container flex gap-1.5 ${said.length ? "flex-wrap items-end justify-end" : "items-center"}`}>
           {said.length > 0 && <StartSentence composer={bag} ids={said} />}
           {said.length ? <span className="flex min-h-[30px] items-center gap-1.5">{row}</span> : row}
-        </div>
+        </div>}
         {!numbersTop && numbers}
       </div>
       {readOnly && <p id="demo-draft-help" className="mx-auto mt-1.5 max-w-[700px] px-1 text-[11.5px] text-muted">Draft only. Copy it before leaving this page.</p>}
@@ -550,17 +687,58 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
   );
 }
 
+const NO_CHATS: ReadonlyMap<string, ChatRef> = new Map();
+const whereOf = (c: ChatRef) => [c.pc ? `on ${c.pc}` : c.place, c.when].filter(Boolean).join(", ");
+
+/** The box's words again, unseen, with the chats' names marked: they lie behind the box's own. */
+function Under({ view: v, held }: { view: Shown; held?: Piece }) {
+  const marks = [...v.pieces, ...v.missing].sort((a, b) => a.from - b.from);
+  let at = 0;
+  return <>{marks.map((m) => { const before = v.value.slice(at, m.from); at = m.to; return (
+    <Fragment key={m.from}>{before}{"chat" in m
+      ? <span data-chat={m.chat.handle} data-held={m === held || undefined}><MessageCircle size={12} strokeWidth={1.75} />{m.label}</span>
+      : <span data-missing>{v.value.slice(m.from, m.to)}</span>}</Fragment>); })}{v.value.slice(at)}{"\u200b"}</>;
+}
+
+/** What a chat named in the box is, over its name while that is selected: a click on it does. */
+function ChatCard({ ref, piece: { chat: c }, at, onLeave, onRemove }: { ref: RefObject<HTMLDivElement | null>; piece: Piece; at: () => HTMLElement | undefined; onLeave: () => void; onRemove: () => void }) {
+  useLayoutEffect(() => {
+    const el = ref.current!, pill = at()?.getClientRects()[0], room = el.offsetParent?.getBoundingClientRect();
+    if (!pill || !room) return;
+    const over = pill.top - el.offsetHeight - 8 > 48;
+    el.style.left = `${Math.max(0, Math.min(pill.left - room.left - 4, room.width - el.offsetWidth))}px`;
+    el.style.top = `${(over ? pill.top - el.offsetHeight - 7 : pill.bottom + 7) - room.top}px`;
+    el.style.transformOrigin = over ? "20px 100%" : "20px 0";
+  });
+  const act = "rounded-md border border-line-strong px-2.5 py-1 text-[12px] text-ink-2 hover:bg-hover hover:text-ink";
+  return (
+    <div ref={ref} role="group" aria-label={`Chat “${c.title}”`} onMouseDown={(e) => e.preventDefault()} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget) && (e.relatedTarget as Element | null)?.getAttribute("aria-label") !== "Message") onLeave(); }}
+      className="tz-pop absolute z-20 w-[320px] max-w-full rounded-xl border border-line-strong bg-card p-3">
+      <p className="line-clamp-2 text-[13px] font-medium leading-[1.4] text-ink">{c.title}</p>
+      <p className="mt-0.5 truncate text-[12px] text-muted">{whereOf(c)}</p>
+      <div className="mt-2.5 flex items-center gap-1.5">
+        <button type="button" className={act} onClick={() => openEarlier(c.handle)}>Open chat</button>
+        <button type="button" className={act} onClick={onRemove}>Remove</button>
+        <span className="ml-auto font-mono text-[11.5px] text-faint">{c.handle}</span>
+      </div>
+    </div>
+  );
+}
+
 /** A check of what the menu offers: `npx tsx -e 'import("./src/components/Composer.tsx").then(m => m.demo())'`. */
 export function demo() {
   const c: Completions = { commands: [["/compact", "c"], ["/review", "r"], ["/security-review", "s"], ["/create", "core's own"]], files: ["src/retry.ts", "tests/retry.test.ts", "docs/policy.md", "src/entry.ts"] };
   const labels = (text: string, caret = text.length) => completions(text, caret, c)?.items.map((i) => i.label).join(",") ?? null;
-  const want: [string, string | null][] = [["/", "/compact,/review,/agent,/create,/security-review"], ["/re", "/review,/create,/security-review"], ["/create", "/create"], ["/review now", null], ["see /re", null],
+  const want: [string, string | null][] = [["/", "/compact,/build,/review,/agent,/create,/security-review"], ["/re", "/review,/create,/security-review"], ["/create", "/create"], ["/review now", null], ["see /re", null],
     ["why @ret", "retry.ts,retry.test.ts"], ["why @try", "retry.ts,entry.ts,retry.test.ts"], ["mail a@b.c", null], ["@zzz", ""], ["plain", null]];
   for (const [text, exp] of want) if (labels(text) !== exp) throw new Error(`completions(${text}): ${labels(text)}, wanted ${exp}`);
   if (completions("why @ret", 8, null) !== null || labels("/", 1) === null) throw new Error("completions: no list yet");
   // the window's own commands among them, one of the core's list with the same name only once
   const mine = completions("/", 1, { ...c, commands: [...c.commands, ["/mcp", "claude's"]] }, [["/mcp", "window"], ["/model", "window"]])!.items;
-  if (mine.map((i) => i.label).join(",") !== "/model,/compact,/review,/mcp,/agent,/create,/security-review" || mine[3].about !== "window") throw new Error("completions: window commands");
+  if (mine.map((i) => i.label).join(",") !== "/model,/compact,/build,/review,/mcp,/agent,/create,/security-review" || mine[4].about !== "window") throw new Error("completions: window commands");
+  const cmds = { model: 1, login: 1, resume: 1, subagents: 1, diff: 1 }, of = (l: string) => { const c = windowCommand(l, cmds); return c ? `${c.name}:${c.words}` : "-"; };
+  const took = ["/login", "/login sk-1 2", "/resume the login\nbug", "/subagents", "/subagents auto", "/diff main", "/model opus ", "/usr/bin x", "login", "/constructor", ""].map(of).join("|");
+  if (took !== "login:|login:sk-1 2|resume:the login\nbug|subagents:|-|-|model:opus|-|-|-|-") throw new Error(`window commands: ${took}`);
   if (completions("/mode", 5, { ...c, commands: [["/model", "a"], ["/mode", "b"]] })!.items[0].label !== "/mode") throw new Error("completions: a name typed whole comes first");
   // earlier conversations after the files, by a word of their title; with no files listed yet, them alone
   const convs = [{ id: "s1", title: "fix the login", ago: "2d ago" }, { id: "s2", title: "Retry banner", ago: "1h ago" }];
@@ -649,11 +827,11 @@ const lastSaid = (): Record<string, [string, string, string?]> => { try { return
  * named yet is a bar as wide as the words that stood there last time, and so is the model's server or seller until the list
  * that names it is here: the lines break where they will, and nothing is said that may be another. */
 function StartSentence({ composer: c, ids }: { composer: ComposerBag; ids: string[] }) {
-  const w = c.where!, has = (id: string) => ids.includes(`composer.${id}`), kind = w.folder ? "project" : "chat";
-  const model = c.sendBlocked ? "" : modelSaid(c), server = serverOf(c), mode = MODES.find(([m]) => m === c.session.mode)?.[2] ?? "", [last] = useState(() => lastSaid()[kind] ?? ["Opus 5.6, high", MODES[0][2]]);
-  const from = has("seller") && sellersOf(c), at = !c.models ? last[2] : server ? `on ${bareName(server)}` : from ? `from ${sellerOf(c)}` : "";
+  const w = c.where!, has = (id: string) => ids.includes(`composer.${id}`), on = useContext(OnCtx), kind = `${w.folder ? "project" : "chat"}${on ? ` on ${on}` : ""}`;
+  const model = c.making ? c.making.m.name : c.sendBlocked || on && !c.models ? "" : modelSaid(c), server = serverOf(c), mode = MODES.find(([m]) => m === c.session.mode)?.[2] ?? "", [last] = useState(() => lastSaid()[kind] ?? ["Opus 5.6, high", MODES[0][2]]);
+  const from = !c.making && has("seller") && sellersOf(c), at = !c.models ? last[2] : server ? `on ${bareName(server)}` : from ? `from ${sellerOf(c)}` : "";
   const [, way, who] = (!c.models && (!model || model === last[0]) && /^(on|from) (.+)$/.exec(last[2] ?? "")) || [];
-  useEffect(() => { if (model && mode) localStorage.setItem(LAST_SAID, JSON.stringify({ ...lastSaid(), [kind]: [model, mode, at] })); }, [model, mode, at, kind]);
+  useEffect(() => { if (model && mode && !c.making) localStorage.setItem(LAST_SAID, JSON.stringify({ ...lastSaid(), [kind]: [model, mode, at] })); }, [model, mode, at, kind]);
   const bar = (words: string, plain = false) => <span aria-hidden="true" className={plain ? "tz-soon" : "tz-soon px-px"}>{words}</span>;
   // (each word with what follows it on one line: a full stop never starts the next one, and "It" never ends one alone)
   return (
@@ -665,14 +843,15 @@ function StartSentence({ composer: c, ids }: { composer: ComposerBag; ids: strin
       {has("model") && server && <> on <span title={server}>{bareName(server)}</span>.</>}
       {has("model") && from && <> from <span className="whitespace-nowrap"><SellerPill composer={c} word />.</span></>}
       {has("where") && !has("model") && "."}
-      {has("mode") && <> <span className="whitespace-nowrap">It {mode ? <ModePill composer={c} word /> : bar(last[1])}.</span></>}
+      {has("mode") && !c.making && <> <span className="whitespace-nowrap">It {mode ? <ModePill composer={c} word /> : bar(last[1])}.</span></>}
     </p>
   );
 }
 
-/** The branch a new conversation works on: the folder's own, or one made for it, in a worktree beside the folder. */
+/** The branch a new conversation works on: the folder's own, any other of its repository, or a new one from one of them, in a
+ * worktree beside the folder (made when the first message goes). */
 function BranchWord({ composer: c }: { composer: ComposerBag }) {
-  const [open, setOpen] = useState(false), w = c.where!;
+  const [open, setOpen] = useState(false), w = c.where!, from = w.branches?.from, says = from ? `a new branch from ${from.name}` : w.branch;
   const row = (on: boolean, label: ReactNode, about: string, go?: () => void) => (
     <button role="menuitemradio" aria-checked={on} onClick={() => { setOpen(false); go?.(); toBox(); }} className={`${menuRow} items-start py-[6px]`}>
       <span className="mt-0.5 w-3.5 flex-none text-accent">{on && <Check size={14} strokeWidth={1.75} />}</span>
@@ -681,8 +860,9 @@ function BranchWord({ composer: c }: { composer: ComposerBag }) {
   );
   return (
     <span className={wordAt}>
-      <button tabIndex={0} disabled={!w.worktree} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} title="The branch it works on: this folder's, or one of its own" className={word}><span className={cutWord} title={w.branch ?? undefined}>{w.branch}</span></button>
-      {open && <Menu onClose={() => setOpen(false)} width={320}>
+      <button tabIndex={0} disabled={!w.worktree && !w.branches} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} title="The branch it works on" className={word}><span className={`${cutWord} ${from ? "max-w-[38ch]!" : ""}`} title={says ?? undefined}>{says}</span></button>
+      {open && w.branches && <Menu onClose={() => setOpen(false)} width={384} height={440} enough={280} own className="flex flex-col overflow-hidden"><Branches place={w.branches} onClose={() => { setOpen(false); toBox(); }} /></Menu>}
+      {open && !w.branches && <Menu onClose={() => setOpen(false)} width={320}>
         {row(true, <>This folder, on {w.branch}</>, "Your files as they are now")}
         {row(false, "A branch of its own", "In a worktree, a folder beside this one: nothing here changes", w.worktree)}
       </Menu>}
@@ -719,9 +899,9 @@ export function WherePill({ composer: c, word: said }: { composer: ComposerBag; 
             )}
             </Fragment>
           ))}
-          <MenuRule />
-          <button role="menuitem" onClick={() => { setOpen(false); w.pickFolder(); }} className={menuItem}>
-            <span className="w-3.5 flex-none text-muted"><Plus size={14} strokeWidth={1.5} /></span>Open a folder…</button>
+          {w.pickFolder && <><MenuRule />
+          <button role="menuitem" onClick={() => { setOpen(false); w.pickFolder!(); }} className={menuItem}>
+            <span className="w-3.5 flex-none text-muted"><Plus size={14} strokeWidth={1.5} /></span>Open a folder…</button></>}
         </Menu>
       )}
     </span>
@@ -729,7 +909,9 @@ export function WherePill({ composer: c, word: said }: { composer: ComposerBag; 
 }
 
 export function ModePill({ composer: c, word: said }: { composer: ComposerBag; word?: boolean }) {
-  const [open, setOpen] = useState(false), full = c.session.mode === "full";
+  const [open, setOpen] = useState(false), full = c.session.mode === "full", modes = useModes();
+  // (a model that makes pictures runs no commands)
+  if (c.making) return null;
   // in a plain chat too: a question it hands to the agent asks for each command (in every mode but full), and a chat in
   // the home folder, not a repo, starts in ask; hidden there, 17 questions came with no way to see or change the mode
   // (the user, 2026-11-24)
@@ -745,7 +927,7 @@ export function ModePill({ composer: c, word: said }: { composer: ComposerBag; w
       </button>
       {open && (
         <Menu onClose={() => setOpen(false)} width={320}>
-          {MODES.map(([m, about]) => (
+          {modes.map(([m, about]) => (
             <button key={m} role="menuitemradio" aria-checked={m === c.session.mode} onClick={() => { setOpen(false); c.onMode?.(m); toBox(); }} className={`${menuRow} items-start py-[6px]`}>
               <span className="mt-0.5 w-3.5 flex-none text-accent">{m === c.session.mode && <Check size={14} strokeWidth={1.75} />}</span>
               <span><span className="block text-ink">{capital(m)}</span><span className="block text-[11.5px] text-faint">{about}</span></span>
@@ -766,27 +948,29 @@ const bareName = (server: string) => server.replace(/ \([^)]*\)$/, "");
 const modelSaid = (c: ComposerBag) => { const name = modelLabel(currentOf(c)?.model ?? c.session.model), effort = effortOf(c); return name && effort && effort !== "default" ? `${name}, ${effort}` : name; };
 /** A model server's name, as you gave it: the pill and the sentence say which computer it is (until review 55 a line under
  * the box did, which came in after the list of models and pushed the box up). */
-const serverOf = (c: ComposerBag) => { const now = currentOf(c); return !c.sendBlocked && now?.model_server ? now.provider : ""; };
+const serverOf = (c: ComposerBag) => { const now = currentOf(c); return !c.making && !c.sendBlocked && now?.model_server ? now.provider : ""; };
 
+const MAKE_ICON: Record<MakeId, typeof Zap> = { picture: Images, video: Video, music: Music, voice: Mic };
 /** The model and its effort in one pill, both chosen in its picker: the effort levels at the top. */
 export function ModelPill({ composer: c, word: said }: { composer: ComposerBag; word?: boolean }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(false), [at, setAt] = useState<MakeId | null>(null), jobs = useContext(JobsCtx), making = c.making, Kind = making ? MAKE_ICON[making.job] : Zap;
   const current = currentOf(c), effort = effortOf(c), server = serverOf(c);
-  const toggle = () => { c.onModels?.(); setOpen(!open); };
+  const toggle = () => { c.onModels?.(); setAt(null); setOpen(!open); };
   // each ask once, when no reply runs: Change model stops the reply first, and the picker opens as it ends
   const answered = useRef(0);
-  useEffect(() => { if (c.picker && c.picker !== answered.current && !c.busy && c.onPickModel) { answered.current = c.picker; c.onModels?.(); setOpen(true); } }, [c.picker, c.busy]);
+  useEffect(() => { if (c.picker && c.picker !== answered.current && !c.busy && c.onPickModel) { answered.current = c.picker; c.onModels?.(); setAt(c.pickerAt ?? null); setOpen(true); } }, [c.picker, c.busy]);
   return (
     <span className={said ? wordAt : "relative"}>
       <button tabIndex={0} disabled={c.busy || !c.onPickModel} onClick={toggle} aria-haspopup="dialog" aria-expanded={open} title={c.readOnly ? "Model and effort — available in the desktop app" : "Model and effort"} className={said ? word : pill}>
-        {said ? <span className="inline-block max-w-[34ch] truncate align-bottom" title={current?.model ?? c.session.model}>{c.sendBlocked ? "a model to choose" : c.noModel ? "no model yet" : modelSaid(c)}</span> : <>
-        <Zap size={14} strokeWidth={1.5} /><span className="min-w-0 truncate" title={current?.model ?? c.session.model}>{c.sendBlocked ? "Choose model" : modelLabel(current?.model ?? c.session.model)}</span>
+        {said ? <span className="inline-block max-w-[34ch] truncate align-bottom" title={making?.m.id ?? current?.model ?? c.session.model}>{making ? making.m.name : c.sendBlocked ? "a model to choose" : c.noModel ? "no model yet" : modelSaid(c)}</span> : <>
+        <Kind size={14} strokeWidth={1.5} /><span className="min-w-0 truncate" title={making?.m.id ?? current?.model ?? c.session.model}>{making ? making.m.name : c.sendBlocked ? "Choose model" : modelLabel(current?.model ?? c.session.model)}</span>
         {server && <span className="min-w-0 truncate text-faint" title={server}>on {bareName(server)}</span>}
-        {!c.sendBlocked && effort && effort !== "default" && <span className="flex items-center text-faint"><Sep />{effort}</span>}
+        {!making && !c.sendBlocked && effort && effort !== "default" && <span className="flex items-center text-faint"><Sep />{effort}</span>}
         <ChevronDown size={13} strokeWidth={1.5} className="text-faint" /></>}
       </button>
       {/* guarded here too: the slot's own guard took this button away with it */}
-      {open && <Guard id="composer.model" source="tazuna" fallback={(again) => <PickerFailed onAgain={again} onClose={() => setOpen(false)} />}><ModelPicker models={c.models ?? null} current={c.session.model} onClose={(kept) => { setOpen(false); if (kept) toBox(); }} onPick={(m) => { setOpen(false); c.onPickModel?.(m); toBox(); }}
+      {open && <Guard id="composer.model" source="tazuna" fallback={(again) => <PickerFailed onAgain={again} onClose={() => setOpen(false)} />}><ModelPicker models={c.models ?? null} current={c.session.model} onClose={(kept) => { setOpen(false); if (kept) toBox(); }} onPick={(m) => { setOpen(false); c.onMaking?.(null); c.onPickModel?.(m); toBox(); }}
+        jobs={jobs} making={making && { job: making.job, model: making.m.id }} startAt={at} onMaking={c.onMaking && ((m) => { setOpen(false); c.onMaking!(m); toBox(); })} onJobs={() => { setOpen(false); window.dispatchEvent(new Event("tazuna-jobs")); }}
         onKey={c.onAddKey && ((p) => { setOpen(false); c.onAddKey!(p); })} onBestOf={c.onBestOf && ((ms) => { setOpen(false); c.onBestOf!(ms); })}
         onRefreshModelList={c.onRefreshModelList} onModelServers={c.onModelServers && (() => { setOpen(false); c.onModelServers!(); })}
         efforts={current?.efforts ?? []} effort={effort} onEffort={c.onPickEffort} /></Guard>}
@@ -794,49 +978,25 @@ export function ModelPill({ composer: c, word: said }: { composer: ComposerBag; 
   );
 }
 
-/** What Antseed says of a seller, in words: "97% success | 0.9 s first token | 41 tok/s | trust 81", and its health
- * where it is not healthy. */
-const sellerSaid = (s: Seller) => [
-  s.success != null && `${Math.round(s.success * 100)}% success`,
-  s.first_token_ms != null && `${(s.first_token_ms / 1000).toFixed(1)} s first token`,
-  s.tps != null && `${s.tps} tok/s`,
-  s.trust != null && `trust ${s.trust}`,
-  s.health && s.health !== "healthy" && s.health,
-];
-
 /** An Antseed model's seller: any (its gateway picks one a call, at that seller's price) or one pinned, as Antseed
- * Desktop's "Pin a seller". Shown only on an Antseed model; picking switches the model to the seller's id. */
+ * Desktop's "Pin a seller", chosen in a window of its own (Sellers.tsx). Shown only on an Antseed model; picking switches the model to the seller's id. */
 export function SellerPill({ composer: c, word: said }: { composer: ComposerBag; word?: boolean }) {
   const [open, setOpen] = useState(false);
   const current = currentOf(c);
-  if (!current?.sellers?.length || c.sendBlocked) return null;
-  const pick = (model: string) => { setOpen(false); c.onPickModel?.({ ...current, model }); toBox(); };
-  const radio = `${menuRow} items-start py-[6px]`;
+  if (!current?.sellers?.length || c.sendBlocked || c.making) return null;
+  const pick = (model: string) => {
+    setOpen(false);
+    const seller = current.sellers?.find((s) => s.model === model);
+    c.onPickModel?.({ ...current, model, price: seller?.price ?? current.price, seller: seller?.name, seller_model: seller?.model });
+    toBox();
+  };
   return (
     <span className={said ? wordAt : "relative"}>
-      <button tabIndex={0} disabled={c.busy || !c.onPickModel} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} title="Antseed seller" className={said ? word : pill}>
+      <button tabIndex={0} disabled={c.busy || !c.onPickModel} onClick={() => setOpen(!open)} aria-haspopup="dialog" aria-expanded={open} title="Antseed seller" className={said ? word : pill}>
         {said ? <span className={cutWord}>{sellerOf(c)}</span> : <>
         <Store size={14} strokeWidth={1.5} /><span className="max-w-[12rem] truncate">{current.seller ?? "Any seller"}</span><ChevronDown size={13} strokeWidth={1.5} className="text-faint" /></>}
       </button>
-      {open && (
-        <Menu onClose={() => setOpen(false)} width={380}>
-          <button role="menuitemradio" aria-checked={!current.seller} onClick={() => pick(current.model)} className={radio}>
-            <span className="mt-0.5 w-3.5 flex-none text-accent">{!current.seller && <Check size={14} strokeWidth={1.75} />}</span>
-            <span><span className="block text-ink">Any seller</span><span className="block text-[11.5px] text-faint">The gateway picks one a call, billed at that seller's price</span></span>
-          </button>
-          <div className="mt-[5px] max-h-[50vh] overflow-y-auto border-t border-line-soft pt-[5px]">
-            {current.sellers.map((s) => (
-              <button key={s.model} role="menuitemradio" aria-checked={s.name === current.seller} onClick={() => pick(s.model)} className={radio}>
-                <span className="mt-0.5 w-3.5 flex-none text-accent">{s.name === current.seller && <Check size={14} strokeWidth={1.75} />}</span>
-                <span className="min-w-0 flex-1">
-                  <span className="flex gap-2"><span className="flex-1 truncate text-ink">{s.name}</span><span className="flex-none tabular-nums text-muted">{s.price}</span></span>
-                  <Parts className="block text-[11.5px] text-faint" items={sellerSaid(s)} />
-                </span>
-              </button>
-            ))}
-          </div>
-        </Menu>
-      )}
+      {open && <Part name="The list of sellers" onClose={() => setOpen(false)}><Sellers key={`${current.url}|${current.model}`} current={current} onPick={pick} onClose={() => setOpen(false)} /></Part>}
     </span>
   );
 }
@@ -859,7 +1019,7 @@ export function EffortPill({ composer: c }: { composer: ComposerBag }) {
 export function LaterButton({ composer: c }: { composer: ComposerBag }) {
   const [open, setOpen] = useState(false), now = new Date(), day = (add: number, h: number) => Math.floor(new Date(now.getFullYear(), now.getMonth(), now.getDate() + add, h).getTime() / 1000);
   const later = c.later;
-  if (!later) return null;
+  if (!later || c.making) return null;
   const row = (label: string, hint: string, when: When | null | "repeat") => (
     <button role="menuitem" onClick={() => { setOpen(false); later.send(when); }} className={menuItem}><span className="flex-1">{label}</span><span className="text-[11.5px] tabular-nums text-faint">{hint}</span></button>);
   return (

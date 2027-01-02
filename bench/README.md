@@ -21,13 +21,20 @@ date and protocol/sample expectations in `docs/pc_report.py`, not the generated 
 - `earlier/`: picking up an earlier conversation (src/recap.rs): the summary alone, the summary with the `earlier` tool,
   a pointer with the tool, or no pick, on one synthetic session with facts planted where the summary keeps or drops
   them. `run.py --offline` checks the wiring and the cases with no model call. [README](earlier/README.md).
-- `drawings/`: whether the desktop app's sentence on pictures and diagrams makes a model draw where it helps, and only there
+- `drawings/`: whether the desktop app's sentence on pictures, sounds and diagrams makes a model draw where it helps, and only there
   (2026-12-24): eight questions with and without it. `run.py --offline` checks the arms with no model call, `--report` prints
   the round. A question that asks for a chart may open a browser window in the arm without the sentence.
 - `browser/`: the desktop app's browser. `node bench/browser/window.mjs` builds the app with its test channel (feature `probe`) and checks
   reading, pressing, typing, questions, taking over and the keyboard in the real window, for nothing; `… weight` says what a page holds in
   memory (Mac). `jobs.mjs` runs the jobs of `tasks.mjs` with a real model (Opus 5.6 low: about $0.06 each) and judges them by what the site got.
+  `sites.mjs PATH/TO/tazuna tour look5 …` counts, with a real model and a stand-in for the page, how many of the sites it was told to look at are opened in the tab, and how many only in a browser of its own.
+- `far_check.mjs PATH/TO/tazuna`: pages and a terminal of another of the user's computers, end to end with two home folders on this machine: what opens, what is refused, a key's way there and back, 3 MB and 20 MB. For nothing, half a minute;
+  `browser/window.mjs far` is the same in the desktop app's real window.
+- `hearing/`: how well a model that hears tells one that does not what is in a recording (src/hear.rs): 16 made recordings with 32 known details, by provider and model,
+  judged blind; and questions that expect something wrong. About $0.15 for four listeners twice. [README](hearing/README.md).
 - `core_start.mjs PATH/TO/tazuna`: how long a conversation's core takes to be there and to go, as the desktop app starts and ends one. Runs in windows.yml on Windows and Linux.
+- `trust_check.mjs PATH/TO/tazuna`: what runs by itself in a folder tazuna is new in, with a stand-in model. Every trap is sprung once without tazuna first. Beside
+  another check that holds port 8000, `MODEL_PORT=0` takes any free one (`phone_check.mjs` too).
 - `tier0.sh`: every change. Binary size, replay render time, tokens per turn, startup, UI CPU and memory.
 - `python3 bench/idle_footprint.py /path/to/tazuna [runs]`: offline macOS terminal comparison. Three launches per installed
   CLI by default; fake keys, no external IP connections or prompts. The 120×40 PTY records time to first visible text;

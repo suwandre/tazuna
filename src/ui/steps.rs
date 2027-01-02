@@ -16,7 +16,7 @@ const FILES: usize = 4;
 const THOUGHT: u64 = 1_000;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Kind { Read, Searched, Web, Fetched, Recalled, File, Ran, Asked, Planned, Used, Declined, Stopped, More(&'static str) }
+enum Kind { Read, Searched, Web, Fetched, Recalled, Heard, Seen, Made, File, Ran, Asked, Planned, Used, Declined, Stopped, More(&'static str) }
 
 /// One row: its place among the others, and the calls it stands for (their blocks).
 struct Did<'a> {
@@ -63,8 +63,11 @@ fn kind(t: &Tool, s: &Session) -> (Kind, String) {
         "WebSearch" => (Kind::Web, String::new()),
         "fetch" | "WebFetch" => (Kind::Fetched, String::new()),
         "earlier" => (Kind::Recalled, String::new()),
-        "Agent" | "Task" | "agent" => (Kind::Asked, t.id.clone()),
-        "TodoWrite" => (Kind::Planned, String::new()),
+        "hear" => (Kind::Heard, String::new()),
+        "see" => (Kind::Seen, String::new()),
+        "make" => (Kind::Made, String::new()),
+        "Agent" | "Task" | "agent" | "helper" => (Kind::Asked, t.id.clone()),
+        "TodoWrite" | "plan" => (Kind::Planned, String::new()),
         _ => (Kind::Used, String::new()),
     }
 }
@@ -98,7 +101,7 @@ fn sorted<'a>(base: usize, blocks: &'a [Block], s: &Session, v: &View) -> Run<'a
             // a failed step a later one of the same kind put right is not told as a failure (review 16: `python` not found,
             // then `python3` passed, and the turn read "1 failed"): a command's row says how its last run went, a file's
             // that it was changed, any other failure has a row of its own unless the same was tried again and worked
-            let own = t.error && matches!(kind, Kind::Read | Kind::Searched | Kind::Web | Kind::Fetched | Kind::Recalled | Kind::Used)
+            let own = t.error && matches!(kind, Kind::Read | Kind::Searched | Kind::Web | Kind::Fetched | Kind::Recalled | Kind::Heard | Kind::Seen | Kind::Made | Kind::Used)
                 && !blocks[k - base + 1..].iter().any(|l| matches!(l, Block::Tool(l) if !l.error && l.result.is_some() && l.name == t.name && named(l, s) == named(t, s)));
             match run.did.iter_mut().find(|d| d.kind == kind && d.key == key && (d.failed == own || matches!(kind, Kind::Ran | Kind::File | Kind::Asked))) {
                 Some(d) => {
@@ -162,8 +165,8 @@ fn named(t: &Tool, s: &Session) -> String {
         },
         "WebSearch" | "search" if !tool_arg(t, "query").is_empty() => quoted("query"),
         "Skill" => format!("the {} skill", tool_summary(t, s)),
-        "agent" => tool_arg(t, "description").to_string(),
-        "bash" | "fetch" | "WebFetch" | "earlier" | "browser" | "Agent" | "Task" => tool_summary(t, s),
+        "agent" | "helper" => crate::team::plain(tool_arg(t, "description")).to_string(),
+        "bash" | "fetch" | "WebFetch" | "earlier" | "browser" | "hear" | "see" | "make" | "Agent" | "Task" => tool_summary(t, s),
         // an MCP server's tool: the server's name and its own
         n => n.strip_prefix("mcp__").unwrap_or(n).replacen("__", " ", 1),
     }
@@ -413,6 +416,10 @@ fn head(d: &Did<'_>, s: &Session, th: &Theme, width: usize, open: bool, shown: b
             row(if t.error { bad } else { good }, "asked", what, said, fold, th)
         }
         Kind::Planned => {
+            // `/build`'s own plan (team.rs): what this call changed of it; the list itself stands under the conversation
+            if t.input["todos"].is_null() {
+                return row(quiet, "planned", text(ellipsis(&plain(&super::plan_said(&t.input)), room(&[]))), vec![], fold, th);
+            }
             let all = t.input["todos"].as_array().map_or(0, Vec::len);
             let done = t.input["todos"].as_array().into_iter().flatten().filter(|x| x["status"] == "completed").count();
             row(quiet, "planned", text(steps_n(all)), vec![Span::styled(format!("  {done} done"), st(th.dim))], fold, th)
@@ -456,6 +463,15 @@ fn head(d: &Did<'_>, s: &Session, th: &Theme, width: usize, open: bool, shown: b
                 Kind::Read => (quiet, "read"),
                 Kind::Fetched => (quiet, "fetched"),
                 Kind::Recalled => (quiet, "recalled"),
+                Kind::Heard => (quiet, "heard"),
+                Kind::Seen => (quiet, "seen"),
+                // (the user's own go on after their row: it says how it stands)
+                Kind::Made => match d.calls.last().and_then(|c| s.made.iter().find(|m| m.0 == c.1.id)).map(|m| (m.1["state"].as_str().unwrap_or_default(), m.1["takes"].to_string().contains("\"path\""))) {
+                    Some(("making" | "asks", _)) => (quiet, "making"),
+                    Some(("failed", false)) => (bad, "not made"),
+                    Some(("stopped", false)) => (("■", th.dim), "stopped"),
+                    _ => (quiet, "made"),
+                },
                 Kind::Used => (quiet, "used"),
                 _ => (quiet, "searched"),
             };
@@ -484,8 +500,11 @@ fn doing_now(t: &Tool) -> &'static str {
         "Grep" | "Glob" | "search" | "WebSearch" | "ToolSearch" => "searching",
         "fetch" | "WebFetch" => "fetching",
         "earlier" => "recalling",
-        "Agent" | "Task" | "agent" => "asking",
-        "TodoWrite" => "planning",
+        "hear" => "hearing",
+        "see" => "looking at",
+        "make" => "making",
+        "Agent" | "Task" | "agent" | "helper" => "asking",
+        "TodoWrite" | "plan" => "planning",
         _ => "using",
     }
 }
@@ -545,7 +564,9 @@ pub(super) fn rows(base: usize, blocks: &[Block], s: &Session, v: &View, th: &Th
             x if matches!(short_name(&t.name), "read" | "edit" | "write") => short_end(&x, room),
             x => ellipsis(&x, room),
         };
-        out.push((row((spinner(v.clock_ms), th.accent), doing_now(t), vec![Span::styled(what, st(th.text))], said, "", th), *k));
+        // (a call the plan's pause holds has not begun; a subagent has, and waits itself)
+        let verb = if s.paused.is_some() && !matches!(short_name(&t.name), "Agent" | "Task" | "agent" | "helper") { "next" } else { doing_now(t) };
+        out.push((row(spin_of(s, v, th), verb, vec![Span::styled(what, st(th.text))], said, "", th), *k));
         // an agent's own step at the moment, in its place under its row
         if let Some((_, step)) = t.sub.as_ref().filter(|x| !x.1.is_empty()) {
             out.push(((Line::from(vec![Span::raw(" ".repeat(NAME)), Span::styled(ellipsis(step, width.saturating_sub(NAME)), st(th.faint))]), vec![]), *k));
@@ -567,7 +588,7 @@ pub(super) fn question(t: &Tool, s: &Session, v: &View, th: &Theme, o: &Opts, wi
         n @ ("read" | "write" | "edit") => (match n { "read" => "read", "edit" => "edit", _ => "write" }, tool_summary(t, s)),
         "Grep" | "Glob" => ("search", tool_summary(t, s)),
         // (one at work: the question is about a call of its own, which stands under this conversation)
-        "Agent" | "Task" | "agent" => ("ask", tool_summary(t, s)),
+        "Agent" | "Task" | "agent" | "helper" => ("ask", tool_summary(t, s)),
         n => (if matches!(n, "fetch" | "WebFetch") { "fetch" } else { "use" }, safe(&t.input["url"].as_str().map_or_else(|| format!("{} {}", named(t, s), t.input), String::from))),
     };
     let mut out = vec![row(("?", th.warn), verb, vec![Span::styled(what, st(th.text))], vec![Span::styled("  waits for your answer", st(th.faint))], "", th)];

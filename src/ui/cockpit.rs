@@ -33,7 +33,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     let (glyph, label, color) = activity(s, v, th);
 
     // warm-ink wordmark badge matching Desktop's Mark palette (zero generic CJK kanji inline)
-    let left = Line::from(mark(th));
+    let left = Line::from([mark(th), on_computer(s, th)].concat());
     // a terminal under 110 columns (80x24, macOS Terminal's own size) has no room for the instrument column: the
     // transcript gets the width and the header the cost (until 0.1.180 the column took half of 80 and answers wrapped at 38)
     // A wide but short terminal (split pane, long draft) cannot show a useful rail.
@@ -110,7 +110,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
         if !v.input.is_empty() || v.asking.is_some() {
             b = b.title_bottom(Line::from([mode_pill(&v.mode, th, v.mode == "full"), vec![Span::raw(" ")]].concat()).right_aligned());
         }
-        let hint = composer_rows(v, th, "›", PLACEHOLDER, composer.width.saturating_sub(2));
+        let hint = composer_rows(v, th, "›", &placeholder(s), composer.width.saturating_sub(2));
         let b = box_edges(b, v, th, composer.width);
         f.render_widget(Paragraph::new(hint).block(b), composer);
         return Areas { pulse: header, last_block, transcript: inner, rows: trows, top_line, scroll, composer: Some(composer.inner(Margin { horizontal: 1, vertical: 1 })), pin: pinned, ..Default::default() };
@@ -120,7 +120,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
 
     if v.live {
         let b = Panel::bordered().border_type(BorderType::Rounded).border_style(st(if v.asking.is_some() { th.warn } else { th.border }));
-        let hint = composer_rows(v, th, "›", PLACEHOLDER, composer.width.saturating_sub(2));
+        let hint = composer_rows(v, th, "›", &placeholder(s), composer.width.saturating_sub(2));
         let b = box_edges(b, v, th, composer.width);
         f.render_widget(Paragraph::new(hint).block(b), composer);
     } else {
@@ -326,6 +326,8 @@ fn context_lines(s: &Session, v: &View, th: &Theme, w: usize) -> Vec<Line<'stati
             (false, None) => ("cache life".to_string(), format!("expired ({life})"), th.warn),
         };
         rows.push(row(&name, vec![Span::styled(text, st(color))]));
+    } else if let Some(c) = s.cold_now(v.clock_ms) {
+        rows.push(row("cache", vec![Span::styled(format!("probably cold, {}", human(c.tokens)), st(th.warn))]));
     } else if s.price_m.is_none() && s.model.starts_with("claude-") {
         rows.push(Line::default());
     }

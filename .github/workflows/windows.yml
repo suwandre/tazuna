@@ -3,18 +3,23 @@
 # On every push to main that touches the core, and by hand (`gh workflow run windows.yml`). From 2026-11-08 it ran by
 # hand only: on every push it used ~770 of a private repo's Actions minutes in eight days. The repo is public since, so
 # standard runners cost nothing, and the release no longer waits on these tests (release.yml builds only, 2026-12-21).
-# The job `phone` runs what a phone, its computer and the relay between them do, end to end and for nothing, on Windows and
+# The job `phone` runs what a phone, its computer, another computer and the relay between them do, end to end and for nothing, on Windows and
 # on Linux (the only Linux tests here): processes, private files and closed pipes behave differently on each.
 name: windows
 on:
   push:
     branches: [main]
-    paths: ["src/**", "desktop/phone/**", "desktop/src/lib/**", "desktop/src-tauri/**", "relay/**", "accounts/**", "bench/phone_*", "bench/relay_*", "bench/sync_*", "bench/browser/**", "Cargo.toml", "Cargo.lock", ".github/workflows/windows.yml"]
+    paths: ["src/**", "desktop/phone/**", "desktop/src/lib/**", "desktop/review/makes.mjs", "desktop/src-tauri/**", "relay/**", "accounts/**", "bench/phone_*", "bench/computers_*", "bench/far_*", "bench/relay_*", "bench/sync_*", "bench/browser/**", "Cargo.toml", "Cargo.lock", ".github/workflows/windows.yml"]
   workflow_dispatch:
     inputs:
       only:
-        description: "one job alone (build, window, phone, browser)"
+        description: "one job alone (build, window, phone, pictures, browser)"
         default: ""
+      suites:
+        description: "with browser: these checks of the window alone, as often as they are named (far far far)"
+        default: ""
+permissions:
+  contents: read
 jobs:
   build:
     if: ${{ !inputs.only || inputs.only == 'build' }}
@@ -70,18 +75,70 @@ jobs:
         working-directory: desktop
       - run: cargo build --features page
       - run: node bench/phone_check.mjs target/debug/tazuna${{ runner.os == 'Windows' && '.exe' || '' }}
-      # (one that fails keeps no other from running)
+      # (one that fails keeps no other from running; two computers of one user, and their chats on each other)
+      - if: ${{ !cancelled() }}
+        run: node bench/computers_check.mjs target/debug/tazuna${{ runner.os == 'Windows' && '.exe' || '' }}
+      # (pages and a terminal of the other one; on Linux below, where a terminal can be read)
+      - if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: node bench/far_check.mjs target/debug/tazuna.exe
       - if: ${{ !cancelled() }}
         run: node bench/relay_units.mjs && node --no-warnings bench/sync_units.mjs
       - if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: |
           # (a folder of its own: the check gives tazuna, and so python, another home)
           python3 -m venv "$RUNNER_TEMP/py" && "$RUNNER_TEMP/py/bin/pip" install -q pyte==0.8.2
-          PYTHON="$RUNNER_TEMP/py/bin/python" node bench/phone_terminal.mjs
+          export PYTHON="$RUNNER_TEMP/py/bin/python"
+          node bench/phone_terminal.mjs && node bench/computers_terminal.mjs && node bench/far_check.mjs
       - if: ${{ !cancelled() }}
-        run: npm ci --prefix relay && node bench/relay_check.mjs
+        run: npm ci --prefix relay && node bench/relay_check.mjs && node bench/computers_relay.mjs
       - if: ${{ !cancelled() && runner.os == 'Linux' }}
-        run: cargo test --features page
+        run: PYTHON="$RUNNER_TEMP/py/bin/python" node bench/trust_check.mjs target/debug/tazuna
+      # (with bubblewrap, which the runner's image lacks and Ubuntu lets nobody use as it comes: the sandbox's test must run)
+      - if: ${{ !cancelled() && runner.os == 'Linux' }}
+        env:
+          TAZUNA_TEST_BWRAP: 1
+        run: |
+          sudo apt-get install -y -qq bubblewrap && sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          cargo test --features page
+  # Pictures, voices and music made by models picked for it, and speech written down: the real core and the window's page, with
+  # stand-ins that draw, read, play and listen (desktop/review/makes.mjs, sounds.mjs, speech.mjs).
+  pictures:
+    if: ${{ !inputs.only || inputs.only == 'pictures' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci && npm run build
+        working-directory: desktop
+      - run: npm i --prefix "$RUNNER_TEMP/pw" playwright && node "$RUNNER_TEMP/pw/node_modules/playwright/cli.js" install --with-deps chromium
+      - run: cargo build
+      - run: PW="$RUNNER_TEMP/pw/node_modules/playwright" node review/makes.mjs dist "$RUNNER_TEMP/makes" ../target/debug/tazuna${{ runner.os == 'Windows' && '.exe' || '' }}
+        working-directory: desktop
+      - if: ${{ !cancelled() }}
+        run: PW="$RUNNER_TEMP/pw/node_modules/playwright" node review/sounds.mjs dist "$RUNNER_TEMP/makes/sounds" ../target/debug/tazuna${{ runner.os == 'Windows' && '.exe' || '' }}
+        working-directory: desktop
+      - if: ${{ !cancelled() }}
+        run: PW="$RUNNER_TEMP/pw/node_modules/playwright" node review/speech.mjs dist "$RUNNER_TEMP/makes/speech" ../target/debug/tazuna${{ runner.os == 'Windows' && '.exe' || '' }}
+        working-directory: desktop
+      - if: ${{ !cancelled() }}
+        run: PW="$RUNNER_TEMP/pw/node_modules/playwright" node review/sees.mjs dist "$RUNNER_TEMP/makes/sees" ../target/debug/tazuna${{ runner.os == 'Windows' && '.exe' || '' }}
+        working-directory: desktop
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: pictures-${{ runner.os }}
+          path: ${{ runner.temp }}/makes/**/*.png
+          if-no-files-found: ignore
+          retention-days: 7
   # The browser in the real window with the system's own page engine, asked what it shows and pressed as a user would, with a
   # stand-in for the model (bench/browser/window.mjs). The Mac's runs by hand on a Mac.
   browser:
@@ -107,7 +164,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
-            xvfb openbox dbus-x11 x11-utils xdotool imagemagick libgl1-mesa-dri libegl1
+            xvfb openbox dbus-x11 x11-utils xdotool imagemagick libgl1-mesa-dri libegl1 pulseaudio gstreamer1.0-pulseaudio
       - run: npm ci
         working-directory: desktop
       # (a runner's screen is smaller than the window)
@@ -115,11 +172,19 @@ jobs:
         shell: pwsh
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - if: runner.os == 'Windows'
-        run: OUT="$RUNNER_TEMP/window" node bench/browser/window.mjs
+        env:
+          SUITES: ${{ inputs.suites }}
+        run: |
+          export OUT="$RUNNER_TEMP/window" wrong=0
+          [ -n "$SUITES" ] || exec node bench/browser/window.mjs
+          for s in $SUITES; do node bench/browser/window.mjs "$s" || wrong=1; export BUILT=1; done
+          exit $wrong
       - if: runner.os == 'Linux'
+        env:
+          SUITES: ${{ inputs.suites }}
         run: |
           export OUT="$RUNNER_TEMP/window" LIBGL_ALWAYS_SOFTWARE=1
-          xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- sh -c 'openbox & sleep 1; exec node bench/browser/window.mjs'
+          xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- sh -c 'openbox & pulseaudio --start --exit-idle-time=-1; sleep 1; export PULSE_SERVER="$(pactl info | sed -n "s/^Server String: //p")"; pactl info | grep Sink; exec node bench/browser/window.mjs $SUITES'
       - if: ${{ !cancelled() }}
         run: node bench/core_start.mjs target/debug/tazuna${{ runner.os == 'Windows' && '.exe' || '' }}
       - if: ${{ !cancelled() }}

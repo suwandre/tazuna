@@ -1,0 +1,7 @@
+<!doctype html><title>Tone</title><input id=card aria-label=Card>
+<script>
+const hz = +(new URLSearchParams(location.search).get("hz") ?? 659.255), tone = () => { const c = new AudioContext(), o = c.createOscillator(); o.frequency.value = hz; o.connect(c.destination); o.start(); o.stop(c.currentTime + 0.275); };
+setTimeout(tone, 900); card.onkeydown = tone;
+// (asked by the page around it: is anything of ours among its scripts?)
+onmessage = (e) => { if (e.data === "own?") e.source.postMessage({ own: /native code/.test(AudioNode.prototype.connect) && !Object.getOwnPropertyNames(window).some((k) => /^tz[0-9a-f]{8}/.test(k)) }, "*"); };
+</script>

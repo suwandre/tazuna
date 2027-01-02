@@ -1,12 +1,15 @@
 // The core's view (Session::view) turned into what the window draws.
 import { browsedSaid, isBrowser } from "./onpage";
 import { earlierCount, earlierSaid, isEarlier } from "./earlier";
+import { HEARD, heardLong, isHear, PAGE_SOUND, pageSound } from "./hearing";
+import { isSee, SEEN, seenOf } from "./seeing";
+import { isMake, madeSaid } from "./making";
 import { once, start } from "./once";
 import { isFree } from "./route";
-import { rewritten, shortCommand, shortPath, stripCd } from "./steps";
+import { asksHelper, rewritten, shortCommand, shortPath, stripCd } from "./steps";
 import type { ModelChoice, Sub, View } from "./tazuna";
 import { planName } from "./usage";
-import { generated, median, paidTo, pct1, usd, writing, type Call, type Checked, type Message, type ToolStep, type Usage } from "./types";
+import { generated, median, paidTo, pct1, usd, writing, type Call, type Checked, type Lost, type Message, type ToolStep, type Usage } from "./types";
 
 /** Words before a later step that are an aside, not an answer: one short paragraph, no code block, table or list. */
 export const interim = (text: string) => { const t = text.trim(); return t.length <= 280 && !/\n\s*\n/.test(t) && !/^\s*(```|\||[-*+]\s|\d+[.)]\s|#)/m.test(t); };
@@ -50,10 +53,14 @@ const target = once((input: Record<string, unknown>, cwd?: string): string => {
 });
 
 const VERBS: Record<string, string> = { Read: "Read", read: "Read", Bash: "Ran", bash: "Ran", Grep: "Searched", Glob: "Listed", Edit: "Edited", edit: "Edited", MultiEdit: "Edited", multi_edit: "Edited", Write: "Wrote", write: "Wrote",
-    Task: "Asked a subagent", Agent: "Asked a subagent", fetch: "Fetched", WebFetch: "Fetched", Skill: "Used skill", WebSearch: "Searched the web", search: "Searched the web" };
+    fetch: "Fetched", WebFetch: "Fetched", Skill: "Used skill", WebSearch: "Searched the web", search: "Searched the web", plan: "Planned", TodoWrite: "Planned" };
 function verb(name: string, input?: Record<string, unknown> | null): string {
   if (isEarlier(name)) return earlierSaid(input, []).verb;
   if (isBrowser(name)) return browsedSaid(input).verb;
+  if (isHear(name)) return HEARD;
+  if (isSee(name)) return SEEN;
+  if (isMake(name)) return "Made";
+  if (asksHelper(name)) return "Asked a subagent";
   const n = name.replace(/^mcp__\w+__/, "");
   return VERBS[n] ?? n;
 }
@@ -64,8 +71,9 @@ function calls(v: View): (Call & { block: number })[] {
   return list.map((c, i) => {
     const end = list[i + 1]?.block ?? v.blocks.length, counts = new Map<string, number>();
     for (const b of v.blocks.slice(c.block, end)) if (b.kind === "tool") { const w = verb(b.name, b.input).replace(/:$/, ""); counts.set(w, (counts.get(w) ?? 0) + 1); }
-    const tools = [...counts].map(([w, n]) => (n > 1 ? `${w} ×${n}` : w)).join(", ");
-    return { block: c.block, tools, fresh: c.fresh, cached: c.cached, out: c.out, cost: c.cost, firstMs: c.first_ms, tps: c.tps, totalMs: c.total_ms, model: c.model, role: c.role, estimate: c.estimate };
+    const tools = [...counts].map(([w, n]) => [w === HEARD ? "Listened" : w, n] as const).map(([w, n]) => (n > 1 ? `${w} ×${n}` : w)).join(", ");
+    return { block: c.block, tools, fresh: c.fresh, cached: c.cached, out: c.out, cost: c.cost, firstMs: c.first_ms, tps: c.tps, totalMs: c.total_ms, model: c.model, role: c.role, estimate: c.estimate,
+      ...(c.lost && { lost: { why: c.lost.why as Lost["why"], idleMs: c.lost.idle_ms } }) };
   });
 }
 
@@ -106,11 +114,15 @@ export function stats(v: View, scope: "turn" | "all") {
   // how it was paid, from the finished turns themselves (as the receipt has it); one still running says so when it ends, so
   // its money is "so far" (a paid reply after plan turns read "not billed": the review of 2026-11-25)
   const said = turns.length > 0 && turns.every((b) => b.model !== undefined && b.plan != null), plan = said ? turns.filter((b) => b.plan) : [];
-  const planned = plan.reduce((a, b) => a + (run(b) ?? 0), 0), paid = turns.reduce((a, b) => a + (b.plan ? 0 : run(b) ?? 0), 0);
-  const noMoney = said && turns.every(noRef) && runCost == null;
+  // (a recording listened to and a subagent on a provider's model are paid for on a plan too, by who was paid: `heard`,
+  // `helped`; one on the plan is not billed under a paid model either: `free`)
+  const add = (of: Done[], f: (b: Done) => number) => of.reduce((a, b) => a + f(b), 0), helpers = (b: Done, onPlan: boolean) => (b.helped ?? []).reduce((a, h) => a + (h[2] === onPlan ? h[1] : 0), 0);
+  const ears = add(plan, (b) => (b.heard ?? []).reduce((s, [, n]) => s + n, 0) + helpers(b, false)), free = add(said ? turns.filter((b) => !b.plan) : [], (b) => helpers(b, true));
+  const planned = plan.reduce((a, b) => a + (run(b) ?? 0), 0) - ears + free, paid = turns.reduce((a, b) => a + (b.plan ? 0 : run(b) ?? 0), 0) + ears - free;
+  const noMoney = said && turns.every(noRef) && runCost == null && !ears;
   // the turn running on a plan, each of its calls (core 0.1.230's `plan`), after finished turns all on a plan: at API prices
   // and not billed as they are, not "so far" (the review of 2026-11-26: "about $0.759 so far" counted up on Claude's plan)
-  const planNow = running.length > 0 && running.every((c) => c.plan) && (!turns.length || (said && plan.length === turns.length));
+  const planNow = running.length > 0 && running.every((c) => c.plan) && (!turns.length || (said && plan.length === turns.length)) && !ears;
   // this turn: what runs now, or its own when it has ended; the conversation: the core's total, or while a reply runs the
   // finished turns' and that reply's by the same rule
   const done = turns.reduce((a, b) => a + (run(b) ?? 0), 0);
@@ -120,14 +132,14 @@ export function stats(v: View, scope: "turn" | "all") {
   // a payee nobody named (a model on this machine, a gateway it cannot name): no word, as the receipt has none
   const payees = [...new Set(turns.map((b) => paidTo({ plan: b.plan, provider: b.provider ?? undefined, providers: b.providers })))];
   const how = noMoney ? "not billed" : cost == null || !said && !running.length ? undefined : planNow ? "at API prices, not\u00a0billed" : running.length ? "so far"
-    : plan.length === turns.length ? "at API prices, not\u00a0billed" : !plan.length
+    : plan.length === turns.length && !ears ? "at API prices, not\u00a0billed" : !plan.length && !free
     // nothing to pay (a free model): "free on Mortera", not "paid to Mortera" under $0 (review 18)
     ? (cost === 0 ? (payees.length === 1 && payees[0] ? `free on ${payees[0]}` : "free") : payees.every(Boolean) ? (payees.length === 1 ? `paid to ${payees[0]}` : "paid") : undefined)
     : `${planned > 0 ? `${usd(planned)} ` : ""}not\u00a0billed + ${usd(paid)} paid`;
   // the finished turns' own time (the receipt line's), and the running one's calls so far
   const secs = turns.reduce((a, b) => a + b.secs, 0) + (scope === "all" || open ? after : []).reduce((a, c) => a + (c.total_ms ?? 0) / 1000, 0);
   // on a plan alone (every finished turn says so), and the plans' providers (none: the claude CLI's, "Claude plan")
-  const planOnly = said && plan.length === turns.length, plans = [...new Set([...plan.map((b) => b.provider ?? null), ...(planNow ? running.map((c) => c.provider ?? null) : [])])];
+  const planOnly = said && plan.length === turns.length && !ears, plans = [...new Set([...plan.map((b) => b.provider ?? null), ...(planNow ? running.map((c) => c.provider ?? null) : [])])];
   // a finished reply with output but no writing speed says why, never a blank (the user, 2026-11-30): the core times a call
   // only from 20 tokens, 5 streamed pieces and half a second after its first token, and one handed over at once (claude's
   // short replies) has no first token either
@@ -177,15 +189,19 @@ export const batchOf = (v: View | null | undefined, refused: ReadonlyMap<number,
   return (v?.subagents ?? []).filter((s) => s.block > last || s.status === "running");
 };
 
+/** Nothing is at work in it: no reply, and no message held until the plan has room again. */
+export const atRest = (v: Pick<View, "activity" | "paused">) => ["Ready", "Done"].includes(v.activity) && !v.paused;
+
 /** A running reply's clock: when it began and how long questions held it (the time a question waited for you is no work:
  * "Worked 14 s" for a 2 s turn after an approval, design review 14). Kept from every view of its conversation, on screen
  * or not; a new message or the reply's end (a Retry is a new reply) starts it again. The live count is now - start - paused. */
 export type Clock = { turn: number; start: number; paused: number; at?: number };
 export function clockOf(c: Clock | undefined, v: View, now: number): Clock | undefined {
   if (["Ready", "Done"].includes(v.activity)) return undefined;
-  const turn = promptsIn(v), k: Clock = c?.turn === turn ? { ...c } : { turn, start: now, paused: 0 };
-  if (v.asking && k.at == null) k.at = now;
-  else if (!v.asking && k.at != null) { k.paused += now - k.at; k.at = undefined; }
+  // (a pause for the plan is no work either)
+  const turn = promptsIn(v), k: Clock = c?.turn === turn ? { ...c } : { turn, start: now, paused: 0 }, held = !!v.asking || !!v.paused;
+  if (held && k.at == null) k.at = now;
+  else if (!held && k.at != null) { k.paused += now - k.at; k.at = undefined; }
   return k;
 }
 
@@ -301,7 +317,7 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
     else if (b.kind === "earlier") {
       const i = lastOf(out, "user"), u = out[i];
       if (kept && i < kept.mark.out) return again();
-      if (u?.role === "user") { u.earlier = { title: b.title, text: b.text, tokens: b.tokens }; mark = null; }
+      if (u?.role === "user") { if (b.chats?.length) u.named = { chats: b.chats.map((c) => c.handle), text: b.text, tokens: b.tokens }; else u.earlier = { title: b.title, text: b.text, tokens: b.tokens }; mark = null; }
     }
     // the router answered it as a chat (app server, 0.1.127's router): the reply carries the tag and the ask, for "send to agent"
     else if (b.kind === "notice" && b.text.startsWith("answered as a chat")) { Object.assign(current(), { routedChat: true, ask }); }
@@ -318,6 +334,8 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
     // what this conversation did in the terminal or another window meanwhile (the core's continuity.rs)
     else if (b.kind === "notice" && !b.error && /^The last (\d+ messages|message) came in from another window$|^This conversation is at work in another window/.test(b.text)) out.push({ role: "notice", text: b.text });
     // "Edit from here" with files: the ones it left, with someone else's work in them by now (core 0.20.1)
+    // a pause the core kept Claude's cache through (session.rs `kept_warm`), or could not
+    else if (b.kind === "notice" && !b.error && b.text.startsWith("Claude's cache ")) out.push({ role: "notice", text: b.text });
     else if (b.kind === "notice" && !b.error && b.text.startsWith("not put back, changed since ")) out.push({ role: "notice", text: `N${b.text.slice(1)}` });
     else if (b.kind === "notice" && !b.error && /^─+\s*context compacted/.test(b.text)) {
       // (set in `current`, a closure: the narrowing here does not see it)
@@ -340,14 +358,24 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
     else if (b.kind === "tool" && b.name === "ToolSearch") { /* nothing */ }
     else if (b.kind === "tool") {
       const t: ToolStep = { kind: "tool", id: b.id, name: b.name, verb: verb(b.name, b.input), target: b.input ? target(b.input, v.cwd) : "", secs: b.secs ?? 0, ok: !b.error && !b.tests?.[1],
-        running: b.running, stopped: b.stopped, declined: b.declined, refused: b.refused, unclear: b.unclear, input: b.input, result: b.declined && !b.refused ? undefined : b.result ?? undefined,
-        waiting: !!(b.running && v.asking), cwd: v.cwd, sub: byCall.get(b.id), tests: b.tests };
+        running: b.running, since: b.since, stopped: b.stopped, declined: b.declined, refused: b.refused, unclear: b.unclear, input: b.input, result: b.declined && !b.refused ? undefined : b.result ?? undefined,
+        waiting: !!(b.running && v.asking), paused: !!(b.running && v.paused), cwd: v.cwd, sub: byCall.get(b.id), tests: b.tests };
       if (isBrowser(b.name)) { const { verb: did, target: to, detail } = browsedSaid(b.input, b.result); t.verb = did; t.target = to; t.detail = detail; }
+      // what a model for the job made: a card of its own over the answer, and its step in the fold
+      if (b.made) {
+        const s = madeSaid(b.made); [t.verb, t.target, t.detail] = [s.verb, s.target, s.detail]; (current().made ??= []).push({ id: b.id, m: b.made });
+        // (asked for at the box: no step of a reply, the card is all there is)
+        if (b.made.own) continue;
+      }
+      // (the number of its step in the plan is for the plan, which shows who is at it)
+      if (asksHelper(b.name)) t.target = t.target.replace(/^\d{1,2}(?:[:)]\s*|\.\s+)(?=\S)/, "");
+      if (isHear(b.name)) { if (pageSound(b.input?.path)) t.target = PAGE_SOUND; if (b.result && !b.error) t.detail = heardLong(b.result); }
+      if (isSee(b.name) && b.result && !b.error) t.detail = seenOf(b.result).cost;
       // a look at earlier conversations: the words searched for and how many it found, one read by its title
       if (isEarlier(b.name)) {
         const { target: to, detail } = earlierSaid(b.input, found);
         t.target = to; t.detail = detail;
-        if (b.result && !b.error) { t.detail ??= earlierCount(b.result); found.unshift(b.result); }
+        if (b.result && !b.error) { t.detail ??= earlierCount(b.result, !!b.input?.conversation); found.unshift(b.result); }
       }
       step(t);
       // one in the background has a row under the answer too, in a card of its own (it outlives the fold)
@@ -358,6 +386,8 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
       step({ kind: "thinking", verb: b.live ? "Thinking" : "Thought", target: "", detail: b.tokens ? `~${tok} tokens` : undefined,
         secs: 0, ok: true, running: b.live, text: b.text });
     }
+    // the user's own pictures, asked for at the box: no reply, so no receipt (what they cost is on their card)
+    else if (b.kind === "done" && b.made) { current().cut = true; agent = null; open = false; }
     else if (b.kind === "done") {
       // the reply's own cost and tokens (the totals so far were shown under every answer until desktop 0.1.80); a cost the
       // core says it cannot tell (null) stays unknown, only a core before 0.1.183 sends the totals alone
@@ -374,7 +404,7 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
         // how the turn was paid comes from the turn itself or not at all (the conversation's model of now said "not billed"
         // under answers a provider had billed, design review 11); a `plan` not sent is not known, not false
         billing: b.model === undefined ? undefined : { plan: b.plan ?? undefined, provider: b.provider ?? undefined, perM: b.price_m ?? undefined, providers: b.providers },
-        subCalls: b.sub_calls, estimate: b.estimate, basis: b.basis, uncounted: b.uncounted, unknownCalls: unknown || undefined, compaction: b.compaction ? (worked ? "also" : "only") : undefined };
+        subCalls: b.sub_calls, estimate: b.estimate, basis: b.basis, uncounted: b.uncounted, heard: b.heard, helped: b.helped, unknownCalls: unknown || undefined, compaction: b.compaction ? (worked ? "also" : "only") : undefined };
       // a reply that ended without its answer says why, where a provider's error before it said (until desktop 0.1.74 the
       // error was its raw JSON, as the answer's text, and a failed reply ended with nothing)
       if (!b.ok || b.stopped) {
@@ -549,6 +579,8 @@ export function demoView() {
     .flatMap((x) => (x.role === "agent" ? [[x.routedChat, x.ask]] : []));
   if (JSON.stringify(routed) !== JSON.stringify([[true, "a sci-fi novel?"], [undefined, undefined]])) throw new Error(`routed chat: ${JSON.stringify(routed)}`);
   // design review 12: prose before a later step is in the fold, in order; an answer that repeats its error once; a switch's divider
+  const runs = messages({ ...v, calls: [], blocks: [{ kind: "prompt", text: "a" }, { kind: "tool", id: "1", name: "bash", input: { command: "ls" }, error: false, running: true, since: 1_001_000 }] } as View).at(-1);
+  if (runs?.role !== "agent" || runs.tools?.[0].since !== 1_001_000) throw new Error(`a running step's start: ${JSON.stringify(runs)}`);
   const bash = { kind: "tool", id: "1", name: "bash", input: { command: "ls" }, result: "", error: false, secs: 1, running: false } as const;
   const shaped = messages({ ...v, calls: [], blocks: [{ kind: "prompt", text: "a" }, { kind: "text", text: "I'll look first.", live: false }, bash, { kind: "text", text: "Done.", live: false }, done,
     { kind: "prompt", text: "c" }, { kind: "text", text: "All set.", live: false }, bash, done,
@@ -558,6 +590,9 @@ export function demoView() {
   if (shaped.join(" / ") !== "user:a / agent:said+tool|Done.| / user:c / agent:tool|All set.| / notice:continued on Mock Coder 7B / user:b / agent:||Please run /login") throw new Error(`shapes: ${shaped.join(" / ")}`);
   const stayed = messages({ ...v, calls: [], blocks: [{ kind: "notice", text: "1 file back as before that message", error: false }, { kind: "notice", text: "not put back, changed since by you or another conversation: a.ts", error: false }, { kind: "prompt", text: "a" }] } as View);
   if (stayed.map((m) => (m.role === "agent" ? "agent" : m.text)).join(" / ") !== "Not put back, changed since by you or another conversation: a.ts / a") throw new Error(`files left as they are: ${JSON.stringify(stayed)}`);
+  const warm = "Claude's cache kept warm while you were away: ≈ $0.04 of plan usage, storing it again takes ≈ $1.58";
+  const rested = messages({ ...v, calls: [], blocks: [{ kind: "prompt", text: "a" }, { kind: "text", text: "Done.", live: false }, done, { kind: "notice", text: warm, error: false }, { kind: "prompt", text: "b" }] } as View);
+  if (rested.map((m) => (m.role === "agent" ? "agent" : `${m.role}:${m.text}`)).join(" / ") !== `user:a / agent / notice:${warm} / user:b`) throw new Error(`cache kept warm: ${JSON.stringify(rested)}`);
   const compacted = messages({ ...v, calls: [], blocks: [{ kind: "prompt", text: "/compact" }, { kind: "notice", text: "── context compacted: earlier turns are now a summary ──", error: false }, done] } as View);
   if (compacted[1]?.role !== "notice" || compacted[1].text !== "Context compacted") throw new Error(`compacted: ${JSON.stringify(compacted)}`);
   // compacted inside a turn: its steps before the divider above it, the rest of the turn below it (the failure, the answer)
@@ -677,10 +712,13 @@ export function demoView() {
   // the queue waits after a reply that failed or was cut off, not after one you stopped or one that came
   const fails = { ...done, ok: false } as const, ends = (...blocks: unknown[]) => failedLast({ ...idle, blocks } as View), mine = { kind: "prompt", text: "x" };
   if ([ends(mine, fails), ends(mine, { ...fails, stopped: true }), ends(mine, done), ends(mine, fails, mine), ends(mine, fails, heldB), ends(), failedLast(null)].join() !== "true,false,false,false,true,false,false") throw new Error("failedLast");
-  // a sent message is in its conversation once that is saved with it; a command that adds none, once idle for 2 s
-  const f = { text: "x", at: 0, prompts: 0 }, saved = { ...idle, session_id: "d" } as View;
-  if ([landed(null, f, 9000), landed(idle, f, 9000), landed(saved, f, 1), landed(saved, { ...f, prompts: 1 }, 1), landed(saved, { ...f, prompts: 1 }, 2500), landed({ ...saved, activity: "Tool" }, { ...f, prompts: 1 }, 2500),
+  // a sent message is in its conversation once that is saved with it; a command that adds none, once idle for 2 s; any other
+  // that is not there, only where the conversation was at work since
+  const f = { text: "x", at: 0, prompts: 0 }, saved = { ...idle, session_id: "d" } as View, slash = { ...f, prompts: 1, text: "/compact" };
+  if ([landed(null, f, 9000), landed(idle, f, 9000), landed(saved, f, 1), landed(saved, slash, 1), landed(saved, slash, 2500), landed({ ...saved, activity: "Tool" }, slash, 2500),
     landed(saved, { ...f, prompts: null }, 1), landed(saved, { ...f, prompts: null, text: "y" }, 1)].join() !== "false,false,true,false,true,false,true,false") throw new Error("landed");
+  const away = { ...f, prompts: 1 };
+  if ([landed(saved, away, 90000), landed(saved, { ...away, text: "/agent do it" }, 90000), landed(saved, { ...away, text: "/agents" }, 2500), landed(saved, { ...away, ran: true }, 1), landed(saved, { ...away, ran: true }, 2500)].join() !== "false,false,true,false,true") throw new Error("landed: not there");
   // a second message sent before the conversation has its id: once there it is not on its way any more; a command ahead of it
   // counts for none, one not there yet for one; and its words tell it where the count is off
   const has = (...t: string[]) => ({ ...saved, session_id: null, blocks: t.map((text) => ({ kind: "prompt", text })) }) as View, a = { text: "a", prompts: 0, from: 0 }, b = (...onWay: Sent[]) => ({ text: "b", prompts: askedBefore(has("a"), onWay), from: 1 });
@@ -775,6 +813,9 @@ export function demoView() {
   const recapV = { ...v, calls: [], subagents: [], blocks: [{ kind: "prompt", text: "go on" }, { kind: "earlier", id: "s1", title: "fix the login", text: "SUMMARY", tokens: 2 }, { kind: "text", text: "Done.", live: false }, done] } as View;
   const rm = messages(recapV);
   if (rm.map((x) => x.role).join("|") !== "user|agent" || rm[0].role !== "user" || rm[0].earlier?.title !== "fix the login" || rm[0].earlier.text !== "SUMMARY") throw new Error(`the earlier card: ${JSON.stringify(rm[0])}`);
+  // and those of the chats it names beside it, a line of their own
+  const both = messages({ ...recapV, blocks: [...recapV.blocks.slice(0, 2), { kind: "earlier", id: "s2", title: "x", text: "TWO", tokens: 9, chats: [{ handle: "k7m2p", id: "s2", title: "x" }, { handle: "9xw3t", id: "s3", title: "y" }] }, ...recapV.blocks.slice(2)] } as View)[0];
+  if (both.role !== "user" || both.earlier?.text !== "SUMMARY" || both.named?.text !== "TWO" || both.named.chats.join() !== "k7m2p,9xw3t") throw new Error(`the named chats' line: ${JSON.stringify(both)}`);
   console.log("view ok");
 }
 
@@ -829,7 +870,7 @@ export const unsaved = (v: View | null, refused?: ReadonlyMap<number, string>) =
  * still to wait for the last one sent to be taken (one more message of yours in the view; a command that adds none counts
  * after 2 s), 0 now. */
 export function heldTurn(v: View | null, last: { prompts: number; at: number } | undefined, now: number): number {
-  if (!v || !["Ready", "Done"].includes(v.activity) || v.asking) return -1;
+  if (!v || !atRest(v) || v.asking) return -1;
   const prompts = promptsIn(v), wait = last ? 2000 - (now - last.at) : 0;
   return last && prompts <= last.prompts && wait > 0 ? wait : 0;
 }
@@ -855,10 +896,12 @@ export function there(v: View, f: Sent): boolean {
 export const askedBefore = (v: View | null | undefined, onWay: Sent[]) => promptsIn(v) + onWay.filter((f) => !f.text.startsWith("/") && !(v && there(v, f))).length;
 
 /** A sent message is in its conversation, which is saved under its id with it: nothing is lost with the window any more. A
- * command that adds none is done with once idle for 2 s. */
-export function landed(v: View | null, f: Sent & { at: number }, now: number): boolean {
+ * command that adds none is done with once idle for 2 s. Any other is not: a conversation that is only slow to start, or
+ * hangs, stands idle too, and with tazuna quit then the message was gone (2027-01-01). It has to have been at work since
+ * (`ran`), and come to rest without it. */
+export function landed(v: View | null, f: Sent & { at: number; ran?: boolean }, now: number): boolean {
   if (!v) return false;
-  return there(v, f) ? !!v.session_id : ["Ready", "Done"].includes(v.activity) && now - f.at > 2000;
+  return there(v, f) ? !!v.session_id : atRest(v) && now - f.at > 2000 && (!!f.ran || /^\/(?!agent\s)/.test(f.text));
 }
 
 /** Whether the view shows that message: as a turn, or waiting in the core behind a reply. */
@@ -866,7 +909,7 @@ export const shown = (v: View, f: Sent): boolean => queued(v).some((t) => t.trim
 
 /** A view whose core is gone: what it had written stays, and nothing in it runs or asks any more (it said "Working" for
  * good, P0 review). */
-export const coreGone = (v: View, now = Date.now()): View => ({ ...v, activity: "Done", asking: null, live: null, waiting: null, compacting: false, stopping: false,
+export const coreGone = (v: View, now = Date.now()): View => ({ ...v, activity: "Done", asking: null, paused: null, live: null, waiting: null, compacting: false, stopping: false,
   blocks: v.blocks.map((b) => (b.kind === "tool" && b.running ? { ...b, running: false, stopped: true } : "live" in b && b.live ? { ...b, live: false } : b)),
   tasks: v.tasks?.map((t) => (t.running ? { ...t, running: false, status: "stopped" } : t)),
   subagents: v.subagents?.map((s) => (s.status === "running" ? { ...s, status: "stopped" as const, stopping: false, ended_at: now } : s)) });
@@ -909,7 +952,7 @@ export function resetIn(at?: number | null, now = Date.now() / 1000): string {
  * turns at API prices and not billed (the plan named on hover), or "not billed" where it has no reference price; a free
  * model's nothing; while a reply runs the Stats' "so far", the finished turns' sum where its calls bring no price, so the
  * part never goes and comes back (the review of design review 14: a paid reply after plan turns read "not billed"). */
-export function costSaid(s: ReturnType<typeof stats>, choice: ModelChoice | undefined, busy: boolean): [string, string, string] | null {
+export function costSaid(s: ReturnType<typeof stats>, choice: ModelChoice | undefined, busy: boolean, on?: string | null): [string, string, string] | null {
   const plan = s.plans.map(planName).join(", ") || planName(null), money = (n: number) => `${s.about ? "about " : ""}${usd(n)}`;
   if (s.noMoney) return ["not billed", `(${plan})`, `On your ${plan}: it has no reference price, not billed`];
   // live streaming on a non-priced coding plan (e.g. Qwen Cloud Token Plan, Mistral Vibe): show "not billed" right away
@@ -918,7 +961,7 @@ export function costSaid(s: ReturnType<typeof stats>, choice: ModelChoice | unde
     const p = planName(choice.provider);
     return ["not billed", `(${p})`, `On your ${p}: it has no reference price, not billed`];
   }
-  if (choice && isFree(choice) && !s.cost) return ["free", /^https?:\/\/(localhost|127\.|\[::1\])/.test(choice.url ?? "") ? "on this machine" : "", "Nothing paid"];
+  if (choice && isFree(choice) && !s.cost) return ["free", /^https?:\/\/(localhost|127\.|\[::1\])/.test(choice.url ?? "") ? `on ${on ?? "this machine"}` : "", "Nothing paid"];
   if (busy) { const n = s.cost ?? s.done;
     // (no price yet, or a model server's none ever: nothing, not a dash; review 55)
     return !n ? null : s.planNow ? [money(n), "at API prices, not billed", `On your ${plan}: what it would cost at API prices so far, not billed`] : [money(n), "so far", "This conversation's cost so far"]; }
@@ -946,6 +989,9 @@ export function demoStrip() {
     ["the first plan reply running", said(view([p], [call(1, { model: "claude-opus-5-5", cost: 0.01, plan: true })], "Writing"), true), "$0.01 at API prices, not billed"],
     ["a plan reply running after a paid turn", said(view([done(0.02, { plan: false, provider: "DeepSeek" }), p], [call(0), call(2, { model: "claude-opus-5-5", cost: 0.01, plan: true })], "Writing", 0.02), true), "$0.03 so far"],
     ["a plan reply with a paid call", said(view([...plan3, p], [call(0), call(1), call(2), call(4, { model: "claude-opus-5-5", cost: 0.01, plan: true }), call(5, { model: "deepseek-v4.1-flash", cost: 0.01 })], "Tool", 0.53), true), "$0.55 so far"],
+    // a recording listened to is paid for: the sum, and how much of it on hover
+    ["plan turns and a paid subagent", costSaid(stats(view([...plan3, done(0.06, { helped: [["Mortera", 0.03, false], ["Claude", 0.01, true]] })], [call(0), call(1), call(2), call(3)], "Done", 0.59), "all"), undefined, false)!.join(" "), "$0.59 this chat This conversation's cost, $0.56 not\u00a0billed + $0.03 paid"],
+    ["plan turns and a listener", costSaid(stats(view([...plan3, done(0.0305, { heard: [["SubRouter", 0.0005]] })], [call(0), call(1), call(2), call(3)], "Done", 0.5605), "all"), undefined, false)!.join(" "), "$0.56 this chat This conversation's cost, $0.56 not\u00a0billed + <$0.001 paid"],
     ["a plan with no reference price", said(view([done(0, { provider: "Z.ai Coding Plan", model: "glm-5.3" })], [call(0)]), false), "not billed (Z.ai Coding Plan)"],
     ["a local model", said(view([done(0, { plan: false, provider: "Ollama" })], [call(0)]), false, { model: "q", provider: "Ollama", price: "free", why_not: null, url: "http://localhost:11434/v1" }), "free on this machine"],
     ["paid", said(view([done(0.02, { plan: false, provider: "DeepSeek" })], [call(0)], "Done", 0.02), false), "$0.02 this chat"],

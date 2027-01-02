@@ -30,6 +30,8 @@ pub struct Recap {
     pub brief: String,
     /// The conversation's name in the `earlier` tool (recall.rs), for a pick the tool was not started with.
     pub handle: String,
+    /// The chats the message names by their IDs, which this is a summary of (chats.rs); empty for a picked conversation.
+    pub chats: Vec<crate::chats::Chat>,
 }
 
 /// How a picked conversation reaches the model (TAZUNA_EARLIER_TOOL).
@@ -61,6 +63,20 @@ impl Lookup {
 const TOOL_HINT: &str = "Any of its messages in full (the steps, command output, whole answers, and messages left out above): the `earlier` tool.";
 
 impl Recap {
+    /// As recorded after its message, for the card under it (`of` reads it back).
+    pub fn card(&self) -> Value {
+        let mut e = json!({"type": "harness_earlier", "id": self.id, "title": self.title, "text": self.text});
+        if !self.chats.is_empty() {
+            e["chats"] = self.chats.iter().map(crate::chats::Chat::json).collect();
+        }
+        e
+    }
+
+    pub fn of(e: &Value) -> Recap {
+        let s = |k: &str| e[k].as_str().unwrap_or_default().to_string();
+        Recap { id: s("id"), title: s("title"), text: s("text"), chats: crate::chats::Chat::all(&e["chats"]), ..Default::default() }
+    }
+
     /// What goes to an agent that has the tool for any conversation of the project (recall.rs) but was not started with this
     /// one: the summary, and the tool with the conversation's name.
     pub fn sent_named(&self) -> Recap {
@@ -80,15 +96,17 @@ impl Recap {
 }
 
 /// The whole summary at most, in characters (some 4,000 tokens); past it the messages in the middle are left out.
-const ROOM: usize = 16_000;
+pub const ROOM: usize = 16_000;
 const ASKED: usize = 1_500;
 const ANSWER: usize = 2_500;
 const COMMANDS: usize = 8;
 const FILES: usize = 20;
+/// A recording that ends before its reply does: tazuna went away, or another window is still at it.
+const UNFINISHED: &str = "did not finish, or is still running";
 
 /// One message of the earlier conversation, and what came of it.
 #[derive(Default)]
-struct Exchange {
+pub struct Exchange {
     asked: String,
     answer: String,
     files: Vec<String>,
@@ -98,7 +116,12 @@ struct Exchange {
 }
 
 impl Exchange {
-    fn text(&self, n: usize) -> String {
+    /// Its reply is over: nothing more comes to it.
+    pub fn over(&self) -> bool {
+        self.ended.is_some_and(|how| how != UNFINISHED)
+    }
+
+    pub fn text(&self, n: usize) -> String {
         let mut t = format!("Message {n}\nUser: {}\n", cut(&self.asked, ASKED));
         if !self.answer.trim().is_empty() {
             t += &format!("Answer: {}\n", cut(&self.answer, ANSWER));
@@ -141,7 +164,7 @@ fn command(t: &crate::session::Tool) -> Option<String> {
         .flatten().filter(|c| !c.is_empty())
 }
 
-fn exchanges(s: &Session) -> Vec<Exchange> {
+pub fn exchanges(s: &Session) -> Vec<Exchange> {
     let mut out: Vec<Exchange> = vec![];
     for (i, b) in s.blocks.iter().enumerate() {
         if let Block::Prompt(p) = b {
@@ -171,7 +194,7 @@ fn exchanges(s: &Session) -> Vec<Exchange> {
                         x.files.push(name);
                     }
                 }
-                x.ended = Some(if d.stopped { "was stopped by the user" } else if d.ok { "finished" } else { "did not finish" });
+                x.ended = Some(if d.stopped { "was stopped by the user" } else if d.ok { "finished" } else { UNFINISHED });
                 if d.ok {
                     x.error = None;
                 }
@@ -183,23 +206,26 @@ fn exchanges(s: &Session) -> Vec<Exchange> {
     out
 }
 
-/// The summary of a replayed conversation: `title` and `when` (e.g. "2d ago") as the lists show it, `model` the one it
-/// ran on last. `chat`: the conversation it goes into is a chat (no tools, no code), so the summary is framed as the
-/// earlier part of this conversation, not as repo background to check against the code (a chat model read the repo wording
-/// back and answered as if the summary were untrusted: the user, 2026-12-24). A repo/agent conversation keeps the wording
-/// its benchmarks ran on.
-pub fn summary(s: &Session, title: &str, when: &str, model: &str, chat: bool) -> String {
-    let xs = exchanges(s);
-    let texts: Vec<String> = xs.iter().enumerate().map(|(i, x)| x.text(i + 1)).collect();
-    // the first message (what it was about) and the latest ones that fit
+/// The messages after the first `from` in at most `room` characters: the first of them (what it was about) and the latest
+/// ones that fit, with what was left out said. In a small room those two are shortened: how it ended is never left out.
+pub fn body(xs: &[Exchange], from: usize, room: usize) -> String {
+    if xs.len() <= from {
+        return "(no messages were recorded)\n".into();
+    }
+    let mut texts: Vec<String> = xs.iter().enumerate().skip(from).map(|(i, x)| x.text(i + 1)).collect();
+    let last = texts.len() - 1;
+    if last > 0 && texts[0].chars().count() > room / 2 && texts.iter().map(|t| t.chars().count()).sum::<usize>() > room {
+        texts[0] = cut(&texts[0], room / 2) + "\n";
+    }
     let mut keep = vec![false; texts.len()];
-    let mut room = ROOM;
+    let mut room = room;
     for i in std::iter::once(0).chain((1..texts.len()).rev()) {
-        let Some(t) = texts.get(i) else { break };
-        let n = t.chars().count();
-        if n > room && i != 0 {
+        if i == last && i != 0 && texts[i].chars().count() > room {
+            texts[i] = cut(&texts[i], room) + "\n";
+        } else if i != 0 && texts[i].chars().count() > room {
             break;
         }
+        let n = texts[i].chars().count();
         room = room.saturating_sub(n);
         keep[i] = true;
     }
@@ -217,9 +243,73 @@ pub fn summary(s: &Session, title: &str, when: &str, model: &str, chat: bool) ->
             left_out += 1;
         }
     }
-    if xs.is_empty() {
-        body = "(no messages were recorded)\n".into();
+    body
+}
+
+/// A long conversation by its outline, in about `room` characters: how it began and how it ended as in `body`, and a line for
+/// each message between them, so that the one a question is about can be read by its number. A short one is whole. It goes
+/// where the `earlier` tool reads the rest: beside `body`'s 16,000 characters it had every answer right too, at half the cost
+/// (bench/earlier/named.py).
+pub fn outline(xs: &[Exchange], from: usize, room: usize) -> String {
+    let texts: Vec<String> = xs.iter().enumerate().skip(from).map(|(i, x)| x.text(i + 1)).collect();
+    let size = |t: &str| t.chars().count();
+    if texts.iter().map(|t| size(t)).sum::<usize>() <= room {
+        return body(xs, from, room);
     }
+    let last = texts.len() - 1;
+    if last == 0 {
+        return cut(&texts[0], room) + "\n";
+    }
+    // three fifths for the lines at most; the others for the first message and the latest ones that fit (the last one
+    // always, shortened if it has to be)
+    let ends = room - (room * 3 / 5).min((last - 1) * LINE);
+    let first = cut(&texts[0], ends / 3) + "\n\n";
+    let mut left = ends.saturating_sub(size(&first));
+    let mut end = cut(&texts[last], left) + "\n";
+    left = left.saturating_sub(size(&end));
+    let mut to = last;
+    while to > 1 && size(&texts[to - 1]) < left {
+        to -= 1;
+        left -= size(&texts[to]) + 1;
+        end = format!("{}\n{end}", texts[to]);
+    }
+    // a line for each between them: the more there are, the shorter, and past that for the latest ones
+    let list = room - ends;
+    let each = (list / (to - 1).max(1)).saturating_sub(10).clamp(60, LINE);
+    let shown = (list / (each + 10)).min(to - 1); // (its number and the arrow)
+    let mut out = first;
+    if to - 1 > shown {
+        out += &format!("(Messages {} to {}: the `earlier` tool lists them.)\n", from + 2, from + to - shown);
+    }
+    if shown > 0 {
+        out += "The beginning of each message and its answer:\n";
+        for (i, x) in xs.iter().enumerate().take(from + to).skip(from + to - shown) {
+            let asked = start(&x.asked, each * 3 / 5);
+            let answer = start(&x.answer, each.saturating_sub(size(&asked)).max(20));
+            out += &format!("{}. {asked}{}\n", i + 1, if answer.is_empty() { String::new() } else { format!(" -> {answer}") });
+        }
+        out.push('\n');
+    }
+    out + &end
+}
+
+/// A line of `outline` at most: a message's beginning and its answer's.
+const LINE: usize = 220;
+
+/// The first `max` characters of `text` on one line.
+fn start(text: &str, max: usize) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() > max { line.chars().take(max).collect::<String>().trim_end().to_string() + "…" } else { line }
+}
+
+/// The summary of a replayed conversation: `title` and `when` (e.g. "2d ago") as the lists show it, `model` the one it
+/// ran on last. `chat`: the conversation it goes into is a chat (no tools, no code), so the summary is framed as the
+/// earlier part of this conversation, not as repo background to check against the code (a chat model read the repo wording
+/// back and answered as if the summary were untrusted: the user, 2026-12-24). A repo/agent conversation keeps the wording
+/// its benchmarks ran on.
+pub fn summary(s: &Session, title: &str, when: &str, model: &str, chat: bool) -> String {
+    let xs = exchanges(s);
+    let body = body(&xs, 0, ROOM);
     let framing = if chat {
         "tazuna wrote this from the saved messages of that conversation (long answers shortened, command output left out). \
 Treat it as the earlier part of this conversation. If a specific detail matters and you are not sure of it, say so and it \
@@ -301,7 +391,7 @@ pub fn message(s: &Session, n: usize) -> Result<String, String> {
                 if !files.is_empty() {
                     t += &format!("\nFiles changed: {}\n", files.join(", "));
                 }
-                t += if d.stopped { "It was stopped by the user.\n" } else if d.ok { "It finished.\n" } else { "It did not finish.\n" };
+                t += if d.stopped { "It was stopped by the user.\n" } else if d.ok { "It finished.\n" } else { "It did not finish, or is still running.\n" };
             }
             Block::Notice { text, error: true, .. } => t += &format!("\nError: {}\n", cut(text, 1_000)),
             _ => {}
@@ -402,8 +492,11 @@ pub fn said(s: &Session) -> Vec<Words> {
     }).collect()
 }
 
-/// What the model gets: the summary, then the user's message.
+/// What the model gets: the summary, then the user's message. A command keeps its place at the start, or it would be none.
 pub fn with_recap(recap: &Recap, text: &str) -> String {
+    if text.starts_with('/') {
+        return format!("{text}\n\n{}", recap.text);
+    }
     format!("{}\n\nThe user's message:\n{text}", recap.text)
 }
 
@@ -467,6 +560,35 @@ mod tests {
         assert!(t.contains("User: question 0 ") && t.contains("User: question 39 "));
         assert!(!t.contains("User: question 1 ") && t.contains("messages in between left out"));
         assert!(t.contains("(now, 40 messages)"));
+    }
+
+    /// The parts of an outline: whole while it fits, both ends in full, a line for each between them, and always near its room.
+    #[test]
+    fn an_outline_has_both_ends_and_a_line_for_each_between() {
+        let xs = |n: usize, asked: usize, answer: usize| -> Vec<Exchange> {
+            (1..=n).map(|i| Exchange { asked: format!("question {i} {}", "x".repeat(asked)), answer: format!("answer {i}\n{}", "y".repeat(answer)), ended: Some("finished"), ..Default::default() }).collect()
+        };
+        assert_eq!(outline(&xs(3, 5, 5), 0, 6_000), body(&xs(3, 5, 5), 0, 6_000));
+        assert_eq!(outline(&[], 0, 6_000), "(no messages were recorded)\n");
+        let t = outline(&xs(26, 40, 600), 0, 6_000);
+        assert!(t.starts_with("Message 1\nUser: question 1 ") && t.trim_end().ends_with("It finished.") && t.contains("\nMessage 26\nUser: question 26 ") && t.contains("\nMessage 25\n"), "{t}");
+        assert!((2..=24).all(|i| t.contains(&format!("\n{i}. question {i} xxx")) && t.contains(&format!("-> answer {i} yyy"))) && !t.contains("\n25. "), "{t}");
+        for (n, asked, answer, room) in [(1, 9_000, 9_000, 6_000), (2, 1_400, 9_000, 6_000), (3, 1_400, 9_000, 6_000), (26, 1_400, 9_000, 6_000), (400, 1_400, 9_000, 6_000), (400, 5, 5, 6_000), (30, 1_400, 9_000, 1_500), (2, 900, 900, 1_500)] {
+            for from in [0, n / 2] {
+                let t = outline(&xs(n, asked, answer), from, room);
+                let size = t.chars().count();
+                assert!((room / 2..room + 400).contains(&size) || from > 0 && size < room + 400, "{n} from {from} in {room}: {size}");
+                assert!(t.contains(&format!("Message {n}\nUser: question {n} ")), "how it ended is never left out: {t}");
+            }
+        }
+        // more than there are lines for: which ones are missing is said
+        let t = outline(&xs(400, 5, 5), 0, 6_000);
+        let listed: Vec<usize> = t.lines().filter_map(|l| l.split_once(". question ")).map(|(n, _)| n.parse().unwrap()).collect();
+        let gone: usize = t.split_once("(Messages 2 to ").unwrap().1.split_once(':').unwrap().0.parse().unwrap();
+        let whole = t.split("\nMessage ").nth(1).unwrap().split('\n').next().unwrap().parse::<usize>().unwrap();
+        assert_eq!((listed[0], *listed.last().unwrap()), (gone + 1, whole - 1), "{t}");
+        assert!(listed.windows(2).all(|w| w[1] == w[0] + 1) && listed.len() >= 50);
+        assert_eq!((start("a\n b  c", 9), start("日本語です", 3), start("", 3)), ("a b c".into(), "日本語…".into(), String::new()));
     }
 
     #[test]
@@ -540,7 +662,7 @@ mod tests {
         let t = index(&worked());
         assert!(t.starts_with("2 messages; give `message` N for one in full.\n"), "{t}");
         assert!(t.contains("1. why is refund rounding off? it fails on CI (1 file changed, 1 command)\n"), "one line, and what came of it: {t}");
-        assert!(t.contains("2. and the docs? (did not finish)\n"), "{t}");
+        assert!(t.contains("2. and the docs? (did not finish, or is still running)\n"), "{t}");
         assert_eq!(index(&Session::new("", "")), "(no messages were recorded)");
     }
 
@@ -555,7 +677,7 @@ mod tests {
         assert!(t.contains("characters left out…]"), "a long output is cut: {t}");
         assert!(t.contains("Step: Edit billing/refund.py\nInput: {\"new_string\":\"quantize(x)\",\"old_string\":\"round(x)\"}\nOutput: ok"), "{t}");
         assert!(t.contains("It finished.") && !t.contains("and the docs?"), "{t}");
-        assert!(message(&s, 2).unwrap().contains("It did not finish."));
+        assert!(message(&s, 2).unwrap().contains("It did not finish, or is still running."));
         for n in [0, 3] {
             assert_eq!(message(&s, n).unwrap_err(), format!("no message {n}: the conversation has 2 (1 to 2)"));
         }

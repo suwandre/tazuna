@@ -2,12 +2,14 @@
 // replace any of them by registering its id, or hide it. Imported once by main.tsx.
 // EffortPill (a pill of its own until desktop 0.1.70) stays exported for a plugin that wants it back
 import { AutomationsButton } from "./components/Automations";
+import { MicButton } from "./components/Dictate";
 import { AttachButton, LaterButton, ModelPill, ModePill, SellerPill, WherePill } from "./components/Composer";
 import { ChangesSection, ChecksSection, PrSection, Timeline } from "./components/Rail";
+import { PlanSection } from "./components/Plan";
 import { StatsSection } from "./components/Stats";
 import { NewChatButton, OpenFolderButton, SettingsRow } from "./components/Sidebar";
 import { Step } from "./components/Step";
-import { MessageChange, MessageFailure, MessageImages, MessageMeta, UserMessage } from "./components/Transcript";
+import { MessageChange, MessageFailure, MessageImages, MessageMeta, MessageSounds, UserMessage } from "./components/Transcript";
 import { Suspense } from "react";
 import { Markdown } from "./lib/markdown";
 import { slots } from "./lib/slots";
@@ -19,6 +21,7 @@ const own = "tazuna";
 
 // what changed and its checks first, the numbers under them: the panel is opened to see the work (design review 16, the
 // user's go-ahead; the numbers led from 2026-11-25, mockups/v11.html)
+slots.register({ id: "rail.plan", slot: "rail", order: 3, source: own, render: PlanSection });
 slots.register({ id: "rail.changes", slot: "rail", order: 5, source: own, render: ChangesSection });
 slots.register({ id: "rail.checks", slot: "rail", order: 8, source: own, render: ChecksSection });
 slots.register({ id: "rail.stats", slot: "rail", order: 10, source: own, render: StatsSection });
@@ -31,6 +34,7 @@ slots.register({ id: "composer.mode", slot: "composer.pills", order: 10, source:
 slots.register({ id: "composer.model", slot: "composer.pills", order: 20, source: own, render: ModelPill });
 slots.register({ id: "composer.seller", slot: "composer.pills", order: 25, source: own, render: SellerPill });
 slots.register({ id: "composer.attach", slot: "composer.pills", order: 40, source: own, render: AttachButton });
+slots.register({ id: "composer.speak", slot: "composer.pills", order: 42, source: own, render: MicButton });
 slots.register({ id: "composer.later", slot: "composer.pills", order: 45, source: own, render: LaterButton });
 
 slots.register({ id: "sidebar.new-chat", slot: "sidebar.top", order: 10, source: own, render: NewChatButton });
@@ -42,6 +46,7 @@ slots.register({ id: "message.user.default", slot: "message.user", order: 10, so
 slots.register({ id: "message.text.markdown", slot: "message.text", order: 10, source: own, render: ({ text, live }: { text: string; live?: boolean }) => <Markdown text={text} live={live} /> });
 slots.register({ id: "message.failure", slot: "message.after", order: 5, source: own, render: MessageFailure });
 slots.register({ id: "message.images", slot: "message.after", order: 8, source: own, render: MessageImages });
+slots.register({ id: "message.sounds", slot: "message.after", order: 8, source: own, render: MessageSounds });
 slots.register({ id: "message.change", slot: "message.after", order: 10, source: own, render: MessageChange });
 slots.register({ id: "message.subagents", slot: "message.after", order: 15, source: own,
   render: ({ message }: { message: Message }) => (message.role === "agent" && message.subs?.length ? <Suspense fallback={null}><SubPart part="SubCard" message={message} /></Suspense> : null) });

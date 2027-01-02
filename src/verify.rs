@@ -2,7 +2,6 @@
 //! claude as the next message (a few rounds at most); the run log records whether the work was verified.
 
 use std::{
-    io::Read,
     path::Path,
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -53,27 +52,74 @@ const PYTEST_FIRST: &str = " -m pytest -q -x";
 
 /// The shell command that tests what changed, or None when nothing testable changed.
 pub fn command(mode: &Mode, cwd: &Path, changed: &[String]) -> Option<String> {
+    command_with_config(mode, cwd, changed, crate::repo_config::read_trusted(cwd).as_ref())
+}
+
+fn command_with_config(mode: &Mode, cwd: &Path, changed: &[String], cfg: Option<&crate::repo_config::Config>) -> Option<String> {
     match mode {
         Mode::Off => None,
         Mode::Command(c) => Some(c.clone()),
-        Mode::Auto => detect(cwd, changed),
+        Mode::Auto => {
+            if let Some(cmd) = cfg.and_then(|c| c.verify.as_ref()) {
+                return (!changed.is_empty()).then(|| cmd.clone());
+            }
+            detect(cwd, changed)
+        }
     }
+}
+
+/// What `command` and `typecheck_command` would run of the project's own after this change, by name, without starting anything
+/// of it (`detect` asks the project's python for pytest). `changed` None: after any change.
+pub fn would(mode: &Mode, cwd: &Path, changed: Option<&[String]>) -> Option<String> {
+    if !matches!(mode, Mode::Auto) {
+        return None;
+    }
+    let cfg = crate::repo_config::read_trusted(cwd);
+    let has = |f: &str, ext: &str| changed.map_or_else(|| cwd.join(f).exists(), |c| c.iter().any(|c| c.ends_with(ext)));
+    let mut all = vec![];
+    if changed.is_none_or(|c| touches_typecheck_with_config(cfg.as_ref(), c)) {
+        all.extend(typecheck_command_with_config(mode, cwd, cfg.as_ref()).map(|c| c.replace(" --silent", "")));
+    }
+    if let Some(cmd) = cfg.as_ref().and_then(|c| c.verify.as_ref()) {
+        if changed.is_none_or(|c| !c.is_empty()) {
+            all.push(cmd.clone());
+        }
+        return (!all.is_empty()).then(|| all.join(", "));
+    }
+    if has("go.mod", ".go") || changed.is_none() && cwd.join("go.work").exists() { all.push("go test".into()) }
+    if has("Cargo.toml", ".rs") && cwd.join("Cargo.toml").exists() { all.push("cargo test".into()) }
+    if changed.is_none_or(|c| c.iter().any(|f| f.ends_with(".py"))) && has_python_tests(cwd) { all.push("pytest".into()) }
+    if changed.is_none_or(|c| c.iter().any(|f| JS.iter().any(|e| f.ends_with(e)))) && !js_workspace(cwd) && js_tests(cwd, 3) { all.push("npm test".into()) }
+    (!all.is_empty()).then(|| all.join(", "))
 }
 
 fn detect(cwd: &Path, changed: &[String]) -> Option<String> {
     let has = |ext: &str| changed.iter().any(|f| f.ends_with(ext));
     if has(".go") {
-        // the packages that contain changed Go files (tests of other packages are not this run's business)
-        let mut pkgs: Vec<String> = changed
+        // the packages that contain changed Go files (tests of other packages are not this run's business), each with the
+        // folder of its module where that is one below this one
+        let mut pkgs: Vec<(String, String)> = changed
             .iter()
             // the command runs through `sh -c`: only plain path characters, so a file name can't inject shell syntax
             .filter(|f| f.ends_with(".go") && !f.starts_with("vendor/") && safe_path(f) && cwd.join(f).exists())
-            .map(|f| Path::new(f).parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default())
-            .map(|d| if d.is_empty() { "./".to_string() } else { format!("./{d}/") })
+            .map(|f| Path::new(f).parent().unwrap_or(Path::new("")))
+            .filter_map(|d| {
+                let module = go_module(cwd, d)?;
+                let d = d.strip_prefix(module).unwrap_or(d).to_string_lossy().replace('\\', "/");
+                Some((module.to_string_lossy().replace('\\', "/"), if d.is_empty() { "./".to_string() } else { format!("./{d}/") }))
+            })
             .collect();
         pkgs.sort();
         pkgs.dedup();
-        return (!pkgs.is_empty()).then(|| format!("go test {}", pkgs.join(" ")));
+        let runs: Vec<String> = pkgs.chunk_by(|a, b| a.0 == b.0).map(|m| {
+            let test = format!("go test {}", m.iter().map(|p| p.1.as_str()).collect::<Vec<_>>().join(" "));
+            if m[0].0.is_empty() { test } else { format!("cd {} && {test}", m[0].0) }
+        }).collect();
+        return match &runs[..] {
+            [] => None,
+            [one] => Some(one.clone()),
+            all => Some(all.iter().map(|r| format!("({r})")).collect::<Vec<_>>().join(" && ")),
+        };
     }
     if has(".rs") && cwd.join("Cargo.toml").exists() {
         return Some(CARGO.into());
@@ -115,6 +161,19 @@ fn detect(cwd: &Path, changed: &[String]) -> Option<String> {
         return (!pkgs.is_empty()).then(|| pkgs.iter().map(|d| format!("npm --prefix {d} test --silent")).collect::<Vec<_>>().join(" && "));
     }
     None
+}
+
+/// The folder of the Go module that `dir` belongs to, where that is a folder below `cwd` ("" for `cwd`'s own or one above it;
+/// None without any, where go can test nothing). Its tests run from there: from the top, go says "cannot find main module" or that the package is not in it.
+/// Until 2026-12-29 that went back to the agent as a failed check, and to make it pass DeepSeek moved the project's go.mod to
+/// the top, in six runs of six. A go.work at the top makes the packages of its modules reachable from there.
+fn go_module<'a>(cwd: &Path, dir: &'a Path) -> Option<&'a Path> {
+    let top = Some(Path::new(""));
+    if cwd.join("go.work").exists() {
+        return top;
+    }
+    dir.ancestors().take_while(|d| !d.as_os_str().is_empty()).find(|d| cwd.join(d).join("go.mod").exists())
+        .or_else(|| top.filter(|_| std::path::absolute(cwd).is_ok_and(|c| c.ancestors().any(|d| d.join("go.mod").exists() || d.join("go.work").exists()))))
 }
 
 /// The packages with tests that use the changed ones (`pkgs`, "./dir/" as `detect` writes them) in their own code or their
@@ -170,7 +229,8 @@ fn users_within(cwd: &Path, tests: Option<&str>, o: Outcome, limit: Duration, ch
     // reply two minutes for nothing (Terraform's take that long). Twice: the first time may have been the build
     static SLOW: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
     let slow = || SLOW.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(Runner::Go(pkgs)) = tests.filter(|_| o.ok).and_then(|t| Runner::of(cwd, t)) else { return o };
+    // (of a module below this folder the changed packages' own tests are enough)
+    let Some(Runner::Go("", pkgs)) = tests.filter(|_| o.ok).and_then(|t| Runner::of(cwd, t)) else { return o };
     if slow().iter().filter(|p| *p == cwd).count() >= 2 || !checks.start_added() {
         return o;
     }
@@ -206,7 +266,7 @@ fn users_of(cwd: &Path, pkgs: &str, o: Outcome, limit: Duration, checks: &Checks
     if u.code.is_none() || u.cannot_run {
         return o; // out of time, stopped, or no build cache: no result
     }
-    let runner = Runner::Go(&users);
+    let runner = Runner::Go("", &users);
     let named: Vec<String> = u.failed.iter().filter(|t| *t != "(build)" && runner.asks(t)).cloned().collect();
     // Caddy's and Prometheus' tests of the whole program fail now and then: 3 of 37 saved patches (2026-12-24)
     let mut failed: Vec<String> = if named.is_empty() { vec![] } else { runner.failing(cwd, cwd, &named, &raw, checks).into_iter().map(|(t, _)| t).collect() };
@@ -254,10 +314,18 @@ fn npm_script(dir: &Path, name: &str) -> Option<String> {
     serde_json::from_str::<serde_json::Value>(&pkg).ok()?["scripts"][name].as_str().map(String::from)
 }
 
-/// The repo's own type check (its `typecheck` script). Tests alone miss type errors: runners like tsx strip types.
+/// The repo's own type check (trusted `.tazuna.json` `typecheck`, or its `typecheck` npm script). Tests alone miss
+/// type errors: runners like tsx strip types.
 pub fn typecheck_command(mode: &Mode, cwd: &Path) -> Option<String> {
+    typecheck_command_with_config(mode, cwd, crate::repo_config::read_trusted(cwd).as_ref())
+}
+
+fn typecheck_command_with_config(mode: &Mode, cwd: &Path, cfg: Option<&crate::repo_config::Config>) -> Option<String> {
     if !matches!(mode, Mode::Auto) {
         return None;
+    }
+    if let Some(cmd) = cfg.and_then(|c| c.typecheck.as_ref()) {
+        return Some(cmd.clone());
     }
     ["typecheck", "type-check"].into_iter().find(|s| npm_script(cwd, s).is_some()).map(|s| format!("npm run {s} --silent"))
 }
@@ -267,21 +335,65 @@ pub fn touches_types(changed: &[String]) -> bool {
     changed.iter().any(|f| JS.iter().any(|e| f.ends_with(e)) || f.ends_with("tsconfig.json") || f.ends_with("package.json"))
 }
 
+/// Whether a change should trigger the repo's type check: honours trusted `.tazuna.json` `typecheck_extensions`
+/// (empty list means any changed file when `typecheck` is configured), otherwise falls back to `touches_types`.
+pub fn touches_typecheck(cwd: &Path, changed: &[String]) -> bool {
+    touches_typecheck_with_config(crate::repo_config::read_trusted(cwd).as_ref(), changed)
+}
+
+fn touches_typecheck_with_config(cfg: Option<&crate::repo_config::Config>, changed: &[String]) -> bool {
+    if let Some(c) = cfg.filter(|c| c.typecheck.is_some()) {
+        if c.typecheck_extensions.is_empty() {
+            return !changed.is_empty();
+        }
+        return changed.iter().any(|f| c.typecheck_extensions.iter().any(|e| f.ends_with(e)));
+    }
+    touches_types(changed)
+}
+
+/// Normalizes a compiler or typechecker error line into `<path>: <error message>` without line/column numbers.
+/// Supports TypeScript (`path(line,col): error TS...`), colon-delimited (`path:line[:col]: error[:|[| ]...`, e.g.
+/// rustc `--message-format=short`, mypy, clang/gcc), and dash-delimited (`path:line[:col] - error[:| ]...`, e.g.
+/// pyright, tsc --pretty).
+fn diagnostic_key(l: &str) -> Option<String> {
+    if let Some(i) = l.find("): error TS") {
+        let path = &l[..l[..i].rfind('(')?];
+        return Some(format!("{path}: {}", &l[i + 3..]));
+    }
+    for (sep, msg_off) in [(" - error", 3usize), (": error", 2usize)] {
+        if let Some(i) = l.find(sep) {
+            let after = l.get(i + sep.len()..).unwrap_or_default();
+            if !(after.starts_with(':') || after.starts_with('[') || after.starts_with(' ')) {
+                continue;
+            }
+            let loc = l[..i].trim();
+            let (rest, tail) = loc.rsplit_once(':')?;
+            if tail.is_empty() || !tail.bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            // optional second trailing number is the column (path:line:col); otherwise path:line
+            let path = match rest.rsplit_once(':') {
+                Some((p, mid)) if !p.is_empty() && !mid.is_empty() && mid.bytes().all(|b| b.is_ascii_digit()) => p,
+                _ => rest,
+            };
+            if !path.is_empty() && !path.contains(char::is_whitespace) {
+                return Some(format!("{path}: {}", &l[i + msg_off..]));
+            }
+        }
+    }
+    None
+}
+
 /// Type errors in `after` that `before` did not have. Errors are compared without their line and column, so code that
 /// only moved is not new; many repos carry known errors, so a failing type check alone means nothing.
 pub fn new_type_errors(before: &str, after: &str) -> Vec<String> {
-    let key = |l: &str| {
-        let i = l.find("): error TS")?;
-        let path = &l[..l[..i].rfind('(')?];
-        Some(format!("{path}: {}", &l[i + 3..]))
-    };
     let mut known: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    for k in before.lines().filter_map(key) {
+    for k in before.lines().filter_map(diagnostic_key) {
         *known.entry(k).or_default() += 1;
     }
     after
         .lines()
-        .filter(|l| match key(l) {
+        .filter(|l| match diagnostic_key(l) {
             Some(k) => match known.get_mut(&k) {
                 Some(n) if *n > 0 => {
                     *n -= 1;
@@ -454,10 +566,17 @@ pub fn check(cwd: &Path, tests: Option<String>, types: Option<(String, String)>,
 /// tests, a package.json test script at the root or in a package up to three folders down). Test scope tells claude that
 /// tazuna runs the tests at the end; without a test command that would not happen.
 pub fn covers(mode: &Mode, cwd: &Path) -> bool {
+    covers_with_config(mode, cwd, crate::repo_config::read_trusted(cwd).as_ref())
+}
+
+fn covers_with_config(mode: &Mode, cwd: &Path, cfg: Option<&crate::repo_config::Config>) -> bool {
     match mode {
         Mode::Off => false,
         Mode::Command(_) => true,
-        Mode::Auto => ["go.mod", "go.work", "Cargo.toml"].iter().any(|f| cwd.join(f).exists()) || has_python_tests(cwd) || (!js_workspace(cwd) && js_tests(cwd, 3)),
+        Mode::Auto => cfg.is_some_and(|c| c.verify.is_some())
+            || ["go.mod", "go.work", "Cargo.toml"].iter().any(|f| cwd.join(f).exists())
+            || has_python_tests(cwd)
+            || (!js_workspace(cwd) && js_tests(cwd, 3)),
     }
 }
 
@@ -748,8 +867,8 @@ fn plain(said: &str, root: &Path) -> String {
 
 /// How one of tazuna's own test commands runs on another tree.
 enum Runner<'a> {
-    /// The packages.
-    Go(&'a str),
+    /// The module's folder ("": this one) and the packages.
+    Go(&'a str, &'a str),
     Cargo,
     /// The command up to pytest's options, and those.
     Pytest(String, &'static str),
@@ -757,8 +876,9 @@ enum Runner<'a> {
 
 impl Runner<'_> {
     fn of<'a>(cwd: &Path, cmd: &'a str) -> Option<Runner<'a>> {
-        if let Some(pkgs) = cmd.strip_prefix("go test ").filter(|p| p.split(' ').all(|p| p.starts_with("./") && safe_path(p))) {
-            return Some(Runner::Go(pkgs));
+        let (module, test) = cmd.strip_prefix("cd ").and_then(|c| c.split_once(" && ")).filter(|(m, _)| safe_path(m)).unwrap_or(("", cmd));
+        if let Some(pkgs) = test.strip_prefix("go test ").filter(|p| p.split(' ').all(|p| p.starts_with("./") && safe_path(p))) {
+            return Some(Runner::Go(module, pkgs));
         }
         if cmd == CARGO || whole(CARGO).is_some_and(|c| c == cmd) {
             return Some(Runner::Cargo);
@@ -777,7 +897,7 @@ impl Runner<'_> {
     fn asks(&self, test: &str) -> bool {
         let plain = |more: &[u8]| !test.is_empty() && test.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || more.contains(&b));
         match self {
-            Runner::Go(_) => test == "(build)" || plain(b""),
+            Runner::Go(..) => test == "(build)" || plain(b""),
             Runner::Cargo => plain(b":"), // not a doc test ("src/lib.rs - parse (line 12)"): its line moves with the change
             Runner::Pytest(..) => true,
         }
@@ -790,8 +910,8 @@ impl Runner<'_> {
     fn reason(&self, out: &str, test: &str, root: &Path) -> Option<String> {
         let lines = failure_lines(out, test);
         let said = match self {
-            Runner::Go(_) if test != "(build)" => return Some(String::new()),
-            Runner::Go(_) => {
+            Runner::Go(..) if test != "(build)" => return Some(String::new()),
+            Runner::Go(..) => {
                 let mut said = lines;
                 said.sort_unstable();
                 said.join("\n")
@@ -822,7 +942,8 @@ impl Runner<'_> {
             // change's failure, and six fix rounds of 8 to 27 minutes had nothing to fix (2026-12-23).
             // ponytail: a test that needs such a file fails here for that reason alone, and a real error in it reads as "not
             // yours"; comparing the reasons, as for the others, would close that
-            Runner::Go(pkgs) => {
+            Runner::Go(module, pkgs) => {
+                let at = &at.join(module);
                 let (mut left, mut bad): (Vec<&String>, Vec<(String, String)>) = (ask.iter().collect(), vec![]);
                 for _ in 0..5 {
                     let pattern = left.iter().map(|t| t.as_str()).filter(|t| *t != "(build)").collect::<Vec<_>>().join("|");
@@ -1189,11 +1310,11 @@ fn run_env(cwd: &Path, cmd: &str, env: &[(&str, std::ffi::OsString)], limit: Dur
         Ok(c) => c,
         Err(e) => return (None, format!("could not start: {e}"), 0.0),
     };
-    let mut stdout = child.stdout.take().expect("piped");
+    let stdout = child.stdout.take().expect("piped");
     let reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = stdout.read_to_string(&mut s);
-        s
+        let kept = std::sync::Mutex::new(Some(crate::outcap::Kept::new(crate::outcap::HALF, 0, None)));
+        crate::outcap::Kept::read(stdout, &kept);
+        kept.into_inner().unwrap_or_else(|e| e.into_inner()).map(crate::outcap::Kept::text).unwrap_or_default()
     });
     let status = loop {
         if let Ok(Some(st)) = child.try_wait() {
@@ -1376,6 +1497,22 @@ mod tests {
     /// The user's stop ends a check with what it started, and one that runs out of time goes the same way; none starts after a
     /// stop until one may again. On Windows the test runner ran on (until 0.11.0).
     #[test]
+    fn what_a_project_would_run_is_told_without_running_it() {
+        let dir = std::env::temp_dir().join(format!("tazuna-would-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("tests")).unwrap();
+        let c = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(would(&Mode::Auto, &dir, None).as_deref(), Some("pytest"));
+        std::fs::write(dir.join("package.json"), r#"{"scripts":{"type-check":"tsc","test":"vitest"}}"#).unwrap();
+        for f in ["go.mod", "Cargo.toml"] { std::fs::write(dir.join(f), "").unwrap(); }
+        assert_eq!(would(&Mode::Auto, &dir, None).as_deref(), Some("npm run type-check, go test, cargo test, pytest, npm test"));
+        for (changed, runs) in [(c(&["a.ts"]), Some("npm run type-check, npm test")), (c(&["a.go"]), Some("go test")), (c(&["src/a.rs"]), Some("cargo test")), (c(&["a.py"]), Some("pytest")), (c(&["README.md"]), None)] {
+            assert_eq!(would(&Mode::Auto, &dir, Some(&changed)).as_deref(), runs, "{changed:?}");
+        }
+        assert!(would(&Mode::Off, &dir, None).is_none() && would(&Mode::Command("x".into()), &dir, None).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_stopped_check_ends_with_all_it_started() {
         let dir = std::env::temp_dir().join(format!("tazuna-check-stop-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1534,7 +1671,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let sh = |c: &str| assert!(crate::platform::shell(c, &[]).current_dir(&dir).stdout(Stdio::null()).stderr(Stdio::null()).status().unwrap().success(), "{c}");
         std::fs::write(dir.join("go.mod"), "module x\n\ngo 1.21\n").unwrap();
-        std::fs::write(dir.join("a_test.go"), "package x\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) { var p *int; _ = *p }\n\nfunc TestB(t *testing.T) { t.Fatal(\"no git-lfs\") }\n\nfunc TestC(t *testing.T) {}\n").unwrap();
+        // (a panic as Gitea's, not a nil pointer: on Windows Go 1.26 sometimes dies handling that one, "exception dispatched below
+        // goroutine stack bottom", and then names no test, 2026-12-28)
+        std::fs::write(dir.join("a_test.go"), "package x\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) { panic(\"no gitea\") }\n\nfunc TestB(t *testing.T) { t.Fatal(\"no git-lfs\") }\n\nfunc TestC(t *testing.T) {}\n").unwrap();
         sh("git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm base");
         let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let old = failing_before(&dir, "go test ./", &names(&["TestA", "TestB", "TestC", "TestNew"]), "", &Checks::default()).unwrap();
@@ -1581,6 +1720,39 @@ mod tests {
         assert_eq!(users(&["./b/"]), ["./both/"]);
         assert_eq!(users(&["./a/", "./both/"]), ["./two/", "./one/"], "a changed one is tested already");
         assert!(users(&["./other/"]).is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A Go module in a folder below: its tests run from its own folder, and a test that failed before the change is not the
+    /// change's there either. From the top go can't find the module, and the agent moved the project's go.mod (2026-12-29).
+    #[test]
+    fn go_tests_run_from_their_modules_folder() {
+        let c = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let test = |body: &str| go_test("booking", &[], body);
+        let dir = project("below", &[("rooms/go.mod", "module example.com/rooms\n\ngo 1.21\n"), ("rooms/booking/b.go", "package booking\n\nfunc B() int { return 1 }\n"), ("rooms/main.go", "package main\n\nfunc main() {}\n"),
+            ("rooms/booking/b_test.go", &test("func TestB(t *testing.T) { if B() != 1 { t.Fatal(B()) } }\n\nfunc TestOld(t *testing.T) { t.Fatal(\"broken before\") }")),
+            ("tools/gen/go.mod", "module example.com/gen\n\ngo 1.21\n"), ("tools/gen/g.go", "package gen\n"), ("loose/l.go", "package loose\n")]);
+        let cmd = |l: &[&str]| detect(&dir, &c(l));
+        assert_eq!(cmd(&["rooms/booking/b.go", "rooms/booking/b_test.go"]).as_deref(), Some("cd rooms && go test ./booking/"));
+        assert_eq!(cmd(&["rooms/booking/b.go", "rooms/main.go"]).as_deref(), Some("cd rooms && go test ./ ./booking/"));
+        assert_eq!(cmd(&["tools/gen/g.go", "rooms/main.go"]).as_deref(), Some("(cd rooms && go test ./) && (cd tools/gen && go test ./)"), "two modules");
+        assert_eq!(cmd(&["loose/l.go"]), None, "in no module: go can test nothing there");
+        assert_eq!(cmd(&["loose/l.go", "rooms/main.go"]).as_deref(), Some("cd rooms && go test ./"));
+        assert_eq!(detect(&dir.join("rooms/booking"), &c(&["b.go"])).as_deref(), Some("go test ./"), "the folder is inside a module");
+        assert!(matches!(Runner::of(&dir, "cd rooms && go test ./booking/"), Some(Runner::Go("rooms", "./booking/"))) && Runner::of(&dir, "cd a;b && go test ./x/").is_none());
+        if !no_go() {
+            let run = || { let t = cmd(&["rooms/booking/b.go"]); users_within(&dir, t.as_deref(), check(&dir, t.clone(), None, &Checks::default()), Duration::from_secs(60), &Checks::default()) };
+            let o = run();
+            assert!(o.ok && o.preexisting == ["TestOld"], "it failed before the change too: {} {:?} {}", o.cmd, o.failed, o.output);
+            std::fs::write(dir.join("rooms/booking/b.go"), "package booking\n\nfunc B() int { return 2 }\n").unwrap();
+            let o = run();
+            assert!(!o.ok && o.failed.contains(&"TestB".to_string()) && o.preexisting == ["TestOld"], "{} {:?} {}", o.cmd, o.failed, o.output);
+            // a module inside a module: the top one's `go test` does not reach it either
+            std::fs::write(dir.join("go.mod"), "module example.com/all\n\ngo 1.21\n").unwrap();
+            assert_eq!(cmd(&["rooms/main.go", "loose/l.go"]).as_deref(), Some("(go test ./loose/) && (cd rooms && go test ./)"));
+        }
+        std::fs::write(dir.join("go.work"), "go 1.21\n\nuse ./rooms\n").unwrap();
+        assert_eq!(cmd(&["rooms/main.go"]).as_deref(), Some("go test ./rooms/"), "a workspace reaches its modules from the top");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -2023,6 +2195,7 @@ mod tests {
         for f in ["pkg/a/x.go", "pkg/a/x_test.go", "main.go"] {
             std::fs::write(dir.join(f), "package x").unwrap();
         }
+        std::fs::write(dir.join("go.mod"), "module x").unwrap();
         let changed = vec!["pkg/a/x.go".into(), "pkg/a/x_test.go".into(), "main.go".into(), "README.md".into(), "gone.go".into()];
         assert_eq!(detect(&dir, &changed).unwrap(), "go test ./ ./pkg/a/");
         assert_eq!(detect(&dir, &["README.md".into()]), None);
@@ -2157,5 +2330,57 @@ mod tests {
         // the tests fail: their failure stands
         let o = check(&dir, Some("exit 1".into()), Some(("tazuna-no-such-tsc --noEmit".into(), String::new())), &Checks::default());
         assert!(!o.cannot_run && !o.ok && o.code == Some(1));
+    }
+
+    #[test]
+    fn repo_config_overrides_auto_verify_and_typecheck() {
+        let dir = std::env::temp_dir().join(format!("tazuna-verify-rc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = crate::repo_config::Config {
+            verify: Some("just test".into()),
+            typecheck: Some("mypy src".into()),
+            typecheck_extensions: vec![".py".into(), "pyproject.toml".into()],
+            worktree: Default::default(),
+        };
+        assert!(covers_with_config(&Mode::Auto, &dir, Some(&cfg)));
+        assert!(!covers_with_config(&Mode::Off, &dir, Some(&cfg)));
+        assert_eq!(command_with_config(&Mode::Auto, &dir, &["app.py".into()], Some(&cfg)).as_deref(), Some("just test"));
+        assert_eq!(command_with_config(&Mode::Auto, &dir, &[], Some(&cfg)), None, "no changed files: nothing to run");
+        assert_eq!(command_with_config(&Mode::Command("cli test".into()), &dir, &[], Some(&cfg)).as_deref(), Some("cli test"), "CLI --verify wins");
+        assert_eq!(command_with_config(&Mode::Off, &dir, &["app.py".into()], Some(&cfg)), None, "CLI --no-verify wins");
+        assert_eq!(typecheck_command_with_config(&Mode::Auto, &dir, Some(&cfg)).as_deref(), Some("mypy src"));
+        assert_eq!(typecheck_command_with_config(&Mode::Off, &dir, Some(&cfg)), None);
+        assert!(touches_typecheck_with_config(Some(&cfg), &["app.py".into()]));
+        assert!(touches_typecheck_with_config(Some(&cfg), &["pyproject.toml".into()]));
+        assert!(!touches_typecheck_with_config(Some(&cfg), &["README.md".into()]));
+        let any_ext = crate::repo_config::Config { typecheck: Some("make check".into()), ..Default::default() };
+        assert!(touches_typecheck_with_config(Some(&any_ext), &["README.md".into()]));
+        assert!(!touches_typecheck_with_config(Some(&any_ext), &[]));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn diffs_diagnostics_across_rustc_mypy_and_pyright() {
+        let before = "\
+src/lib.rs:10:5: error[E0308]: mismatched types
+app/a.py:3: error: Incompatible return value type
+app/b.py:8:2 - error: Type \"str\" is not assignable to \"int\"
+warning: unused variable
+";
+        let after = "\
+src/lib.rs:25:5: error[E0308]: mismatched types
+src/lib.rs:30:9: error[E0425]: cannot find value `x`
+app/a.py:12: error: Incompatible return value type
+app/b.py:9:2 - error: Type \"str\" is not assignable to \"int\"
+app/c.py:4:1 - error: Cannot access attribute \"foo\"
+";
+        assert_eq!(
+            new_type_errors(before, after),
+            vec![
+                "src/lib.rs:30:9: error[E0425]: cannot find value `x`",
+                "app/c.py:4:1 - error: Cannot access attribute \"foo\"",
+            ]
+        );
     }
 }

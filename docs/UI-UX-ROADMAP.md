@@ -923,7 +923,7 @@ in Chromium and WebKit with the fixture bridge. No model is needed. [looks](../d
 accent on every ground without a browser, and the controls' states on a built window;
 [composer](../desktop/review/composer.cjs) checks the message box and every menu on it;
 [reading](../desktop/review/reading.cjs) checks answers as they are written, scrolled, selected, copied and opened in an
-editor; [rich](../desktop/review/rich.cjs) checks their pictures, diagrams, tables and charts; [navigation](../desktop/review/navigation.cjs) checks the sidebar with hundreds of conversations;
+editor; [rich](../desktop/review/rich.cjs) checks their pictures, sounds, diagrams, tables and charts; [sound](../desktop/review/sound.cjs) checks the player for a sound and the browser's speaker; [navigation](../desktop/review/navigation.cjs) checks the sidebar with hundreds of conversations;
 [models](../desktop/review/models.cjs) checks the model picker; [review](../desktop/review/review.cjs) checks Review;
 [work](../desktop/review/work.cjs) checks the work panel, and what asks for you;
 [settings](../desktop/review/settings.cjs) checks Settings and the usage dates. Record build metrics in the
@@ -932,4 +932,6 @@ editor; [rich](../desktop/review/rich.cjs) checks their pictures, diagrams, tabl
 [turns](../desktop/review/turns.cjs) what becomes of a conversation and its messages when its process is slow, gone or started again;
 [sweep](../desktop/review/sweep.cjs) goes through every screen in 18 parts for text cut off, contrast, small targets and frames that moved.
 It is up to date since review 55 and passes in both engines.
+[chats](../desktop/review/chats.cjs) checks chats named by their ID: copying one, its title in the box and in messages, what went along; [chats.py](../desktop/review/chats.py) the same in the terminal.
+[listening](../desktop/review/listening.cjs) checks who listens to recordings and what was heard: choosing one by its test sound, the step with its player and lines, what it cost in the receipt; the case `listen` of [pickers.py](../desktop/review/pickers.py) the same choice in the terminal.
 [tiles](../desktop/review/tiles.cjs) is in all of them but motion: it fails a run in which a list leaves pictures behind on a Mac ([why](DESKTOP.md#architecture)).

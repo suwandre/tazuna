@@ -44,13 +44,28 @@ impl Door {
             return;
         }
         (self.owed, self.told) = (false, Some(Instant::now()));
-        let mut v = if self.link.watched() { shown_view(s, live, &mut self.sent, None, reviewing) } else { json!({"stopping": s.is_stopping(), "asking": asking_now(live, reviewing)}) };
+        let mut v = if self.link.watched() { shown_view(s, live, &mut self.sent, None, reviewing) } else { json!({"stopping": s.is_stopping(), "paused": s.paused_now(), "asking": asking_now(live, reviewing)}) };
         v["files"] = files.iter().map(|f| json!({"path": f.path, "added": f.added, "removed": f.removed})).collect();
         self.link.brief(brief(s, live, &v));
         if self.link.watched() && v != self.last {
             self.link.tell(&v);
             self.last = v;
         }
+    }
+
+    /// Whether the host is there, proven.
+    pub fn met(&self) -> bool {
+        self.link.is_met()
+    }
+
+    /// Something about the user's other computers, or a conversation of theirs (far/term.rs).
+    pub fn pcs(&mut self, v: Value, tx: &Sender<Value>) {
+        self.link.ask(v, tx);
+    }
+
+    /// What another computer asked of this conversation, to that one alone.
+    pub fn answer(&self, to: &Value, v: &Value) {
+        self.link.answer(to, &v.to_string());
     }
 
     /// What `/phone` asks of the host (ui/phone.rs); its answer comes in at `tx`.

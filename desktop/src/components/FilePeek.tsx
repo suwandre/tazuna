@@ -7,6 +7,8 @@ import { CopyWords, useCopy } from "./Copied";
 import { CodeRow, MAX_ROWS, More } from "./DiffView";
 import { FindBar } from "./FindBar";
 import { dialogShell, quietButton } from "./Controls";
+import { SOUND } from "../lib/elsewhere";
+import { clock, Sound } from "./Sound";
 
 /** Event dispatched by clickable `PathLabel` and inline code file references (`src/engine.rs:915`; review 24, S1). */
 export const PEEK_FILE = "tazuna-peek";
@@ -28,10 +30,13 @@ export function FilePeek({ req, cwd, extraDirs, editor, onOpenEditor, onClose }:
   const [copied, copy] = useCopy("Could not copy the path. Select it and copy manually.");
   const targetRef = useRef<HTMLDivElement>(null);
   const [windowLine, setWindowLine] = useState<number>();
+  // (a sound is played, not read)
+  const sound = SOUND.test(req.path), [heard, setHeard] = useState<[number, number] | null>(null);
 
   useEffect(() => {
     let live = true;
-    setData(null); setErr(null); setWindowLine(undefined);
+    setData(null); setErr(null); setWindowLine(undefined); setHeard(null);
+    if (sound) return;
     core.readFile(req.path, cwd, extraDirs).then((r) => { if (live) setData(r); }, (e) => { if (live) setErr(String(e).replace(/^Error:\s*/, "")); });
     return () => { live = false; };
   }, [req.path, cwd, extraDirs?.join("|")]);
@@ -75,6 +80,7 @@ export function FilePeek({ req, cwd, extraDirs, editor, onOpenEditor, onClose }:
             {data?.path ?? req.path}{req.line ? <span className="text-accent-ink">:{req.line}</span> : null}
           </span>
           {data && <span className="flex-none text-[11.5px] tabular-nums text-faint">{lines.length > MAX_ROWS && `${startIdx + 1}–${startIdx + shown.length} of `}{data.lines} line{data.lines === 1 ? "" : "s"}</span>}
+          {heard && <span className="flex-none text-[11.5px] tabular-nums text-faint">{clock(heard[0])}, {heard[1] < 1 << 20 ? `${Math.max(1, Math.round(heard[1] / 1024))} KB` : `${(heard[1] / 1048576).toFixed(1)} MB`}</span>}
           <button type="button" onClick={() => copy(data?.path ?? req.path)} title="Copy path" className={quietButton}><CopyWords done={copied != null}>Copy path</CopyWords></button>
           {editor && data && onOpenEditor && (
             <button type="button" onClick={() => { onOpenEditor(data.abs, req.line); onClose(); }} className={`flex items-center gap-1 ${quietButton}`}>
@@ -84,6 +90,7 @@ export function FilePeek({ req, cwd, extraDirs, editor, onOpenEditor, onClose }:
           <button type="button" onClick={onClose} aria-label="Close" title="Close (Esc)" className="grid size-6 flex-none place-items-center rounded text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
         </div>
         {/* (as tall as the file: fifteen lines stood in a window of 700 px, review 55) */}
+        {sound ? <Sound name={req.path} load={() => core.soundData(req.path, cwd, extraDirs)} onReady={(secs, bytes) => setHeard([secs, bytes])} onOpen={() => { void core.openLocal(req.path, cwd, extraDirs).catch(() => {}); }} /> :
         <div className="relative flex min-h-0 flex-auto flex-col">
         <FindBar rootSelector="[data-peek-find-root]" placeholder="Find in this file" activeWhen={() => true}
           file={{ lines, start: startIdx, reveal: setWindowLine }} />
@@ -102,7 +109,7 @@ export function FilePeek({ req, cwd, extraDirs, editor, onOpenEditor, onClose }:
           })}
           {data && <More n={lines.length - (startIdx + shown.length)} />}
         </div>
-        </div>
+        </div>}
       </div>
     </div>
   );

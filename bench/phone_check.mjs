@@ -11,6 +11,8 @@ import { asked, LONG, MODEL, ok, phoneOf, prompts, pushService, secretOf, sleep,
 
 // (nobody at this computer for ten minutes, as far as the host can tell)
 const { PORT, repo, kept, openWindow, stop } = await stage(process.argv[2] ?? "target/debug/tazuna", null, { TAZUNA_PHONE_IDLE: "600" }), push = await pushService();
+// (a folder as tazuna tells it: on Windows with forward slashes, as Git's tools do)
+const plain = (p) => (process.platform === "win32" ? p.replaceAll("\\", "/") : p);
 
 const w = openWindow();
 try {
@@ -66,7 +68,7 @@ try {
   w.say({ op: "send", text: "Say hello" });
   await until("the window has its answer", () => w.blocks.some((b) => b.kind === "done"));
   const run = await until("the phone's list has it", () => f.home.running.find((r) => r.said && !r.busy && r.id));
-  ok("with its last words", run.said === "Hello from the stand-in." && run.title && run.dir === repo, run);
+  ok("with its last words", run.said === "Hello from the stand-in." && run.title && run.dir === plain(repo), run);
   f.open(run.id, run.dir);
   await until("the phone opens it", () => f.talk);
   ok("as the window has it", f.texts().join() === "Hello from the stand-in." && prompts(f).join() === "Say hello", f.talk?.blocks);
@@ -85,7 +87,7 @@ try {
   ok("sent twice under one name", (await f.line.ask(twice)) === true && (await f.line.ask(twice)) === true);
   await until("answered", () => f.talk.blocks.filter((b) => b.kind === "done").length === 3);
   await sleep(200);
-  ok("it is done once", asked.length === n0 + 1 && prompts(f).filter((p) => p === "Say it once").length === 1, asked.length - n0);
+  ok("it is done once", asked.length === n0 + 1 && prompts(f).filter((p) => p === "Say it once").length === 1, [prompts(f), asked.slice(n0).map((m) => JSON.stringify(m.at(-1)).slice(0, 160))]);
 
   // a question
   await f.do({ op: "send", text: "WRITE it" });
@@ -135,7 +137,7 @@ try {
   ok("a phone that looks is told nothing", push.got.length === 0, push.got);
   f.line.send({ op: "seen", on: false });
   const n1 = await until("put away, it hears of the question", () => push.got[0], 5000), h1 = push.heads[0];
-  ok("which one, and where", n1.k === "ask" && n1.tool === "bash" && n1.what.includes("echo new > made.txt") && n1.c === run.id && n1.d === repo && n1.p === pc.dev && n1.n === 1 && !!n1.t, n1);
+  ok("which one, and where", n1.k === "ask" && n1.tool === "bash" && n1.what.includes("echo new > made.txt") && n1.c === run.id && n1.d === plain(repo) && n1.p === pc.dev && n1.n === 1 && !!n1.t, n1);
   ok("signed and sealed as the services want it", h1.signed && h1["content-encoding"] === "aes128gcm" && h1.urgency === "high" && Number(h1.ttl) > 3600 && /^[\w-]{22}$/.test(h1.topic) && (h1.size - 86 - 16) % 512 === 0, h1);
   await sleep(1500);
   ok("once", push.got.length === 1, push.got.length);
@@ -173,6 +175,7 @@ try {
   const row = await until("the closed one is in the list", () => f.home.running.length === 1 && f.home.list.find((r) => r.id === run.id));
   f.open(row.id, row.dir);
   await until("it opens", () => f.texts().includes("Made one file."), 30000);
+  ok("in the mode it was left in", f.talk.top.mode === "ask", f.talk.top.mode);
   await f.do({ op: "send", text: "Say hello again" });
   await until("and goes on", () => f.texts().at(-1) === "Hello from the stand-in." && f.talk.blocks.at(-1).kind === "done" && f.talk.blocks.some((b) => b.text === "Say hello again"), 30000);
   ok("with what was said before in the model's context", JSON.stringify(asked.at(-1)).includes("WRITE it"));

@@ -1,7 +1,7 @@
 //! Linux's part of the browser (web.rs): what a page is asked and done to through WebKitGTK itself. All of it on the main
 //! thread, with the page's own WebKitWebView; what answers later does so through a `Sender`.
 use gtk::{cairo, gdk, gio, glib, glib::translate::{from_glib_none, IntoGlib, ToGlibPtr}, prelude::*};
-use std::{cell::{Cell, RefCell}, sync::mpsc::Sender};
+use std::{cell::{Cell, RefCell}, collections::HashMap, sync::mpsc::Sender};
 use javascriptcore::ValueExt;
 use webkit2gtk::{JavascriptError, NetworkError, PolicyDecisionExt, PolicyError, ScriptDialogType, SettingsExt, SnapshotOptions, SnapshotRegion, UserContentInjectedFrames, UserContentManagerExt, UserScript, UserScriptInjectionTime, WebView, WebViewExt,
     WebsiteDataManagerExt, WebsiteDataManagerExtManual, WebsiteDataTypes};
@@ -22,7 +22,7 @@ pub fn builder() -> WebViewBuilder<'static> {
 }
 
 /// The page, in the window's layer for pages, on its way to `url`.
-pub fn build(b: WebViewBuilder<'_>, main: &tauri::WebviewWindow, url: &str) -> Result<wry::WebView, String> {
+pub fn build(b: WebViewBuilder<'_>, main: &tauri::WebviewWindow, url: &str, from: Option<&str>) -> Result<wry::WebView, String> {
     // (WebKit's own words before tazuna's: sites choose what they send by them)
     let own = webkit2gtk::Settings::new().user_agent().unwrap_or_default();
     let w = b.with_user_agent(format!("{own} tazuna/{}", env!("CARGO_PKG_VERSION"))).build_gtk(&layer(main).ok_or("the window is closing")?).map_err(|e| e.to_string())?;
@@ -32,9 +32,11 @@ pub fn build(b: WebViewBuilder<'_>, main: &tauri::WebviewWindow, url: &str) -> R
     }
     // (the pages one has left are not kept in memory, tens of MB each: "back" loads one again)
     if let Some(s) = webkit2gtk::WebViewExt::settings(&w.webview()) { s.set_enable_page_cache(false); }
+    w.webview().connect_hierarchy_changed(|v, _| if MOVES.get() { v.stop_signal_emission_by_name("hierarchy-changed") });
     questions(&w);
     failures(&w);
     shortcuts(&w);
+    if from.is_some() { follow(&w, from, || ()); }
     w.load_url(url).map_err(|e| e.to_string())?;
     Ok(w)
 }
@@ -42,6 +44,9 @@ pub fn build(b: WebViewBuilder<'_>, main: &tauri::WebviewWindow, url: &str) -> R
 thread_local! {
     /// Where pages lie in the window: over the window's own page, letting through what is not on one of them.
     static LAYER: RefCell<Option<gtk::Fixed>> = const { RefCell::new(None) };
+    /// A page goes to ROOM or comes from there, and is not told. WebKit takes one in there for a page in no window, and lets no
+    /// video and no sound file in it begin to load: as far as it knows, the page stays in the window it was made in.
+    static MOVES: Cell<bool> = const { Cell::new(false) };
     /// Where a page is while the agent works on it and the window does not show it: a window that is drawn like any other and
     /// on no screen. A page in a hidden window gets no frames and slow timers: menus stop half open, long lists stay empty.
     static ROOM: gtk::Fixed = {
@@ -69,9 +74,35 @@ fn layer(main: &tauri::WebviewWindow) -> Option<gtk::Fixed> {
     Some(l)
 }
 
-/// `code`, the body of an async function in tazuna's own world on the page: what it returns, as text, once it does.
-pub fn run(w: &wry::WebView, code: &str, done: impl FnOnce(Result<String, String>) + 'static) {
-    w.webview().call_async_javascript_function(code, None, Some(WORLD), None, NOW, move |r| done(match r {
+thread_local! { /** page/sound.js as a view has it, by the view */ static FOLLOWS: RefCell<HashMap<usize, UserScript>> = RefCell::default(); }
+
+/// `code` (page/sound.js) at the start of every page and frame from now on, among its own scripts; None: no more.
+pub fn follow(w: &wry::WebView, code: Option<&str>, done: impl FnOnce() + 'static) {
+    if let Some(all) = w.webview().user_content_manager() {
+        if let Some(s) = FOLLOWS.with(|f| f.borrow_mut().remove(&id(w))) { all.remove_script(&s); }
+        if let Some(code) = code {
+            let s = UserScript::new(code, UserContentInjectedFrames::AllFrames, UserScriptInjectionTime::Start, &[], &[]);
+            all.add_script(&s);
+            FOLLOWS.with(|f| f.borrow_mut().insert(id(w), s));
+        }
+    }
+    done();
+}
+
+/// The page is not heard, whatever it plays.
+pub fn quiet(w: &wry::WebView, on: bool) {
+    w.webview().set_is_muted(on);
+}
+
+/// `said`: whenever the page begins to play something, or stops.
+pub fn hears(w: &wry::WebView, said: impl Fn(bool) + 'static) {
+    w.webview().connect_is_playing_audio_notify(move |v| said(v.is_playing_audio()));
+}
+
+/// `code`, the body of an async function in tazuna's own world on the page, or among the page's own scripts: what it returns,
+/// as text, once it does.
+pub fn run(w: &wry::WebView, code: &str, among: bool, done: impl FnOnce(Result<String, String>) + 'static) {
+    w.webview().call_async_javascript_function(code, None, if among { None } else { Some(WORLD) }, None, NOW, move |r| done(match r {
         Ok(v) if v.is_null() || v.is_undefined() => Ok("null".into()),
         Ok(v) => Ok(v.to_str().to_string()),
         Err(e) if e.matches(JavascriptError::ScriptFailed) => Err(e.message().to_string()),
@@ -198,14 +229,24 @@ pub fn put(w: &wry::WebView, window: usize, at: Option<(f64, f64)>, size: (f64, 
     };
     let (x, y) = at.map_or((0, 0), |(x, y)| (x.round() as i32, y.round() as i32));
     v.set_size_request(size.0.round() as i32, size.1.round() as i32);
+    // (GTK keeps the size it worked out before when a view out of sight gets another one, and lays it out with that again
+    // once it is shown: a page resized under a menu stayed as large as it was)
+    v.queue_resize();
     let was = v.parent().and_then(|p| p.downcast::<gtk::Fixed>().ok());
     if was.as_ref() == Some(&home) { home.move_(&v, x, y); return }
+    let room = |f: &gtk::Fixed| ROOM.with(|r| r == f);
+    MOVES.set(room(&home) || was.as_ref().is_some_and(room));
     if let Some(p) = was { p.remove(&v); }
+    MOVES.set(room(&home));
     home.put(&v, x, y);
+    MOVES.set(false);
 }
 
 /// (a page in a window of this system's goes on whatever lies over it)
 pub fn awake(_: &wry::WebView, _: bool) {}
+
+/// (a picture leaves the page's size alone here)
+pub fn settle(_: &wry::WebView) {}
 
 /// The page's corners as round as its frame in the window.
 pub fn round(w: &wry::WebView, radius: f64) {

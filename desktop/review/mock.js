@@ -3,6 +3,8 @@ if (!window.__TAURI_INTERNALS__) {
 Object.defineProperty(navigator, "userAgent", { get: () => "Mozilla/5.0 (X11; Linux x86_64) Chrome/140" });
 // set up already, but for the sweep's first-run step (it showed the start page in its place until design review 11)
 if (!sessionStorage.getItem("tz.firstRun")) localStorage.setItem("tazuna.setup", "1");
+// (the checks go to a conversation by its row: the sidebar that always shows them. The slim one is checked by quiet.cjs)
+if (!window.__SLIM__) localStorage.getItem("tazuna.sidebar") ?? localStorage.setItem("tazuna.sidebar", "full");
 // The v2 main screen's mock: a project conversation mid-reply (steps, changes, checks, no PR yet), one waiting for an
 // answer, saved chats and project conversations for the sidebar.
 (() => {
@@ -38,7 +40,17 @@ window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 window.__TAURI_INTERNALS__ = { metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },
   cbs: {}, n: 0, h: {},
   transformCallback(cb) { const id = ++this.n; this.cbs[id] = cb; return id; },
-  emit(event, payload) { for (const id of this.h[event] || []) this.cbs[id]({ event, id: 1, payload: JSON.parse(JSON.stringify(payload)) }); },
+  // every saved conversation has its ID, as the core sends them (src/recall.rs `handle`); one of another computer has none
+  byId: {},
+  ids(m) {
+    if (m?.type !== "sessions") return;
+    const keep = (r, dir) => { if (r.handle && !(r.handle in this.byId)) this.byId[r.handle] = { ...r, dir }; };
+    const ABC = "abcdefghijkmnpqrstuvwxyz23456789", of = (id) => { let h = 0xcbf29ce484222325n; for (const b of new TextEncoder().encode(id)) h = ((h ^ BigInt(b)) * 0x100000001b3n) & 0xffffffffffffffffn; return [0, 1, 2, 3, 4].map((i) => ABC[Number((h >> BigInt(i * 5)) & 31n)]).join(""); };
+    for (const d of m.dirs ?? []) for (const r of d.list ?? []) r.handle ??= String(d.dir).startsWith("@") ? null : of(r.id);
+    for (const r of m.pinned ?? []) r.handle ??= of(r.id);
+    for (const d of m.dirs ?? []) for (const r of d.list ?? []) keep(r, d.dir);
+  },
+  emit(event, payload) { this.ids(payload?.msg); for (const id of this.h[event] || []) this.cbs[id]({ event, id: 1, payload: JSON.parse(JSON.stringify(payload)) }); },
   view(tid, v) { this.emit("tazuna-view", { tid, msg: v }); },
   msg(tid, m) { setTimeout(() => this.emit("tazuna-view", { tid, msg: m }), 10); },
   async invoke(cmd, args) {
@@ -56,6 +68,12 @@ window.__TAURI_INTERNALS__ = { metadata: { currentWindow: { label: "main" }, cur
     if (op === "sessions") { this.msg(args.tid, { type: "sessions", dirs: [
       { dir: HOME, list: [{ id: "c1", first: "Names for a grey cat", last_at: now - 3600, messages: 2, model: "agy/gemini-4-argon" }, { id: "c2", first: "Refund for a train ticket", last_at: now - 86400, messages: 6, model: "gpt-6.2-sol" }] },
       { dir: PROJ, list: [{ id: "p1", first: "Fix the flaky retry test", last_at: now - 20, messages: 4, model: "claude-opus-5-5" }, { id: "p2", first: "Bump the TLS library to the latest minor", last_at: now - 120, messages: 2, model: "deepseek-v4.1-flash" }, { id: "p3", first: "Speed up the CI build", last_at: now - 3 * 3600, messages: 9, model: "mistral-large-3" }] }] }); return null; }
+    // chats by their IDs (core src/chats.rs): those of the lists, and two that stand in none, one of them of a folder the sidebar
+    // does not have. `__CHATS_WAIT__`: how long the answer takes
+    if (op === "chats") {
+      const out = { "7qf3a": { id: "out1", first: "Cap the retries of the webhook sender", last_at: now - 40 * 86400, model: "claude-opus-5-5", dir: "/Users/x/webhooks" }, w2k9d: { id: "out2", first: "Where should the rate limiter live?", last_at: now - 90 * 86400, model: "claude-opus-5-5", dir: HOME } };
+      const found = args.msg.ids.flatMap((h) => { const r = out[h] ?? this.byId[h]; return r ? [{ handle: h, named: false, ...r }] : []; });
+      setTimeout(() => this.msg(args.tid, { type: "chats", ids: args.msg.ids, found }), window.__CHATS_WAIT__ ?? 0); return null; }
     if (op === "pr") { this.msg(args.tid, { type: "pr", none: true, branch: "fix/retry-backoff" }); return null; }
     if (op === "models") { const c = (o) => ({ efforts: ["low", "medium", "high", "max"], effort: "high", bench: "", why_not: null, key_env: null, url: null, current: false, ...o });
       this.msg(args.tid, { type: "models", rebuild: null, choices: [c({ model: "claude-opus-5-5", label: "Opus 5.5", place: "Claude · subscription", provider: "Claude", price: "plan", current: true })] }); return null; }
@@ -219,6 +237,18 @@ const PROVIDERS = [["SubRouter", "subrouter.ai", "sk-..."], ["Mortera", "mortera
     const keep = (o) => { if (window.__UNSAVED__) K.unsaved = window.__UNSAVED__; else Object.assign(K, o); return null; };
     if (cmd === "op" && args.msg.op === "route") return keep({ route: args.msg.on });
     if (cmd === "op" && args.msg.op === "recall") return keep({ recall: args.msg.on });
+    // who listens to recordings (Settings, Models by job; src/lib/making.ts): a model is played a test sound first; through Mortera
+    // it never arrives (`__EARS_MS__`: how long it takes). The jobs go out as that begins and once it is over, as the core's do
+    if (cmd === "op" && args.msg.op === "jobs" && args.msg.job === "hear") {
+      window.__SENT__.push([cmd, args]);
+      const E = window.__EARS__, again = () => T.emit("tazuna-view", { tid: args.tid, msg: { type: "jobs", jobs: window.__JOBS__() } }); delete E.failed;
+      if (!args.msg.pick) { E.pick = null; again(); return null; }
+      const m = E.models.find((x) => x.id === args.msg.pick); E.trying = m.id; again();
+      setTimeout(() => { delete E.trying; if (/mortera:gpt/.test(m.id)) { m.says = "the test sound never reached it"; E.failed = { name: m.name, via: m.via, why: m.says }; } else E.pick = m.id; again(); }, window.__EARS_MS__ ?? 1600); return null;
+    }
+    if (cmd === "op" && args.msg.op === "keep_warm") return keep({ keep_warm: args.msg.on });
+    if (cmd === "op" && args.msg.op === "firecrawl") return keep({ firecrawl: args.msg.on });
+    if (cmd === "op" && args.msg.op === "pause_at_limit") return keep({ pause_at_limit: args.msg.on });
     if (cmd === "op" && args.msg.op === "spend_cap") return keep({ spend_cap: args.msg.value });
     if (cmd === "op" && args.msg.op === "data") { K.data_any = args.msg.policy === "any"; return null; }
     // Claude's auto-compact (newer cores): kept here; `__SETTINGS_MS__` holds the reply back, for its pending state;
@@ -227,7 +257,7 @@ const PROVIDERS = [["SubRouter", "subrouter.ai", "sk-..."], ["Mortera", "mortera
     // reasoning as text where a provider drops it: "auto" (the default), "off" or "on"
     if (cmd === "op" && args.msg.op === "reasoning_as_text") { window.__REASONING_AS_TEXT__ = args.msg.value; return null; }
     if (cmd === "op" && args.msg.op === "settings") { setTimeout(() => T.emit("tazuna-view", { tid: args.tid, msg: { type: "settings", version: "0.1.176", data_any: kept.data_any, route: kept.route, spend_cap: kept.spend_cap, spent_24h: kept.spent_24h, unsaved: kept.unsaved ?? null, keys_error: kept.keys_error ?? null, model_blocked: !!kept.model_blocked,
-      recall: kept.recall ?? true, autocompact: window.__AUTOCOMPACT__ ?? null, reasoning_as_text: window.__REASONING_AS_TEXT__ ?? "auto", providers: PROVIDERS } }), window.__SETTINGS_MS__ ?? 20); delete K.unsaved; return null; }
+      jobs: window.__EARS__ && window.__JOBS__(), recall: kept.recall ?? true, keep_warm: kept.keep_warm ?? true, pause_at_limit: kept.pause_at_limit ?? false, firecrawl: window.__OLD_CORE__ ? undefined : kept.firecrawl ?? true, autocompact: window.__AUTOCOMPACT__ ?? null, reasoning_as_text: window.__REASONING_AS_TEXT__ ?? "auto", providers: PROVIDERS } }), window.__SETTINGS_MS__ ?? 20); delete K.unsaved; return null; }
     // a sign-in: ChatGPT through the browser, then its welcome; Copilot and SuperGrok show their code and wait there
     if (cmd === "op" && args.msg.op === "login" && PROVIDERS.find((x) => x.name === args.msg.provider)?.sign_in) {
       const p = PROVIDERS.find((x) => x.name === args.msg.provider), say = (o, ms = 20) => setTimeout(() => T.emit("tazuna-view", { tid: args.tid, msg: { type: "signin", provider: p.name, ok: null, first: false, ...o } }), ms);
@@ -1041,7 +1071,7 @@ It finished.
     const m = payload?.msg, proj = m?.type === "sessions" && m.dirs.find((d) => d.dir === P);
     if (proj && !proj.list.some((e) => e.id === "e1")) {
       const p3 = proj.list.find((e) => e.id === "p3"); if (p3) p3.handle = "m4xrq";
-      proj.list.push({ id: "e1", first: ask.text, last_at: now - 60, messages: 1, model: "claude-opus-5-5", handle: "e1e1e" }, { id: "e0", first: old[0].text, last_at: now - 86_400, messages: 4, model: "claude-opus-5-5", handle: "k3f9a" });
+      proj.list.push({ id: "e1", first: ask.text, last_at: now - 60, messages: 1, model: "claude-opus-5-5", handle: "e7e2e" }, { id: "e0", first: old[0].text, last_at: now - 86_400, messages: 4, model: "claude-opus-5-5", handle: "k3f9a" });
     }
     return emit(event, payload);
   };
@@ -1120,4 +1150,52 @@ T.invoke = async (cmd, args) => {
   tell(m.req ?? null);
   return null;
 };
+})();
+// a model that listens for one that cannot hear (src/lib/hearing.ts): who can, and a conversation "h1" of the project with what
+// was heard: window.__HEARING__.moment("listening" | "done" | "failed"). The sounds are made here, as `heard_data` gives them.
+window.__EARS__ = { id: "hear", pick: null, models: [["subrouter:gpt-6-3-astra", "GPT-6.3 Astra", "SubRouter", 0.0002, 31], ["antseed:gpt-6.3-astra", "GPT-6.3 Astra", "Antseed", 0.0002, 31], ["mortera:gpt-6.3-astra", "GPT-6.3 Astra", "Mortera", 0.001],
+  ["mortera:gemini-helium", "Gemini Helium", "Mortera", 0.0008, 26], ["mortera:gemini-4-argon", "Gemini 4 Argon", "Mortera", 0.003, 23]].map(([id, name, via, price, n]) => ({ id, name, via, price, unit: "a recording", ...(n && { says: `${n} of 32 details right in our test` }) })) };
+window.__JOBS__ = () => JSON.parse(JSON.stringify({ ask_from: null, list: [window.__EARS__] }));
+(() => { const T = window.__TAURI_INTERNALS__; if (!T?.cbs) return; const inv = T.invoke.bind(T), emit = T.emit.bind(T);
+  const P = "/Users/x/api-gateway", now = Math.floor(Date.now() / 1000), u = (i, w, c, o) => ({ input: i, cache_write: w, cache_read: c, output: o });
+  // [from Hz, to Hz, begins, lasts, fades] one after the other or together, square as an old console's
+  const SOUNDS = { h1: [0.4, [720, 170, 0.02, 0.28, false]], h2: [0.42, [300, 940, 0.02, 0.3, true]], h3: [0.7, [988, 988, 0.02, 0.08, false], [1319, 1319, 0.1, 0.5, true]] };
+  const wav = ([secs, ...tones]) => { const r = 24000, n = Math.round(secs * r), v = new DataView(new ArrayBuffer(44 + n * 2)), t = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0))), ph = tones.map(() => 0);
+    t(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); t(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, r, true); v.setUint32(28, r * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); t(36, "data"); v.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) { let x = 0; tones.forEach(([a, b, at, long, fades], k) => { const p = (i / r - at) / long; if (p < 0 || p >= 1) return; ph[k] += (a * (b / a) ** p) / r; x += (ph[k] % 1 < 0.5 ? 0.22 : -0.22) * (fades ? (1 - p) ** 1.5 : 1); }); v.setInt16(44 + i * 2, x * 32767, true); }
+    return v.buffer; };
+  const head = "Heard by GPT-6.3 Astra through SubRouter, $0.00017. It can mishear a detail; what is measured is exact.\n";
+  const hear = (id, path, question, result, more = {}) => ({ kind: "tool", id, name: "mcp__tazuna_window__hear", input: { path: `${P}/${path}`, question }, result: result && head + result, error: false, secs: result ? 4.2 : 1.4, running: !result, ...more });
+  const run = (id, command, result) => ({ kind: "tool", id, name: "Bash", input: { command }, result, error: false, secs: 0.3, running: false });
+  const ask = { kind: "prompt", text: "Make a jump and a coin sound for the game, and check that they sound right." }, q1 = "Does it sound like a light jump? Is anything harsh or cut off?";
+  const write = { kind: "tool", id: "hw", name: "Write", input: { file_path: `${P}/tools/sounds.py`, content: "import math, struct, wave\n" }, result: "File created successfully at: x", error: false, secs: 0.1, running: false };
+  const h1 = hear("h1", "sounds/jump.wav", q1, "Measured: 0.4 s, peak -13 dB, average -17 dB, ends at full volume\n0.0 s: A buzzy tone that falls quickly from high to low, like something dropping, not like a jump.\n0.3 s: It stops dead, with a small click.");
+  const h2 = hear("h2", "sounds/jump.wav", q1, "Measured: 0.42 s, peak -13 dB, average -23 dB, fades out\n0.0 s: A short, bright tone that rises quickly, light and playful, like a jump in an old console game.\n0.2 s: It fades out softly. No click, nothing harsh.");
+  const h3 = hear("h3", "sounds/coin.wav", "Does it sound like picking up a coin?", "Measured: 0.7 s, peak -13 dB, average -24 dB, fades out\n0.0 s: A very short, high note.\n0.1 s: A higher one right after it, which rings and fades. Together a cheerful two-note chime, like picking up a coin.");
+  const edit = { kind: "tool", id: "he", name: "Edit", input: { file_path: `${P}/tools/sounds.py`, old_string: "sweep(720, 170)", new_string: "sweep(300, 940, fade=0.2)" }, result: "ok", error: false, secs: 0.1, running: false };
+  const end = [{ kind: "text", live: false, text: "Both sounds are in `sounds/`, made by `tools/sounds.py`.\n\nThe first jump was wrong: it fell in pitch and ended with a click. I turned it round and let it fade, and it was heard as a light, playful jump. The coin was right at once.\n\n- [sounds/jump.wav](sounds/jump.wav)\n- [sounds/coin.wav](sounds/coin.wav)" },
+    { kind: "done", ok: true, secs: 41, turns: 8, cost: 0.093, usage: u(3100, 0, 41_000, 2100), stopped: false }];
+  // paid to the listener beside the plan's calls: a row's price of its own, and a line
+  const paid = { ...end[1], run_cost: 0.093, model: "claude-opus-5-6", plan: true, provider: null, price_m: [5, 0.5, 25], heard: [["SubRouter", 0.00051]] };
+  const calls = [1, 2, 3, 4, 5, 6, 7, 8].map((block) => ({ block, fresh: 390, cached: 5125, out: 262, cost: block === 8 ? 0.01199 : 0.0115, first_ms: 900, tps: 60, total_ms: 3400, model: "claude-opus-5-6", estimate: true, plan: true }));
+  const failed = { ...hear("h1", "sounds/jump.wav", q1), running: false, error: true, secs: 6, result: "Not heard: the recording did not reach GPT-6.3 Astra through SubRouter. Nothing is known about how it sounds; the user can choose another listener in Settings." };
+  // what the browser recorded, and not kept any more
+  const page = { ...hear("hp", "x", undefined, "Measured: 3 s, peak -9 dB, average -20 dB\n0 s: A slow piano tune.\n1.8 s: A bell, once."), input: { path: "heard" } };
+  const at = { page: [{ kind: "prompt", text: "What does the page play?" }, page, { kind: "text", live: false, text: "A slow piano tune, and a bell." }, end[1]], listening: [ask, write, run("hr", "python3 tools/sounds.py", "2 files"), hear("h1", "sounds/jump.wav", q1)], failed: [ask, write, run("hr", "python3 tools/sounds.py", "2 files"), failed],
+    done: [ask, write, run("hr", "python3 tools/sounds.py", "2 files"), h1, edit, run("hs", "python3 tools/sounds.py", "2 files"), h2, h3, end[0], paid] };
+  const base = { type: "view", from: 0, model: "claude-opus-5-6", effort: "high", cwd: P, profile: "repo", mode: "auto", activity: "Done", cost: 0.093, usage: u(3100, 0, 41_000, 2100), turns: 8, context: 24_300, context_window: 200_000, changes: [], edit_points: [], calls: [], subagents: [], tasks: [] };
+  let tid = null, moment = "done";
+  const show = (m) => { moment = m ?? moment; if (tid) T.view(tid, { ...base, session_id: "h1", activity: moment === "listening" ? "Tool" : "Done", calls: moment === "done" ? calls : [], blocks: at[moment] }); };
+  window.__HEARING__ = { moment: show };
+  T.invoke = async (cmd, args) => {
+    if (cmd === "heard_data") { const t = [h1, h2, h3].find((t) => t.result === args.told); if (!t) throw "it is not kept any more"; return wav(SOUNDS[t.id]); }
+    if (cmd === "sound_data" && /sounds\/(jump|coin)/.test(args.path)) return wav(SOUNDS[/coin/.test(args.path) ? "h3" : "h2"]);
+    if (cmd === "op" && args.msg.op === "resume" && args.msg.id === "h1") { tid = args.tid; setTimeout(() => show(), 10); return null; }
+    return inv(cmd, args);
+  };
+  T.emit = (event, payload) => {
+    const m = payload?.msg, proj = m?.type === "sessions" && m.dirs.find((d) => d.dir === P);
+    if (proj && window.__HEARING_ROW__ && !proj.list.some((e) => e.id === "h1")) proj.list.unshift({ id: "h1", first: ask.text, last_at: now - 30, messages: 1, model: "claude-opus-5-6", handle: "h3ard" });
+    return emit(event, payload);
+  };
 })();

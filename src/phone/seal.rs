@@ -270,19 +270,21 @@ impl Meeting {
     }
 }
 
-/// The phone's side, for the tests here and of the host (the phone itself runs desktop/phone/seal.ts).
-#[cfg(test)]
+/// The side that calls: another of the user's computers (far.rs), and in the tests a phone (which itself runs
+/// desktop/phone/seal.ts).
 pub mod phone {
     use super::*;
 
+    /// The first word to a computer that knows this one, and the keys of this connection.
     pub struct Hello(pub Value, Fresh);
 
-    pub fn hello(id: &str) -> Hello {
-        let f = Fresh::new().unwrap();
-        Hello(json!({"v": 1, "dev": id, "e": b64url(f.public())}), f)
+    pub fn hello(id: &str) -> Result<Hello> {
+        let f = Fresh::new()?;
+        Ok(Hello(json!({"v": 1, "dev": id, "e": b64url(f.public())}), f))
     }
 
     impl Hello {
+        /// What `host` answered: the last word, and the two directions.
         pub fn done(self, me: &Key, host: &[u8], m: &Value) -> Result<(Value, Seal, Open)> {
             let theirs = point(m, "e")?;
             let t = sha(&[b"tazuna phone 1", host, &me.public(), self.1.public(), &theirs]);
@@ -293,22 +295,25 @@ pub mod phone {
         }
     }
 
+    /// The first word to one that does not know it yet: a promise of its keys.
     pub struct Asking(pub Value, Fresh, [u8; 16]);
 
-    pub fn ask(me: &Key) -> Asking {
-        let (f, r) = (Fresh::new().unwrap(), random::<16>());
-        Asking(json!({"v": 1, "pair": true, "c": b64url(&sha(&[b"tazuna promise", &me.public(), f.public(), &r]))}), f, r)
+    pub fn ask(me: &Key) -> Result<Asking> {
+        let (f, r) = (Fresh::new()?, random::<16>());
+        Ok(Asking(json!({"v": 1, "pair": true, "c": b64url(&sha(&[b"tazuna promise", &me.public(), f.public(), &r]))}), f, r))
     }
 
     pub struct Asked {
         t: [u8; 32],
         host: Vec<u8>,
+        /// The number both screens show.
         pub number: String,
         seal: Seal,
         open: Open,
     }
 
     impl Asking {
+        /// What it promised, and that it knows `secret`.
         pub fn tell(self, me: &Key, secret: &[u8], name: &str, m: &Value) -> Result<(Value, Asked)> {
             let (host, theirs) = (point(m, "h")?, point(m, "e")?);
             let t = sha(&[b"tazuna pair 1", &host, &me.public(), self.1.public(), &theirs, &sha(&[&self.2])]);
@@ -320,6 +325,7 @@ pub mod phone {
     }
 
     impl Asked {
+        /// It knows the secret too: its key, and the two directions.
         pub fn done(self, secret: &[u8], m: &Value) -> Result<(Vec<u8>, Seal, Open)> {
             ensure!(mac_fits(secret, &[b"host", &self.t], &field(m, "m")?), "not the computer that showed the code");
             signed(&self.host, &[b"host", &self.t], &field(m, "s")?)?;
@@ -340,7 +346,7 @@ mod tests {
     fn a_paired_phone_and_the_computer_read_each_other_and_nobody_else_does() {
         let (host, me, other) = (key(), key(), key());
         let connect = |me: &Key, paired: &Key, host_seen: &Key| -> Result<_> {
-            let hello = phone::hello("d1");
+            let hello = phone::hello("d1").unwrap();
             let (answer, greeted) = greet(&host, &paired.public(), &hello.0)?;
             let (last, seal, open) = hello.done(me, &host_seen.public(), &answer)?;
             let (s, o) = greeted.done(&last)?;
@@ -363,7 +369,7 @@ mod tests {
     #[test]
     fn a_packet_changed_doubled_or_left_out_does_not_open() {
         let (host, me) = (key(), key());
-        let hello = phone::hello("d1");
+        let hello = phone::hello("d1").unwrap();
         let (answer, greeted) = greet(&host, &me.public(), &hello.0).unwrap();
         let (last, mut seal, _) = hello.done(&me, &host.public(), &answer).unwrap();
         let first = seal.seal(b"1");
@@ -387,7 +393,7 @@ mod tests {
     fn pairing_needs_the_code_and_shows_one_number_on_both_screens() {
         let (host, me, secret) = (key(), key(), random::<16>());
         let pair = |theirs: &[u8]| -> Result<_> {
-            let asking = phone::ask(&me);
+            let asking = phone::ask(&me).unwrap();
             let (answer, meeting) = meet(&host, &asking.0)?;
             let (word, asked) = asking.tell(&me, theirs, "My iPhone\u{1b}[2J", &answer)?;
             let (answer, mut s, _, met) = meeting.done(&host, &secret, &word)?;
@@ -407,15 +413,15 @@ mod tests {
     #[test]
     fn one_in_between_shows_two_numbers() {
         let (host, me, bad, secret) = (key(), key(), key(), b"K7QF2M9X");
-        let asking = phone::ask(&me);
+        let asking = phone::ask(&me).unwrap();
         let (fake_answer, fake) = meet(&bad, &asking.0).unwrap();
         let (word, asked) = asking.tell(&me, secret, "iPhone", &fake_answer).unwrap();
         fake.done(&bad, secret, &word).unwrap();
-        let theirs = phone::ask(&bad);
+        let theirs = phone::ask(&bad).unwrap();
         let (answer, meeting) = meet(&host, &theirs.0).unwrap();
         let (word, _) = theirs.tell(&bad, secret, "iPhone", &answer).unwrap();
         assert_ne!(meeting.done(&host, secret, &word).unwrap().3.number, asked.number);
-        let (promised, later) = (phone::ask(&bad), phone::ask(&bad));
+        let (promised, later) = (phone::ask(&bad).unwrap(), phone::ask(&bad).unwrap());
         let (answer, meeting) = meet(&host, &promised.0).unwrap();
         let (word, _) = later.tell(&bad, secret, "iPhone", &answer).unwrap();
         assert!(meeting.done(&host, secret, &word).err().unwrap().to_string().contains("changed its keys"));

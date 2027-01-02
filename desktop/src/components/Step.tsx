@@ -1,12 +1,17 @@
-import { Brain, Check, ChevronRight, LoaderCircle, Square, X } from "lucide-react";
+import { Brain, Check, ChevronRight, LoaderCircle, Pause, Square, X } from "lucide-react";
 import { BROWSE, browser, useTaken } from "../lib/browser";
 import { BROWSED_NOW, BROWSED_WAIT, isBrowser } from "../lib/onpage";
 import { EARLIER_NOW, EARLIER_WAIT, isEarlier } from "../lib/earlier";
+import { HEARD_NOW, HEARD_WAIT, isHear, pageSound } from "../lib/hearing";
+import { isMake, MADE_NOW, MADE_WAIT } from "../lib/making";
 import { langOf, Markdown } from "../lib/markdown";
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ask, ChatsCtx } from "../lib/chats";
+import { OnCtx } from "../lib/computers";
+import { OpenPage } from "../lib/farpages";
+import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { tenths, type Change, type ToolStep } from "../lib/types";
 import { editPiece, numbered, parse, placeEdit, wordMarks, type FileDiff, type Piece } from "../lib/unidiff";
-import { editStart, lineCounts, linesOf, projectPath, readRange, resultCode, saysDone, shortPath, stripCd, withNotes, type Row } from "../lib/steps";
+import { asksHelper, editStart, lineCounts, linesOf, projectPath, readRange, resultCode, saysDone, shortPath, stripCd, withNotes, type Row } from "../lib/steps";
 import { plain } from "../lib/ansi";
 import { Printed } from "./Printed";
 import { core } from "../lib/tazuna";
@@ -14,7 +19,11 @@ import { CopyMark, useCopy } from "./Copied";
 import { CodeRow, MAX_ROWS, More } from "./DiffView";
 import { Browsed } from "./Browsed";
 import { Looked, openEarlier } from "./Earlier";
+import { Heard } from "./Heard";
+import { Seen } from "./Seen";
+import { isSee, SEEN_NOW, SEEN_WAIT } from "../lib/seeing";
 import { PicturesCtx } from "./Pictures";
+import { dur } from "./Receipt";
 import { Sep } from "./Sep";
 
 const box = "mt-1 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-field px-2.5 py-2 font-mono text-[11.5px] leading-[1.5] text-ink-2 select-text";
@@ -29,7 +38,7 @@ const bare = (name: string) => name.replace(/^mcp__\w+?__/, "");
  * read whole, "~/" and all). */
 export function PathLabel({ path, cwd, className = "", wrap, interactive = true }: { path: string; cwd?: string | null; className?: string; wrap?: boolean; interactive?: boolean }) {
   const { dir, name } = shortPath(path, cwd);
-  const canPeek = interactive && !!cwd && !wrap;
+  const canPeek = !useContext(OnCtx) && interactive && !!cwd && !wrap;
   const peek = (e: React.MouseEvent | React.KeyboardEvent) => {
     if (!canPeek || window.getSelection()?.toString()) return;
     e.stopPropagation();
@@ -282,15 +291,19 @@ function result({ name, text, ok, input, cwd }: Parameters<typeof Result>[0]): R
   );
 }
 
-/** Seconds since a running step began, ticking between the core's views (it sends one only when something changes, so a
- * long command's time stood still): its last count plus the time since that count came. */
-export function Elapsed({ secs }: { secs: number }) {
+/** A step's time: to the tenth under a minute, then as the reply's ("40 min 2 s"). */
+const took = (secs: number) => (secs < 60 ? tenths(secs) : dur(secs));
+
+/** Seconds since a running step began (`began`, Unix ms), ticking between the core's views (it sends one only when something
+ * changes, so a long command's time stood still). Without it (an older core), its last count plus the time since that count
+ * came, which starts again when the conversation is left and opened. */
+export function Elapsed({ secs, began }: { secs: number; began?: number }) {
   const [since, setSince] = useState(() => ({ secs, at: Date.now() }));
   const [, tick] = useState(0);
   useEffect(() => setSince({ secs, at: Date.now() }), [secs]);
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 500); return () => clearInterval(t); }, []);
-  const now = since.secs + (Date.now() - since.at) / 1000;
-  return now < 1 ? null : <>{tenths(now)}</>;
+  const now = began == null ? since.secs + (Date.now() - since.at) / 1000 : (Date.now() - began) / 1000;
+  return now < 1 ? null : <>{took(now)}</>;
 }
 
 /** What a done step says of itself beside its name: an edit's lines, a write's length, a command's tests. */
@@ -309,8 +322,8 @@ function Said({ t }: { t: ToolStep }) {
 
 // a step still going says so: "Running npm test", then "Ran npm test"; one that waits for your answer has not started:
 // "Waits for you: run npm install"
-const WAIT: Record<string, string> = { Read: "Read", Ran: "Run", Edited: "Edit", Wrote: "Write", Searched: "Search", Listed: "List", Fetched: "Fetch", ...EARLIER_WAIT, ...BROWSED_WAIT };
-const NOW: Record<string, string> = { Read: "Reading", Ran: "Running", Edited: "Editing", Wrote: "Writing", Searched: "Searching", Listed: "Listing", Fetched: "Fetching", ...EARLIER_NOW, ...BROWSED_NOW };
+const WAIT: Record<string, string> = { Read: "Read", Ran: "Run", Edited: "Edit", Wrote: "Write", Searched: "Search", Listed: "List", Fetched: "Fetch", ...EARLIER_WAIT, ...HEARD_WAIT, ...SEEN_WAIT, ...MADE_WAIT, ...BROWSED_WAIT };
+const NOW: Record<string, string> = { Read: "Reading", Ran: "Running", Edited: "Editing", Wrote: "Writing", Searched: "Searching", Listed: "Listing", Fetched: "Fetching", ...EARLIER_NOW, ...HEARD_NOW, ...SEEN_NOW, ...MADE_NOW, ...BROWSED_NOW };
 
 // A step before the answer, one line; a click opens what it was given and what came back (or the reasoning, where the
 // model shows it). Steps with nothing more to show do not open.
@@ -340,29 +353,33 @@ export function Step({ t, solo }: { t: ToolStep;
       setOpen((o) => !o);
     }
   };
-  const taken = useTaken();
+  const taken = useTaken(), on = useContext(OnCtx), chats = useContext(ChatsCtx);
+  // a look at earlier conversations: what it found as conversations to open; its words are in the row already. (Before the
+  // returns below: a thought that ends while it is on screen takes one of them, and every hook has to have run)
+  const thinking = t.kind === "thinking", past = !thinking && isEarlier(t.name ?? "") && !t.declined;
+  const handle = past && typeof t.input?.conversation === "string" ? t.input.conversation.trim().replace(/^(?:chat )?\[?|\]$/gi, "").toLowerCase() : null;
+  const chat = handle ? chats.get(handle) : undefined;
+  useEffect(() => { if (handle && t.ok && !chat) ask([handle]); }, [handle, t.ok, chat]);
   // (a tool's own name stays as it is)
   const asks = WAIT[t.verb] ? WAIT[t.verb].charAt(0).toLowerCase() + WAIT[t.verb].slice(1) : t.verb;
   // what the model said between its steps: a quiet line in its place, not the answer
   if (t.kind === "said") return <div className="prose-answer py-0.5 !font-sans !text-[12.5px] !leading-[1.55] text-muted [&_p]:!mb-1"><Markdown text={t.text ?? ""} /></div>;
-  const thinking = t.kind === "thinking";
   // the reply's only step, a thought with words: its fold ("Thought 3 s") opens straight to them, not to a second
   // "Thought · ~42 tokens" row with its own chevron (review 20)
   if (solo && thinking && t.text?.trim() && !t.running) return <div className={`${box} font-serif`}><Words text={t.text} /></div>;
-  // a look at earlier conversations: what it found as conversations to open; its words are in the row already
-  const past = !thinking && isEarlier(t.name ?? "") && !t.declined;
   // a step on a page: what it did there, one line each, and what the page said
   const paged = !thinking && isBrowser(t.name ?? "") && !t.declined;
   // (it goes no further while you have the page: said here too, with the way back)
   const held = taken && paged && t.running && !t.waiting ? taken : null;
-  const handle = past && typeof t.input?.conversation === "string" ? t.input.conversation.replace(/^\[|\]$/g, "") : null;
   // a read's row says which file already: its details are the file's lines alone
   const read = !thinking && /^(Read|read)$/.test(bare(t.name ?? "")), given = !read && !!t.input && Object.keys(t.input).length > 0, whole = thinking ? null : oneBox(t);
   const more = past ? !!t.result : thinking ? !!t.text?.trim() : given || !!t.result || !!t.why;
   const path = (k: string) => (typeof t.input?.[k] === "string" ? (t.input[k] as string) : null);
-  const file = !thinking && /^(Read|read|Edit|edit|Write|write|MultiEdit|multi_edit)$/.test(bare(t.name ?? "")) ? path("file_path") ?? path("path") : null;
+  const heard = !thinking && isHear(t.name ?? "") && !t.declined && t.ok && !!t.result && !t.running;
+  const seen = !thinking && isSee(t.name ?? "") && !t.declined && t.ok && !!t.result && !t.running;
+  const file = !thinking && ((isHear(t.name ?? "") && !pageSound(t.input?.path)) || isSee(t.name ?? "") || /^(Read|read|Edit|edit|Write|write|MultiEdit|multi_edit)$/.test(bare(t.name ?? ""))) ? path("file_path") ?? path("path") : null;
   // a subagent: its own conversation opens beside this one (App listens for "tazuna-agent")
-  const agent = !thinking && (t.name === "Agent" || t.name === "Task") && !!t.id && !t.stopped;
+  const agent = !thinking && asksHelper(t.name ?? "") && !!t.id && !t.stopped;
   return (
     <div className="text-[12.5px] text-muted">
       <div className="group/step flex items-center gap-2">
@@ -370,6 +387,8 @@ export function Step({ t, solo }: { t: ToolStep;
         {/* still going: the icon moves and the words shimmer (the CLI's spinner, here); one that waits for your answer has
             not started, so nothing turns: the dot its conversation has in the sidebar */}
         {t.waiting || held ? <span aria-hidden="true" className="mx-1 size-1.5 flex-none rounded-full bg-warn" />
+          // held until the plan has room again: nothing turns
+          : t.paused ? <Pause size={12} strokeWidth={2} className="mx-px flex-none text-warn" aria-label="paused" />
           : thinking ? <Brain size={14} strokeWidth={1.5} className={`flex-none ${t.running ? "animate-pulse text-live" : "text-faint"}`} />
           : t.running ? <LoaderCircle size={14} strokeWidth={1.75} className="flex-none animate-spin text-live" />
           // cut off when its reply was stopped: neither done nor failed
@@ -379,9 +398,9 @@ export function Step({ t, solo }: { t: ToolStep;
           : <X size={14} strokeWidth={1.75} className="flex-none text-bad" aria-label="failed" />}
         {/* one baseline for its words, whatever their font (Transcript.tsx, CheckRow) */}
         <span className="flex min-w-0 items-baseline gap-2 leading-[18px]">
-        <span className={`flex-none whitespace-nowrap ${t.running && !t.waiting && !held ? "tz-live" : ""}`}>{t.waiting ? <>Waits for you: <span className="text-ink-2">{asks}</span></> : t.running ? (NOW[t.verb] ?? t.verb) : t.declined ? (WAIT[t.verb] ?? t.verb) : t.verb}</span>
+        <span className={`flex-none whitespace-nowrap ${t.running && !t.waiting && !t.paused && !held ? "tz-live" : ""}`}>{t.waiting ? <>Waits for you: <span className="text-ink-2">{asks}</span></> : t.paused && !agent ? <>Next: <span className="text-ink-2">{asks}</span></> : t.running ? (NOW[t.verb] ?? t.verb) : t.declined ? (WAIT[t.verb] ?? t.verb) : t.verb}</span>
         {/* a file from the conversation's folder, its name in ink; anything else as the core named it */}
-        {file ? <PathLabel path={file} cwd={t.cwd} interactive={false} className="text-[11.5px]" /> : t.target && <span title={typeof t.input?.command === "string" ? t.input.command.slice(0, 600) : t.target} className={`truncate text-ink-2 ${handle || paged ? "" : "font-mono text-[11.5px]"}`}>{t.target}</span>}
+        {file ? <PathLabel path={file} cwd={t.cwd} interactive={false} className="text-[11.5px]" /> : pageSound(t.input?.path) && isHear(t.name ?? "") ? <span className="truncate text-ink-2">{t.target}</span> : !t.target && chat ? <span className="truncate text-ink-2">“{chat.title}”</span> : t.target && <span title={typeof t.input?.command === "string" ? t.input.command.slice(0, 600) : t.target} className={`truncate text-ink-2 ${handle || paged || isMake(t.name ?? "") ? "" : "font-mono text-[11.5px]"}`}>{t.target}</span>}
         {/* (-ml-2 takes back the row's gap: the hairline has the same room on both sides) */}
         {t.detail && <span className="-ml-2 flex flex-none items-center whitespace-nowrap text-faint"><Sep /><span className="self-baseline">{t.detail}</span></span>}
         {t.stopped && <span className="-ml-2 flex items-center text-faint"><Sep /><span className="self-baseline">stopped</span></span>}
@@ -389,12 +408,13 @@ export function Step({ t, solo }: { t: ToolStep;
         {!thinking && <Said t={t} />}
         {/* the time beside the step, not at the far right (the eye went 600 px for it), from a second up: under it, it was
             "<0.1 s" on every row (review 55) */}
-        {!thinking && !t.waiting && (t.running || t.secs >= 1) && <span className="flex-none whitespace-nowrap text-[12px] tabular-nums text-faint empty:hidden">{t.running ? <Elapsed secs={t.secs} /> : tenths(t.secs)}</span>}
+        {!thinking && !t.waiting && !t.paused && (t.running || t.secs >= 1) && <span className="flex-none whitespace-nowrap text-[12px] tabular-nums text-faint empty:hidden">{t.running ? <Elapsed secs={t.secs} began={t.since} /> : took(t.secs)}</span>}
         </span>
         {more && <ChevronRight size={13} strokeWidth={1.5} className={`flex-none text-faint transition-transform duration-150 ${expanded ? "rotate-90" : ""}`} />}
       </button>
-      {file && t.cwd && <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("tazuna-peek", { detail: { path: file } }))}
+      {file && t.cwd && !on && <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("tazuna-peek", { detail: { path: file } }))}
         title={`Peek ${file}`} className="flex-none rounded px-1.5 py-0.5 text-[11.5px] text-faint opacity-0 transition-opacity hover:bg-hover hover:text-accent-ink focus-visible:opacity-100 group-hover/step:opacity-100">Peek</button>}
+      {t.ok && !t.running && <OpenPage path={file} />}
       {agent && <button onClick={() => window.dispatchEvent(new CustomEvent("tazuna-agent", { detail: t.id }))} title="See what this subagent did: its reasoning, steps and answers"
         className="flex-none rounded px-1.5 py-px text-[12px] text-accent-ink">{t.running ? "Watch" : "Open"}</button>}
       {held && <span className="flex flex-none items-center gap-1 whitespace-nowrap text-ink-2">You have the page<button onClick={() => void browser.give(held)} title="tazuna looks at the page again and goes on" className="rounded px-1.5 py-px text-[12px] text-accent-ink hover:bg-hover">Give it back</button></span>}
@@ -407,7 +427,7 @@ export function Step({ t, solo }: { t: ToolStep;
           so lines 1–5 are crisp full-contrast from token #1 (review 24: unconditional mask erased lines 1–2) */}
       {tail && <div ref={tailRef} aria-live="off" className={`${box} font-serif !max-h-[calc(16px+5lh)] !overflow-hidden flex flex-col justify-end ${tailOver ? "[mask-image:linear-gradient(to_bottom,transparent_4px,#000_28px)]" : ""}`}><div><Words text={t.text!.trimStart()} /></div></div>}
       {shownOpen && t.why && <p className="mt-0.5 whitespace-pre-wrap break-words font-serif text-[12.5px] leading-[1.5] text-ink-2 select-text"><Words text={t.why} /></p>}
-      {shownOpen && (thinking ? <div className={`${box} font-serif`}><Words text={t.text!} /></div> : past && t.ok ? <Looked result={t.result ?? ""} query={typeof t.input?.query === "string" ? t.input.query : ""} handle={handle} /> : paged ? <Browsed input={t.input} result={t.result ?? ""} ok={t.ok} /> : <>
+      {shownOpen && (thinking ? <div className={`${box} font-serif`}><Words text={t.text!} /></div> : past && t.ok ? <Looked result={t.result ?? ""} query={typeof t.input?.query === "string" ? t.input.query : ""} handle={handle} /> : heard ? <Heard result={t.result!} name={path("path") ?? "the recording"} question={path("question") ?? undefined} /> : seen ? <Seen result={t.result!} path={path("path") ?? ""} cwd={t.cwd} question={path("question") ?? undefined} /> : paged ? <Browsed input={t.input} result={t.result ?? ""} ok={t.ok} /> : <>
         {whole != null && <CommandBox command={whole} text={t.result!} ok={t.ok} cwd={t.cwd} />}
         {given && whole == null && <Given name={t.name ?? ""} input={t.input!} cwd={t.cwd} result={t.result} change={t.change} unsure={t.unsure} />}
         {/* an edit's or a write's "updated successfully" says nothing its diff does not */}
@@ -458,5 +478,9 @@ export async function demo() {
   const ran = (more: Partial<ToolStep>) => html(<Step t={{ kind: "tool", name: "Bash", verb: "Ran", target: "make | tail -5", secs: 0, ok: true, input: { command: "make | tail -5" }, ...more }} />);
   must(ran({}).includes("text-ok") && !ran({ unclear: true }).includes("text-ok") && ran({ unclear: true }).includes("hides whether it failed"), "a pipe's hidden exit code ticked green");
   must(ran({ ok: false, declined: true, refused: true }).includes(">refused<") && ran({ ok: false, declined: true }).includes(">declined<") && !ran({ ok: false, declined: true, refused: true }).includes("text-bad"), "refused and declined");
+  // a running one's time is from when it began, not from when it is drawn (40 minutes were 1 s again, the user, 2027-01-01)
+  must(ran({ running: true, since: Date.now() - 2_402_000 }).includes(">40 min 2 s<") && ran({ running: true, since: Date.now() - 5_530 }).includes(">5.5 s<"), "a running step's time");
+  must(!/>[\d.<]+ s</.test(ran({ running: true, since: Date.now() + 60_000 })), "begun on a computer whose clock is ahead");
+  must(ran({ secs: 59.94 }).includes(">59.9 s<") && ran({ secs: 312 }).includes(">5 min 12 s<"), "a done step's time");
   console.log(`step ok (${Math.round(ms)} ms)`);
 }

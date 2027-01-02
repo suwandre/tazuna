@@ -10,13 +10,16 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal as XTerm, type ITheme } from "@xterm/xterm";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { ChevronDown, ChevronUp, ClipboardPaste, Copy, LoaderCircle, PanelBottom, PanelRight, Plus, Search, SquareTerminal, SquareX, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { FoldHorizontal, UnfoldHorizontal, ChevronDown, ChevronUp, ClipboardPaste, Copy, LoaderCircle, Monitor, PanelBottom, PanelRight, Plus, Search, SquareTerminal, SquareX, X } from "lucide-react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { bare } from "../lib/computers";
+import { FarPagesCtx, type Pc } from "../lib/farpages";
 import { core } from "../lib/tazuna";
 import { endSaid, keyOf, label, takeAsk, terms, useAsk, useElsewhere, useTerms } from "../lib/terms";
 import { toast } from "../lib/toast";
 import { keysOf } from "../lib/types";
-import { PopMenu, menuItem, quietButton, rovingKeys } from "./Controls";
+import { accentButton, PopMenu, menuItem, quietButton, rovingKeys } from "./Controls";
+import { THIS } from "./Computers";
 
 type Live = { term: XTerm; fit: FitAddon; host: HTMLDivElement; opened: boolean; /** something was typed or pasted into it */ typed: boolean };
 /** Each session's terminal, kept while its tab is not on screen (its scrollback stays); dropped with its session. */
@@ -29,7 +32,8 @@ terms.subscribe(() => {
 });
 
 const mac = navigator.userAgent.includes("Mac"), windows = navigator.userAgent.includes("Windows");
-const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+// (the window's own ground, where it has one: lib/chrome.ts GROUND)
+const css = (name: string) => getComputedStyle(document.querySelector("[data-quiet]") ?? document.documentElement).getPropertyValue(name).trim();
 /** The ANSI colours from the app's palette, each 4.5:1 or more on the terminal's ground in both themes (the lowest: faint,
  * 5.8:1 on paper), but black in dark: a step over the ground, as dark terminals draw it (mostly a background there). White
  * is a text level, so it does not vanish on paper. A program's own colours (256, 24 bits, words on a coloured ground) are
@@ -48,12 +52,13 @@ function theme(): ITheme {
     white: dark ? css("--ink-2") : css("--muted"), brightWhite: dark ? ink : css("--ink-2"),
   };
 }
-// light and dark (or the accent) change: every terminal follows
-new MutationObserver(() => { const t = theme(); for (const l of live.values()) l.term.options.theme = t; })
-  .observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-accent"] });
+// light and dark, the accent or the background change: every terminal follows
+const follow = () => { const t = theme(); for (const l of live.values()) l.term.options.theme = t; };
+new MutationObserver(follow).observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-accent"] });
+addEventListener("tz-looks", () => { setTimeout(follow); });
 
 // the shells' news: what runs in front of each (Unix), and one that ended by itself (exit, ctrl-d, a kill)
-type End = { id: number; code: number; signal: string | null };
+type End = { id: number; code: number; signal: string | null; why?: string };
 /** Ends told before their session was here (a shell over at once, before `pty_open` had answered). */
 const early = new Map<number, End>();
 function ended(e: End) {
@@ -101,7 +106,11 @@ const PLAIN_URL = /https?:\/\/[^\s<>'"()[\]{}]+/g;
 /** Rows of one line looked at for a link under the pointer, each way. */
 const LINK_ROWS = 24;
 
-/** Registers a zero-dependency clickable plain-URL provider on `term` (opens via core.openLink). A link longer than the
+/** Where a link in a terminal leads: the user's own browser, or, in another computer's terminal, what TerminalPane says. */
+let far: ((url: string, outside: boolean) => void) | null = null;
+const followLink = (e: MouseEvent, url: string) => { if (far) far(url, e.metaKey || e.ctrlKey); else core.openLink(url).catch(() => {}); };
+
+/** Registers a zero-dependency clickable plain-URL provider on `term` (opens via `followLink`). A link longer than the
  * panel is wide is one link over its rows: the first row's part of it opened another page. */
 function wireWebLinks(term: XTerm) {
   term.registerLinkProvider({
@@ -111,7 +120,7 @@ function wireWebLinks(term: XTerm) {
       while (top > 0 && y - top < LINK_ROWS && buf.getLine(top)?.isWrapped) top--;
       const { text, rows } = lineFrom(buf, top, 2 * LINK_ROWS);
       const cell = cells(buf, top, rows, cols, text);
-      const links: { range: { start: { x: number; y: number }; end: { x: number; y: number } }; text: string; activate: () => void }[] = [];
+      const links: { range: { start: { x: number; y: number }; end: { x: number; y: number } }; text: string; activate: (e: MouseEvent) => void }[] = [];
       for (const m of text.matchAll(PLAIN_URL)) {
         const clean = m[0].replace(/[.,;:!?]+$/, "");
         if (!clean) continue;
@@ -120,7 +129,7 @@ function wireWebLinks(term: XTerm) {
         links.push({
           range: { start: { x: (from % cols) + 1, y: row(from) }, end: { x: (to % cols) + 1, y: row(to) } },
           text: clean,
-          activate: () => { core.openLink(clean).catch(() => {}); },
+          activate: (e) => followLink(e, clean),
         });
       }
       cb(links.length ? links : undefined);
@@ -153,13 +162,17 @@ function copyFrom(term: XTerm) {
   const text = term.getSelection();
   if (text) navigator.clipboard?.writeText(text).catch(() => toast("Couldn't copy to the clipboard", { kind: "error", key: "term-clip" }));
 }
+/** What a paste may hold: text, tabs and line ends. An escape in it could end the paste early, and the lines behind it would
+ * run at once (xterm sends it as it is): a page can put one into what is copied from it. */
+const CONTROLS = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g;
+const pasted = (l: Live, text: string) => { l.typed = true; l.term.paste(text.replace(CONTROLS, "")); };
 /** The clipboard's text as a paste (`paste`: a shell that knows them takes several lines as text and waits for Enter; sent
  * raw, the first ran at once). */
 function pasteTo(l: Live, byKey: boolean) {
   const no = () => toast(byKey ? "Couldn't read the clipboard" : `Couldn't read the clipboard. ${pasteKey} pastes here`, { kind: "error", key: "term-clip" });
   const text = navigator.clipboard?.readText();
   if (!text) { no(); return; }
-  text.then((t) => { if (t) { l.typed = true; l.term.paste(t); } }).catch(no);
+  text.then((t) => { if (t) pasted(l, t); }).catch(no);
 }
 /** A paste key where the webview pastes by itself (no question from it): its own paste comes just after the key; where it
  * has none for it, the clipboard is read. */
@@ -198,6 +211,11 @@ function draw(l: Live) {
   l.term.open(l.host);
   l.term.attachCustomKeyEventHandler((e) => keys(l, e));
   l.term.onKey(() => { l.typed = true; });
+  // (the webview's own paste, before xterm has it)
+  l.host.addEventListener("paste", (e) => {
+    const t = e.clipboardData?.getData("text/plain") ?? "";
+    if (t.search(CONTROLS) >= 0) { e.preventDefault(); e.stopPropagation(); pasted(l, t); }
+  }, true);
   for (const ev of ["paste", "compositionend"]) l.host.addEventListener(ev, () => { l.typed = true; }, true);
 }
 
@@ -216,7 +234,7 @@ function start(folder: string | null, box: HTMLElement | null): Promise<void> {
       minimumContrastRatio: 4.5, scrollback: SCROLLBACK,
       cursorBlink: !matchMedia("(prefers-reduced-motion: reduce)").matches,
       // a link a program marks (OSC 8) opens in the browser, http and https only (main.rs open_link)
-      linkHandler: { activate: (_e, uri) => { core.openLink(uri).catch(() => {}); } } });
+      linkHandler: { activate: followLink } });
     wireWebLinks(term);
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -260,17 +278,22 @@ function start(folder: string | null, box: HTMLElement | null): Promise<void> {
 const close = (id: number) => { invoke("pty_kill", { id }).catch(() => {}); terms.remove(id); };
 /** Input the shell's side refused (its program reads nothing and a lot waits already): said, never dropped silently. */
 const refused = (e: unknown) => { if (/not reading/.test(String(e))) toast("Input dropped: the program in this terminal isn't reading it", { key: "term-refused" }); };
-/** Why one could not start, said plainly: a folder moved or deleted since, else the system's own words. */
-const cannot = (why: string) => { const gone = why.match(/^no such folder: (.*)$/s); return gone ? <>This folder is not there any more: <span className="[overflow-wrap:anywhere]">{gone[1]}</span></> : <>Could not start a terminal: {why}</>; };
-const name = (folder: string | null) => (folder ? folder.split(/[\\/]/).filter(Boolean).pop() ?? folder : "~");
+/** Why one could not start, said plainly: a folder moved or deleted since, a computer out of reach ("off"), else the system's own
+ * words. */
+const cannot = (why: string, pc?: Pc) => { if (pc && why === "off") return <>{pc.name} does not answer right now.</>; const gone = why.match(/^no such folder: (.*)$/s); return gone ? <>This folder is not there any more: <span className="[overflow-wrap:anywhere]">{gone[1]}</span></> : <>Could not start a terminal: {why}</>; };
+const name = (folder: string | null) => (folder ? bare(folder).split(/[\\/]/).filter(Boolean).pop() ?? folder : "~");
 
-export default function TerminalPane({ folder, at = "side", onMove, onHide }: { folder: string | null;
+/** `pc`: the conversation runs on another computer, and so do its shells, once that computer allowed it (`onAsk`). */
+export default function TerminalPane({ folder, pc, onAsk, onLeave, at = "side", onMove, onHide, wide, onWide }: { folder: string | null; pc?: Pc; onAsk?: () => void; onLeave?: () => void;
   /** at the conversation's foot, on a ground of its own, or in the work panel; its button moves it to the other */
   at?: "side" | "bottom"; onMove?: (to: "side" | "bottom") => void;
   /** put away (what runs in it goes on) */
-  onHide?: () => void }) {
-  const foot = at === "bottom";
+  onHide?: () => void; /** under the conversation: as wide as the window, or as the message box */ wide?: boolean; onWide?: () => void }) {
+  // (a console on Windows does not say what runs in it: there every close asks, and Stop is always there)
+  const foot = at === "bottom", allowed = !pc || pc.term === "yes", blind = pc ? pc.windows : windows, home = pc ? `Home folder on ${pc.name}` : "Home folder";
   const key = keyOf(folder), t = useTerms(key), asks = useAsk(), box = useRef<HTMLDivElement>(null);
+  const links = useContext(FarPagesCtx)?.link ?? null;
+  useLayoutEffect(() => { far = links; return () => { far = null; }; }, [links]);
   const on = t.list.find((s) => s.id === t.on), elsewhere = useElsewhere(key);
   // a session running a command is closed on a second ask (×, Delete or ⌘W again within a few seconds): the first one says
   // what it would end. On Windows, whose console does not say what runs, every close asks
@@ -305,7 +328,7 @@ export default function TerminalPane({ folder, at = "side", onMove, onHide }: { 
   useEffect(() => { if (sure == null) return; const t = setTimeout(() => setSure(null), 4000); return () => clearTimeout(t); }, [sure]);
   const shut = (id: number, byKey?: boolean) => {
     const s = t.list.find((x) => x.id === id);
-    if ((windows || s?.running) && !s?.ended && sure !== id) { setSure(id); return; }
+    if ((blind || s?.running) && !s?.ended && sure !== id) { setSure(id); return; }
     setSure(null); close(id);
     // the keyboard stays where it closed it from: on the tabs, else in the terminal that is shown now
     if (byKey) requestAnimationFrame(() => (tabs.current?.querySelector<HTMLElement>("[aria-selected=true]") ?? empty.current)?.focus());
@@ -328,16 +351,20 @@ export default function TerminalPane({ folder, at = "side", onMove, onHide }: { 
   const interrupt = (id: number) => {
     const force = stop === "stuck";
     invoke("pty_interrupt", { id, force }).catch(() => {});
-    if (!windows) setStop(force ? null : "asked");
+    if (!blind) setStop(force ? null : "asked");
     live.get(id)?.term.focus();
   };
   // asked for: a session if the folder has none, and the keyboard
   useEffect(() => {
+    if (!allowed) return;
     const focus = takeAsk(key);
     if (focus == null) return;
     if (!t.list.length) begin(focus);
     else if (focus) { focusNext.current = true; const l = t.on != null ? live.get(t.on) : undefined; if (l?.opened) { l.term.focus(); focusNext.current = false; } }
-  }, [asks, key]);
+  }, [asks, key, allowed]);
+  // out of reach: what is typed meanwhile would arrive all at once, much later
+  const off = !!pc?.off;
+  useEffect(() => { for (const s of t.list) { const l = live.get(s.id); if (l && !s.ended) l.term.options.disableStdin = off; } }, [off, t.list]);
   useLayoutEffect(() => {
     const l = t.on != null ? live.get(t.on) : undefined, el = box.current;
     if (!el) return;
@@ -390,9 +417,10 @@ export default function TerminalPane({ folder, at = "side", onMove, onHide }: { 
   return (
     <div className={`flex min-h-0 flex-1 flex-col ${foot ? "gap-1 px-3 pb-2 pt-[7px]" : "gap-2 pb-4"}`}>
       <div className="flex h-7 min-w-0 flex-none items-center gap-1">
+        {pc && <span title={off ? `On ${pc.full}, which is offline` : `Commands here run on ${pc.full}`} className={`mr-1 inline-flex h-[22px] flex-none items-center gap-1 rounded-[5px] border px-1.5 text-[11px] font-medium ${off ? "border-dashed border-line-strong text-faint" : "border-line-strong text-muted"}`}><Monitor size={11} strokeWidth={1.75} aria-hidden="true" />{pc.name}</span>}
         {/* the arrows, Home and End move between sessions, Delete (⌘⌫ on a Mac) closes the chosen one (Esc takes back its
             question) */}
-        <div ref={tabs} role="tablist" aria-label="Terminals" onScroll={edges} data-esc-own={sure != null || undefined} className={`flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] ${cut}`}
+        <div ref={tabs} role="tablist" aria-label="Terminals" onScroll={edges} data-esc-own={sure != null || undefined} className={`flex min-w-0 items-center gap-1 overflow-x-auto p-px [scrollbar-width:none] ${cut}`}
           onKeyDown={(e) => {
             if (e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) { e.preventDefault(); if (t.on != null) shut(t.on, true); }
             else if (e.key === "Escape" && sure != null) { e.preventDefault(); e.stopPropagation(); setSure(null); }
@@ -405,7 +433,7 @@ export default function TerminalPane({ folder, at = "side", onMove, onHide }: { 
               // more are their numbers, the row scrolling where even those do not fit
               <span key={s.id} className={`flex h-[26px] items-center rounded-md text-[12.5px] ${chosen ? "min-w-0 max-w-full flex-none bg-card font-medium text-ink shadow-[0_0_0_1px_var(--line-strong)]" : many ? "max-w-[96px] flex-none text-muted hover:text-ink" : "min-w-0 flex-[0_1_auto] text-muted hover:text-ink"}`}>
                 <button role="tab" id={`tz-term-tab-${s.id}`} aria-selected={chosen} aria-controls="tz-term-panel" tabIndex={chosen ? 0 : -1} onClick={() => { setSure(null); pick(s.id); }}
-                  aria-label={asking || whole === name_ ? undefined : whole} title={asking ? "× or Delete again to close" : s.ended ? `${whole}: ended` : s.running ? `${label({ ...s, running: "" }, name(folder))}: running ${s.running}` : many ? whole : folder ?? "Home folder"}
+                  aria-label={asking || whole === name_ ? undefined : whole} title={asking ? "× or Delete again to close" : s.ended ? `${whole}: ended` : s.running ? `${label({ ...s, running: "" }, name(folder))}: running ${s.running}` : many ? whole : folder && !/\|~$/.test(folder) ? bare(folder) : home}
                   className={`flex h-full min-w-0 items-center gap-1.5 rounded-md bg-transparent! pl-2 outline-offset-[-2px] ${chosen ? "pr-1" : "pr-2"} ${many && !chosen ? "min-w-[26px] justify-center tabular-nums" : ""}`}>
                   {s.running ? <LoaderCircle size={13} strokeWidth={1.75} className="flex-none animate-spin text-live" aria-hidden="true" />
                     : s.ended ? <SquareX size={13} strokeWidth={1.5} className="flex-none text-warn" aria-hidden="true" />
@@ -418,12 +446,15 @@ export default function TerminalPane({ folder, at = "side", onMove, onHide }: { 
             );
           })}
         </div>
-        <button ref={more} onClick={() => begin(true)} aria-label="New terminal" title="New terminal"
-          className="grid size-[26px] flex-none place-items-center rounded-md text-muted hover:text-ink"><Plus size={14} strokeWidth={1.5} /></button>
-        <span className="flex-1" />
+        <button ref={more} onClick={() => begin(true)} disabled={!allowed || off} aria-label="New terminal" title="New terminal"
+          className={`grid size-[26px] flex-none place-items-center rounded-md text-muted hover:text-ink disabled:opacity-40 ${allowed ? "" : "hidden"}`}><Plus size={14} strokeWidth={1.5} /></button>
+        {/* (in the row, never a line of its own: the terminal would be drawn anew at another height, there too) */}
+        {off && t.list.length > 0 ? <span role="status" className="tz-fade min-w-0 flex-1 truncate pl-1 text-[12px] text-muted" title="You can type again once it is back">Offline. What runs there goes on.</span> : <span className="flex-1" />}
         {/* while something runs (Windows' console does not say, so there always) */}
-        {on && !on.ended && (on.running || windows) && <button onClick={() => interrupt(on.id)} title={stop === "stuck" ? `${on.running} did not stop. This ends it at once: what it has not saved is lost` : "Stop (Ctrl+C)"}
+        {on && !on.ended && !off && (on.running || blind) && <button onClick={() => interrupt(on.id)} title={stop === "stuck" ? `${on.running} did not stop. This ends it at once: what it has not saved is lost` : "Stop (Ctrl+C)"}
           className={`${quietButton} flex flex-none items-center gap-1.5 whitespace-nowrap py-0.5 text-[12px] ${stop === "stuck" ? "!text-bad" : ""}`}><span aria-hidden="true" className="size-[9px] rounded-[1.5px] bg-current" />{stop === "stuck" ? "Force stop" : "Stop"}</button>}
+        {onWide && <button onClick={onWide} aria-pressed={wide} aria-label="As wide as the window" title={wide ? "As wide as the message box" : "As wide as the window"}
+          className="grid size-[26px] flex-none place-items-center rounded-md text-faint hover:text-ink">{wide ? <FoldHorizontal size={14} strokeWidth={1.5} /> : <UnfoldHorizontal size={14} strokeWidth={1.5} />}</button>}
         {onMove && <button onClick={() => { handOn = true; onMove(foot ? "side" : "bottom"); }} aria-label={foot ? "Move it to the work panel" : "Move it under the conversation"} title={foot ? "Move it to the work panel" : "Move it under the conversation"}
           className="grid size-[26px] flex-none place-items-center rounded-md text-faint hover:text-ink">{foot ? <PanelRight size={14} strokeWidth={1.5} /> : <PanelBottom size={14} strokeWidth={1.5} />}</button>}
         {onHide && <button onClick={onHide} aria-label="Hide the terminal" title={`Hide the terminal (${keysOf("⌘J")}). What runs in it goes on`}
@@ -433,9 +464,9 @@ export default function TerminalPane({ folder, at = "side", onMove, onHide }: { 
           not start beside it */}
       {(on?.ended || (failed && t.list.length > 0)) && (
         <div role="status" className="flex flex-none flex-wrap items-center gap-x-2 gap-y-1.5 rounded-[10px] border border-line-strong bg-card py-1.5 pl-3 pr-1.5 text-[12.5px] text-ink-2">
-          <span className="min-w-[150px] flex-1">{failed ? cannot(failed) : on!.ended}</span>
+          <span className="min-w-[150px] flex-1">{failed ? cannot(failed, pc) : allowed ? on!.ended : `${pc!.name} took this terminal back. What ran in it has ended.`}</span>
           <span className="ml-auto flex flex-none gap-1.5">
-            <button onClick={() => { if (!failed) close(on!.id); begin(true); }} className={quietButton}>{failed ? "Try again" : "New terminal"}</button>
+            {allowed && <button onClick={() => { if (!failed) close(on!.id); begin(true); }} className={quietButton}>{failed ? "Try again" : "New terminal"}</button>}
             <button onClick={() => { if (failed) { setFailed(null); activeLive?.term.focus(); } else shut(on!.id); }} className={quietButton}>{failed ? "Dismiss" : "Close"}</button></span>
         </div>
       )}
@@ -458,17 +489,38 @@ export default function TerminalPane({ folder, at = "side", onMove, onHide }: { 
             <button type="button" onClick={() => { setFindOpen(false); activeLive?.term.clearSelection(); activeLive?.term.focus(); }} aria-label="Close terminal find" className="grid size-6 place-items-center rounded text-muted hover:bg-hover"><X size={13} /></button>
           </div>
         )}
-        <div ref={box} className="h-full w-full" />
+        <div ref={box} className={`h-full w-full transition-opacity duration-200 ${off ? "opacity-55" : ""}`} />
+        {!allowed && !t.list.length && <FarTerm pc={pc!} foot={foot} onAsk={onAsk} onLeave={onLeave} />}
         {ctxMenu && <PopMenu at={ctxMenu} label="Terminal actions" onClose={() => setCtxMenu(null)}>
           <button role="menuitem" disabled={!activeLive?.term.hasSelection()} onClick={() => { if (activeLive) copyFrom(activeLive.term); setCtxMenu(null); activeLive?.term.focus(); }} className={menuItem}><Copy size={14} strokeWidth={1.5} className="text-muted" />Copy</button>
           <button role="menuitem" disabled={!!on?.ended} onClick={() => { if (activeLive) pasteTo(activeLive, false); setCtxMenu(null); activeLive?.term.focus(); }} className={menuItem}><ClipboardPaste size={14} strokeWidth={1.5} className="text-muted" />Paste</button>
           <button role="menuitem" onClick={() => { setCtxMenu(null); openFind(); }} className={menuItem}><Search size={14} strokeWidth={1.5} className="text-muted" />Find in terminal</button>
         </PopMenu>}
-        {!t.list.length && !opening && <div className={`absolute inset-0 flex flex-col items-start gap-2 py-2.5 text-[12.5px] text-muted ${foot ? "px-1" : "px-3"}`}>
-          <span role="status">{failed ? cannot(failed) : "No terminal open"}
+        {allowed && !t.list.length && !opening && <div className={`absolute inset-0 flex flex-col items-start gap-2 py-2.5 text-[12.5px] text-muted ${foot ? "px-1" : "px-3"}`}>
+          <span role="status">{failed && !(off && failed === "off") ? cannot(failed, pc) : off ? `${pc!.name} is offline. A terminal opens there once it is back.` : "No terminal open"}
             {/* terminals left open in other folders: they come back with a conversation there */}
             {elsewhere > 0 && <span className="block text-faint">{elsewhere === 1 ? "1 open in another folder" : `${elsewhere} open in other folders`}</span>}</span>
-          <button ref={empty} onClick={() => begin(true)} className={quietButton}>{failed ? "Try again" : "New terminal"}</button></div>}
+          <button ref={empty} disabled={off} onClick={() => begin(true)} className={quietButton}>{failed && !off ? "Try again" : "New terminal"}</button></div>}
+      </div>
+    </div>
+  );
+}
+
+/** The other computer has not allowed a terminal yet: what it would be, and the way to ask. */
+function FarTerm({ pc, foot, onAsk, onLeave }: { pc: Pc; foot: boolean; onAsk?: () => void; onLeave?: () => void }) {
+  const n = pc.name, asks = pc.term === "asks", here = THIS.replace("This", "this"), [head, text, act]: [string, React.ReactNode, React.ReactNode?] =
+    pc.term === "old" ? [`First update tazuna on ${n}`, "The one there has no terminal to give yet."]
+    : pc.may === "read" ? [`${n} lets its chats only be read here`, "A terminal goes further than that. Choose “Read and answer” there first: Settings, Sync."]
+    : asks ? [`Say yes on ${n}`, <span role="status">{pc.note || `tazuna there asks whether ${here} may have a terminal. It opens here as soon as you say yes.`}</span>, <button onClick={onLeave} className={quietButton}>Cancel</button>]
+    : [`A terminal on ${n}`, <>What you type here runs there, as you. That goes further than its chats, so {n} has to allow it once.{pc.note && <span role="status" className="mt-1.5 block text-warn">{pc.note}</span>}</>,
+      <button onClick={onAsk} disabled={pc.off} title={pc.off ? `${n} is offline` : undefined} className={accentButton}>Ask {n}</button>];
+  return (
+    <div className={`tz-fade absolute inset-0 grid overflow-y-auto p-4 ${foot ? "place-items-center" : "content-start pt-10 justify-items-center"} text-center`}>
+      <div key={head} className="tz-fade max-w-[360px]">
+        <SquareTerminal size={20} strokeWidth={1.5} className="mx-auto text-muted" aria-hidden="true" />
+        <div className="mt-2 text-[13.5px] font-medium text-ink">{head}</div>
+        <p className="mt-1 text-[12.5px] leading-relaxed text-muted">{text}</p>
+        {act && <div className="mt-3">{act}</div>}
       </div>
     </div>
   );

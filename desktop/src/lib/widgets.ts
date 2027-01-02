@@ -50,7 +50,7 @@ export function tokens(): Record<string, string> {
 
 /** What a panel receives (API 1): the conversation on screen, read-only. */
 export function widgetData(v: View | null) {
-  const turns = (v?.blocks ?? []).flatMap((b) => b.kind === "done" ? [{
+  const turns = (v?.blocks ?? []).flatMap((b) => b.kind === "done" && !b.made ? [{
     cost: b.cost, secs: Math.round(b.secs), tokens: b.usage.input + b.usage.cache_write + b.usage.cache_read + b.usage.output,
     cached: (b.usage.input + b.usage.cache_write + b.usage.cache_read) ? b.usage.cache_read / (b.usage.input + b.usage.cache_write + b.usage.cache_read) : 0,
     model: v!.model,

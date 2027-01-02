@@ -7,8 +7,7 @@ import { exactly, untilShort, urgent, whenReset, worst, type Item, type Level } 
 import { Sep } from "./Sep";
 import { checkUpdate, useUpdate } from "../lib/update";
 import { CONTEXT_WARN, compactable, windowSaid } from "../lib/fromView";
-import { useWarm, warmSaid } from "../lib/live";
-import type { View } from "../lib/tazuna";
+import { useWarm, warmSaid, type Cache } from "../lib/live";
 
 /** Compact pressed (the strip's and the status bar's): pending while the conversation has the blocks it had then
  * (its message comes with the turn's start; a refusal brings a notice), let go when the send fails or after 15 s (a core
@@ -171,10 +170,10 @@ function Version({ version, compact }: { version: string; compact?: boolean }) {
 const ago = (at: number) => { const m = Math.floor((Date.now() - at) / 60_000); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h ago`; };
 
 export function StatusBar({ usage: u, version, idle, numbers = true, accounts = [], here = [], onRefresh, refreshing, readAt, turns = [], busy, cache, canCompact, compacting, blocks = 0, onCompact, thread }: { usage: Usage; version: string;
-  /** Claude's cache (the view's `cache`): how long it stays warm, after the cache's share; and Compact (sends /compact) where
+  /** the cache (lib/live.ts `cacheOf`): how long Claude's stays warm, after the cache's share; and Compact (sends /compact) where
    * the session takes it (the view's `compact`) by the context, as in the strip, with the conversation's block count for
    * its pending state and its thread */
-  cache?: View["cache"]; canCompact?: boolean; blocks?: number; onCompact?: () => Promise<unknown>; thread?: string;
+  cache?: Cache | null; canCompact?: boolean; blocks?: number; onCompact?: () => Promise<unknown>; thread?: string;
   /** a compaction runs (the view's `compacting`): "Compacting…" in Compact's place */
   compacting?: boolean;
   /** the conversation's context, cache and cost here (Settings › Appearance › Conversation numbers: In the status bar); else
@@ -247,7 +246,7 @@ export function StatusBar({ usage: u, version, idle, numbers = true, accounts = 
       {/* Claude's cache: under a minute and cold in the warning colour (the next message re-reads the whole context); on a
           narrow bar it goes last, after the context */}
       {cache && warm != null && <span className={`${item} max-[800px]:hidden ${warm < 1 ? "text-warn" : ""}`} title={warmSaid(cache, warm)}>
-        {warm < 0 ? "cold" : <>warm <span className={warm < 1 ? "font-medium" : b}>{warm < 1 ? "<1m" : `${warm}m`}</span></>}</span>}
+        {warm < 0 ? cache.guess ? "probably cold" : "cold" : <>warm <span className={warm < 1 ? "font-medium" : b}>{warm < 1 ? "<1m" : `${warm}m`}</span></>}</span>}
       {numbers && u.threadCost > 0 && (turns.length ? <ChatCost cost={u.threadCost} turns={turns} busy={busy} className={button}>this chat <span className={b}>{priceSaid(u.threadCost, nearOf(...turns))}</span></ChatCost>
         : <button onClick={openUsage} title={`This conversation's cost${usd(u.threadCost) !== usdExact(u.threadCost) ? `, ${usdExact(u.threadCost)}` : ""}`} className={button}>this chat <span className={b}>{usd(u.threadCost)}</span></button>)}
       {version && <Version version={version} compact={numbers} />}

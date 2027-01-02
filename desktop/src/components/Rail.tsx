@@ -4,7 +4,7 @@ import { Slot } from "../lib/slots";
 import { tokens, widgetUrl, type UserWidget } from "../lib/widgets";
 import { OPEN_PR, checksOf, checksSaid, type Pr } from "../lib/pr";
 import type { View } from "../lib/tazuna";
-import { PANEL, SIDE, TERM, generated, tenths, type ChangedFile, type Message, type Usage } from "../lib/types";
+import { PANEL, SIDE, TERM, generated, notesOf, tenths, type ChangedFile, type Message, type Usage } from "../lib/types";
 import { Counts, Sep } from "./Sep";
 import { quietButton } from "./Controls";
 
@@ -31,8 +31,10 @@ export type Work = {
   ask?: (text: string) => void;
   /** the conversation as the core sends it, and the window's id for it: the Stats read its calls (the user, 2026-11-25) */
   view?: View | null; active?: string;
+  /** a helper's detail in the Subagents tab */ openSub?: (id: string) => void;
   /** the composer's numbers asked for Stats over this scope (`n` counts the asks: each is taken once) */
   statsAsk?: { scope: "turn" | "all"; n: number };
+  /** /compact, where this conversation takes it */ compact?: () => Promise<unknown>;
 };
 export const WorkCtx = createContext<Work>({ files: [], checks: [] });
 
@@ -151,7 +153,7 @@ export function PrSection() {
 
 /** Your messages in this conversation, newest last: a click scrolls the transcript to one (the prompt timeline). */
 export function Timeline({ messages }: { messages: Message[] }) {
-  const mine = messages.flatMap((m, i) => m.role === "user" && !m.queued ? [{ i, text: m.text.replace(/^\[tazuna: [^\]]*\]\n\n/, "").split("\n")[0] }] : []);
+  const mine = messages.flatMap((m, i) => m.role === "user" && !m.queued ? [{ i, text: notesOf(m.text).text.split("\n")[0] }] : []);
   if (mine.length < 2) return null;
   return (
     <Section title="Your messages" right={mine.length} fill>
@@ -227,11 +229,11 @@ const EDGES = {
  * and given to `onSize` when the pointer lets go: the transcript does not draw again for each move; `tz-sizing` holds the
  * cursor and takes the transitions off (styles.css), so what is sized follows the pointer and only opening and shutting
  * slide. */
-export function PanelEdge({ of = "panel", w, max, onSize, className }: { of?: keyof typeof EDGES; w: number; max: number; onSize: (w: number) => void; className: string }) {
+export function PanelEdge({ of = "panel", w, max, onSize, live, className }: { of?: keyof typeof EDGES; w: number; max: number; onSize: (w: number) => void; /** each size while it is dragged */ live?: (w: number) => void; className: string }) {
   const { css, min, base, way, up, label } = EDGES[of];
   const me = useRef<HTMLDivElement>(null), drag = useRef<{ x: number; w: number; at: number; frame: number } | null>(null);
   const fit = (v: number) => Math.round(Math.max(min, Math.min(max, v))), at = (e: { clientX: number; clientY: number }) => (up ? e.clientY : e.clientX);
-  const put = (v: number) => { document.documentElement.style.setProperty(css, `${v}px`); me.current?.setAttribute("aria-valuenow", String(v)); };
+  const put = (v: number) => { document.documentElement.style.setProperty(css, `${v}px`); live?.(v); me.current?.setAttribute("aria-valuenow", String(v)); };
   const now = (d: NonNullable<typeof drag.current>) => fit(d.w + way * (d.at - d.x));
   const end = () => {
     const d = drag.current; if (!d) return;

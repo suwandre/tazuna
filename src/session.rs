@@ -2,7 +2,9 @@
 
 use serde_json::{Value, json};
 
+mod back;
 mod ran;
+pub use back::Came;
 
 /// A session's blocks, and the first one that may have changed since the window's last view: the window's core built and
 /// compared the whole conversation ten times a second while a reply streamed, a fifth of a processor core on a long one
@@ -94,6 +96,11 @@ impl Blocks {
         self.list.truncate(n);
     }
 
+    pub fn split_off(&mut self, n: usize) -> Vec<Block> {
+        self.touch(n);
+        self.list.split_off(n.min(self.list.len()))
+    }
+
     pub fn drain(&mut self, r: std::ops::RangeInclusive<usize>) {
         self.touch(*r.start());
         self.list.drain(r);
@@ -133,7 +140,7 @@ impl Blocks {
         self.list.get_mut(i)
     }
 
-    /// The tool calls that are still open (`f`), each to be ended.
+    /// The tool calls that are still open (`f`), each to be ended (or its time to be moved).
     fn end_tools(&mut self, f: impl Fn(&Tool) -> bool, mut end: impl FnMut(&mut Tool)) {
         for i in 0..self.list.len() {
             if matches!(&self.list[i], Block::Tool(t) if f(t)) {
@@ -230,6 +237,8 @@ pub struct Tool {
     pub tests: Option<(u64, u64)>,
     /// What a build says of itself at its end, where a pipe hides its exit code: false, it failed (ran.rs, `last_word`).
     pub word: Option<bool>,
+    /// The lines of its result, where only the beginning came over from another computer (back.rs).
+    pub lines: Option<usize>,
 }
 
 /// Where an edit is in its file: the line it starts on, and the lines just above and under it.
@@ -322,6 +331,12 @@ pub struct FileChange {
     pub clean: bool,
 }
 
+/// A run's files where git had a word in it (a command wrote one, or its lines were counted): what the edit tools' steps do
+/// not say. [path, added, removed, bits: 1 rewritten, 2 uncounted, 4 clean] each.
+fn files_view(files: &[FileChange]) -> Option<Value> {
+    files.iter().any(|f| f.clean || f.uncounted).then(|| files.iter().map(|f| json!([f.path, f.added, f.removed, u8::from(f.rewritten) + 2 * u8::from(f.uncounted) + 4 * u8::from(f.clean)])).collect())
+}
+
 /// What all rounds of a message came to, under its last check: its answer, the fixes that failing checks asked for.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Whole {
@@ -345,6 +360,23 @@ pub const HISTORY: &str = "tazuna_history";
 /// One of tazuna's own tools by its own name ("bash", not "mcp__lean__bash"); any other as it is.
 pub fn own_name(name: &str) -> &str {
     ["lean", HISTORY, crate::browse::SERVER].iter().find_map(|s| name.strip_prefix("mcp__")?.strip_prefix(s)?.strip_prefix("__")).unwrap_or(name)
+}
+
+/// A step of the agent's plan (`Session::plan`): "todo", "doing", "done" or "dropped", since when it is at it (session
+/// time), and how long it took.
+#[derive(Clone, Debug, Default)]
+pub struct Step {
+    pub text: String,
+    pub status: &'static str,
+    since: Option<f64>,
+    pub secs: Option<f64>,
+}
+
+impl Step {
+    /// Behind it: done, or left out.
+    pub fn over(&self) -> bool {
+        matches!(self.status, "done" | "dropped")
+    }
 }
 
 /// What claude gives a call that the user's stop cut off: tazuna answers its questions itself, so nothing else says it.
@@ -449,6 +481,9 @@ impl Change {
         if f.shared {
             v["shared"] = json!(true);
         }
+        if f.big {
+            v["big"] = json!(true);
+        }
         v
     }
 
@@ -506,6 +541,13 @@ pub struct Summary {
     pub need: Option<Need>,
     /// Its figure is still to come (`cost_settled`): the name it comes under.
     pub settling: Option<String>,
+    /// What recordings listened to on the way cost (hear.rs), by who was paid: in `run_cost`, in none of its model calls,
+    /// and paid on a plan too.
+    pub heard: Vec<(String, f64, String)>,
+    /// No reply: pictures the user asked for, whose card says the rest (make.rs).
+    pub made: bool,
+    /// What its helpers on other models cost (team.rs), by who was paid, and whether that was a plan: in `run_cost`.
+    pub helped: Vec<(String, f64, bool)>,
 }
 
 /// What a failed turn waits for: the way out under it, before another model.
@@ -648,6 +690,108 @@ struct CallBill {
     role: Option<&'static str>,
     /// A router chat answer's call: a process and a cache of its own.
     chat: bool,
+    /// How long after the step before it began (ms, the wall clock; None: not known).
+    idle_ms: Option<f64>,
+    /// It read next to nothing back of what the step before had sent (the own loop; `lost_cache`).
+    lost: Option<Lost>,
+}
+
+/// A cache that has expired, for the terminal's message box: the tokens the next message re-reads without it (0: warm, small
+/// or not known), whether that is a guess (the own loop's providers do not say how long they keep one), and then what those
+/// tokens cost there.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Cold {
+    pub tokens: u64,
+    pub guess: bool,
+    pub usd: Option<f64>,
+}
+
+/// The step before, whichever loop ran it: what the next one can hope to read back from the provider's cache.
+struct LastStep {
+    /// When it ended, Unix ms (the wall clock; None: a recording that does not say).
+    at: Option<f64>,
+    model: String,
+    provider: Option<String>,
+    /// What it sent (0: compacted or cleared since, so nothing of it comes back by intent).
+    sent: u64,
+    /// This model has read from the cache at this provider before.
+    hit: bool,
+}
+
+/// Why a call of the own loop read next to nothing from the cache.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Lost {
+    pub why: LostWhy,
+    /// How long after the step before it began, ms.
+    pub idle_ms: Option<f64>,
+    /// Nothing at all came from the cache (else a small part).
+    pub all: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum LostWhy {
+    /// The step before was too long ago.
+    Pause,
+    /// The step before ran on another model: a cache of its own.
+    Model,
+    /// The step before went to another provider.
+    Provider,
+    /// None of these: the provider no longer had it.
+    Gone,
+}
+
+impl LostWhy {
+    pub fn key(self) -> &'static str {
+        match self {
+            LostWhy::Pause => "pause",
+            LostWhy::Model => "model",
+            LostWhy::Provider => "provider",
+            LostWhy::Gone => "gone",
+        }
+    }
+}
+
+impl Lost {
+    /// Why, in words: "nothing cached: 4 h 22 min since the last step, too long for the provider's cache" (the window says the
+    /// same, Receipt.tsx `lostSaid`).
+    pub fn said(&self) -> String {
+        let since = self.idle_ms.map(|ms| pause_str(ms / 1000.0));
+        let why = match (self.why, since) {
+            (LostWhy::Pause, Some(t)) => format!("{t} since the last step, too long for the provider's cache"),
+            (LostWhy::Pause, None) => "too long since the last step for the provider's cache".into(),
+            (LostWhy::Model, _) => "the step before ran on another model".into(),
+            (LostWhy::Provider, _) => "the step before went to another provider".into(),
+            (LostWhy::Gone, Some(t)) => format!("the provider no longer had it, {t} after the last step"),
+            (LostWhy::Gone, None) => "the provider no longer had it".into(),
+        };
+        format!("{} cached: {why}", if self.all { "nothing" } else { "little" })
+    }
+}
+
+/// A pause: "12 s", "42 min", "4 h 22 min", "3 days".
+fn pause_str(secs: f64) -> String {
+    let (s, m) = (secs.round() as u64, (secs / 60.0).round() as u64);
+    match (s, m) {
+        (0..60, _) => format!("{} s", s.max(1)),
+        (_, 0..60) => format!("{m} min"),
+        (_, 60..2880) if m % 60 == 0 => format!("{} h", m / 60),
+        (_, 60..2880) => format!("{} h {} min", m / 60, m % 60),
+        _ => format!("{} days", m / 1440),
+    }
+}
+
+/// From when on the own loop's cache is said to have probably expired: no provider there says how long it keeps one. In all
+/// our recordings (2026-12-30, 12,905 calls of 20k tokens and more, on the model of the call before) the cache was still there
+/// for 97% of the calls within 10 minutes, 88% within 30, 12 of 20 within an hour and 4 of 18 after that.
+const OWN_CACHE_MS: f64 = 3_600_000.0;
+/// A pause that explains a lost cache: under ten minutes nearly every call still finds it (97%).
+const PAUSE_MS: f64 = 600_000.0;
+/// The context from which a cold cache is worth a word (`rebuild`'s, on Claude).
+const COLD_FROM: u64 = 50_000;
+
+/// The provider sells cached input for less: only then is there something to lose.
+fn sells_cache(price: Option<(f64, f64, f64)>) -> bool {
+    price.is_some_and(|p| p.1 < p.0)
 }
 
 /// Claude's list prices per million (uncached input, cached input, output) where the core has them: Opus 5.5's, the
@@ -699,6 +843,7 @@ pub struct TurnCall {
     pub ttft_ms: Option<f64>,
     pub tps: Option<f64>,
     pub cost: Option<f64>,
+    pub lost: Option<Lost>,
 }
 
 /// (mean time to first token in ms, output tokens a second while writing, output tokens a second end to end) over
@@ -804,6 +949,8 @@ pub struct Session {
     pub activity: Activity,
     /// Exact $ reported at the last result (summed across processes).
     pub exact_cost: Option<f64>,
+    /// The total as another computer says it, of a conversation there (`take_view`).
+    told_cost: Option<f64>,
     /// Cost of processes that already exited: claude reports cost cumulatively per process, from $0 after a restart.
     cost_base: f64,
     /// The same split by who pays: own-loop providers (`paid`, real money) and claude on the plan (`plan`, at API prices),
@@ -873,9 +1020,18 @@ pub struct Session {
     /// it lasts, not "thinking"; the view gives its start on the wall clock (`compacting_since`) for the window's timer.
     /// Over at claude's `compact_result`, the own loop's `status: null`, the boundary, a failure or the turn's end.
     pub compacting: Option<f64>,
+    /// It waits for the plan's next window (pause.rs): which one is full, when that ends (Unix seconds), and since when it
+    /// waits (ms into the session).
+    pub paused: Option<(String, u64, f64)>,
     /// The run in progress compacted the conversation (or tried to): its done block says so (`compaction`), so the window
     /// can say what its cost went into (a /compact's receipt read "$0.344 | 1 min 2 s" and nothing more, 2026-12-01).
     run_compacted: bool,
+    /// What the run in progress has paid listeners (`Summary::heard`).
+    run_heard: Vec<(String, f64, String)>,
+    /// What a model that makes pictures made here, by the call it belongs to (make.rs): each card whole, as it was last said.
+    pub made: Vec<(String, Value)>,
+    /// The same of its helpers (team.rs), and whether a plan had it.
+    run_helped: Vec<(String, f64, bool)>,
     /// The retry block of the call being tried again now (its place in `blocks`); None once it answered or the run ended.
     retry: Option<usize>,
     /// Each subagent's own messages, by the call that started it: ctrl-b opens one as a conversation of its own.
@@ -915,10 +1071,15 @@ pub struct Session {
     /// its usage): each call that reads the cache renews it, counted from the request's start (Anthropic's docs: a reply
     /// that streams for 4 minutes leaves a 5-minute cache 1 minute). None on the own loop's providers.
     pub last_call_ms: Option<f64>,
+    last_step: Option<LastStep>,
+    /// When the call in flight began, Unix ms (`wall_now`).
+    call_wall: Option<f64>,
     pub cache_ttl_ms: Option<f64>,
     /// Since when (ms into the session) Claude's cache is known to be cold whatever its life said: an effort change, or a
     /// change of Claude model, starts a process that writes it again. Until the next call's end; a call in flight renews it.
     cold_since: Option<f64>,
+    /// How often the cache was kept warm since the last call (live.rs `keep_warm`), and what that cost.
+    warmed: (u32, f64),
     /// A router chat answer's stream is being read (`chat_stream`): its own process and cache, not the conversation's.
     in_chat: bool,
     /// When the next call's input was ready: the prompt sent or a tool's result in. Claude's "requesting" note comes when
@@ -959,6 +1120,8 @@ pub struct Session {
     /// or its `activeWorktreeSession` in ~/.claude.json, live.rs `claude_worktree`); None once it left (ExitWorktree, an
     /// init in another folder) or where nothing says so. The view's `worktree_isolated`.
     pub worktree: Option<String>,
+    /// The other computer it runs on; None: this one.
+    pub on: Option<On>,
     /// The folders added to the conversation (`/add-dir`, the desktop's Add folder…), as live.rs keeps them.
     pub add_dirs: Vec<String>,
     /// The wall clock (Unix ms) at the session's 0 ms, as of the last call's start or retry: the window's countdown to the
@@ -986,12 +1149,32 @@ pub struct Session {
     rejected: Vec<usize>,
     /// Claude's to-do list (TodoWrite): (status, text).
     pub todos: Vec<(String, String)>,
+    /// What the agent means to do, step by step (team.rs `Plan`): the pill over the box and the list. It stays until your
+    /// next message once all of it is done.
+    pub plan: Vec<Step>,
+    /// A `/build` is under way and has no plan yet: it reads first (`planning`). `built`: this conversation has the plan's tool.
+    builds: bool,
+    built: bool,
+    /// How many subagents there were before it: those of an earlier plan had other steps under the same numbers.
+    plan_subs: usize,
     /// The last thing the user sent, to tell what a command result belongs to.
     pub last_prompt: String,
     /// The current model message arrived as content blocks (claude streams them; the own loop sends whole messages).
     streamed: bool,
     /// This call's text came as a stream (its message then adds no text block of its own).
     streamed_text: bool,
+}
+
+/// Another computer of the user's, whose conversation is shown (far/term.rs).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct On {
+    pub name: String,
+    /// since when it can't be reached ("4m ago"); None: it can
+    pub off: Option<String>,
+    /// it lets this one read, not write
+    pub reads: bool,
+    /// it does not show its conversations here any more
+    pub shut: bool,
 }
 
 pub fn unix_now() -> u64 {
@@ -1019,26 +1202,42 @@ pub fn last_limits(dir: &std::path::Path) -> Option<(f64, f64, u64, Option<u64>)
     let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(dir).ok()?.filter_map(|e| e.ok().map(|e| e.path())).collect();
     files.sort();
     let now = unix_now();
+    // what the last look found, and when it was: only what was written to since is read. Without a Claude plan no recording
+    // has a reading, and each start read through 200 of them for nothing (30 to 130 ms, 2026-12-28)
+    let kept_at = dir.with_file_name("plan-reading.json");
+    let kept: Value = std::fs::read(&kept_at).ok().and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default();
+    let written = |f: &std::path::Path| std::fs::metadata(f).and_then(|m| m.modified()).ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs());
+    let new: Vec<_> = files.iter().rev().take(200).filter(|f| kept["looked"].as_u64().is_none_or(|l| written(f).is_none_or(|w| w + 2 >= l))).collect();
     // the newest files first; a file's name starts with the second it began, each line carries its offset in ms
-    for f in files.iter().rev().take(200) {
+    let found = new.iter().find_map(|f| {
         let began: u64 = f.file_name()?.to_str()?.split('-').next()?.parse().ok()?;
         let text = crate::rec::read(f).unwrap_or_default();
-        let Some(line) = text.lines().rev().find(|l| l.contains("\"rate_limit_event\"")) else { continue };
-        let d: Value = serde_json::from_str(line).ok()?;
-        let w = &d["e"]["rate_limit_info"]["unifiedWindows"];
-        let pct = |k: &str| {
-            let u = w[k]["utilization"].as_f64()? * 100.0;
-            Some(if w[k]["resetsAt"].as_u64().is_some_and(|r| r < now) { 0.0 } else { u })
-        };
-        let reset = w["five_hour"]["resetsAt"].as_u64().filter(|r| *r >= now);
-        return Some((pct("five_hour")?, pct("seven_day")?, began + d["t"].as_u64().unwrap_or(0) / 1000, reset));
+        let mut d: Value = text.lines().rev().filter(|l| l.contains("\"rate_limit_event\"")).find_map(|l| serde_json::from_str(l).ok())?;
+        Some(json!({"at": began + d["t"].as_u64().unwrap_or(0) / 1000, "windows": d["e"]["rate_limit_info"]["unifiedWindows"].take()}))
+    });
+    let read = [found.unwrap_or_default(), kept["reading"].clone()].into_iter().max_by_key(|r| r["at"].as_u64())?;
+    if !new.is_empty() {
+        let _ = std::fs::write(&kept_at, json!({"looked": now, "reading": read}).to_string());
     }
-    None
+    let w = &read["windows"];
+    let pct = |k: &str| {
+        let u = w[k]["utilization"].as_f64()? * 100.0;
+        Some(if w[k]["resetsAt"].as_u64().is_some_and(|r| r < now) { 0.0 } else { u })
+    };
+    let reset = w["five_hour"]["resetsAt"].as_u64().filter(|r| *r >= now);
+    Some((pct("five_hour")?, pct("seven_day")?, read["at"].as_u64()?, reset))
 }
 
 /// tazuna's own slash commands, beside claude's in a session's list. Most are the terminal's (panels, switches): the
 /// window lists only the ones a sent message runs (main.rs, "complete").
-pub const OWN_COMMANDS: [&str; 39] = ["add-dir", "agent", "automations", "good", "bad", "boss", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "exit", "explorer", "hook", "jira", "keys", "login", "loop", "mcp", "mode", "model", "new", "phone", "preset", "profile", "project", "recall", "resume", "review", "route", "verify", "rewind", "sync", "usage", "update", "vim"];
+/// Keeping a paused conversation's cache warm (`warm_due`): from how many tokens on, how often in one pause, up to what share
+/// of either of the plan's limits, and how its line begins.
+const WARM_FROM: u64 = 100_000;
+const WARM_TIMES: u32 = 2;
+const WARM_LIMIT: f64 = 90.0;
+const WARM_SAID: &str = "Claude's cache kept warm while you were away";
+
+pub const OWN_COMMANDS: [&str; 51] = ["add-dir", "agent", "automations", "good", "bad", "boss", "build", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "exit", "explorer", "firecrawl", "hook", "id", "image", "jira", "keep-warm", "keys", "listen", "login", "loop", "mcp", "mode", "model", "music", "new", "pause-at-limit", "phone", "preset", "profile", "project", "recall", "resume", "review", "route", "verify", "rewind", "see", "speak", "subagents", "sync", "transcribe", "usage", "update", "vim"];
 
 impl Session {
     pub fn new(prompt: &str, effort: &str) -> Self {
@@ -1066,6 +1265,7 @@ impl Session {
             turns: 0,
             activity: if prompt.trim().is_empty() { Activity::Ready } else { Activity::Starting },
             exact_cost: None,
+            told_cost: None,
             cost_base: 0.0,
             paid_base: 0.0,
             plan_base: 0.0,
@@ -1101,7 +1301,11 @@ impl Session {
             waiting_note: None,
             check_at: None,
             compacting: None,
+            paused: None,
             run_compacted: false,
+            run_heard: Vec::new(),
+            made: Vec::new(),
+            run_helped: Vec::new(),
             retry: None,
             call_est: 0.0,
             call_in: None,
@@ -1116,8 +1320,11 @@ impl Session {
             call_deltas: 0,
             call_thinking: vec![],
             last_call_ms: None,
+            last_step: None,
+            call_wall: None,
             cache_ttl_ms: None,
             cold_since: None,
+            warmed: (0, 0.0),
             in_chat: false,
             ready_at: None,
             usage_at_result: Usage::default(),
@@ -1130,7 +1337,7 @@ impl Session {
             unsent: vec![],
             unanswered: None,
             need: None,
-            worktree: None,
+            worktree: None, on: None,
             add_dirs: Vec::new(),
             epoch_ms: 0.0,
             verify_cancelled: false,
@@ -1142,6 +1349,10 @@ impl Session {
             mode: "auto".into(),
             commands: OWN_COMMANDS.map(String::from).to_vec(),
             todos: Vec::new(),
+            plan: Vec::new(),
+            builds: false,
+            built: false,
+            plan_subs: 0,
             changes: Vec::new(),
             rejected: Vec::new(),
             last_prompt: String::new(),
@@ -1195,7 +1406,7 @@ impl Session {
     /// it is too small to mention, or on the own loop. In the user's sessions (2026-11-10) the first call after
     /// `/effort` read 13k from the cache and wrote 24k again: only the fixed start of the prompt survived.
     pub fn rebuild(&self) -> Option<(u64, Option<f64>)> {
-        if self.context < 50_000 || self.price_m.is_some() {
+        if self.context < COLD_FROM || self.price_m.is_some() {
             return None;
         }
         // ponytail: list prices per M input (2026-11), a model not in the list gets the tokens without a price
@@ -1221,6 +1432,120 @@ impl Session {
         })
     }
 
+    /// The wall clock at the event being applied, Unix ms: now, or in a recording read back the base it says plus the event's
+    /// time (None: it says none).
+    fn wall_now(&self) -> Option<f64> {
+        if self.replaying { self.replay_base.map(|b| b + self.now_ms) } else { Some(wall_ms()) }
+    }
+
+    /// The own loop's cache once it has probably expired: from when on (Unix ms, `OWN_CACHE_MS` after the last step), the
+    /// tokens the next message then re-reads, and what they cost at the input price (None on a plan). None on Claude (its
+    /// own is `warm_until`), with a small context, while a call runs, where cached input costs no less (free models, a server
+    /// of your own), and after a change of model or provider, whose cache is another.
+    pub fn own_cache(&self) -> Option<(f64, u64, Option<f64>)> {
+        let l = self.last_step.as_ref()?;
+        let here = !self.on_claude() && self.call_start.is_none() && self.compacting.is_none() && self.context >= COLD_FROM && sells_cache(self.price_m);
+        let same = l.sent > 0 && l.model == self.model && l.provider == self.provider;
+        let usd = self.price_m.filter(|_| !self.on_plan(false)).map(|p| self.context as f64 / 1e6 * p.0);
+        (here && same).then_some((l.at? + OWN_CACHE_MS, self.context, usd))
+    }
+
+    /// What the next message re-reads because the cache is cold: Claude's by its life, the own loop's probably. None while it
+    /// is warm or not known.
+    pub fn cold_now(&self, now_ms: f64) -> Option<Cold> {
+        if self.cache_left(now_ms) == Some(0.0) {
+            return self.rebuild().map(|r| Cold { tokens: r.0, guess: false, usd: None });
+        }
+        self.own_cache().filter(|c| wall_ms() >= c.0).map(|c| Cold { tokens: c.1, guess: true, usd: c.2 })
+    }
+
+    /// Call `row` ended after sending and reading `t`: whether it lost the cache of the step before it, and it is the step
+    /// before from here on.
+    #[inline(never)]
+    fn step_ended(&mut self, row: usize, t: &Usage) {
+        let (own, at) = (!self.on_claude(), self.wall_now());
+        let Some(b) = self.call_bill.get_mut(row) else { return };
+        let before = self.last_step.take();
+        let same = before.as_ref().is_some_and(|l| l.model == b.model && l.provider == b.provider);
+        if let Some(l) = before.as_ref().filter(|_| own && sells_cache(b.price)) {
+            let could = l.sent.min(t.total_in());
+            let why = if l.model != b.model { Some(LostWhy::Model) }
+                else if l.provider != b.provider { Some(LostWhy::Provider) }
+                else if b.idle_ms.is_some_and(|i| i >= PAUSE_MS) { Some(LostWhy::Pause) }
+                // (a provider that never gave any back has lost nothing)
+                else { l.hit.then_some(LostWhy::Gone) };
+            b.lost = why.filter(|_| could >= COLD_FROM && t.cache_read * 2 < could).map(|why| Lost { why, idle_ms: b.idle_ms, all: t.cache_read == 0 });
+        }
+        self.last_step = Some(LastStep { at, model: b.model.clone(), provider: b.provider.clone(), sent: t.total_in(), hit: t.cache_read > 0 || same && before.is_some_and(|l| l.hit) });
+    }
+
+    /// The context is a new one from the next call on (compacted, cleared): none of the old one comes back, by intent.
+    fn context_cut(&mut self) {
+        self.cuts.push(self.turn_usage.len());
+        if let Some(l) = &mut self.last_step {
+            l.sent = 0;
+        }
+    }
+
+    /// Whether it is time to keep Claude's cache for another hour (live.rs `keep_warm`): nothing runs, it was written for an
+    /// hour and that hour is nearly up, and it is large enough to matter. Coming back to a cold one stores all of it again at
+    /// twice the input price; reading it costs a fortieth of that. Twice in a pause at most, so for about two and a half
+    /// hours: on the user's 252 conversations of 40 days a third time and more saved next to nothing further, as most pauses
+    /// that long are nights (2026-12-29). Not with the plan nearly used up. By the wall clock: a Mac that slept past the hour
+    /// finds the cache gone, and is not to pay for it with nobody there.
+    pub fn warm_due(&self) -> bool {
+        self.warm_due_at(wall_ms())
+    }
+
+    fn warm_due_at(&self, now: f64) -> bool {
+        let Some(until) = self.warm_until().filter(|_| self.call_start.is_none() && self.compacting.is_none()) else { return false };
+        // (ten minutes for a computer that was busy or offline; under one, the answer may come too late)
+        let in_time = (60_000.0..=600_000.0).contains(&(self.epoch_ms + until - now));
+        let room = self.limits.is_none_or(|(h5, d7)| d7 < WARM_LIMIT && (h5 < WARM_LIMIT || self.limits_reset.is_some_and(|r| now / 1000.0 >= r as f64)));
+        in_time && room && self.price_m.is_none() && self.cache_ttl_ms == Some(3_600_000.0) && self.context >= WARM_FROM && self.warmed.0 < WARM_TIMES
+    }
+
+    /// The cache was kept warm, or was not (`kept`): its life counts from here, what it cost joins the totals but no reply's
+    /// receipt, and one line says so, the same one for a second time.
+    #[inline(never)]
+    fn kept_warm(&mut self, e: &Value, at_ms: f64) {
+        let usd = e["usd"].as_f64().unwrap_or(0.0);
+        let before = self.warmed;
+        self.warmed = (before.0 + 1, before.1 + usd);
+        if usd > 0.0 {
+            self.exact_cost = Some(self.exact_cost.unwrap_or(self.cost_base) + usd);
+            if self.on_plan(false) { self.plan_now += usd } else { self.paid_now += usd }
+            // the next reply's share counts from the last one's total
+            if let Some(k) = self.blocks.iter().rposition(|b| matches!(b, Block::Done(_))) && let Some(Block::Done(d)) = self.blocks.get_mut(k) {
+                d.cost += usd;
+            }
+            if let Some(c) = &mut self.cut_at {
+                c.0 += usd;
+            }
+        }
+        if e["kept"] != true {
+            // nothing spent: nothing to say (an older claude does not know the request)
+            if usd > 0.0 {
+                let text = format!("Claude's cache was gone before it could be kept warm: storing it again took ${usd:.2}, so it isn't tried again here");
+                self.push_aside(Block::Notice { text, error: false, ended: false });
+            }
+            return;
+        }
+        // (a message sent meanwhile has a call of its own)
+        if self.call_start.is_none() && self.run_since.is_none() {
+            self.set_epoch(at_ms);
+            self.last_call_ms = Some(at_ms);
+        }
+        let Some(store) = e["store_usd"].as_f64().filter(|_| usd > 0.0) else { return };
+        // (as the window says a plan's share: lib/live.ts)
+        let (about, of) = if self.on_plan(false) { ("≈ ", " of plan usage") } else { ("", "") };
+        let text = format!("{WARM_SAID}: {about}${:.2}{of}, storing it again takes {about}${store:.2}", self.warmed.1);
+        match self.blocks.last_mut() {
+            Some(Block::Notice { text: t, .. }) if before.0 > 0 && t.starts_with(WARM_SAID) => *t = text,
+            _ => self.push_aside(Block::Notice { text, error: false, ended: false }),
+        }
+    }
+
     /// The wall clock again at `at_ms` (a call's start, a retry). The session's clock stops while the Mac sleeps (Instant),
     /// so the times kept from before it (the last call's start, the cache gone cold) move by the difference: they stay where
     /// they were on the wall clock. A retry after an hour's sleep read the cache as warm for that hour more.
@@ -1237,7 +1562,12 @@ impl Session {
     fn cut_call(&mut self) -> bool {
         let cut = self.call_start.take();
         if cut.is_some() {
-            (self.last_call_ms, self.cold_since) = (cut, None);
+            (self.last_call_ms, self.cold_since, self.warmed) = (cut, None, (0, 0.0));
+            // (by when it was sent: of a reply cut off in an earlier process, that is hours before this is noticed)
+            let sent = self.call_wall;
+            if let Some(l) = &mut self.last_step {
+                l.at = sent;
+            }
         }
         cut.is_some()
     }
@@ -1251,6 +1581,7 @@ impl Session {
     /// the recorded process, so the cache counts from `last_wall` (Unix ms: when its
     /// last call began, main.rs last_call_wall; None: not known).
     pub fn replayed(&mut self, now_ms: f64, last_wall: Option<f64>) {
+        self.cards_ended();
         self.epoch_ms = wall_ms() - now_ms;
         self.last_call_ms = self.last_call_ms.and(last_wall).map(|w| w - self.epoch_ms);
         // cold at the recordings' end (a switch with no call after it): cold now too
@@ -1271,7 +1602,8 @@ impl Session {
     /// How long the work in progress has been at it by `now_ms` (0 when nothing runs): since its message, the call that
     /// began it, or the tests; the waits for the user's answers left out (`clock_off`).
     pub fn working_for(&self, now_ms: f64) -> f64 {
-        let asked = self.asked_ms + self.asking_since.map_or(0.0, |t| (now_ms - t).max(0.0));
+        let since = |t: f64| (now_ms - t).max(0.0);
+        let asked = self.asked_ms + self.asking_since.map_or(0.0, since) + self.paused.as_ref().map_or(0.0, |p| since(p.2));
         self.run_since.map_or(0.0, |r| (now_ms - r - asked).max(0.0))
     }
 
@@ -1297,6 +1629,7 @@ impl Session {
     #[inline(never)]
     fn clock_off(&mut self, at_ms: f64, secs: f64) -> f64 {
         self.answered(at_ms);
+        self.go_on(at_ms);
         let ran = if secs > 0.0 { secs * 1000.0 } else { self.run_since.map_or(0.0, |r| (at_ms - r).max(0.0)) };
         let ran = (ran - std::mem::take(&mut self.asked_ms)).max(0.0);
         self.busy_ms += ran;
@@ -1307,13 +1640,70 @@ impl Session {
     /// A page's question (browse.rs) comes in the middle of its step, which has done something before it: the wait for the
     /// user is taken out of the step's time, not all that went before. Whether `tool` is that one.
     fn page_waited(&mut self, tool: &str, at_ms: f64) -> bool {
-        if tool != crate::browse::TOOL {
+        let web = tool == crate::firecrawl::TOOL;
+        if tool != crate::browse::TOOL && tool != crate::make::TOOL && !web {
             return false;
         }
-        if let (Some(since), Some(Block::Tool(t))) = (self.asking_since, self.blocks.newest_mut(|b| matches!(b, Block::Tool(x) if x.open() && own_name(&x.name) == own_name(tool)))) {
+        if let (Some(since), Some(Block::Tool(t))) = (self.asking_since, self.blocks.newest_mut(|b| matches!(b, Block::Tool(x) if x.open() && (own_name(&x.name) == own_name(tool) || web && matches!(x.name.as_str(), "fetch" | "search"))))) {
             t.started_ms += (at_ms - since.max(t.started_ms)).max(0.0);
         }
         true
+    }
+
+    /// A card of made pictures, new or changed. A new one belongs to the call that asked for it: the one at work with its
+    /// words, else the oldest without a card; a subagent's to the call it runs in, the only one on this screen.
+    fn card(&mut self, m: &Value) {
+        let known = self.made.iter().position(|(_, x)| x["id"] == m["id"]);
+        let first = m["own"] != true && !m["takes"].as_array().into_iter().flatten().any(|t| t["files"].as_array().is_some_and(|f| !f.is_empty()));
+        let call = match known {
+            Some(i) => { self.made[i].1 = m.clone(); self.made[i].0.clone() }
+            None if first => {
+                let open: Vec<&Tool> = self.blocks.iter().filter_map(|b| if let Block::Tool(t) = b { Some(t) } else { None }).filter(|t| t.open() && !self.made.iter().any(|x| x.0 == t.id)).collect();
+                let mine = || open.iter().filter(|t| own_name(&t.name) == "make");
+                // (a recording is named as the call wrote its path, on the card it is whole)
+                let named = |t: &Tool| m["kind"] == "written" && m["call"].as_str().is_some_and(|p| [&t.input["from"], &t.input["from"][0]].iter().filter_map(|f| f.as_str()).any(|f| p.ends_with(f.trim_start_matches("./"))));
+                let Some(id) = mine().find(|t| t.input["prompt"] == m["call"] || named(t)).or_else(|| mine().next()).or(open.last()).map(|t| t.id.clone()) else { return };
+                self.made.push((id.clone(), m.clone()));
+                id
+            }
+            None => return,
+        };
+        if let Some(Block::Tool(t)) = self.blocks.newest_mut(|b| matches!(b, Block::Tool(t) if t.id == call)) && m["own"] == true {
+            t.result = Some(crate::make::words(m));
+        }
+    }
+
+    /// The message on screen as `said` went out with tazuna's note before it.
+    pub fn sent_as(&mut self, said: &str, sent: &str) {
+        if let Some(Block::Prompt(p)) = self.blocks.newest_mut(|b| matches!(b, Block::Prompt(_))) && p == said {
+            *p = sent.into();
+        }
+    }
+
+    /// Cards whose pictures were still on their way when the process that made them went.
+    fn cards_ended(&mut self) {
+        for i in 0..self.made.len() {
+            if matches!(self.made[i].1["state"].as_str(), Some("making" | "asks")) && !crate::make::under_way(self.made[i].1["id"].as_str().unwrap_or_default()) {
+                let mut m = self.made[i].1.clone();
+                (m["state"], m["why"]) = (json!("failed"), json!("tazuna was closed before it came."));
+                self.card(&m);
+            }
+        }
+    }
+
+    /// The pause as a window and a phone get it.
+    pub fn paused_now(&self) -> Option<Value> {
+        self.paused.as_ref().map(|(window, until, _)| json!({"window": window, "until": until, "at": crate::pause::moment(*until)}))
+    }
+
+    /// A pause for the plan ends at `at_ms`: it was no work, neither the run's nor the steps' it held.
+    fn go_on(&mut self, at_ms: f64) {
+        let Some((.., since)) = self.paused.take() else { return };
+        if self.run_since.is_none() {
+            return;
+        }
+        self.asked_ms += (at_ms - since).max(0.0);
+        self.blocks.end_tools(Tool::open, |t| t.started_ms += (at_ms - since.max(t.started_ms)).max(0.0));
     }
 
     /// The open questions are answered (or gone) at `at_ms`: their wait joins the run's time spent asking.
@@ -1381,8 +1771,24 @@ impl Session {
                 None => json!({"kind": "text", "text": if self.hidden(i) { "" } else { text }, "live": live}),
             },
             Block::Thinking { tokens, live, exact, text } => json!({"kind": "thinking", "tokens": tokens, "live": live, "exact": exact, "text": text.chars().take(20_000).collect::<String>()}),
-            Block::Tool(t) => json!({"kind": "tool", "id": t.id, "name": t.name, "input": t.input, "result": t.result.as_deref().filter(|_| !t.unsaid()).map(|r| cut(r, 4000)), "tests": t.tests,
-                "error": t.error || t.failed(), "declined": t.declined(), "refused": t.no() == Some("refused"), "unclear": t.unclear(), "secs": t.secs(), "running": t.done_ms.is_none(), "stopped": t.stopped(), "sub": t.sub.as_ref().map(|(n, last)| json!({"calls": n, "last": last}))}),
+            Block::Tool(t) => { let mut v = json!({"kind": "tool", "id": t.id, "name": t.name, "input": t.input, "result": t.result.as_deref().filter(|_| !t.unsaid()).map(|r| cut(r, 4000)), "tests": t.tests,
+                "error": t.error || t.failed(), "declined": t.declined(), "refused": t.no() == Some("refused"), "unclear": t.unclear(), "secs": t.secs(), "running": t.done_ms.is_none(), "stopped": t.stopped(), "sub": t.sub.as_ref().map(|(n, last)| json!({"calls": n, "last": last}))});
+                // (what the cut left out of it, for a row that counts its lines and says how it ended: back.rs)
+                if let Some(r) = t.result.as_deref().filter(|r| !t.unsaid() && r.chars().nth(4000).is_some()) {
+                    (v["lines"], v["tail"]) = (json!(t.lines.unwrap_or_else(|| r.lines().count())), json!(cut(r.trim_end().lines().last().unwrap_or_default(), 300)));
+                }
+                if let Some(at) = &t.at {
+                    v["at"] = json!(at);
+                }
+                // (Unix ms: its time goes on from there wherever it is looked at, and however late; not known before a call)
+                if t.done_ms.is_none() && self.epoch_ms > 0.0 {
+                    v["since"] = json!((self.epoch_ms + t.started_ms).round() as u64);
+                }
+                if let Some((_, m)) = self.made.iter().find(|m| m.0 == t.id) {
+                    v["made"] = m.clone();
+                }
+                v
+            }
             Block::Done(d) => {
                 let mut v = json!({"kind": "done", "ok": d.ok, "secs": d.secs, "turns": d.turns, "cost": d.cost, "usage": usage(&d.usage), "stopped": d.stopped,
                     "run_cost": d.run_cost, "run_usage": usage(&d.run_usage)});
@@ -1391,6 +1797,9 @@ impl Session {
                 }
                 if d.routed_chat {
                     v["routed_chat"] = json!(true);
+                }
+                if d.made {
+                    v["made"] = json!(true);
                 }
                 // how the run was paid, where it is known: absent otherwise, and the window then says only its total
                 if let Some(b) = &d.bill {
@@ -1412,6 +1821,16 @@ impl Session {
                 }
                 if d.uncounted > 0 {
                     v["uncounted"] = json!(d.uncounted);
+                }
+                if !d.heard.is_empty() {
+                    // (what it was paid for, where that was no listening)
+                    v["heard"] = d.heard.iter().map(|(via, c, what)| if what == "hear" { json!([via, c]) } else { json!([via, c, what]) }).collect();
+                }
+                if !d.helped.is_empty() {
+                    v["helped"] = json!(d.helped);
+                }
+                if let Some(f) = files_view(&d.changes) {
+                    v["changed"] = f;
                 }
                 if d.compaction {
                     v["compaction"] = json!(true);
@@ -1436,7 +1855,7 @@ impl Session {
             // the app has no block of its own for it: a notice, an error once the run ended on it
             Block::News(n) => json!({"kind": "notice", "error": false, "text": crate::versions::news_text(&n.from, &n.to, &n.items)}),
             // its size as tokens at about 4 characters each, as the window says it ("about 2.1k tokens")
-            Block::Earlier(r) => json!({"kind": "earlier", "id": r.id, "title": r.title, "text": r.text, "tokens": r.text.chars().count().div_ceil(4)}),
+            Block::Earlier(r) => json!({"kind": "earlier", "id": r.id, "title": r.title, "text": r.text, "tokens": r.text.chars().count().div_ceil(4), "chats": r.chats.iter().map(crate::chats::Chat::json).collect::<Vec<_>>()}),
             // `retry_at` (Unix ms) while the next try is coming, for the window's countdown (design review 14)
             Block::Retry(r) => {
                 let mut v = json!({"kind": "notice", "error": r.gave_up, "text": format!("{}: {} {} failed{} ({})", r.why, r.tries,
@@ -1454,6 +1873,9 @@ impl Session {
                     "timed_out": v.timed_out, "cannot_run": v.cannot_run, "stopped": v.stopped, "output": cut(&v.output, 4000)});
                 if let Some(w) = &v.whole {
                     e["whole"] = json!({"fixes": w.fixes, "cost": w.cost, "plan": w.plan, "secs": w.secs, "estimate": w.estimate, "basis": w.basis.name()});
+                    if let Some(f) = files_view(&w.files) {
+                        e["whole"]["changed"] = f;
+                    }
                 }
                 e
             }
@@ -1474,9 +1896,17 @@ impl Session {
             "mode": self.mode, "activity": format!("{:?}", self.activity), "cost": self.cost(), "usage": usage(&self.usage), "turns": self.turns,
             "context": self.context, "context_window": self.context_window, "context_window_full": self.context_window_full, "limits": self.limits, "limits_at": self.limits_at, "limits_reset": self.limits_reset, "balance": self.balance,
             "calls": self.calls_view(calls_from), "live": live, "quiet_since": quiet, "cache": cache,
+            // the own loop's, which no provider gives a life: from when on it has probably expired (Unix ms), and what the next
+            // message re-reads then
+            "own_cache": self.own_cache().map(|(from, tokens, usd)| json!({"cold_from": from.round() as u64, "tokens": tokens, "usd": usd})),
+            // (since when it works, the waits for the user's answers moved out of it: a terminal that shows it from another
+            // computer counts on from there, back.rs)
+            "works_since": self.run_since.map(|t| (self.epoch_ms + t + self.asked_ms).round() as u64),
             // the provider holds the call open with no output yet (the core's keep-alive note): the window says so rather
             // than "thinking" (review 16: two minutes of "thinking" on a call that never started)
             "waiting": self.waiting_note,
+            // held until the plan has room again: which window is full, and when it starts anew (Unix seconds)
+            "paused": self.paused_now(),
             // the user's stop went and the run has not ended yet: the window says "Stopping…" (a stop of 8.7 s looked like
             // clicks that did nothing, 2026-12-12)
             "stopping": self.is_stopping(),
@@ -1485,6 +1915,7 @@ impl Session {
             "compact": self.commands.iter().any(|c| c == "compact"), "compacting": self.compacting.is_some(),
             "compacting_since": self.compacting.map(|t| (self.epoch_ms + t).round() as u64),
             "subagents": self.subs.iter().map(crate::subagents::Sub::view).collect::<Vec<_>>(),
+            "plan": self.plan_view(), "planning": self.planning(),
             "worktree_isolated": self.worktree.as_ref().map(|p| json!({"path": p})), "add_dirs": self.add_dirs})
     }
 
@@ -1559,6 +1990,9 @@ impl Session {
             if b.is_some_and(|b| b.plan) {
                 v["plan"] = json!(true);
             }
+            if let Some(l) = b.and_then(|b| b.lost) {
+                v["lost"] = json!({"why": l.why.key(), "idle_ms": l.idle_ms.map(f64::round)});
+            }
             v
         }).collect()
     }
@@ -1591,7 +2025,7 @@ impl Session {
         let flying = self.call_start.is_some() && i == self.call_row || self.chat_call.start.is_some() && i == self.chat_call.row;
         (self.call_blocks[i], u.input, u.cache_write, u.cache_read, u.output, flying).hash(h);
         c.map(|c| (bits(c.ttft_ms), c.gen_ms.to_bits(), c.out, c.total_ms.to_bits())).hash(h);
-        b.map(|b| (&b.model, &b.provider, b.role, price(b.price), bits(b.cost), b.unreported, b.plan)).hash(h);
+        b.map(|b| (&b.model, &b.provider, b.role, price(b.price), bits(b.cost), b.unreported, b.plan, b.lost.map(|l| (l.why.key(), bits(l.idle_ms), l.all)))).hash(h);
         if b.is_none() {
             price(self.price_m).hash(h);
         }
@@ -1625,6 +2059,7 @@ impl Session {
                 ttft_ms: c.and_then(|c| c.ttft_ms),
                 tps: c.filter(|c| c.gen_ms > 0.0).map(|c| c.out as f64 / c.gen_ms * 1000.0),
                 cost,
+                lost: b.and_then(|b| b.lost),
             }
         }).collect()
     }
@@ -1683,6 +2118,9 @@ impl Session {
 
     /// Exact cost so far plus an estimate for tokens used since the last reported result.
     pub fn cost(&self) -> f64 {
+        if let Some(c) = self.told_cost {
+            return c;
+        }
         let (u, b) = (&self.usage, &self.usage_at_result);
         let since = Usage {
             input: u.input - b.input,
@@ -1696,8 +2134,13 @@ impl Session {
     /// Usage at this session's model's prices when the own loop reported them (per million: uncached input, cached
     /// input, output), else at Claude's list prices. A live own-loop turn was priced like Claude: ~$3 shown while a
     /// Luna turn ran, $0.007 when it ended (2026-11-06).
+    /// Claude's by its model: until 2026-12-29 every one ran at Opus's rates, $0.64 shown while a Haiku turn ran, $0.02 when
+    /// it ended.
     pub fn estimate(&self, u: &Usage) -> f64 {
-        priced(u, self.price_m)
+        let Some((i, c, o)) = crate::subagents::list(&self.model, self.context).filter(|_| self.price_m.is_none()) else { return priced(u, self.price_m) };
+        // (a write costs 1.25x the input for five minutes and 2x for an hour; 1.5x fits recordings that don't say)
+        let write = self.cache_ttl_ms.map_or(1.5, |t| if t < 3_600_000.0 { 1.25 } else { 2.0 });
+        (u.input as f64 * i + u.cache_write as f64 * i * write + u.cache_read as f64 * c + u.output as f64 * o) / 1e6
     }
 
     /// The run in progress is the own loop's: its results say so (`marked`), its init brought prices (a chat answer on its
@@ -1770,10 +2213,11 @@ impl Session {
         // a router chat's own answer compacted nothing of the agent's
         let compaction = !routed_chat && std::mem::take(&mut self.run_compacted);
         // when it ended, for the window's receipt (the user, 2026-12-09): now, or the recording's base plus its time
-        let ended_at = if self.replaying { self.replay_base.map(|b| b + self.now_ms) } else { Some(wall_ms()) };
+        let ended_at = self.wall_now();
         let need = self.need.take();
+        let (heard, helped) = (std::mem::take(&mut self.run_heard), std::mem::take(&mut self.run_helped));
         let tests = ran::at_the_end(&self.blocks, &self.cwd);
-        self.push(Block::Done(Summary { ok, secs, turns, cost, usage, stopped, routed_chat, run_cost: priced.then_some(run_cost), run_usage, bill, estimate, basis, uncounted, sub_calls, changes, tests, compaction, ended_at, cut: false, need, settling: None }));
+        self.push(Block::Done(Summary { ok, secs, turns, cost, usage, stopped, routed_chat, run_cost: priced.then_some(run_cost), run_usage, bill, estimate, basis, uncounted, sub_calls, changes, tests, compaction, ended_at, cut: false, need, settling: None, heard, made: false, helped }));
     }
 
     /// The files the run ending now changed with its edit tools, in the order first changed (design review 13). A write
@@ -1818,13 +2262,7 @@ impl Session {
         if runs.len() < 2 || checks.len() < 2 {
             return;
         }
-        let mut files: Vec<FileChange> = vec![];
-        for c in runs.iter().flat_map(|d| &d.changes) {
-            match files.iter_mut().find(|f| f.path == c.path) {
-                Some(f) => (f.added, f.removed, f.rewritten) = (f.added + c.added, f.removed + c.removed, f.rewritten || c.rewritten),
-                None => files.push(c.clone()),
-            }
-        }
+        let files = self.files_since(from);
         let (cost, basis) = spent_in(&self.blocks[from..]);
         let whole = Whole {
             files,
@@ -1838,6 +2276,18 @@ impl Session {
         if let Some(Block::Verify(v)) = self.blocks.newest_mut(|b| matches!(b, Block::Verify(_))) {
             v.whole = Some(whole);
         }
+    }
+
+    /// What the runs from block `from` on changed, together.
+    fn files_since(&self, from: usize) -> Vec<FileChange> {
+        let mut files: Vec<FileChange> = vec![];
+        for c in self.blocks[from..].iter().filter_map(|b| if let Block::Done(d) = b { Some(d) } else { None }).flat_map(|d| &d.changes) {
+            match files.iter_mut().find(|f| f.path == c.path) {
+                Some(f) => (f.added, f.removed, f.rewritten) = (f.added + c.added, f.removed + c.removed, f.rewritten || c.rewritten),
+                None => files.push(c.clone()),
+            }
+        }
+        files
     }
 
     /// The last message's checks failed and nothing fixed them.
@@ -1893,6 +2343,7 @@ impl Session {
     /// closed in order said so itself (`harness_left`); a crash left them queued.
     pub fn process_gone(&mut self) {
         self.unsent.extend(self.queued.drain(..));
+        self.paused = None;
         if self.blocks.iter().rev().find_map(|b| if let Block::Done(d) = b { Some(d.cut) } else { None }) == Some(true) {
             self.unanswered = self.no_answer_yet();
         }
@@ -2047,6 +2498,8 @@ impl Session {
     /// from there on with it: the window's receipts and token counts kept the calls of the cut part (design review 13).
     pub fn truncate(&mut self, n: usize) {
         self.blocks.truncate(n);
+        self.plan.clear();
+        self.builds = false;
         self.sitting = self.sitting.min(self.runs_ended());
         self.unmark(|i| i >= n);
         let k = self.call_blocks.partition_point(|&b| b < n);
@@ -2135,7 +2588,7 @@ impl Session {
     fn quiet_since(&self) -> Option<f64> {
         // (claude going on by itself, a background task ended: its call is out, and no message or answer began the run yet)
         let at = self.heard_ms.max(self.run_since.or((self.activity == Activity::Waiting).then_some(0.0))?);
-        (self.compacting.is_none() && self.retry_in(at).is_none() && matches!(self.activity, Activity::Starting | Activity::Waiting | Activity::Thinking | Activity::Writing)
+        (self.compacting.is_none() && self.paused.is_none() && self.retry_in(at).is_none() && matches!(self.activity, Activity::Starting | Activity::Waiting | Activity::Thinking | Activity::Writing)
             && self.open_calls().is_empty()).then_some(at)
     }
 
@@ -2243,7 +2696,7 @@ impl Session {
     pub fn apply(&mut self, e: &Value, at_ms: f64) {
         self.now_ms = at_ms;
         // (a provider's keep-alive is no output; nor is what the user or tazuna does beside the run)
-        if !matches!(e["subtype"].as_str(), Some("call_waiting" | "cost_settled")) && e["queued"] != true && !matches!(e["type"].as_str(), Some("harness_info" | "harness_mode" | "rate_limit_event")) {
+        if !matches!(e["subtype"].as_str(), Some("call_waiting" | "cost_settled")) && e["queued"] != true && !matches!(e["type"].as_str(), Some("harness_info" | "harness_mode" | "harness_warm" | "rate_limit_event")) {
             (self.heard_ms, self.heard_wall) = (at_ms, wall_ms());
         }
         if let Some(parent) = e["parent_tool_use_id"].as_str() {
@@ -2266,7 +2719,7 @@ impl Session {
             // claude refused a Stop (live.rs): the subagent goes on, and the user is told why
             (Some("harness_task_stop_failed"), _) => {
                 self.task_event(e, at_ms);
-                let title = self.subs.iter().find(|x| Some(x.id.as_str()) == e["task"].as_str()).map_or("the subagent".to_string(), |x| x.title.clone());
+                let title = self.subs.iter().find(|x| Some(x.id.as_str()) == e["task"].as_str()).map_or("the subagent".to_string(), |x| crate::team::plain(&x.title).to_string());
                 self.push_aside(Block::Notice { text: format!("Couldn't stop {title}: {}", s(&e["error"])), error: true, ended: false });
             }
             // claude's process went (a kill, a crash): its subagents went with it
@@ -2353,7 +2806,7 @@ impl Session {
                 if let Some(n) = e["compact_metadata"]["post_tokens"].as_u64() {
                     self.context = n;
                 }
-                self.cuts.push(self.turn_usage.len());
+                self.context_cut();
                 self.push(Block::Notice { text: "── context compacted: earlier turns are now a summary ──".into(), error: false, ended: false });
             }
             // a refused call that is tried again ("HTTP 429: …, trying again in 8s"; " · trying again in" before 0.3.7):
@@ -2389,7 +2842,8 @@ impl Session {
                     "reasoning_dropped" => "the provider refused the reasoning: sent again without it",
                     "reasoning_resent" => "the provider asked for the reasoning: sent again with it",
                     "cache_key_dropped" => "the provider refused the cache key: sent again without it",
-                    "images_dropped" => "the model takes no images: they were left out, it answers blind",
+                    "images_dropped" if e["eyes"] == true => "the model takes no images: another model looks at them for it",
+                    "images_dropped" => "the model takes no images: they were left out, it answers blind. Another model can look at them for it: pick one in Settings, Models by job, or with /see",
                     "call_lost" => "provider",
                     "reasoning_as_text" => "earlier reasoning goes back to the model as text",
                     "resume_failed" => "session",
@@ -2417,13 +2871,96 @@ impl Session {
                 self.push(Block::Prompt(s(&e["text"])));
                 self.activity = Activity::Waiting;
                 self.verify_cancelled = false;
+                if self.plan.iter().all(|p| p.over()) {
+                    self.plan.clear();
+                }
+                self.builds = crate::team::job(&self.last_prompt).is_some();
             }
+            (Some("harness_team"), _) => self.built = e["on"] == true,
             (Some("harness_left"), _) => {
                 self.unsent = e["unsent"].as_array().into_iter().flatten().map(s).collect();
                 self.unanswered = e["unanswered"].as_str().and_then(|_| self.no_answer_yet());
             }
-            (Some("harness_earlier"), _) => self.push(Block::Earlier(crate::recap::Recap { id: s(&e["id"]), title: s(&e["title"]), text: s(&e["text"]), ..Default::default() })),
+            (Some("harness_earlier"), _) => {
+                let r = crate::recap::Recap::of(e);
+                r.chats.iter().for_each(|c| crate::chats::know(&c.handle, &c.title));
+                self.push(Block::Earlier(r));
+            }
+            // a recording was listened to, by a model of its own provider (hear.rs): on top of what the process reports, paid
+            (Some("harness_heard"), _) => {
+                let c = e["cost"].as_f64().filter(|c| c.is_finite() && *c > 0.0).unwrap_or(0.0);
+                self.cost_base += c;
+                self.paid_base += c;
+                self.exact_cost = self.exact_cost.map(|x| x + c);
+                // the user's own pictures: no part of the reply that runs or comes next, so of what was before it
+                if e["own"] == true {
+                    if let Some(k) = self.blocks.iter().rposition(|b| matches!(b, Block::Done(_))) && let Some(Block::Done(d)) = self.blocks.get_mut(k) {
+                        d.cost += c;
+                    }
+                } else {
+                    let via = s(&e["via"]);
+                    let what = e["what"].as_str().unwrap_or("hear");
+                    match self.run_heard.iter_mut().find(|(v, _, w)| *v == via && w == what) {
+                        Some((_, sum, _)) => *sum += c,
+                        None if c > 0.0 => self.run_heard.push((via, c, what.into())),
+                        None => {}
+                    }
+                }
+            }
+            // pictures the user asked for at the message box (make.rs): their words, the card, and no reply to wait for
+            (Some("harness_make"), _) => {
+                self.theirs = false;
+                self.unsent.clear();
+                self.unanswered = None;
+                let m = &e["made"];
+                let id = s(&m["id"]);
+                self.push(Block::Prompt(s(&e["text"])));
+                self.push(Block::Tool(Tool { id: id.clone(), name: crate::make::TOOL.into(), input: json!({"prompt": m["call"], "title": m["title"], "count": m["want"], "kind": m["kind"]}), result: Some(String::new()), error: false,
+                    started_ms: at_ms, done_ms: Some(at_ms), sub: None, at: None, tests: None, word: None, lines: None }));
+                self.made.push((id, m.clone()));
+                self.end_run(true, 0.0, 0, false, false, false, (false, Basis::Told), 0, false);
+                if let Some(Block::Done(d)) = self.blocks.last_mut() {
+                    d.made = true;
+                }
+                if self.activity == Activity::Ready {
+                    self.activity = Activity::Done;
+                }
+            }
+            // a card as it is now: a picture came, it was changed, put in the project
+            (Some("harness_made"), _) => self.card(&e["made"]),
+            // a helper on another model has worked (team.rs): on top of what the process reports, as a listener is
+            (Some("harness_helped"), _) => {
+                let (c, plan, via) = (e["cost"].as_f64().filter(|c| c.is_finite() && *c > 0.0).unwrap_or(0.0), e["plan"] == true, s(&e["via"]));
+                self.cost_base += c;
+                *(if plan { &mut self.plan_base } else { &mut self.paid_base }) += c;
+                self.exact_cost = Some(self.exact_cost.unwrap_or(0.0) + c);
+                // one that was stopped says it after the turn it worked in has ended: that turn's all the same
+                let late = self.blocks.iter().rposition(|b| matches!(b, Block::Done(_) | Block::Prompt(_))).filter(|i| matches!(self.blocks[*i], Block::Done(_)) && matches!(self.activity, Activity::Ready | Activity::Done));
+                let to = match late.and_then(|i| self.blocks.get_mut(i)) {
+                    Some(Block::Done(d)) => &mut d.helped,
+                    _ => &mut self.run_helped,
+                };
+                match to.iter_mut().find(|h| h.0 == via && h.2 == plan) {
+                    Some(h) => h.1 += c,
+                    None if c > 0.0 => to.push((via, c, plan)),
+                    None => {}
+                }
+                if let Some(at) = late {
+                    if let Some(x) = &mut self.cut_at {
+                        x.0 += c;
+                    }
+                    self.cost_late(at, c);
+                }
+            }
+            (Some("harness_plan"), _) => self.planned(e, at_ms),
+            // held between two steps, or before a message, until the plan has room again (live.rs `watch_pause`)
+            (Some("harness_paused"), _) => {
+                self.go_on(at_ms);
+                self.paused = Some((s(&e["window"]), e["until"].as_u64().unwrap_or(0), at_ms));
+            }
+            (Some("harness_resumed"), _) => self.go_on(at_ms),
             (Some("harness_interrupt"), _) => {
+                self.go_on(at_ms);
                 self.stopping = true;
                 if e["tazuna_chat"] == true {
                     self.chat_call = Flight::default();
@@ -2475,7 +3012,7 @@ impl Session {
             // a turn's changes (main.rs), its card under the turn's answer
             (Some("harness_turn"), _) => {
                 let files = e["files"].as_array().into_iter().flatten().map(|f| crate::turns::File { path: s(&f["path"]), added: f["added"].as_u64(),
-                    removed: f["removed"].as_u64(), status: f["status"].as_str().and_then(|x| x.chars().next()).unwrap_or('M'), shared: f["shared"] == true }).collect();
+                    removed: f["removed"].as_u64(), status: f["status"].as_str().and_then(|x| x.chars().next()).unwrap_or('M'), shared: f["shared"] == true, big: f["big"] == true }).collect();
                 let at_block = self.blocks.iter().rposition(|b| matches!(b, Block::Done(_))).unwrap_or(0);
                 self.changes.push(Change { before: s(&e["before"]), after: s(&e["after"]), files, at_block, undone: false });
             }
@@ -2619,6 +3156,11 @@ impl Session {
                 // the lean tools by their own names ("allowed bash"), and what it was: with four questions in a row "allowed
                 // bash" four times said nothing (review 43)
                 let tool = s(&e["tool"]);
+                if tool == crate::firecrawl::TOOL {
+                    let text = if e["allow"] == true { "Firecrawl reads what tazuna can't (/firecrawl off ends it)" } else { "Firecrawl is off (/firecrawl on brings it back)" };
+                    let text = e["unsaved"].as_str().map_or(text.to_string(), |why| format!("{text}, but only for now: not saved, {why}"));
+                    return self.push(Block::Notice { text, error: false, ended: false });
+                }
                 let more = if also.is_empty() { String::new() } else { format!(" ({} more that waited with it)", also.len()) };
                 let what = about.map(|(_, i)| asked_what(&tool, &i, &self.cwd)).unwrap_or_default();
                 self.push(Block::Notice { text: format!("{verb} {}{what}{more}", crate::ui::short_name(&tool)), error: false, ended: false });
@@ -2652,6 +3194,7 @@ impl Session {
                 self.add_dirs = e["dirs"].as_array().into_iter().flatten().filter_map(|d| d.as_str().map(String::from)).collect();
                 self.push_aside(Block::Notice { text: s(&e["text"]), error: false, ended: false });
             }
+            (Some("harness_warm"), _) => self.kept_warm(e, at_ms),
             (Some("harness_info"), _) => {
                 self.push_aside(Block::Notice { text: s(&e["text"]), error: e["error"] == true, ended: e["ended"] == true });
                 if e["ended"] == true {
@@ -2779,8 +3322,11 @@ impl Session {
             }
             (Some("harness_effort"), _) => {
                 self.effort = s(&e["effort"]);
-                // claude starts again at the new level and writes its cache anew (the own loop has no `cache`)
-                self.cold_since = Some(at_ms);
+                // claude starts again at the new level and counts its cost from $0 (recordings from before `tazuna_anew`);
+                // its cache stays warm. The own loop's engine goes on, its count too
+                if self.on_claude() {
+                    self.close_process();
+                }
                 if let Some(m) = e["model"].as_str() {
                     self.model = m.to_string(); // a level that is its own id (OmniRoute's)
                 }
@@ -2949,6 +3495,7 @@ impl Session {
             }
             (Some("result"), _) => {
                 self.waiting_note = None;
+                if e["tazuna_chat"] != true { self.builds = false }
                 // the turn's end (an answer, an error, a stop) ends a compaction in it; a router chat's answer beside it does not
                 if e["tazuna_chat"] != true {
                     self.compacting = None;
@@ -2970,8 +3517,9 @@ impl Session {
                 if e["num_turns"] == 0 && self.last_prompt.starts_with('/') {
                     if self.last_prompt.trim() == "/clear" {
                         self.todos.clear();
+                        self.plan.clear();
                         self.context = 0;
-                        self.cuts.push(self.turn_usage.len());
+                        self.context_cut();
                         self.push(Block::Notice { text: "── conversation cleared: claude starts fresh from here ──".into(), error: false, ended: false });
                     } else if !text.trim().is_empty() && e["is_error"] != true {
                         // a refusal is said once, as the failure below (a failed /compact showed it twice)
@@ -2979,6 +3527,10 @@ impl Session {
                     }
                 }
                 let (mut priced, mut estimate) = (true, false);
+                // the first result of a process that took over (live.rs `respawn`): what the one before it reported is final
+                if e["tazuna_anew"] == true {
+                    self.close_process();
+                }
                 if let Some(mut c) = e["total_cost_usd"].as_f64() {
                     let paid = !self.on_plan(e["tazuna_paid"] == true);
                     let prev = if paid { self.paid_now } else { self.plan_now };
@@ -3085,7 +3637,15 @@ impl Session {
         }
         let Some(at) = self.blocks.iter().rposition(|b| matches!(b, Block::Done(d) if d.settling.as_ref() == Some(&id))) else { return };
         if let Some(Block::Done(d)) = self.blocks.get_mut(at) {
-            (d.settling, d.basis, d.run_cost) = (None, basis, d.run_cost.map(|c| c + add));
+            (d.settling, d.basis) = (None, basis);
+        }
+        self.cost_late(at, add);
+    }
+
+    /// `add` more for the turn that ended at block `at`, and in every sum that has it.
+    fn cost_late(&mut self, at: usize, add: f64) {
+        if let Some(Block::Done(d)) = self.blocks.get_mut(at) {
+            d.run_cost = d.run_cost.map(|c| c + add);
         }
         // the conversation's total at its end and at each end since
         for i in at..self.blocks.len() {
@@ -3130,7 +3690,9 @@ impl Session {
                 self.turn_usage.push(Usage::default());
                 self.call_row = self.turn_usage.len() - 1;
                 self.call_blocks.push(self.blocks.len());
-                self.call_bill.push(CallBill { model: self.model.clone(), price: self.price_m, provider: self.provider.clone(), cost: None, unreported: false, uncounted: 0, timing: None, plan: self.on_plan(false), chat: self.in_chat,
+                self.call_wall = self.wall_now();
+                let idle_ms = self.last_step.as_ref().and_then(|l| Some((self.call_wall? - l.at?).max(0.0)));
+                self.call_bill.push(CallBill { idle_ms, lost: None, model: self.model.clone(), price: self.price_m, provider: self.provider.clone(), cost: None, unreported: false, uncounted: 0, timing: None, plan: self.on_plan(false), chat: self.in_chat,
                     role: match ev["tazuna_role"].as_str() {
                         Some("compaction") => Some("Compaction"),
                         Some("subagent") => Some("Subagent"),
@@ -3166,6 +3728,7 @@ impl Session {
                             at: None,
                             tests: None,
                             word: None,
+                            lines: None,
                         }));
                         self.activity = Activity::Tool;
                     }
@@ -3175,7 +3738,7 @@ impl Session {
             Some("content_block_delta") => {
                 let d = &ev["delta"];
                 self.first_token.get_or_insert(self.now_ms);
-                self.call_deltas += 1;
+                self.call_deltas += d["tazuna_pieces"].as_u64().unwrap_or(1) as u32; // (replay.rs `joined`)
                 self.waiting_note = None;
                 // reasoning that streams (DeepSeek's thinking) is output as well: without it, a call whose reasoning was
                 // shown read as reasoning kept back, and its speed counted the wait before the first token (0.1.137-0.1.147:
@@ -3250,7 +3813,11 @@ impl Session {
                     } else if cc["ephemeral_5m_input_tokens"].as_u64().unwrap_or(0) > 0 {
                         self.cache_ttl_ms = Some(300_000.0);
                     }
-                    (self.last_call_ms, self.cold_since) = (self.call_start.or(Some(self.now_ms)), None);
+                    (self.last_call_ms, self.cold_since, self.warmed) = (self.call_start.or(Some(self.now_ms)), None, (0, 0.0));
+                }
+                // (a compaction's summary call sends the conversation as it was, so it reads the same cache)
+                if !self.in_chat && t.total_in() > 0 && self.call_bill.get(row).is_some_and(|b| b.role != Some("Subagent")) {
+                    self.step_ended(row, &t);
                 }
                 // the exact thinking count, shared among the call's thinking blocks by their estimates
                 let thinking = std::mem::take(&mut self.call_thinking);
@@ -3310,6 +3877,42 @@ impl Session {
 
     /// A task event or the user's stop of one into the subagents (`subs`), on the wall clock where the event has no stamp.
     #[inline(never)]
+    /// The first minutes of a `/build`: it reads, and sets its plan once it knows enough. Nothing said so, and the missing list
+    /// looked like a fault (the user, 2026-12-31).
+    pub fn planning(&self) -> bool {
+        self.builds && self.built && self.plan.is_empty()
+    }
+
+    /// The plan as the agent has it now (`harness_plan`): how long each step took is counted here, from its first "doing" on.
+    fn planned(&mut self, e: &Value, at_ms: f64) {
+        let mut was = std::mem::take(&mut self.plan);
+        if was.is_empty() { self.plan_subs = self.subs.len() }
+        self.plan = e["steps"].as_array().into_iter().flatten().map(|v| {
+            let text = v["text"].as_str().unwrap_or_default();
+            let mut p = was.iter().position(|w| w.text == text).map_or_else(|| Step { text: text.into(), ..Default::default() }, |i| was.remove(i));
+            p.status = match v["status"].as_str() { Some("doing") => "doing", Some("done") => "done", Some("dropped") => "dropped", _ => "todo" };
+            match p.status {
+                "doing" => { p.since.get_or_insert(at_ms); p.secs = None; }
+                "done" if p.secs.is_none() => p.secs = p.since.map(|t| (at_ms - t).max(0.0) / 1000.0),
+                _ => {}
+            }
+            p
+        }).collect();
+    }
+
+    /// The subagent that works or worked last on the plan's step `i` (from 0).
+    pub fn helper_at(&self, i: usize) -> Option<&crate::subagents::Sub> {
+        self.subs.iter().skip(self.plan_subs).rev().find(|x| crate::team::step_of(&x.title) == Some(i + 1))
+    }
+
+    /// For the window: each step with the helper that works or worked on it, by the number its title begins with.
+    pub fn plan_view(&self) -> Vec<Value> {
+        self.plan.iter().enumerate().map(|(i, p)| {
+            let by = self.helper_at(i).map(|x| x.id.as_str());
+            json!({"text": p.text, "status": p.status, "by": by, "secs": p.secs.map(|s| (s * 10.0).round() / 10.0)})
+        }).collect()
+    }
+
     fn task_event(&mut self, e: &Value, at_ms: f64) {
         let w = self.wall_at(at_ms);
         crate::subagents::apply(&mut self.subs, e, self.blocks.len(), w, &self.cwd, !self.replaying);
@@ -3416,9 +4019,10 @@ pub fn shown(text: &str, max: usize) -> String {
 }
 
 /// Characters that change how text around them looks without showing themselves: bidirectional overrides (which can
-/// make "rm" read as "mr"), zero-width characters, line and paragraph separators.
+/// make "rm" read as "mr"), zero-width characters, line and paragraph separators, the soft hyphen, the fillers that draw
+/// as nothing, and the tag and selector characters a hidden text can be written in.
 pub fn invisible(c: char) -> bool {
-    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{2028}' | '\u{2029}' | '\u{FEFF}' | '\u{061C}' | '\u{180E}')
+    matches!(c, '\u{AD}' | '\u{34F}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}' | '\u{180B}'..='\u{180D}' | '\u{180F}' | '\u{3164}' | '\u{FFA0}' | '\u{1D173}'..='\u{1D17A}' | '\u{E0000}'..='\u{E0FFF}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{2028}' | '\u{2029}' | '\u{FEFF}' | '\u{061C}' | '\u{180E}')
 }
 
 /// A permission mode's name in tazuna's words as `Live::set_mode` takes it: claude's name, or tazuna's own auto and
@@ -3522,6 +4126,11 @@ const OFFLINE: [&str; 5] = ["failed to lookup address", "network is unreachable"
 pub fn offline(text: &str) -> bool {
     let low = text.to_lowercase();
     OFFLINE.iter().any(|w| low.contains(w))
+}
+
+/// The same without the provider's own words: for a line with little room.
+pub fn refused_shortly(text: &str) -> Option<String> {
+    refusal(text).map(|(t, _)| t.split(" (HTTP ").next().unwrap_or(&t).to_string())
 }
 
 /// A provider's usual refusals in plain words, with its own beside them, and what would set it right.
@@ -4005,6 +4614,8 @@ mod tests {
         assert_eq!(shown(&"x".repeat(10), 4), "xxxx… (+6 chars)");
         assert_eq!(shown("echo hi\u{202E}fr- mr", 100), "echo hi�fr- mr", "a right-to-left override cannot reverse what is shown");
         assert_eq!(shown("a\u{200B}b\u{2028}c", 100), "a�b�c");
+        assert_eq!(shown("rm\u{3164}-\u{AD}rf\u{E0061}", 100), "rm�-�rf�", "fillers, the soft hyphen and tags");
+        assert_eq!(shown("naïve – 日本語 한국어 ❤\u{FE0F}", 100), "naïve – 日本語 한국어 ❤\u{FE0F}", "text and an emoji stay");
     }
 
     #[test]
@@ -4266,6 +4877,48 @@ mod tests {
         s.apply(&json!({"type": "harness_notice", "text": "stopped", "error": false}), 132_000.0);
         let Some(Block::Done(d)) = s.blocks.iter().rev().find(|b| matches!(b, Block::Done(_))) else { panic!() };
         assert_eq!(d.secs, 2.0);
+    }
+
+    /// Held until the plan has room again: no work of the run, nor of the step it held, and over with a stop or its process.
+    #[test]
+    fn a_pause_for_the_plan_is_no_work_and_ends_with_a_stop() {
+        let mut s = Session::new("", "medium");
+        let paused = |s: &mut Session, at: f64| s.apply(&json!({"type": "harness_paused", "window": "week", "until": 1_800_000_000u64}), at);
+        s.apply(&json!({"type": "harness_user", "text": "go"}), 0.0);
+        s.apply(&json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "c1", "name": "Bash", "input": {"command": "ls"}}]}}), 1000.0);
+        paused(&mut s, 1500.0);
+        let v = s.view();
+        assert!(v["paused"]["window"] == "week" && v["paused"]["until"] == 1_800_000_000u64 && v["paused"]["at"].as_str().is_some_and(|t| t.contains(':')), "{}", v["paused"]);
+        assert_eq!(s.working_for(3_601_500.0), 1500.0, "its clock stands still");
+        assert!(s.quiet_since().is_none());
+        s.apply(&json!({"type": "harness_resumed"}), 3_601_500.0);
+        assert!(s.view()["paused"].is_null());
+        s.apply(&json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "c1", "content": "a"}]}}), 3_602_000.0);
+        let Some(Block::Tool(t)) = s.blocks.last() else { panic!() };
+        assert_eq!(t.done_ms.unwrap() - t.started_ms, 1000.0, "the step's own time");
+        s.apply(&json!({"type": "result", "subtype": "success", "result": "done", "duration_ms": 3_603_000}), 3_603_000.0);
+        let Some(Block::Done(d)) = s.blocks.last() else { panic!() };
+        assert_eq!(d.secs, 3.0, "an hour and 3 s less the hour");
+        // a message that waits with nothing at work counts nothing, and goes on as one more
+        s.apply(&json!({"type": "harness_user", "text": "next", "queued": true}), 3_700_000.0);
+        paused(&mut s, 3_700_100.0);
+        assert!(s.working_for(3_800_000.0) == 0.0 && matches!(s.activity, Activity::Done | Activity::Ready) && s.queued == ["next"]);
+        s.apply(&json!({"type": "harness_resumed"}), 7_300_000.0);
+        s.apply(&json!({"type": "harness_held_start", "text": "next"}), 7_300_000.0);
+        s.apply(&json!({"type": "result", "subtype": "success", "result": "done", "duration_ms": 2000}), 7_302_000.0);
+        let Some(Block::Done(d)) = s.blocks.last() else { panic!() };
+        assert_eq!(d.secs, 2.0);
+        // stopped while it waited, and closed while it waited (the recording ends there)
+        s.apply(&json!({"type": "harness_user", "text": "more"}), 8_000_000.0);
+        paused(&mut s, 8_001_000.0);
+        s.apply(&json!({"type": "harness_interrupt"}), 8_060_000.0);
+        assert!(s.paused.is_none() && s.is_stopping());
+        s.apply(&json!({"type": "harness_notice", "text": "stopped", "error": false}), 8_060_000.0);
+        let Some(Block::Done(d)) = s.blocks.iter().rev().find(|b| matches!(b, Block::Done(_))) else { panic!() };
+        assert_eq!(d.secs, 1.0);
+        paused(&mut s, 8_100_000.0);
+        s.process_gone();
+        assert!(s.paused.is_none());
     }
 
     #[test]
@@ -4696,6 +5349,115 @@ mod tests {
         assert_eq!(text.as_deref(), Some("Hello"), "the text after the notice is not lost");
     }
 
+    /// A claude that takes over in a running conversation (another effort, a folder, a `/build`) counts its cost from $0: each
+    /// receipt has its own reply's cost and the total goes on. It stood still, and receipts had none (measured 2026-12-31:
+    /// $0.51 shown of $1.01). The own loop's engine goes on over an effort change, and so does its count.
+    #[test]
+    fn a_restarted_claude_adds_to_what_was_spent() {
+        let turn = |s: &mut Session, at: f64, total: f64, anew: bool| {
+            s.apply(&json!({"type": "harness_user", "text": "go"}), at);
+            s.apply(&json!({"type": "stream_event", "event": {"type": "message_start"}}), at + 1.0);
+            s.apply(&json!({"type": "stream_event", "event": {"type": "message_delta", "usage": {"input_tokens": 2, "cache_read_input_tokens": 36_000, "cache_creation_input_tokens": 800, "output_tokens": 500}}}), at + 2.0);
+            let mut r = json!({"type": "result", "subtype": "success", "num_turns": 1, "total_cost_usd": total});
+            if anew { r["tazuna_anew"] = json!(true) }
+            s.apply(&r, at + 3.0);
+        };
+        let costs = |s: &Session| -> Vec<f64> { s.blocks.iter().filter_map(|b| if let Block::Done(d) = b { Some((d.run_cost.unwrap_or(-1.0) * 100.0).round() / 100.0) } else { None }).collect() };
+        let effort = json!({"type": "harness_effort", "effort": "low", "text": "effort: low"});
+        // `said`: the result says so; without it, a recording from before that
+        for said in [true, false] {
+            let mut s = Session::new("", "xhigh");
+            s.model = "claude-opus-5-6".into();
+            turn(&mut s, 0.0, 0.50, false);
+            s.apply(&effort, 10.0);
+            turn(&mut s, 20.0, 0.22, said); // less than before it, then more
+            turn(&mut s, 30.0, 0.51, false);
+            assert_eq!((costs(&s), (s.cost() * 100.0).round()), (vec![0.5, 0.22, 0.29], 101.0), "said: {said}");
+            assert!((s.split_cost().1 - 1.01).abs() < 1e-9, "all of it the plan's");
+        }
+        // a restart no other event tells of (a `/build` in a running chat, the first recording to listen to)
+        let mut s = Session::new("", "xhigh");
+        s.model = "claude-opus-5-6".into();
+        turn(&mut s, 0.0, 0.50, false);
+        turn(&mut s, 10.0, 0.70, true);
+        assert_eq!((costs(&s), (s.cost() * 100.0).round()), (vec![0.5, 0.7], 120.0));
+        let mut o = Session::new("", "high");
+        (o.model, o.price_m) = ("deepseek-v4.1-flash".into(), Some((0.02, 0.002, 0.07)));
+        turn(&mut o, 0.0, 0.10, false);
+        o.apply(&effort, 10.0);
+        turn(&mut o, 20.0, 0.30, false);
+        assert_eq!((costs(&o), (o.cost() * 100.0).round()), (vec![0.1, 0.2], 30.0), "one engine, one count");
+    }
+
+    /// When a paused conversation's cache is kept warm: in the last ten minutes of the hour it was written for, by the wall
+    /// clock, twice in a pause; not a small one, a five-minute one, one that is cold, another program's model, nor with the
+    /// plan nearly used up.
+    #[test]
+    fn a_cache_is_kept_warm_in_time_and_twice() {
+        let ev = |e: Value| json!({"type": "stream_event", "event": e});
+        let call = |s: &mut Session, at: f64, life: &str| {
+            let mut u = json!({"input_tokens": 2, "cache_read_input_tokens": 190_000, "cache_creation_input_tokens": 8_000, "cache_creation": {}});
+            u["cache_creation"][life] = json!(8_000);
+            s.apply(&ev(json!({"type": "message_start"})), at);
+            s.apply(&ev(json!({"type": "message_delta", "usage": u})), at + 1_000.0);
+        };
+        let hour = "ephemeral_1h_input_tokens";
+        let fresh = || {
+            let mut s = Session::new("", "medium");
+            s.model = "claude-opus-5-6".into();
+            call(&mut s, 0.0, hour);
+            s.apply(&json!({"type": "result", "subtype": "success", "total_cost_usd": 1.0}), 2_000.0);
+            s
+        };
+        const MIN: f64 = 60_000.0;
+        let due = |s: &Session, min: f64| s.warm_due_at(s.epoch_ms + min * MIN);
+        let mut s = fresh();
+        assert_eq!([0.0, 49.0, 51.0, 58.0, 59.5, 61.0, 600.0].map(|m| due(&s, m)), [false, false, true, true, false, false, false]);
+        assert!(!s.warm_due(), "just now");
+        // kept: another hour from there; what it cost in the totals and in no reply's receipt
+        let warm = |usd: f64| json!({"type": "harness_warm", "kept": true, "usd": usd, "store_usd": 1.58});
+        s.apply(&warm(0.04), 51.0 * MIN);
+        assert!(!due(&s, 58.0) && due(&s, 102.0) && !due(&s, 112.0));
+        assert_eq!(s.cache_left(52.0 * MIN), Some(59.0 * MIN));
+        s.apply(&warm(0.04), 102.0 * MIN);
+        assert!(!due(&s, 153.0), "twice is enough");
+        let notices = |s: &Session| s.blocks.iter().filter_map(|b| if let Block::Notice { text, .. } = b { Some(text.clone()) } else { None }).collect::<Vec<_>>();
+        assert_eq!(notices(&s), ["Claude's cache kept warm while you were away: ≈ $0.08 of plan usage, storing it again takes ≈ $1.58"]);
+        assert!((s.cost() - 1.08).abs() < 1e-9, "{}", s.cost());
+        s.apply(&json!({"type": "harness_user", "text": "back"}), 110.0 * MIN);
+        call(&mut s, 110.0 * MIN, hour);
+        s.apply(&json!({"type": "result", "subtype": "success", "total_cost_usd": 1.2}), 110.5 * MIN);
+        let costs: Vec<f64> = s.blocks.iter().filter_map(|b| if let Block::Done(d) = b { d.run_cost.map(|c| (c * 100.0).round() / 100.0) } else { None }).collect();
+        assert_eq!((costs, (s.cost() * 100.0).round()), (vec![1.0, 0.12], 120.0));
+        assert!(!due(&s, 153.0) && due(&s, 161.0), "a new pause, from its last call");
+        // an API key pays in dollars; one gone all the same is said, one refused is not
+        let mut k = fresh();
+        k.claude_billed = true;
+        k.apply(&warm(0.04), 51.0 * MIN);
+        assert!(notices(&k)[0].ends_with("away: $0.04, storing it again takes $1.58"), "{:?}", notices(&k));
+        let mut m = fresh();
+        m.apply(&json!({"type": "harness_warm", "kept": false, "usd": 1.6, "store_usd": 1.58}), 51.0 * MIN);
+        assert!(notices(&m)[0].contains("took $1.60") && m.cache_left(61.0 * MIN) == Some(0.0) && (m.cost() - 2.6).abs() < 1e-9, "{:?}", notices(&m));
+        let mut o = fresh();
+        o.apply(&json!({"type": "harness_warm", "kept": false, "why": "Unsupported"}), 51.0 * MIN);
+        assert!(notices(&o).is_empty() && o.cost() == 1.0);
+        // where it is left alone
+        let is = |change: fn(&mut Session)| {
+            let mut s = fresh();
+            change(&mut s);
+            due(&s, 51.0)
+        };
+        assert!(!is(|s| s.context = 99_999) && is(|s| s.context = 100_000), "too small to matter");
+        assert!(!is(|s| s.cache_ttl_ms = Some(300_000.0)), "written for five minutes");
+        assert!(!is(|s| s.price_m = Some((0.02, 0.002, 0.07))), "the own loop's");
+        assert!(!is(|s| s.cold_since = Some(3_000.0)), "cold after /effort");
+        assert!(!is(|s| s.call_start = Some(3_000.0)), "a call in flight");
+        assert!(!is(|s| s.compacting = Some(3_000.0)));
+        assert!(is(|s| s.limits = Some((89.0, 89.0))) && !is(|s| s.limits = Some((90.0, 10.0))) && !is(|s| s.limits = Some((10.0, 95.0))));
+        assert!(is(|s| (s.limits, s.limits_reset) = (Some((95.0, 10.0)), Some(unix_now()))), "the five hours are new by then");
+        assert!(!is(|s| s.apply(&json!({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"post_tokens": 9_000}}), 3_000.0)), "compacted");
+    }
+
     /// Claude's cache as the window gets it, through what moves it: an effort change and a Claude model change mark it cold
     /// (its life kept) until the next call, a change to the own loop has none; a stopped call renewed it from its start; a
     /// router chat answer's call is not the conversation's; /compact's boundary and /clear set the context; a retry after the
@@ -4715,11 +5477,14 @@ mod tests {
         let warm = until(&s).unwrap();
         assert!(warm > wall_ms() + 290_000.0, "warm after a call");
         assert!(s.view()["cache"]["plan"] == true && s.view()["compact"] == true, "{}", s.view()["cache"]);
-        // an effort change: cold at once, its life kept; the next call's end makes it warm again
-        s.apply(&json!({"type": "harness_effort", "effort": "high", "text": "effort: high"}), 5_000.0);
+        // an effort change keeps it; another model or tools (`cold`) make it cold at once, its life kept, and the next
+        // call's end makes it warm again
+        s.apply(&json!({"type": "harness_effort", "effort": "high", "text": "effort: high"}), 4_000.0);
+        assert!((until(&s).unwrap() - warm).abs() < 2.0, "as warm as before /effort");
+        s.apply(&json!({"type": "harness_info", "text": "MCP on: docs (the conversation goes on)", "cold": true}), 5_000.0);
         // (cold since the change itself, where the window's clock is: before now)
         let at = |s: &Session, ms: f64| s.epoch_ms + ms;
-        assert!((until(&s).unwrap() - at(&s, 5_000.0)).abs() < 1.0 && s.view()["cache"]["ttl_ms"] == 300_000.0, "cold after /effort");
+        assert!((until(&s).unwrap() - at(&s, 5_000.0)).abs() < 1.0 && s.view()["cache"]["ttl_ms"] == 300_000.0, "cold after a restart with other tools");
         assert_eq!(s.cache_left(6_000.0), Some(0.0));
         s.apply(&ev(json!({"type": "message_start"})), 7_000.0);
         assert!(until(&s).unwrap() > wall_ms() + 290_000.0, "a call in flight renews it");
@@ -4756,8 +5521,8 @@ mod tests {
         let before = until(&s).unwrap();
         s.apply(&json!({"type": "system", "subtype": "call_retry", "message": "HTTP 529: overloaded, trying again in 2s"}), 410_000.0);
         assert!((until(&s).unwrap() - before).abs() < 2.0, "{before} moved to {:?}", until(&s));
-        // a stopped call after an effort change wrote the cache all the same: warm again
-        s.apply(&json!({"type": "harness_effort", "effort": "max", "text": "effort: max"}), 420_000.0);
+        // a stopped call after such a restart wrote the cache all the same: warm again
+        s.apply(&json!({"type": "harness_info", "text": "MCP off (the conversation goes on)", "cold": true}), 420_000.0);
         assert_eq!(s.cache_left(420_500.0), Some(0.0), "cold after the change");
         s.apply(&ev(json!({"type": "message_start"})), 421_000.0);
         s.apply(&json!({"type": "result", "subtype": "success", "num_turns": 1, "total_cost_usd": 0.1}), 422_000.0);
@@ -4841,6 +5606,132 @@ mod tests {
         assert_eq!(s.cache_misses(), 1);
     }
 
+    /// The own loop: from when on its cache has probably expired, and why a call read next to nothing from it (the user,
+    /// 2026-12-30: a /compact 4 h 22 min after the last step read 0 of 243k, and it looked like a fault).
+    #[test]
+    fn the_own_loops_cold_cache_is_said_and_explained() {
+        const H: f64 = 3_600_000.0;
+        let price = Some((0.302, 0.0152, 1.511));
+        let ev = |e: Value| json!({"type": "stream_event", "event": e});
+        let call = |s: &mut Session, role: Option<&str>, sent: u64, read: u64| {
+            let t = s.now_ms;
+            s.apply(&ev(json!({"type": "message_start", "tazuna_request_start": true, "tazuna_role": role})), t + 100.0);
+            s.apply(&ev(json!({"type": "message_delta", "tazuna_role": role, "tazuna_cost": 0.01, "usage": {"input_tokens": sent - read, "cache_read_input_tokens": read, "output_tokens": 50}})), t + 2_000.0);
+        };
+        let new = || { let mut s = Session::new("", "high"); (s.model, s.provider, s.price_m) = ("gpt-6.3-astra".into(), Some("Mortera".into()), price); s };
+        let ago = |s: &mut Session, ms: f64| { let l = s.last_step.as_mut().unwrap(); l.at = l.at.map(|a| a - ms); };
+        let why = |s: &Session| s.call_bill.last().unwrap().lost.map(|l| (l.why, l.all));
+        let mut s = new();
+        assert!(s.own_cache().is_none() && s.view()["own_cache"].is_null(), "no call yet");
+        call(&mut s, None, 120_000, 0);
+        assert_eq!(why(&s), None, "the first call has nothing to read back");
+        call(&mut s, None, 243_300, 119_000);
+        assert_eq!(why(&s), None);
+        // the hint: an hour after the last step, with the whole context at the input price
+        let v = s.view()["own_cache"].clone();
+        assert!((v["cold_from"].as_f64().unwrap() - wall_ms() - H).abs() < 5_000.0 && v["tokens"] == 243_300 && (v["usd"].as_f64().unwrap() - 0.0735).abs() < 0.0001, "{v}");
+        assert_eq!(s.cold_now(s.now_ms), None, "still there, as far as anyone knows");
+        ago(&mut s, 4.0 * H + 22.0 * 60_000.0);
+        assert_eq!(s.cold_now(s.now_ms), Some(Cold { tokens: 243_300, guess: true, usd: Some(243_300.0 / 1e6 * 0.302) }));
+        // the case itself: the summary call sends all of it again
+        let mut old = vec![];
+        s.calls_changed(&mut old);
+        call(&mut s, Some("compaction"), 243_300, 0);
+        let l = s.call_bill.last().unwrap().lost.unwrap();
+        assert_eq!((l.why, l.all, l.said().as_str()), (LostWhy::Pause, true, "nothing cached: 4 h 22 min since the last step, too long for the provider's cache"));
+        let row = s.view()["calls"][2].clone();
+        assert!(row["role"] == "Compaction" && row["lost"]["why"] == "pause" && (row["lost"]["idle_ms"].as_f64().unwrap() - 15_720_000.0).abs() < 5_000.0, "{row}");
+        assert!(s.view()["calls"][1].get("lost").is_none());
+        // compacted: what comes next is another context, small or not
+        s.apply(&json!({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"post_tokens": 70_000}}), s.now_ms);
+        assert!(s.own_cache().is_none(), "the summary was never sent");
+        call(&mut s, None, 72_000, 0);
+        assert_eq!(why(&s), None, "after a compaction");
+        // gone all the same a moment later; a small part of it left after three quarters of an hour
+        call(&mut s, None, 74_000, 0);
+        assert_eq!(why(&s), Some((LostWhy::Gone, true)));
+        assert!(s.call_bill.last().unwrap().lost.unwrap().said().starts_with("nothing cached: the provider no longer had it, "));
+        ago(&mut s, 45.0 * 60_000.0);
+        call(&mut s, None, 76_000, 9_000);
+        assert_eq!(why(&s), Some((LostWhy::Pause, false)));
+        assert_eq!(s.call_bill.last().unwrap().lost.unwrap().said(), "little cached: 45 min since the last step, too long for the provider's cache");
+        // a stopped call went out too: its provider has the conversation again
+        ago(&mut s, 2.0 * H);
+        s.apply(&ev(json!({"type": "message_start", "tazuna_request_start": true})), s.now_ms);
+        assert!(s.cold_now(s.now_ms).is_none(), "a call in flight");
+        s.apply(&json!({"type": "result", "subtype": "error_during_execution", "total_cost_usd": 0.0}), s.now_ms + 10.0);
+        assert!(s.own_cache().is_some() && s.cold_now(s.now_ms).is_none(), "a stopped one");
+        // a subagent's call is a conversation of its own
+        let was = s.last_step.as_ref().unwrap().sent;
+        call(&mut s, Some("subagent"), 90_000, 0);
+        assert_eq!((why(&s), s.last_step.as_ref().unwrap().sent), (None, was));
+        // another model, then another provider for it: nothing known until its first step, and that one says why it paid
+        s.apply(&json!({"type": "harness_switch", "model": "deepseek-v4.1-flash", "effort": "high", "provider": "Mortera", "text": "now DeepSeek"}), s.now_ms);
+        s.price_m = price;
+        assert!(s.own_cache().is_none(), "another model's cache");
+        call(&mut s, None, 80_000, 0);
+        assert_eq!(why(&s), Some((LostWhy::Model, true)));
+        s.apply(&json!({"type": "system", "subtype": "route_switch", "message": "to B", "price_per_m": [0.3, 0.02, 1.0], "provider": "SubRouter"}), s.now_ms);
+        assert!(s.own_cache().is_none());
+        call(&mut s, None, 82_000, 0);
+        assert_eq!(why(&s), Some((LostWhy::Provider, true)));
+        // a provider that never gave anything back has lost nothing
+        call(&mut s, None, 84_000, 0);
+        assert_eq!(why(&s), None);
+        // cleared: gone by intent
+        s.apply(&json!({"type": "harness_user", "text": "/clear"}), s.now_ms);
+        s.apply(&json!({"type": "result", "subtype": "success", "num_turns": 0, "result": "", "total_cost_usd": 0.0}), s.now_ms);
+        assert!(s.own_cache().is_none());
+        // on a plan: no price; too small, free, a cached token at the full price, no price at all, Claude: nothing to say
+        let mut p = new();
+        p.plan_route = true;
+        call(&mut p, None, 60_000, 0);
+        assert!(p.own_cache().is_some_and(|c| c.1 == 60_000 && c.2.is_none()));
+        for (sent, price, model) in [(49_000, price, "gpt-6.3-astra"), (90_000, Some((0.0, 0.0, 0.0)), "gpt-6.3-astra"), (90_000, Some((0.3, 0.3, 1.0)), "gpt-6.3-astra"), (90_000, None, "gpt-6.3-astra"), (90_000, None, "claude-opus-5-6")] {
+            let mut s = new();
+            (s.price_m, s.model) = (price, model.into());
+            call(&mut s, None, sent, sent / 2);
+            assert!(s.own_cache().is_none(), "{sent} {price:?} {model}");
+            ago(&mut s, 5.0 * H);
+            call(&mut s, None, sent, 0);
+            assert!(why(&s).is_none() && s.view()["own_cache"].is_null(), "{sent} {price:?} {model}");
+        }
+    }
+
+    /// Read back from its recordings, a pause is the wall clock's: the time between two of them, a night's sleep in one.
+    #[test]
+    fn a_pause_between_recordings_is_the_wall_clocks() {
+        let mut s = Session::new("", "high");
+        (s.model, s.provider, s.price_m, s.replaying) = ("gpt-6.3-astra".into(), Some("Mortera".into()), Some((0.3, 0.015, 1.5)), true);
+        let ev = |e: Value| json!({"type": "stream_event", "event": e});
+        let mut call = |base: Option<f64>, t: f64, read: u64| {
+            s.replay_base = base;
+            s.apply(&ev(json!({"type": "message_start", "tazuna_request_start": true})), t);
+            s.apply(&ev(json!({"type": "message_delta", "usage": {"input_tokens": 100_000 - read, "cache_read_input_tokens": read, "output_tokens": 50}})), t + 5_000.0);
+            (s.call_bill.last().unwrap().lost, s.own_cache().map(|c| c.0))
+        };
+        assert_eq!(call(Some(1_798_000_000_000.0), 1_000.0, 50_000), (None, Some(1_798_003_606_000.0)));
+        // the next process, two hours after that step's end; then one that says no time
+        let (l, from) = call(Some(1_798_007_205_000.0), 1_000.0, 0);
+        assert_eq!((l.unwrap().why, l.unwrap().idle_ms, from), (LostWhy::Pause, Some(7_200_000.0), Some(1_798_010_811_000.0)));
+        let (l, from) = call(None, 20_000.0, 0);
+        assert_eq!((l.unwrap().said().as_str(), from), ("nothing cached: the provider no longer had it", None));
+        // cut off in the middle of a call: from when that was sent, not from when the next process finds out
+        call(Some(1_798_020_000_000.0), 1_000.0, 90_000);
+        s.apply(&ev(json!({"type": "message_start", "tazuna_request_start": true})), 60_000.0);
+        s.replaying = false;
+        s.apply(&json!({"type": "harness_process_end"}), 70_000.0);
+        assert_eq!(s.own_cache().map(|c| c.0), Some(1_798_020_060_000.0 + OWN_CACHE_MS));
+        assert!(s.cold_now(70_000.0).is_some_and(|c| c.tokens == 100_000), "long ago");
+    }
+
+    #[test]
+    fn a_pause_in_words() {
+        for (secs, want) in [(0.2, "1 s"), (12.4, "12 s"), (59.4, "59 s"), (59.6, "1 min"), (2_520.0, "42 min"), (3_590.0, "1 h"), (15_720.0, "4 h 22 min"), (90_000.0, "25 h"), (259_200.0, "3 days")] {
+            assert_eq!(pause_str(secs), want, "{secs}");
+        }
+    }
+
     /// Claude's row for a step stands from its first word on; the step itself runs from its whole input.
     #[test]
     fn a_steps_time_leaves_out_the_models_writing() {
@@ -4911,7 +5802,8 @@ mod tests {
         assert!(s.estimated && (s.split_cost().1 - (2.0 * 4.0 + 8067.0 * 6.0 + 13295.0 * 0.4 + 4.0 * 20.0) / 1e6).abs() < 1e-9, "{:?}", s.split_cost());
         assert_eq!(crate::ui::cost_str(&s), "≈$0.05 on Claude plan");
         // the last plan reading of an earlier session, a window past its reset counting from 0
-        let dir = std::env::temp_dir().join(format!("tazuna-limits-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("tazuna-limits-{}", std::process::id()));
+        let dir = base.join("sessions");
         std::fs::create_dir_all(&dir).unwrap();
         let now = unix_now();
         let ev = |h5: f64, reset: u64| json!({"t": 5000, "e": {"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {
@@ -4921,7 +5813,21 @@ mod tests {
         std::fs::write(dir.join(format!("{}-c-3.jsonl", now - 60)), "{}\n").unwrap();
         let (h5, d7, at, _) = last_limits(&dir).unwrap();
         assert_eq!((h5, (d7 * 10.0).round(), at), (0.0, 140.0, now - 600 + 5), "the newest reading; its 5-hour window has reset");
-        std::fs::remove_dir_all(&dir).ok();
+        // the next look reads only what was written to since: the older one is gone, and still known; a conversation that goes on
+        // in an old file has a newer reading; a line cut off is not the last word
+        let old = |f: &str| std::fs::File::options().write(true).open(dir.join(f)).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60)).unwrap();
+        std::fs::write(dir.join(format!("{}-b-2.jsonl", now - 600)), "{}\n").unwrap();
+        for (age, name) in [(7200, "a-1"), (600, "b-2"), (60, "c-3")] {
+            old(&format!("{}-{name}.jsonl", now - age));
+        }
+        assert_eq!(last_limits(&dir).unwrap().2, now - 600 + 5);
+        let later = ev(0.4, now + 99).replace(r#""t":5000"#, r#""t":7190000"#); // (by its name: the time now may have a 5000 in it)
+        std::fs::write(dir.join(format!("{}-a-1.jsonl", now - 7200)), format!("{later}\n{}", &later[..later.len() / 2])).unwrap();
+        let (h5, _, at, reset) = last_limits(&dir).unwrap();
+        assert_eq!((h5, at, reset), (40.0, now - 10, Some(now + 99)));
+        std::fs::write(base.join("plan-reading.json"), "{\"looked").unwrap();
+        assert_eq!(last_limits(&dir).unwrap().2, now - 10, "a damaged note costs a look");
+        std::fs::remove_dir_all(&base).ok();
     }
 
     #[test]
@@ -5124,7 +6030,7 @@ mod tests {
     #[test]
     fn a_turns_changes_and_their_undo_come_back_with_the_recording() {
         let events = [json!({"type": "harness_user", "text": "change it"}), json!({"type": "result", "subtype": "success", "result": "done", "total_cost_usd": 0}),
-            Change::event("t0", "t1", &[crate::turns::File { path: "NOTES.md".into(), added: Some(3), removed: Some(0), status: 'A', shared: false }]),
+            Change::event("t0", "t1", &[crate::turns::File { path: "NOTES.md".into(), added: Some(3), removed: Some(0), status: 'A', ..Default::default() }]),
             json!({"type": "harness_undone", "after": "t1"})];
         let mut s = Session::new("", "high");
         for e in &events {
@@ -5191,6 +6097,26 @@ mod tests {
         s.apply(&json!({"type": "harness_permission_done", "tool": "Bash", "allow": true, "mode": "default"}), 190_000.0);
         let Some(Block::Tool(t)) = s.blocks.iter().rev().find(|b| matches!(b, Block::Tool(x) if x.id == "t1")) else { panic!() };
         assert_eq!(t.started_ms, 10_000.0);
+    }
+
+    /// The window counted a running step from when it drew it: 40 minutes were 1 s again once the conversation was left and
+    /// opened (the user, 2027-01-01).
+    #[test]
+    fn a_running_step_says_since_when() {
+        let mut s = Session::new("", "high");
+        s.epoch_ms = 1_000_000.0;
+        s.apply(&json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "c1", "name": "bash", "input": {"command": "ls -la"}}]}}), 1000.0);
+        assert_eq!(s.view()["blocks"][0]["since"], 1_001_000);
+        s.apply(&json!({"type": "harness_permission", "tool": "bash", "input": {"command": "ls -la"}}), 1010.0);
+        s.apply(&json!({"type": "harness_permission_done", "tool": "bash", "allow": true, "mode": "default"}), 8000.0);
+        assert_eq!(s.view()["blocks"][0]["since"], 1_008_000, "from the user's answer");
+        // (a terminal that opens it from another computer only now)
+        let mut there = Session::new("", "");
+        there.take_view(&s.view(), &[], &mut Default::default(), 5000.0);
+        let Block::Tool(t) = &there.blocks[0] else { panic!() };
+        assert!((there.epoch_ms + t.started_ms - 1_008_000.0).abs() < 1.0, "{}", t.started_ms);
+        s.apply(&json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "c1", "content": "ok"}]}}), 8700.0);
+        assert!(s.view()["blocks"][0].get("since").is_none(), "done: its `secs`");
     }
 
     #[test]
@@ -5439,6 +6365,25 @@ mod tests {
         let v = c.view();
         let done = v["blocks"].as_array().unwrap().last().unwrap();
         assert_eq!((&done["plan"], &done["price_m"], v["calls"][0].get("model")), (&json!(true), &Value::Null, None));
+    }
+
+    /// While a turn runs its cost is an estimate, at the prices of the model that runs: a Haiku turn read $0.64 at Opus's
+    /// rates and $0.02 when it ended (2026-12-29).
+    #[test]
+    fn a_running_turn_costs_what_its_own_model_does() {
+        use serde_json::json;
+        let running = |model: &str| {
+            let mut s = Session::new("", "");
+            s.apply(&json!({"type": "system", "subtype": "init", "model": model}), 0.0);
+            s.apply(&json!({"type": "stream_event", "event": {"type": "message_delta", "usage": {"input_tokens": 10, "cache_creation_input_tokens": 8000, "cache_read_input_tokens": 20_000, "output_tokens": 1000}}}), 1.0);
+            s.cost()
+        };
+        let at = |i: f64, read: f64, out: f64| (10.0 * i + 8000.0 * i * 1.5 + 20_000.0 * read + 1000.0 * out) / 1e6;
+        for (model, want) in [("claude-opus-5-6", at(4.0, 0.2, 20.0)), ("claude-sonnet-5-6", at(2.0, 0.1, 10.0)), ("claude-haiku-5-5", at(0.1, 0.01, 0.5)), ("claude-fable-5-2", at(8.0, 0.2, 40.0))] {
+            assert!((running(model) - want).abs() < 1e-9, "{model}: {} instead of {want}", running(model));
+        }
+        let unknown = Usage { input: 10, cache_write: 8000, cache_read: 20_000, output: 1000 }.estimate();
+        assert!((running("claude-unknown-9") - unknown).abs() < 1e-9, "a model without a price here: the rough figure as before");
     }
 
     #[test]
@@ -5718,6 +6663,121 @@ mod tests {
         assert!((own[1] - 0.02).abs() < 1e-9 && (own[2] - 0.3).abs() < 1e-9 && (s.cost() - 1.32).abs() < 1e-9, "{own:?} {}", s.cost());
     }
 
+    /// Pictures made on the way (make.rs): a card on the call that asked for them, one of the user's own without a reply, and what
+    /// they cost in the conversation's sum, but in no reply's that did not ask for them.
+    #[test]
+    fn made_pictures_stand_on_their_call_and_the_users_own_are_no_reply() {
+        let file = |n: u64| json!({"path": format!("/m/{n}.png")});
+        let card = |id: &str, call: &str, state: &str, files: Vec<Value>, own: bool| json!({"id": id, "call": call, "title": "T", "by": "M", "via": "X", "state": state, "want": 2, "takes": [{"said": "First", "files": files, "cost": 0.02}], "own": own});
+        let made = |s: &Session| s.view()["blocks"].as_array().unwrap().iter().filter(|b| b["kind"] == "tool").map(|b| b["made"].clone()).collect::<Vec<_>>();
+        let mut s = Session::new("", "medium");
+        s.apply(&json!({"type": "system", "subtype": "init", "model": "claude-opus-5-5"}), 0.0);
+        s.apply(&json!({"type": "harness_user", "text": "two logos"}), 1.0);
+        let call = |id: &str, p: &str| json!({"type": "tool_use", "id": id, "name": crate::make::TOOL, "input": {"prompt": p}});
+        s.apply(&json!({"type": "assistant", "message": {"content": [call("t1", "a fox"), call("t2", "an owl")]}}), 2.0);
+        // each on the call with its words, whichever came first
+        s.apply(&json!({"type": "harness_made", "made": card("m2", "an owl", "making", vec![], false)}), 3.0);
+        s.apply(&json!({"type": "harness_made", "made": card("m1", "a fox", "making", vec![], false)}), 3.0);
+        s.apply(&json!({"type": "harness_made", "made": card("m2", "an owl", "done", vec![file(1)], false)}), 4.0);
+        let m = made(&s);
+        assert!(m[0]["id"] == "m1" && m[0]["state"] == "making" && m[1]["id"] == "m2" && m[1]["state"] == "done", "{m:?}");
+        // one that is not here (another conversation's, come late) is not put on what happens to be open
+        s.apply(&json!({"type": "harness_made", "made": card("m9", "x", "done", vec![file(9)], false)}), 4.0);
+        s.apply(&json!({"type": "harness_made", "made": card("m8", "x", "making", vec![], true)}), 4.0);
+        assert_eq!(s.made.len(), 2);
+        s.apply(&json!({"type": "harness_heard", "cost": 0.02, "model": "m", "via": "X"}), 5.0);
+        for id in ["t1", "t2"] { s.apply(&json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": id, "content": "ok"}]}}), 6.0); }
+        s.apply(&json!({"type": "result", "subtype": "success", "total_cost_usd": 0.1}), 7.0);
+        // the user's own: its words, its card, an end that is no reply's
+        s.apply(&json!({"type": "harness_make", "text": "/image a cat", "made": card("made-7", "a cat", "making", vec![], true)}), 8.0);
+        let v = s.view();
+        let b = &v["blocks"].as_array().unwrap()[v["blocks"].as_array().unwrap().len() - 3..];
+        assert!(b[0]["kind"] == "prompt" && b[0]["text"] == "/image a cat" && b[1]["id"] == "made-7" && b[1]["running"] == false && b[1]["made"]["state"] == "making" && b[2]["kind"] == "done" && b[2]["made"] == true, "{b:?}");
+        // a reply runs meanwhile; what the pictures cost is not its own
+        s.apply(&json!({"type": "harness_user", "text": "go on"}), 9.0);
+        s.apply(&json!({"type": "harness_made", "made": card("made-7", "a cat", "done", vec![file(2), file(3)], true)}), 10.0);
+        s.apply(&json!({"type": "harness_heard", "cost": 0.5, "model": "m", "via": "X", "own": true}), 10.0);
+        s.apply(&json!({"type": "result", "subtype": "success", "total_cost_usd": 0.3}), 11.0);
+        let d: Vec<Value> = s.view()["blocks"].as_array().unwrap().iter().filter(|b| b["kind"] == "done").cloned().collect();
+        let own: Vec<f64> = d.iter().map(|b| (b["run_cost"].as_f64().unwrap_or(0.0) * 100.0).round() / 100.0).collect();
+        assert!(own == [0.12, 0.0, 0.2] && (s.cost() - 0.82).abs() < 1e-9 && d[2].get("heard").is_none(), "{own:?} {}", s.cost());
+        assert!(matches!(s.blocks.iter().find(|b| matches!(b, Block::Tool(t) if t.id == "made-7")), Some(Block::Tool(t)) if t.result.as_deref() == Some("/m/2.png\n/m/3.png\n$0.02 by M through X")), "for the terminal, which draws none");
+        // only what changed goes to the window, a card far up too
+        s.view_since(&mut vec![]);
+        s.apply(&json!({"type": "harness_made", "made": card("m1", "a fox", "done", vec![file(4)], false)}), 12.0);
+        let (from, v) = s.view_since(&mut vec![]);
+        assert!(from <= 1 && v["blocks"].to_string().contains("/m/4.png"), "{from}");
+        // as another tazuna gets it, and opened again after it was closed in the middle
+        let mut there = Session::new("", "medium");
+        let mut came = back::Came::default();
+        there.take_view(&s.view(), &[], &mut came, 12.0);
+        there.take_view(&s.view(), &[], &mut came, 13.0);
+        assert_eq!((made(&there), there.made.len()), (made(&s), 3));
+        assert_eq!(there.blocks.iter().filter(|b| matches!(b, Block::Done(d) if d.made)).count(), 1);
+        s.apply(&json!({"type": "harness_make", "text": "/image a dog", "made": card("made-8", "a dog", "making", vec![], true)}), 13.0);
+        s.replayed(14.0, None);
+        assert!(made(&s)[3]["state"] == "failed" && made(&s)[3]["why"] == "tazuna was closed before it came." && made(&s)[1]["state"] == "done");
+        // a subagent's call is not on this screen: its card stands on the call it works in
+        s.apply(&json!({"type": "harness_user", "text": "ask someone"}), 15.0);
+        s.apply(&json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "a1", "name": "Agent", "input": {}}]}}), 16.0);
+        s.apply(&json!({"type": "harness_made", "made": card("m5", "y", "making", vec![], false)}), 17.0);
+        assert_eq!(s.made.last().unwrap().0, "a1");
+    }
+
+    /// A `/build`: the plan with who works on each step, and what helpers on other models cost: in the turn's sum and the
+    /// chat's, split by who is paid.
+    #[test]
+    fn a_plan_names_its_helpers_and_their_cost_is_in_the_sums() {
+        let mut s = Session::new("", "high");
+        let mut t = 0.0;
+        let mut on = |s: &mut Session, e: Value| { t += 1000.0; s.apply(&e, t) };
+        let plan = |st: [&str; 2]| json!({"type": "harness_plan", "steps": [{"text": "the base", "status": st[0]}, {"text": "tests", "status": st[1]}]});
+        let sub = |id: &str, title: &str| json!({"type": "system", "subtype": "task_started", "task_type": "local_agent", "task_id": id, "tool_use_id": id, "description": title, "subagent_type": "worker"});
+        on(&mut s, json!({"type": "system", "subtype": "init", "model": "claude-opus-5-6"}));
+        on(&mut s, json!({"type": "harness_user", "text": "/build it"}));
+        assert_eq!(s.view()["planning"], false, "a command of the project's own by that name has no plan");
+        on(&mut s, json!({"type": "harness_team", "on": true}));
+        assert_eq!(s.view()["planning"], true, "it reads first");
+        on(&mut s, plan(["doing", "todo"]));
+        assert_eq!(s.view()["planning"], false);
+        on(&mut s, sub("helper-1", "2: tests"));
+        on(&mut s, plan(["done", "doing"]));
+        let v = s.view();
+        assert_eq!(v["plan"], json!([{"text": "the base", "status": "done", "by": null, "secs": 2.0}, {"text": "tests", "status": "doing", "by": "helper-1", "secs": null}]));
+        for (via, cost, on_plan) in [("SubRouter", json!(0.02), false), ("SubRouter", json!(0.03), false), ("Claude", json!(0.5), true), ("Mortera", json!(0), false), ("Mortera", json!(null), false)] {
+            on(&mut s, json!({"type": "harness_helped", "cost": cost, "plan": on_plan, "model": "m", "via": via, "id": "helper-1"}));
+        }
+        on(&mut s, json!({"type": "result", "subtype": "success", "total_cost_usd": 2.0}));
+        let (paid, plan_part) = s.split_cost();
+        assert!((s.cost() - 2.55).abs() < 1e-9 && (paid - 0.05).abs() < 1e-9 && (plan_part - 2.5).abs() < 1e-9, "{} {paid} {plan_part}", s.cost());
+        let d = dones(&s.view())[0].1.clone();
+        assert!((d["run_cost"].as_f64().unwrap() - 2.55).abs() < 1e-9);
+        assert_eq!(d["helped"], json!([["SubRouter", 0.05, false], ["Claude", 0.5, true]]), "a free one is not named");
+        // one that says it after the turn's end (it was stopped): still that turn's, and not the next one's
+        on(&mut s, json!({"type": "harness_helped", "cost": 0.1, "plan": false, "model": "m", "via": "SubRouter", "id": "helper-1"}));
+        let d = dones(&s.view())[0].1.clone();
+        assert!((d["run_cost"].as_f64().unwrap() - 2.65).abs() < 1e-9 && (d["helped"][0][1].as_f64().unwrap() - 0.15).abs() < 1e-9 && (s.cost() - 2.65).abs() < 1e-9, "{d}");
+        // the next message: its receipt starts anew; an unfinished plan stays, a finished one goes
+        on(&mut s, json!({"type": "harness_user", "text": "go on"}));
+        assert!(s.plan.len() == 2 && !s.planning());
+        on(&mut s, plan(["done", "done"]));
+        on(&mut s, json!({"type": "result", "subtype": "success", "total_cost_usd": 2.1}));
+        let next = dones(&s.view())[1].1.clone();
+        assert!(next["helped"].as_array().is_none_or(Vec::is_empty) && (next["run_cost"].as_f64().unwrap() - 0.1).abs() < 1e-9 && (s.cost() - 2.75).abs() < 1e-9, "{next}");
+        on(&mut s, json!({"type": "harness_user", "text": "/build more"}));
+        assert!(s.view()["plan"].as_array().unwrap().is_empty() && s.planning());
+        // a plan of its own: the first one's helper worked on another step two
+        on(&mut s, plan(["todo", "todo"]));
+        assert_eq!(s.view()["plan"][1]["by"], Value::Null);
+        s.truncate(0);
+        assert!(s.plan.is_empty(), "gone back to before it");
+        // one that ends without a plan (stopped, or a small job) waits for none
+        on(&mut s, json!({"type": "harness_user", "text": "/build a little"}));
+        assert!(s.planning());
+        on(&mut s, json!({"type": "result", "subtype": "success", "total_cost_usd": 2.2}));
+        assert!(!s.planning());
+    }
+
     #[test]
     fn a_background_subagents_later_calls_count_in_the_next_turn() {
         // a subagent that goes on after its turn ended: its count on the first turn is fixed there, the calls after count in
@@ -5759,6 +6819,48 @@ mod tests {
         assert_eq!(s.working_for(12_500.0), 0.0);
         s.apply(&json!({"type": "harness_held_start"}), 13_000.0);
         assert_eq!(s.working_for(14_000.0), 1_000.0);
+    }
+
+    /// A recording a model of its own provider listened to (hear.rs): in the answer's cost, the conversation's and what was
+    /// paid for, on a plan too, before the process says a figure and after.
+    #[test]
+    fn what_a_listener_cost_is_the_answers_too() {
+        let mut s = Session::new("claude-opus-5-5", "high");
+        let mut t = 0.0;
+        let mut on = |s: &mut Session, e: Value| { t += 1_000.0; s.apply(&e, t) };
+        let result = |c: f64| json!({"type": "result", "subtype": "success", "total_cost_usd": c, "duration_ms": 2_000});
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        let runs = |s: &Session| s.blocks.iter().filter_map(|b| if let Block::Done(d) = b { d.run_cost } else { None }).collect::<Vec<_>>();
+        for (n, c, want) in [(0.02, 0.10, 0.12), (0.005, 0.15, 0.055)] {
+            on(&mut s, json!({"type": "harness_user", "text": "how does it sound?"}));
+            on(&mut s, json!({"type": "harness_heard", "cost": n, "model": "m", "via": "X"}));
+            on(&mut s, result(c));
+            assert!(near(*runs(&s).last().unwrap(), want), "{:?}", runs(&s));
+        }
+        assert!(near(s.exact_cost.unwrap(), 0.175) && near(s.split_cost().0, 0.025), "{:?} {:?}", s.exact_cost, s.split_cost());
+        // each reply says its own, by who was paid, and one two were paid on says both
+        for (n, via) in [(0.001, "X"), (0.002, "Y"), (0.004, "X")] {
+            on(&mut s, json!({"type": "harness_heard", "cost": n, "model": "m", "via": via}));
+        }
+        on(&mut s, json!({"type": "harness_heard", "cost": null, "via": "Z"}));
+        on(&mut s, json!({"type": "harness_heard", "cost": 0.0, "via": "Z", "what": "see"}));
+        on(&mut s, result(0.15));
+        on(&mut s, result(0.15));
+        assert!(near(s.exact_cost.unwrap(), 0.182), "one that was free adds nothing: {:?}", s.exact_cost);
+        let v = s.view();
+        let heard: Vec<&Value> = v["blocks"].as_array().unwrap().iter().filter(|b| b["kind"] == "done").map(|b| &b["heard"]).collect();
+        assert_eq!(heard, [&json!([["X", 0.02]]), &json!([["X", 0.005]]), &json!([["X", 0.005], ["Y", 0.002]]), &json!(null)]);
+        // what it was for, where that was no listening
+        for (n, what) in [(0.001, "see"), (0.002, "see"), (0.004, "make")] { on(&mut s, json!({"type": "harness_heard", "cost": n, "model": "m", "via": "X", "what": what})); }
+        on(&mut s, result(0.15));
+        assert_eq!(s.view()["blocks"].as_array().unwrap().last().unwrap()["heard"], json!([["X", 0.003, "see"], ["X", 0.004, "make"]]));
+        let v = s.view();
+        // and in a conversation taken from its view (another computer's, one gone back in)
+        let (mut there, mut calls) = (Session::new("", ""), vec![]);
+        let (from, mut v2) = s.view_since(&mut calls);
+        v2["from"] = json!(from);
+        there.take_view(&v2, &[], &mut Default::default(), t);
+        assert_eq!(there.view()["blocks"], v["blocks"]);
     }
 
     /// SubRouter's account books a run's calls after it has ended (engine.rs): it says "at least" until its figure comes, and

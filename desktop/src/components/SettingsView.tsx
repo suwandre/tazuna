@@ -1,20 +1,23 @@
-import { Blocks, ChevronRight, ExternalLink, Info, KeyRound, LoaderCircle, Palette, RefreshCw, Search, Shield, SlidersHorizontal, Smartphone, X } from "lucide-react";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { Blocks, ChevronRight, ExternalLink, Info, KeyRound, LoaderCircle, Palette, RefreshCw, Search, Shield, SlidersHorizontal, Smartphone, X, Workflow } from "lucide-react";
+import { createContext, Fragment, useContext, useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { useDialog } from "../lib/dialog";
 import { checkUpdate, installUpdate, progressText, useUpdate } from "../lib/update";
 import { safeMode } from "../lib/plugins";
-import { HOTKEY, core, defaultHotkey, usageReq, type Allowance, type GalleryItem, type Hook, type Learned, type Mcp, type Provider, type Settings, type SignIn, type UsageMethod, type UsageSource } from "../lib/tazuna";
+import { HOTKEY, core, defaultHotkey, usageReq, type Allowance, type GalleryItem, type Hook, type Learned, type Mcp, type Models, type Provider, type Settings, type SignIn, type UsageMethod, type UsageSource } from "../lib/tazuna";
 import { asked0, askUsage, cap as capital, usageAnswer, usageExpire, usageState, type Asked } from "../lib/health";
 import { andList, matchesWords, onMac, usd } from "../lib/types";
 import { chordSaid } from "../lib/keys";
 import { dryRun, summary, widgets, type UserWidget } from "../lib/widgets";
-import { ACCENT, ACCENTS, LIVE, NUMBERS, PROSE, STATS, TEXT_SIZES, THEME, ZOOM, accentNow, look } from "../lib/chrome";
+import { ACCENT, ACCENTS, GROUND, GROUND_AS, GROUND_AT, SIDEBAR, LIVE, NUMBERS, PROSE, STATS, TEXT_SIZES, THEME, ZOOM, accentNow, groundAs, groundAt, groundNow, look, sidebarNow } from "../lib/chrome";
+import { GROUND_PICTURE, dropGround, groundPicture, keepGround } from "../lib/ground";
 import { Parts } from "./Sep";
 import { PhoneSettings } from "./PhoneSettings";
 import { SyncSettings } from "./SyncSettings";
 import { CopyMark, useCopy } from "./Copied";
 import { accentButton, Segmented, Swatches, dialogShell, quietButton, Switch } from "./Controls";
+import { JOBS_TAB, JobSettings, partsOf } from "./Jobs";
+import { SUBAGENTS, type TeamChange } from "./SubagentSettings";
 import { ClaudeButtons, ClaudeNote, useClaude } from "./Setup";
 import { ShortcutKeys } from "./ShortcutKeys";
 import { PICK_MODEL } from "./Composer";
@@ -41,6 +44,7 @@ const SETTINGS_TABS = [
   ["General", SlidersHorizontal],
   ["Appearance", Palette],
   ["Providers", KeyRound],
+  ["Models by job", Workflow],
   ["Phone", Smartphone],
   ["Sync", RefreshCw],
   ["Privacy & spend", Shield],
@@ -50,10 +54,11 @@ const SETTINGS_TABS = [
 
 /** Maps earlier 9-tab names kept in localStorage to the 6 consolidated sections. */
 function normalizeTab(raw: string | null): string {
-  switch (raw) {
+  switch (raw?.split("/")[0]) {
     case "General": case "Quick chat": case "After each turn": return "General";
     case "Appearance": return "Appearance";
     case "Providers": return "Providers";
+    case "Models by job": case "Subagents": return "Models by job";
     case "Privacy & spend": case "Privacy and routing": case "Paid API spend": return "Privacy & spend";
     case "Tools & plugins": case "Tools from MCP servers": case "Panels and plugins": return "Tools & plugins";
     case "About": return "About";
@@ -91,14 +96,16 @@ const dollars = (typed: string) => typed.trim().replace(/^\$\s*/, "").replace(/^
 const amountText = (n: number) => n.toLocaleString("en-US", { useGrouping: false, maximumFractionDigits: 20 });
 
 /** The settings the core keeps, each as one word: what was asked and what came back are compared by it. */
-type Kept = "route" | "data" | "compact" | "reasoning" | "recall" | "cap";
+type Kept = "route" | "data" | "compact" | "reasoning" | "recall" | "warm" | "pause" | "firecrawl" | "cap";
 const keptNow = (x: Settings): Record<Kept, string> => ({ route: x.route ? "on" : "off", data: x.data_any ? "any" : "trusted", compact: x.autocompact == null ? "default" : String(x.autocompact),
-  reasoning: x.reasoning_as_text === "off" ? "off" : "auto", recall: x.recall === false ? "off" : "on", cap: x.spend_cap == null ? "none" : String(x.spend_cap) });
+  reasoning: x.reasoning_as_text === "off" ? "off" : "auto", recall: x.recall === false ? "off" : "on", warm: x.keep_warm === false ? "off" : "on", pause: x.pause_at_limit ? "on" : "off", firecrawl: x.firecrawl === false ? "off" : "on", cap: x.spend_cap == null ? "none" : String(x.spend_cap) });
 
 /** What was typed and not saved when Settings closed: there again when it opens (a key never is). */
 const left: { cap?: string; hook?: { cwd: string; text: string }; server?: { name: string; target: string } } = {};
 
-export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdit, onRemove, onChanged, chat, onModelServers, onBack, running = 0 }: { onClose: () => void;
+export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdit, onRemove, onChanged, chat, onModelServers, onBack, running = 0, models, onModels }: { onClose: () => void;
+  /** the user's models, for the subagents' page, and to ask for them */
+  models?: Models | null; onModels?: () => void;
   /** Settings again, after it closed with something typed and not saved */
   onBack?: () => void;
   /** the conversations working now: a reload of the window stops them */
@@ -113,16 +120,33 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
   // Claude Code: the first of your providers, signed in or how to sign in (core C1; Settings had no row for it)
   const [claude, checkClaude, checkingClaude] = useClaude();
   const [tab, setTabNow] = useState(() => normalizeTab(localStorage.getItem(TAB)));
-  const setTab = (t: string) => { localStorage.setItem(TAB, t); setTabNow(t); };
+  const setTab = (t: string) => { localStorage.setItem(TAB, t); aim.current = null; setPart(SUBAGENTS); setTabNow(t); };
+  // the models' page has parts, named under it on the left: a click goes to one, and the one that is read is lit. It can be opened
+  // on one ("/subagents", the limit under a price: "Models by job/Cost and files")
+  const page = useRef<HTMLDivElement>(null), aim = useRef<string | null>(localStorage.getItem(TAB) === SUBAGENTS ? SUBAGENTS : localStorage.getItem(TAB)?.split("/")[1] ?? null), chosen = useRef(false), [part, setPart] = useState(aim.current ?? SUBAGENTS);
+  const toPart = (p: string, slow: boolean) => {
+    const el = page.current?.querySelector(`[data-part="${p}"]`); if (!el) return false;
+    chosen.current = true; setPart(p);
+    if (p === SUBAGENTS) page.current!.scrollTo({ top: 0, behavior: slow ? "smooth" : "auto" }); else el.scrollIntoView({ block: "start", behavior: slow ? "smooth" : "auto" });
+    return true;
+  };
+  useEffect(() => { if (tab === JOBS_TAB && aim.current && toPart(aim.current, false)) aim.current = null; });
+  // (a part near the page's end cannot come to its top: what was clicked stays lit until the page is moved by hand)
+  const lit = () => { const box = page.current; if (tab !== JOBS_TAB || chosen.current || !box) return; const top = box.getBoundingClientRect().top + 60, all = [...box.querySelectorAll<HTMLElement>("[data-part]")];
+    const now = box.scrollTop + box.clientHeight >= box.scrollHeight - 2 ? all[all.length - 1] : all.filter((e) => e.getBoundingClientRect().top <= top).pop() ?? all[0]; if (now) setPart(now.dataset.part!); };
+  const byHand = () => { chosen.current = false; };
   // how the window looks (lib/chrome.ts keeps and applies it)
-  const readLooks = () => ({ theme: localStorage.getItem(THEME) ?? "system", accent: accentNow(), zoom: localStorage.getItem(ZOOM) ?? "1", prose: localStorage.getItem(PROSE) ?? "serif",
+  const readLooks = () => ({ ground: groundNow(), groundAs: groundAs(), groundAt: groundAt(), sidebar: sidebarNow(), theme: localStorage.getItem(THEME) ?? "system", accent: accentNow(), zoom: localStorage.getItem(ZOOM) ?? "1", prose: localStorage.getItem(PROSE) ?? "serif",
     stats: localStorage.getItem(STATS) === "rows" ? "rows" : "tiles", numbers: localStorage.getItem(NUMBERS) ?? "under", live: localStorage.getItem(LIVE) === "off" ? "off" : "on" });
   const [looks, setLooks] = useState(readLooks);
   // changed here or by the keyboard (the theme, the text size)
   useEffect(() => { const on = () => setLooks(readLooks()); window.addEventListener("tz-looks", on); return () => window.removeEventListener("tz-looks", on); }, []);
-  // seven choices gone on one click: it can be taken back
+  // eight choices gone on one click: it can be taken back
+  const ownPicture = useRef<HTMLInputElement>(null), [picture, setPicture] = useState<string | null | undefined>();
+  useEffect(() => { if (tab !== "Appearance") return; const read = () => void groundPicture().then((p) => setPicture(p ?? null)); read(); window.addEventListener(GROUND_PICTURE, read); return () => window.removeEventListener(GROUND_PICTURE, read); }, [tab]);
+  const choosePicture = async (f?: File) => { if (!f) return; try { await keepGround(f); look(GROUND, "own"); } catch (e) { toast(e instanceof Error ? e.message : String(e), { kind: "error" }); } };
   const resetLooks = () => {
-    const keys = [ACCENT, ZOOM, PROSE, STATS, NUMBERS, LIVE, THEME], before = keys.map((k) => localStorage.getItem(k));
+    const keys = [ACCENT, ZOOM, PROSE, STATS, NUMBERS, LIVE, THEME, GROUND, GROUND_AS, GROUND_AT, SIDEBAR], before = keys.map((k) => localStorage.getItem(k));
     for (const key of keys) localStorage.removeItem(key);
     look(THEME, "system");
     if (before.some((v, i) => v != null && !(keys[i] === THEME && v === "system"))) toast("Appearance is back to the defaults", { key: "looks", action: { label: "Undo", run: () => {
@@ -174,9 +198,16 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
     setTimeout(() => { if (mine()) ended(name, ""); }, 6000);
   };
   const cameBack = (x: Settings) => {
+    if (teamAsked.current) { teamAsked.current = false; setTeamBad(x.unsaved ? why(x.unsaved) : null); }
     const now = keptNow(x);
     for (const name of Object.keys(waits.current) as Kept[]) if (waits.current[name] === now[name]) ended(name); else if (x.unsaved) ended(name, why(x.unsaved));
     setRefused((r) => Object.fromEntries(Object.entries(r).filter(([name]) => last.current[name as Kept] !== now[name as Kept])));
+  };
+  // the helpers' settings: several values in one, so the page shows its own change until the core's comes back
+  const [teamBad, setTeamBad] = useState<string | null>(null), teamAsked = useRef(false);
+  const changeTeam = (c: TeamChange) => {
+    teamAsked.current = true; setTeamBad(null);
+    core.setTeam(c).then(refresh, () => { teamAsked.current = false; setTeamBad("tazuna isn't running in this conversation"); });
   };
   const saving = (name: Kept) => waiting[name] != null && <LoaderCircle size={12} strokeWidth={2} className="animate-spin text-faint" aria-label="Saving" />;
   const notSaved = (name: Kept) => refused[name] != null && <span role="status" className="block break-words text-bad">Not saved{refused[name] && `: ${refused[name]}`}</span>;
@@ -301,6 +332,8 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
   subStateRef.current = { reading: !!reading, confirming: !!confirming, asking: !!dropping || reloading != null || askAny, keyFor };
   useEffect(() => {
     const off = core.onSettings((x) => { setSt(x); cameBack(x); });
+    // (one that is tried before it is picked says so as that begins, and how it went)
+    const jobs = core.onJobs((j) => setSt((s) => s && { ...s, jobs: j }));
     const offMcp = core.onMcp((m) => {
       setMcp(m.note && (addAsk.current || dropAsk.current) ? { ...m, note: `Not ${addAsk.current ? "added" : "removed"}: ${m.note}` } : m);
       // off the list, and back on it with its login (the conversation that took it off has them)
@@ -359,7 +392,9 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
     core.hook().catch(() => {});
     const esc = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (document.querySelector("[aria-labelledby=plan-welcome], [aria-label$=' key']:focus, [data-listens]")) return;
+      if (document.querySelector("[aria-labelledby=plan-welcome], [data-job-models][role=dialog], [aria-label$=' key']:focus, [data-listens]")) return;
+      // a menu or the model picker over the page closes alone
+      if (document.querySelector("[role=menu], [role=dialog][aria-label='Model and effort']")) return;
       // only out of one that is on screen: one left open on another page, or under the folded More providers, took the first
       // Escape and nothing one could see happened (review 55); a key typed there is said as Settings closes ("Not saved")
       const st_ = subStateRef.current, seen = (k: string) => !!document.querySelector(`[data-inner=${k}]`);
@@ -370,7 +405,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
       e.preventDefault(); e.stopPropagation(); close.current();
     };
     window.addEventListener("keydown", esc, true);
-    return () => { for (const o of [off, offMcp, offStatus, offHook, offGallery, offItem, offSign, offSources, offConsole, offExit]) o.then((f) => f()); window.removeEventListener("keydown", esc, true); };
+    return () => { for (const o of [off, jobs, offMcp, offStatus, offHook, offGallery, offItem, offSign, offSources, offConsole, offExit]) o.then((f) => f()); window.removeEventListener("keydown", esc, true); };
   }, []);
   // opened before the conversation's core runs (at a start), the ask is dropped: asked again each second until it answers,
   // as Setup does (it read "Loading…" for good; review 36). `slow`: no answer yet after 4 of them
@@ -506,14 +541,18 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
   return (
     <div onMouseDown={onClose} className="tz-fade fixed inset-0 z-30 grid place-items-center bg-scrim p-10">
       <div ref={dialog} role="dialog" aria-modal="true" aria-label="Settings" tabIndex={-1} onMouseDown={(e) => e.stopPropagation()} className={`${dialogShell(860)} h-[620px] flex-row!`}>
-        <nav aria-label="Settings" className="flex w-[196px] flex-none flex-col gap-0.5 border-r border-line-soft bg-sidebar px-2 pb-3 pt-2.5">
+        <nav aria-label="Settings" className="flex w-[196px] flex-none flex-col gap-0.5 overflow-y-auto border-r border-line-soft bg-sidebar px-2 pb-3 pt-2.5">
           <div className="px-2.5 pb-2.5 pt-px font-medium">Settings</div>
           {SETTINGS_TABS.map(([t, Icon]) => (
-            <button key={t} onClick={() => setTab(t)} aria-current={t === tab ? "page" : undefined}
+            <Fragment key={t}><button onClick={() => setTab(t)} aria-current={t === tab ? "page" : undefined}
               className={`flex items-center gap-2 rounded-md px-2.5 py-[6px] text-left text-[13px] ${t === tab ? "bg-selected font-medium text-ink" : "text-ink-2"}`}>
               <Icon size={14} strokeWidth={1.5} className={`flex-none ${t === tab ? "text-accent-ink" : "text-faint"}`} aria-hidden="true" />
               <span>{t}</span>
             </button>
+            {t === JOBS_TAB && tab === t && <div role="group" aria-label={`Parts of ${t}`} className="tz-fade mb-1 ml-[17px] flex flex-col border-l border-line-soft pl-[7px]">
+              {partsOf(st?.jobs).map((p) => <button key={p} onClick={() => toPart(p, !matchMedia("(prefers-reduced-motion: reduce)").matches)} aria-current={p === part ? "location" : undefined}
+                className={`rounded-md px-2 py-[4px] text-left text-[12.5px] hover:bg-hover ${p === part ? "font-medium text-ink" : "text-muted"}`}>{p}</button>)}</div>}
+            </Fragment>
           ))}
         </nav>
         <div className="flex min-w-0 flex-1 flex-col">
@@ -521,7 +560,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
           <span className="flex-1 font-medium">{tab}</span>
           <button onClick={onClose} title="Close (Esc)" aria-label="Close" className="grid size-6 place-items-center rounded text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
         </div>
-        <div key={tab} className="tz-tiles flex-1 overflow-auto bg-main px-6 pb-7 pt-5">
+        <div key={tab} ref={page} onScroll={lit} onWheel={byHand} onPointerDown={byHand} onKeyDown={byHand} className="tz-tiles flex-1 overflow-auto bg-main px-6 pb-7 pt-5">
           <TabCtx.Provider value={tab}>
           {tab === "Phone" && <PhoneSettings />}
           {tab === "Sync" && <SyncSettings />}
@@ -542,6 +581,28 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
             <Row title="Accent">
               <Swatches label="Accent" value={looks.accent} options={ACCENTS} onChange={(v) => look(ACCENT, v)} />
             </Row>
+            <Row title="Background">
+              <Segmented label="Background" value={looks.ground} options={[["dots", "Dots"], ["own", "Your picture"], ["plain", "Plain"], ["sheet", "Sheet"]]} onChange={(v) => { if (v === "own" && !picture) ownPicture.current?.click(); else look(GROUND, v); }} />
+              <input ref={ownPicture} type="file" accept="image/*" aria-label="A picture for the background" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; void choosePicture(f); }} />
+            </Row>
+            {looks.ground === "own" && <>
+              <Row title="Your picture">
+                <span className="flex items-center gap-2">
+                  {picture && <img src={picture} alt="The picture chosen" className="h-[30px] w-12 flex-none rounded-md object-cover" />}
+                  <button type="button" className={quietButton} onClick={() => ownPicture.current?.click()}>{picture ? "Change…" : "Choose…"}</button>
+                  {picture && <button type="button" className={quietButton} onClick={() => { look(GROUND, "dots"); void dropGround(); }}>Remove</button>}
+                </span>
+              </Row>
+              <Row title="Picture style">
+                <span className="flex items-center gap-2">
+                  <Segmented label="Picture style" value={looks.groundAs} options={[["dots", "In dots"], ["photo", "As it is"]]} onChange={(v) => look(GROUND_AS, v)} />
+                  <Segmented label="Strength" value={looks.groundAt} options={[["soft", "Soft"], ["medium", "Medium"], ["strong", "Strong"]]} onChange={(v) => look(GROUND_AT, v)} />
+                </span>
+              </Row>
+            </>}
+            {looks.ground !== "sheet" && <Row title="Sidebar">
+              <Segmented label="Sidebar" value={looks.sidebar} options={[["slim", "Slim"], ["full", "Full"]]} onChange={(v) => look(SIDEBAR, v)} />
+            </Row>}
             <Row title="Text size">
               <Segmented label="Text size" value={looks.zoom} options={TEXT_SIZES} onChange={(v) => look(ZOOM, v)} />
             </Row>
@@ -550,7 +611,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
             </Row>
             {/* the work panel's Stats: tiles, or rows on the desk (design review 14, S4 of mockups/v12.html) */}
             <Row title="Stats">
-              <Segmented label="Stats" value={looks.stats} options={[["tiles", "Tiles"], ["rows", "Rows"]]} onChange={(v) => look(STATS, v)} />
+              <Segmented label="Stats" value={looks.stats} options={[["tiles", groundNow() === "sheet" ? "Tiles" : "Charts"], ["rows", "Rows"]]} onChange={(v) => look(STATS, v)} />
             </Row>
             {/* the conversation's numbers: the composer's strip, or the status bar, or nowhere (design review 14, mockups/v13.html) */}
             <Row title="Conversation numbers">
@@ -565,6 +626,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
           {!st && tab !== "Appearance" && tab !== "About" && <div role="status" className="mb-6 text-[12.5px] text-faint">{!slow ? "Loading…"
             : "tazuna isn't answering in this conversation, so its settings can't be read. Send a message there to start it again, or open another conversation."}</div>}
           {st && <>
+            {tab === JOBS_TAB && <JobSettings jobs={st.jobs} team={st.team} models={models ?? null} onModels={onModels} onTeam={changeTeam} teamBad={teamBad} unsaved={st.jobs ? st.unsaved : null} onPick={(job, id) => void core.pickJob(job, id)} onAskFrom={(d) => void core.askFrom(d)} onClear={() => void core.clearMade()} onProviders={() => setTab("Providers")} />}
             {/* General: routing, agent behavior, global quick chat, and project after-turn hook */}
             <Section title="General" label="Behavior and routing">
               <Row title="Answer general questions as a chat" note={<>Inside a project, a question that is not about the code gets a chat answer. Off: everything you send goes to the agent.{notSaved("route")}</>}>
@@ -581,6 +643,14 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
                 <Segmented label="Auto-compact" value={waiting.compact ?? keptNow(st).compact}
                   options={[["default", "Default"], ...[...new Set([50, 70, 80, 90, ...(st.autocompact != null ? [st.autocompact] : [])])].sort((a, b) => a - b).map((p) => [String(p), `${p}%`] as const)]}
                   onChange={(v) => keep("compact", v, () => core.setAutocompact(v === "default" ? null : Number(v)))} />
+              </Row>}
+              {st.keep_warm !== undefined && <Row title="Keep Claude's cache warm" note={<>Leave a large conversation open and its cache lasts about 2½ hours instead of one, so coming back doesn't store it all again. Uses a little of your plan or API credit.{notSaved("warm")}</>}>
+                {saving("warm")}
+                <Switch label="Keep Claude's cache warm" on={(waiting.warm ?? keptNow(st).warm) === "on"} onChange={(on) => keep("warm", on ? "on" : "off", () => core.setKeepWarm(on))} />
+              </Row>}
+              {st.pause_at_limit !== undefined && <Row title="Pause Claude at 99% of the plan" note={<>Once 99% of your 5 hours or your week is used, Claude's chats wait between two steps and go on by themselves after the reset, while tazuna is open. Off, they run until the plan is used up, or into paid extra usage.{notSaved("pause")}</>}>
+                {saving("pause")}
+                <Switch label="Pause Claude at 99% of the plan" on={(waiting.pause ?? keptNow(st).pause) === "on"} onChange={(on) => keep("pause", on ? "on" : "off", () => core.setPauseAtLimit(on))} />
               </Row>}
               {st.reasoning_as_text !== undefined && <Row title="Send earlier reasoning back as text" note={<>Faster and cheaper; slightly less thorough.{notSaved("reasoning")}</>}>
                 {saving("reasoning")}
@@ -651,6 +721,12 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
               )}
             </Section>
 
+            {st.firecrawl !== undefined && <Section title="Privacy & spend" label="Web pages">
+              <Row title="Read blocked pages through Firecrawl" note={<>When a page blocks tazuna, needs a browser or is a PDF, Firecrawl reads it. It gets the page's address, never your code. It also searches when Exa's free limit is reached. Claude has its own way to the web.{notSaved("firecrawl")}</>}>
+                {saving("firecrawl")}
+                <Switch label="Read blocked pages through Firecrawl" on={(waiting.firecrawl ?? keptNow(st).firecrawl) === "on"} onChange={(on) => keep("firecrawl", on ? "on" : "off", () => core.setFirecrawl(on))} />
+              </Row>
+            </Section>}
             <Section title="Privacy & spend" label="Paid API spend" note="Models on a provider's API cost money; Claude on your plan does not.">
               <Row title="Cap per 24 hours" note={<>tazuna sends nothing to paid APIs once the last 24 hours reach it. Last 24 hours: <span className="font-medium tabular-nums text-ink">{usd(st.spent_24h ?? 0)}</span>. Empty: no cap.
                 {st.spend_cap != null && (st.spent_24h ?? 0) >= st.spend_cap && <span role="status" className="block text-warn">{st.spend_cap === 0 ? "At $0 no paid model runs." : "The cap is reached: paid models wait until older spending is 24 hours old, or you raise it."}</span>}{notSaved("cap")}</>}>
@@ -696,8 +772,8 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
             </Section>
           </>}
             {/* these two are the window's own: there without the core too (safe mode is for a window that is in trouble) */}
-            <Section title="Tools & plugins" label="Panels and plugins" note={<>A panel only shows the conversation's numbers. A plugin can change any part of the window and send the agent
-              messages, so enable only plugins you made or trust. <code>/create</code> in a conversation makes either.</>}>
+            <Section title="Tools & plugins" label="Panels and plugins" note={<>A panel only shows the conversation's numbers. A plugin can do whatever the window can: read conversations, send
+              messages, run commands. Enable only plugins you made or trust. <code>/create</code> in a conversation makes either.</>}>
               {items.length === 0 && <div className="px-4 py-2.5 text-[12.5px] text-faint">No panels or plugins yet.</div>}
               {items.map((w) => (
                 <Row key={w.id} title={w.title} note={<Parts className="block truncate" items={[w.kind === "panel" ? "Panel, sandboxed" : w.state === "enabled" ? "Plugin, on"
@@ -716,7 +792,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
                   {reading.w.imported && <div className="text-[12.5px] font-medium text-warn">It came from someone else (a shared file or the gallery). Enable it only if you
                     have read the code and trust where it came from.</div>}
                   <div className="mb-1.5 text-[12px] text-muted">{reading.would} A plugin can act differently later: the code below is what counts. It runs inside the
-                    window with tazuna's reach (it can send messages to the agent, which can act on your files).</div>
+                    window and can do whatever the window can: read your conversations, send messages, run commands and open files.</div>
                   <pre tabIndex={0} className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-md bg-field px-2.5 py-2 font-mono text-[11.5px] text-ink select-text">{reading.code}</pre>
                   <div className="mt-2 flex justify-end gap-2">
                     <button onClick={() => setReading(null)} className={quietButton}>Cancel</button>
@@ -810,12 +886,12 @@ function PlanWelcome({ onClose }: { onClose: () => void }) {
 }
 
 /** A part of the page: its heading, a line on what it is for, and its rows in one card, a line between each. */
-export function Section({ title, note, label, children }: { title: string; note?: React.ReactNode; label?: React.ReactNode; children: React.ReactNode }) {
+export function Section({ title, note, label, part, children }: { title: string; note?: React.ReactNode; label?: React.ReactNode; /** its name on the left, where a page has parts */ part?: string; children: React.ReactNode }) {
   // the part chosen on the left is the one on screen; its name is the page's heading
   if (useContext(TabCtx) !== title) return null;
   return (
     // a part may come in pieces, each under its own `label` (Providers: yours, then the rest)
-    <section className="mt-6 first:mt-0">
+    <section data-part={part} className="mt-6 scroll-mt-4 first:mt-0">
       {/* (its words stood over the heading they are about until review 55) */}
       {label && <div className={`text-[12.5px] font-medium text-ink-2 ${note ? "" : "mb-2"}`}>{label}</div>}
       {note && <p className="mb-2.5 mt-0.5 text-[12px] leading-relaxed text-muted">{note}</p>}

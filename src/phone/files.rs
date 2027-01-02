@@ -57,14 +57,53 @@ pub fn take(base: &Path, v: &Value, part: &[u8]) -> Result<Value> {
     Ok(json!({"path": whole}))
 }
 
-/// The largest picture that goes to a phone, as in the window, and how much of it at once.
+/// The largest picture that goes to a phone, as in the window, the largest sound (a minute and a half of an unpacked one, which
+/// is what a script writes), and how much of it at once.
 const PICTURE: u64 = 8 << 20;
+const SOUND: u64 = 16 << 20;
 const PIECE: u64 = 192 << 10;
 
 /// Whether an answer among `blocks` shows the picture `path`: a phone gets no other file, whatever it asks for.
 pub fn shows(blocks: &[Value], path: &str) -> bool {
     let (plain, held) = (format!("]({path}"), format!("](<{path}>"));
     path.len() > 2 && blocks.iter().any(|b| b["kind"] == "text" && b["text"].as_str().is_some_and(|t| t.contains(&held) || t.match_indices(&plain).any(|(i, m)| t[i + m.len()..].starts_with([')', ' ']))))
+}
+
+/// The same for another computer, whose window shows more of them as this one's does: what an answer only names in code marks,
+/// and what the user put beside a message.
+pub fn shows_all(blocks: &[Value], path: &str) -> bool {
+    let (named, address) = (format!("`{path}`"), format!("file://{}{path}", if path.starts_with('/') { "" } else { "/" }));
+    let beside = |t: &str| {
+        let mut t = t.trim_end();
+        while let Some((rest, p)) = super::host::last_file(t) {
+            if p == path {
+                return true;
+            }
+            t = rest.trim_end();
+        }
+        false
+    };
+    // (what a model made for this conversation stands on its card)
+    let made = |b: &Value| b["made"]["takes"].as_array().into_iter().flatten().flat_map(|t| t["files"].as_array().into_iter().flatten()).any(|f| f["path"] == path);
+    shows(blocks, path) || path.len() > 2 && (shows(blocks, &address) || blocks.iter().any(made) || blocks.iter().any(|b| match (b["kind"].as_str(), b["text"].as_str()) {
+        (Some("text"), Some(t)) => t.contains(&named),
+        (Some("prompt"), Some(t)) => beside(t),
+        _ => false,
+    }))
+}
+
+/// Whether a conversation shows file `path`: the user or the agent named it, or a step wrote or read it by that name. (Not
+/// what a command printed: a list of a folder names all of it.)
+pub fn names(blocks: &[Value], path: &str) -> bool {
+    fn has(v: &Value, path: &str) -> bool {
+        match v {
+            Value::String(t) => t.contains(path),
+            Value::Array(a) => a.iter().any(|v| has(v, path)),
+            Value::Object(o) => o.values().any(|v| has(v, path)),
+            _ => false,
+        }
+    }
+    path.len() > 4 && blocks.iter().any(|b| has(&b["text"], path) || has(&b["input"], path))
 }
 
 /// What kind of picture begins like this; an SVG says it by its name (it is shown as a picture, where nothing in it runs).
@@ -87,7 +126,7 @@ pub fn elsewhere(path: &str) -> bool {
 }
 
 /// `%20` and the like as what they stand for.
-fn unescaped(t: &str) -> String {
+pub fn unescaped(t: &str) -> String {
     let (b, mut out, mut i) = (t.as_bytes(), vec![], 0);
     while i < b.len() {
         let two = (b[i] == b'%').then(|| b.get(i + 1..i + 3)).flatten().and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok());
@@ -97,16 +136,17 @@ fn unescaped(t: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| t.into())
 }
 
-/// A piece of the picture an answer calls `path`, from byte `v["at"]`; what it is alone where it is larger than `v["most"]`
+/// A piece of the picture or sound (another computer's window plays it) an answer calls `path`, from byte `v["at"]`; what it is alone where it is larger than `v["most"]`
 /// (the phone may have it, or asks its user first). `cwd`: where the conversation works.
 pub fn picture(cwd: &Path, path: &str, v: &Value) -> Result<Value> {
     let plain = path.strip_prefix("file://").unwrap_or(path);
     let plain = if plain.as_bytes().get(2) == Some(&b':') && plain.starts_with('/') { &plain[1..] } else { plain };
     let there = [plain.to_string(), unescaped(plain)].into_iter().find_map(|p| {
-        if elsewhere(&p) {
+        let below = p.strip_prefix("~/");
+        if elsewhere(below.unwrap_or(&p)) {
             return None;
         }
-        let p = match p.strip_prefix("~/") { Some(rest) => platform::home()?.join(rest), None => cwd.join(p) };
+        let p = match below { Some(rest) => platform::home()?.join(rest), None => cwd.join(p) };
         p.is_file().then_some(p)
     }).context("There is no file there.")?;
     let (mut f, at) = (std::fs::File::open(&there)?, v["at"].as_u64().unwrap_or(0));
@@ -114,8 +154,9 @@ pub fn picture(cwd: &Path, path: &str, v: &Value) -> Result<Value> {
     let of = meta.len();
     let mut first = [0; 16];
     let n = f.read(&mut first)?;
-    let kind = kind(&first[..n], &there).context("This is no picture.")?;
-    ensure!(of <= PICTURE, "It is larger than {} MB.", PICTURE >> 20);
+    let heard = crate::sound::kind(&first[..n]).filter(|_| kind(&first[..n], &there).is_none());
+    let (kind, most) = heard.map(|k| (k.1, SOUND)).or_else(|| Some((kind(&first[..n], &there)?, PICTURE))).context("This is no picture.")?;
+    ensure!(of <= most, "It is larger than {} MB.", most >> 20);
     let when = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
     if v["most"].as_u64().is_some_and(|m| of > m) {
         return Ok(json!({"of": of, "type": kind, "when": when}));
@@ -161,6 +202,12 @@ mod tests {
         let blocks = [json!({"kind": "text", "text": "Before ![The page](a%20shot%20(2).png) and ![it](<a shot (2).png>), ![k](key.png \"t\")"}), json!({"kind": "prompt", "text": "![x](../secret.png)"})];
         for (path, yes) in [("a%20shot%20(2).png", true), ("a shot (2).png", true), ("key.png", true), ("../secret.png", false), ("a%20shot", false), ("shot (2).png", false), ("", false)] {
             assert_eq!(shows(&blocks, path), yes, "{path}");
+            assert_eq!(shows_all(&blocks, path), yes, "{path}");
+        }
+        // another computer's window has those too that an answer names, and those beside a message
+        let more = [json!({"kind": "text", "text": "Saved `out/chart.png`, see ![b](file:///tmp/b.png)."}), json!({"kind": "prompt", "text": "Not /tmp/c.png, these\n\n\"/tmp/d 1.png\" \"C:\\in\\e.png\""}), json!({"kind": "tool", "text": "`f.png`"}), json!({"kind": "tool", "made": {"title": "/tmp/t.png", "takes": [{"said": "First", "files": [{"path": "/m/fox-1.png"}]}]}})];
+        for (path, yes) in [("out/chart.png", true), ("/tmp/b.png", true), ("/tmp/d 1.png", true), ("C:\\in\\e.png", true), ("/m/fox-1.png", true), ("/tmp/t.png", false), ("fox-1.png", false), ("/tmp/c.png", false), ("f.png", false), ("chart.png", false), ("", false)] {
+            assert_eq!((shows(&more, path), shows_all(&more, path)), (false, yes), "{path}");
         }
         let get = |p: &str, v: Value| picture(&cwd, p, &v);
         let first = get("a%20shot%20(2).png", json!({})).unwrap();
@@ -173,6 +220,22 @@ mod tests {
         for (path, why) in [("key.png", "no picture"), ("big.png", "larger than 8 MB"), ("gone.png", "no file"), ("//server/share/a.png", "no file"), ("%2F%2Fserver/a.png", "no file"), ("/\\server\\a.png", "no file"), (".", "no file")] {
             assert!(get(path, json!({})).unwrap_err().to_string().contains(why), "{path}");
         }
+        std::fs::remove_dir_all(&cwd).unwrap();
+    }
+
+    #[test]
+    fn a_sound_an_answer_shows_goes_to_another_computer() {
+        let cwd = std::env::temp_dir().join(format!("tz-sounds-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cwd);
+        std::fs::create_dir_all(&cwd).unwrap();
+        let wav = |more: usize| [&b"RIFF\0\0\0\0WAVEfmt "[..], &vec![0; more]].concat();
+        for (name, bytes) in [("a.wav", wav(9)), ("long.wav", wav(9 << 20)), ("hour.wav", wav(17 << 20)), ("b.mp3", b"ID3\x04\0\0\0\0\0\0".to_vec()), ("key.mp3", b"-----BEGIN KEY-".to_vec())] { std::fs::write(cwd.join(name), bytes).unwrap(); }
+        let get = |p: &str| picture(&cwd, p, &json!({}));
+        for (path, kind) in [("a.wav", "audio/wav"), ("long.wav", "audio/wav"), ("b.mp3", "audio/mpeg")] { assert_eq!(get(path).unwrap()["type"], kind, "{path}"); }
+        for (path, why) in [("hour.wav", "larger than 16 MB"), ("key.mp3", "no picture")] { assert!(get(path).unwrap_err().to_string().contains(why), "{path}"); }
+        // only what an answer shows or links to, or names in code marks; not what a message or a step names
+        let blocks = [json!({"kind": "text", "text": "![The theme](out/a.wav), [the jump](<b c.mp3>) and `d.wav`, not e.wav"}), json!({"kind": "prompt", "text": "![x](f.wav)"}), json!({"kind": "tool", "text": "`g.wav`"})];
+        for (path, yes) in [("out/a.wav", true), ("b c.mp3", true), ("d.wav", true), ("a.wav", false), ("e.wav", false), ("f.wav", false), ("g.wav", false)] { assert_eq!(shows_all(&blocks, path), yes, "{path}"); }
         std::fs::remove_dir_all(&cwd).unwrap();
     }
 

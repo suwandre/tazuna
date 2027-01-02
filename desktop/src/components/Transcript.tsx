@@ -1,29 +1,36 @@
-import { ArrowDown, Check, ChevronRight, CircleAlert, FileText, GitFork, Info, LoaderCircle, MessageCircle, Minus, Pencil, RotateCcw, Square, SquareMousePointer, SquareTerminal, X } from "lucide-react";
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowDown, Check, ChevronRight, CircleAlert, CornerDownRight, FileText, GitFork, Info, LoaderCircle, MessageCircle, Minus, Pencil, RotateCcw, Square, SquareMousePointer, SquareTerminal, X } from "lucide-react";
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Slot } from "../lib/slots";
 import { CopyWords, useCopy } from "./Copied";
 import { sameRun, workSummary } from "../lib/worked";
 import { errorSaid, foldWorks, readableError, short } from "../lib/fromView";
 import { FindBar } from "./FindBar";
 import { Printed } from "./Printed";
-import { answerPics, elsewhere, Viewer, type Pic } from "./Pictures";
+import { answerPics, PicturesCtx, useNear, Viewer, type Pic } from "./Pictures";
+import { Sounds } from "./Sounds";
+import { elsewhere, SOUND } from "../lib/elsewhere";
+import { MarkdownPeekCtx } from "../lib/markdown";
+import { FarPagesCtx, OpenPage, PAGE } from "../lib/farpages";
 import { pickedOf } from "../lib/onpage";
-import { attachments, besidePrice, generated, IMAGE_FILE, pctText, tenths, unDot, usd, usdExact, type Change, type Checked, type Message, type Need, type ToolStep } from "../lib/types";
-import { AnswerSlip, dur, nearOf, priceSaid, refless, tok } from "./Receipt";
+import { attachments, besidePrice, generated, IMAGE_FILE, notesOf, pctText, tenths, unDot, usd, usdExact, type Change, type Checked, type Message, type Need, type ToolStep } from "../lib/types";
+import { AnswerSlip, asideOf, asideSaid, dur, nearOf, onPlanToo, ownOf, priceSaid, refless, tok } from "./Receipt";
 import { Parts, Sep, WrapParts } from "./Sep";
-import { exactly } from "../lib/health";
+import { exactly, goesOnAt } from "../lib/health";
+import { hours24 } from "../lib/clock";
 import { timeName } from "../lib/usage";
 import { listed } from "../lib/steps";
 import { plainButton, quietButton } from "./Controls";
+import { MadeCard } from "./Made";
 import { Mark } from "./Mark";
 import { Tokens } from "./Stats";
 import type { Live } from "../lib/live";
-import type { ModelChoice } from "../lib/tazuna";
+import type { ModelChoice, View } from "../lib/tazuna";
+import { ask, ChatsCtx, mayName, Named } from "../lib/chats";
 import { useFollow } from "../lib/follow";
 import { leaves } from "../lib/glide";
 
 function inlineCode(text: string) {
-  return text.split(/(`[^`]+`)/).map((part, i) => part.startsWith("`") ? <code key={i}>{part.slice(1, -1)}</code> : part);
+  return text.split(/(`[^`]+`)/).map((part, i) => part.startsWith("`") ? <code key={i}>{part.slice(1, -1)}</code> : mayName(part) ? <Named key={i} text={part} /> : part);
 }
 
 // one "thinking" from send to the first output (no "starting", then "waiting", then "thinking")
@@ -87,6 +94,8 @@ type Props = {
   waiting?: string | null; provider?: string;
   /** since when the running reply has had no word, while no answer has begun (epoch ms, the core's `quiet_since`) */
   quietSince?: number | null;
+  /** it waits for the plan's next window (the view's `paused`), and going on now all the same */
+  paused?: View["paused"]; onGoOn?: () => void;
 };
 
 const STATUS: Record<string, string> = { A: "added", D: "deleted", M: "changed" };
@@ -130,7 +139,7 @@ function ChangeCard({ change, checked, busy, onDiff, onUndo, onRedo, onReview }:
   const made = change.files.filter((f) => !generated(f.path)), side = change.files.filter((f) => generated(f.path));
   const [showSide, setShowSide] = useState(false);
   const listed = [...made, ...(showSide || !made.length ? side : [])];
-  const files = all ? listed : listed.slice(0, 6);
+  const files = all ? listed : listed.slice(0, 6), far = useContext(FarPagesCtx);
   return (
     <div className="mt-1 rounded-lg border border-line bg-card text-[12.5px]">
       {/* undone: its files go faint, not see-through (at 60% they read 2.5-3.4:1, review 29), and there is no diff to show, so
@@ -143,18 +152,22 @@ function ChangeCard({ change, checked, busy, onDiff, onUndo, onRedo, onReview }:
             <FileText size={14} strokeWidth={1.5} className="flex-none" /><span className="truncate">{f.path}</span>
             {f.status !== "M" && <span className="flex-none font-sans text-[11px] text-faint">{STATUS[f.status] ?? f.status}</span>}
           </span>
-          {f.shared && <span className="flex-none text-[11px] text-faint" title="Another conversation was at work in this folder and may have written it. Undo leaves it alone.">by this or another conversation</span>}
+          {f.big ? <span className="flex-none text-[11px] text-faint" title="It is over 10 MB and not in git, so tazuna keeps no copy of it. Undo leaves it alone.">big file, no undo</span>
+            : f.shared && <span className="flex-none text-[11px] text-faint" title="Another conversation was at work in this folder and may have written it. Undo leaves it alone.">by this or another conversation</span>}
           {/* undone, the counts are struck through and lose their colours: faded at 60% a green "+38" still read as applied
               (review 18) */}
-          {f.added == null ? <span className="text-[12px] text-faint">binary</span> : <>
+          {f.big ? null : f.added == null ? <span className="text-[12px] text-faint">binary</span> : <>
             {f.added > 0 && <span className={`text-[12px] font-medium tabular-nums ${gone ? "text-faint line-through" : "text-ok"}`}>+{f.added}</span>}
             {(f.removed ?? 0) > 0 && <span className={`text-[12px] font-medium tabular-nums ${gone ? "text-faint line-through" : "text-bad"}`}>−{f.removed}</span>}
           </>}
           </>;
         // (undone, it keeps its height: nothing under the card moves)
-        return gone || !onDiff ? <div key={f.path} className={`${row} ${gone ? "pr-[38px]" : ""}`}>{said}</div>
-          : <button key={f.path} onClick={() => onDiff(change.turn, f.path)} aria-label={`${f.path}: show what changed`} className={`group/file ${row} hover:bg-hover focus-visible:-outline-offset-2`}>{said}
-            <ChevronRight size={14} strokeWidth={1.5} aria-hidden="true" className="flex-none text-faint group-hover/file:text-ink-2" /></button>;
+        return gone || !onDiff ? <div key={f.path} className={`${row} ${gone ? "pr-[38px]" : ""}`}>{said}{!gone && f.status !== "D" && <OpenPage path={f.path} />}</div>
+          // (a page made on another computer opens here, from a button of its own beside the row's)
+          : <div key={f.path} className="relative border-b border-line-soft last:border-b-0">
+            <button onClick={() => onDiff(change.turn, f.path)} aria-label={`${f.path}: show what changed`} className={`group/file ${row} !border-b-0 hover:bg-hover focus-visible:-outline-offset-2 ${far && PAGE.test(f.path) ? "pr-[70px]" : ""}`}>{said}
+            <ChevronRight size={14} strokeWidth={1.5} aria-hidden="true" className={`flex-none text-faint group-hover/file:text-ink-2 ${far && PAGE.test(f.path) ? "hidden" : ""}`} /></button>
+            {f.status !== "D" && <OpenPage path={f.path} className="absolute right-1.5 top-1/2 -translate-y-1/2" />}</div>;
       })}
       {side.length > 0 && made.length > 0 && !showSide && (
         <button data-more onClick={() => setShowSide(true)} title={side.map((f) => f.path).join("\n")}
@@ -200,6 +213,24 @@ export const Coming = ({ sent = [] }: { sent?: string[] }) => (
 /** No first token for this long: the live status says the provider is silent, with Stop and Change model (review 20). */
 const SILENT_MS = 30_000;
 
+/** What the messages' parts draw by, the same object until a value of it changes: its functions call the newest of theirs, and
+ * `less`, which moves with every piece of a reply, is only for the row that is being written. */
+function useSteady<T extends object>(now: T, less: (keyof T)[]): T {
+  const last = useRef(now), fns = useRef<Record<string, unknown>>({}), had = useRef<Record<string, unknown> | null>(null);
+  last.current = now;
+  const next: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(now)) if (!less.includes(k as keyof T)) next[k] = typeof v !== "function" ? v
+    : fns.current[k] ??= (...a: unknown[]) => (last.current as Record<string, (...a: unknown[]) => unknown>)[k]?.(...a);
+  const a = had.current, keys = Object.keys(next);
+  if (!a || Object.keys(a).length !== keys.length || keys.some((k) => !(k in a) || a[k] !== next[k])) had.current = next;
+  return had.current as T;
+}
+/** One message's row, drawn again only when the message, its place (`by`) or what its parts draw by (`ctx`) is another. `draw`
+ * is not compared: whatever else it reads has to be in one of these. `always`: the row a reply is written into, and the last
+ * one, whose buttons ask for more than that (another model to try). */
+const Row = memo(({ draw }: { m: Message; by: string; ctx: object; always: boolean; draw: () => ReactNode }) => <>{draw()}</>,
+  (a, b) => a.m === b.m && a.by === b.by && a.ctx === b.ctx && !a.always && !b.always);
+
 export function Transcript({ messages, activity, jumps = true, onTop, ...props }: Props) {
   const { busy, editFrom } = props;
   // Retry runs the last failed turn again: only the last reply's error card offers it
@@ -224,10 +255,10 @@ export function Transcript({ messages, activity, jumps = true, onTop, ...props }
   // minutes of it, said nowhere)
   const began = rest.live ? (rest.live.first == null && !(rest.live.out > 0) ? rest.live.started : null) : props.quietSince ?? null;
   const quiet = busy && began != null && now - began > SILENT_MS ? "no output yet" : null;
-  const stalled = busy && !retry && (props.waiting || quiet) ? props.waiting || quiet : null;
+  const stalled = busy && !retry && !props.paused && (props.waiting || quiet) ? props.waiting || quiet : null;
   const stalledSince = quiet && !props.waiting && began != null ? began : rest.since;
   // when a reply already has a live WorkFold, stalled state renders INSIDE that fold (never a 2nd mark + 2nd clock below it; review 24, D7)
-  const working = busy && !folded && (stalled || (activity && doing[activity]))
+  const working = props.paused && !folded ? <PausedLine paused={props.paused} above={queuedFrom < messages.length} onGoOn={props.onGoOn} onStop={props.onStop} /> : busy && !folded && (stalled || (activity && doing[activity]))
     ? <Working what={retry ? "waiting to retry" : stalled ? `waiting for ${props.provider ?? "the provider"}` : doing[activity ?? ""]} since={stalledSince} out={rest.out} live={rest.live} retryAt={retry?.retryAt} above={queuedFrom < messages.length}
         stalled={!!stalled} onStop={props.onStop} onChangeModel={props.onChangeModel} /> : null;
   // at its end the page follows new output, elsewhere it stays on what is being read (lib/follow.ts)
@@ -283,8 +314,14 @@ export function Transcript({ messages, activity, jumps = true, onTop, ...props }
   }, [jumps]);
   const shown = messages.slice(hidden), cut = Math.max(0, queuedFrom - hidden);
   // relative: an older chat answer's receipt shows in the gap under it, taking no room (design review 14)
-  const row = (m: Message, i: number) => (
-        <div key={hidden + i} data-msg={hidden + i} tabIndex={-1} className={`group relative mx-auto mb-[22px] max-w-[756px] scroll-mt-7 px-7 transition-opacity ${editFrom != null && shown.slice(0, i + 1).some((x) => x.role === "user" && x.edit?.cp === editFrom) ? "opacity-35" : ""}`}>
+  const ctx = useSteady(rest, ["live", "out", "since", "quietSince", "waiting"]);
+  const faded = editFrom == null ? -1 : shown.findIndex((x) => x.role === "user" && x.edit?.cp === editFrom);
+  // (a reply's line says when it was: by the day it is now and by this computer's 12 or 24 hours)
+  const times = `${new Date().toDateString()} ${hours24()}`;
+  const row = (m: Message, i: number) => <Row key={hidden + i} m={m} by={`${hidden + i} ${faded >= 0 && i >= faded} ${times}`} ctx={ctx} draw={() => drawRow(m, i)}
+    always={hidden + i >= (rest.lastReply ?? 0) || (m.role === "agent" && !!busy && !m.meta && !m.cut)} />;
+  const drawRow = (m: Message, i: number) => (
+        <div data-msg={hidden + i} tabIndex={-1} className={`group relative mx-auto mb-[22px] max-w-[756px] scroll-mt-7 px-7 transition-opacity ${faded >= 0 && i >= faded ? "opacity-35" : ""}`}>
           {m.role === "user" ? <Slot name="message.user" props={{ message: m, index: hidden + i }} only /> : m.role === "notice" ? (
             // a model switch that went on in a new session: a quiet divider, the conversation above it is still the one
             <div className="flex items-center gap-3 text-[12px] text-faint"><span aria-hidden="true" className="h-px flex-1 bg-line" />{m.text}<span aria-hidden="true" className="h-px flex-1 bg-line" /></div>
@@ -306,7 +343,8 @@ export function Transcript({ messages, activity, jumps = true, onTop, ...props }
                   </span>
                 </div>
               )}
-              {m.tools && m.tools.length > 0 && <WorkFold tools={m.tools} secs={m.meta?.secs} live={!!busy && !m.meta && !m.cut} asking={rest.asking} since={stalled ? stalledSince : rest.since} out={rest.out} liveCall={rest.live} retry={m.retrying ? m.retryAt ?? 0 : undefined} compacting={activity === "Compacting"} stalled={!!stalled} provider={props.provider} onStop={props.onStop} onChangeModel={props.onChangeModel} />}
+              {m.tools && m.tools.length > 0 && <WorkFold tools={m.tools} secs={m.meta?.secs} live={!!busy && !m.meta && !m.cut} asking={rest.asking} since={stalled ? stalledSince : rest.since} out={rest.out} liveCall={rest.live} retry={m.retrying ? m.retryAt ?? 0 : undefined} compacting={activity === "Compacting"} stalled={!!stalled} provider={props.provider} paused={props.paused} onGoOn={props.onGoOn} onStop={props.onStop} onChangeModel={props.onChangeModel} />}
+              {m.made?.map((x) => <MadeCard key={x.id} {...x} />)}
               <div className="prose-answer text-ink">{m.prose.map((p, j) => <Slot key={j} name="message.text" props={{ text: p, live: !!busy && !m.meta && !m.cut && hidden + i === rest.lastReply && j === m.prose.length - 1 }} only />)}</div>
               <After live={!!busy && !m.meta && !m.cut && hidden + i === rest.lastReply}><Slot name="message.after" props={{ message: m, index: hidden + i }} /></After>
             </>
@@ -314,7 +352,7 @@ export function Transcript({ messages, activity, jumps = true, onTop, ...props }
         </div>
   );
   return (
-    <TranscriptCtx.Provider value={rest}>
+    <TranscriptCtx.Provider value={ctx}>
     <div className={`tz-doc-edges relative flex min-h-0 flex-1 flex-col ${page.away ? "away" : ""}`}>
     {/* find in the conversation on screen (not a side chat's) */}
     {jumps && <FindBar />}
@@ -415,10 +453,10 @@ function After({ live, children }: { live: boolean; children: ReactNode }) {
 
 /** A reply's steps as one line, "Worked 41 s · read 2 files, ran 3 commands ›": open while the reply runs, folded once it
  * is done (a click keeps it as chosen). Until desktop 0.1.64 each step was a line of its own above every answer. */
-function WorkFold({ tools, secs, live, asking, since, out, liveCall, retry, compacting, stalled, provider, onStop, onChangeModel }: { tools: ToolStep[]; secs?: number; live: boolean; asking?: boolean; since?: number; out?: number; liveCall?: Live | null; compacting?: boolean;
+function WorkFold({ tools, secs, live, asking, since, out, liveCall, retry, compacting, stalled, provider, paused, onGoOn, onStop, onChangeModel }: { tools: ToolStep[]; secs?: number; live: boolean; asking?: boolean; since?: number; out?: number; liveCall?: Live | null; compacting?: boolean;
   /** a call being tried again: when the next try is (epoch ms; 0 where the core does not say) */
   retry?: number;
-  stalled?: boolean; provider?: string; onStop?: () => void; onChangeModel?: () => void }) {
+  stalled?: boolean; provider?: string; paused?: View["paused"]; onGoOn?: () => void; onStop?: () => void; onChangeModel?: () => void }) {
   const [open, setOpen] = useState<boolean | null>(null);
   // Keep body mounted across the live -> !live frame so the 180 ms completion glide actually animates before unmounting (review 25, P1).
   const [kept, setKept] = useState(live);
@@ -457,16 +495,18 @@ function WorkFold({ tools, secs, live, asking, since, out, liveCall, retry, comp
         <ChevronRight size={13} strokeWidth={1.5} className={`mr-1.5 flex-none transition-transform duration-150 ${shown ? "rotate-90" : ""}`} />
         {/* the mark at work where the spinning ring was, "Working" under a slow shimmer, and its tokens so far (design review
             13, D1 of mockups/v10.html); with reduced motion the mark is drawn whole and the words plain */}
-        {live && !asking && <span className="mr-1.5 flex flex-none"><Mark size={MARK_AT_WORK} motion={stalled ? "still" : "write"} /></span>}
-        <span className={`flex-none ${live && (asking || stalled) ? "font-medium text-warn" : ""}`}>{live ? (asking ? "Waiting for you"
+        {live && !asking && <span className="mr-1.5 flex flex-none"><Mark size={MARK_AT_WORK} motion={stalled || paused ? "still" : "write"} /></span>}
+        <span className={`flex-none ${live && (asking || stalled || paused) ? "font-medium text-warn" : ""}`}>{live ? (asking ? "Waiting for you"
+          : paused ? <PausedWords paused={paused} />
           : stalled ? <>Waiting for {provider ?? "the provider"}<span className="font-normal text-faint">, no output for {since ? <Ticking since={since} /> : "30 s"}</span></>
           : retry != null ? <><span className="tz-shimmer font-medium">Waiting to retry</span>{retry > 0 && <> <span className="tabular-nums"><Countdown at={retry} /></span></>}</>
           : <><span className="tz-shimmer font-medium">{compacting ? "Compacting the conversation" : "Working"}</span>{since && <> <Ticking since={since} /></>}</>) : `${thoughtOnly ? "Thought" : "Worked"}${took}`}</span>
-        {live && !asking && !stalled && <span className="flex flex-none items-center text-faint"><Tokens out={out} live={liveCall} /></span>}
-        {what && <span className="flex min-w-0 items-center truncate text-faint"><Sep />{what}</span>}
+        {live && !asking && !stalled && !paused && <span className="flex flex-none items-center text-faint"><Tokens out={out} live={liveCall} /></span>}
+        {what && !(live && paused) && <span className="flex min-w-0 items-center truncate text-faint"><Sep />{what}</span>}
         {failed > 0 && <span className="flex flex-none items-center text-bad"><Sep />{failed} failed</span>}
         {retried > 0 && <span className="flex flex-none items-center text-faint" title="A step failed and a later run of it passed"><Sep />{retried} retried</span>}
       </button>
+      {live && !asking && paused && <PausedActions onGoOn={onGoOn} onStop={onStop} />}
       {live && stalled && (onStop || onChangeModel) && <span className="flex flex-none items-center gap-1 text-[12.5px]">
         {onStop && <button onClick={onStop} title="Stop the reply (Esc)" className={textAction}>Stop</button>}
         {onChangeModel && <button onClick={onChangeModel} title="Stop the reply and choose another model" className={textAction}>Change model</button>}
@@ -475,12 +515,20 @@ function WorkFold({ tools, secs, live, asking, since, out, liveCall, retry, comp
       {shown && (
         <div ref={body} className="ml-[5px] mt-1 flex flex-col gap-0.5 border-l border-line pl-3.5">
           {/* a short thought is no step of its own (rows of "Thought ~14 tokens" between the commands): `listed` */}
-          {listed(tools).map(([k, t], _, shown) => <Slot key={k} name="tool.view" props={{ step: t, solo: thoughtOnly && !leaving && shown.length === 1 }} only />)}
+          {listed(tools).map(([k, t], _, shown) => <Step key={k} step={t} solo={thoughtOnly && !leaving && shown.length === 1} />)}
         </div>
       )}
     </div>
   );
 }
+
+/** A step's row. `listed` makes a new object of each step for every piece of the reply, so what is in it is compared: in a reply
+ * of 500 steps they were most of the work (2026-12-28). */
+const Step = memo(({ step, solo }: { step: ToolStep; solo: boolean }) => <Slot name="tool.view" props={{ step, solo }} only />, (a, b) => {
+  const x = a.step as unknown as Record<string, unknown>, y = b.step as unknown as Record<string, unknown>, keys = Object.keys(x);
+  return a.solo === b.solo && keys.length === Object.keys(y).length
+    && keys.every((k) => k in y && (x[k] === y[k] || (typeof x[k] === "object" && typeof y[k] === "object" && JSON.stringify(x[k]) === JSON.stringify(y[k]))));
+});
 
 /** The working mark's tile on a 12.5 px line (18.75 px high): 16 px, a CSS pixel for each cell of its 16-cell grid (at 10 px
  * it read as a grey smudge, design review 14; a 20 px tile would not fit the line). */
@@ -513,6 +561,23 @@ function Working({ what, since, out, live, retryAt, above, stalled, onStop, onCh
   );
 }
 
+/** Claude waits until the plan has room again (Settings: Pause Claude at 99% of the plan): which window, and when it goes on. */
+const PausedWords = ({ paused }: { paused: NonNullable<View["paused"]> }) => <>Paused at 99% of your {paused.window}<span className="font-normal text-faint" title={exactly(paused.until * 1000)}>, goes on by itself {goesOnAt(paused.until * 1000)}</span></>;
+const PausedActions = ({ onGoOn, onStop }: { onGoOn?: () => void; onStop?: () => void }) => <span className="flex flex-none items-center gap-1 text-[12.5px]">
+  {onGoOn && <button onClick={onGoOn} title="Go on now with what is left of the plan: this chat does not pause again before the reset" className={textAction}>Go on now</button>}
+  {onStop && <button onClick={onStop} title="Stop the reply (Esc)" className={textAction}>Stop</button>}</span>;
+
+/** The same under the transcript: before the reply's first step, or with a message that waits and nothing at work. */
+function PausedLine({ paused, above, onGoOn, onStop }: { paused: NonNullable<View["paused"]>; above?: boolean; onGoOn?: () => void; onStop?: () => void }) {
+  return (
+    <div role="status" className={`mx-auto flex max-w-[756px] flex-wrap items-center gap-2 px-7 text-[12.5px] text-muted ${above ? "mb-[22px]" : ""}`}>
+      <Mark size={MARK_AT_WORK} motion="still" />
+      <span className="font-medium text-warn"><PausedWords paused={paused} /></span>
+      <PausedActions onGoOn={onGoOn} onStop={onStop} />
+    </div>
+  );
+}
+
 /** "next try in 12 s" until `at` (epoch ms), counting; "trying again" once it is past. */
 function Countdown({ at }: { at: number }) {
   const [, tick] = useState(0);
@@ -534,18 +599,21 @@ function Ticking({ since }: { since: number }) {
  * else the note itself, with a capital. */
 export function told(note: string): string {
   const undo = /^the user undid the file changes of your previous turn; these files are back as they were before it: (.*)$/.exec(note);
+  const own = /^the user had (pictures|these) made without you/.exec(note);
+  if (own) return own[1] === "these" ? "Told the model what you had made" : "Told the model which pictures you had made";
+  const on = /^this folder is on the branch (.*) now\. It was on (.*) at your last reply/.exec(note);
+  if (on) return `Told the model this folder is on ${on[1]} now, not ${on[2]}`;
   if (!undo) return `Told the model: ${note}`;
   const files = undo[1].split(", ").filter((f) => !generated(f)).length;
   return `Told the model you undid its last turn${files ? ` (${files} file${files === 1 ? "" : "s"} back)` : ""}`;
 }
 
 export function UserMessage({ message: m }: { message: Message }) {
-  const { busy, stopping, onEdit, onFork, onSendNow, onEditHeld, onRemoveHeld } = useTranscript();
+  const { busy, stopping, paused, onEdit, onFork, onSendNow, onEditHeld, onRemoveHeld } = useTranscript();
   const [all, setAll] = useState(false);
   if (m.role !== "user") return null;
   // the note tazuna adds after an undo ("[tazuna: ...]") is shown as what it is, apart from the message
-  const note = m.text.match(/^\[tazuna: ([^\]]*)\]\n\n/);
-  const text = note ? m.text.slice(note[0].length) : m.text;
+  const { notes, text } = notesOf(m.text);
   // the files it carries show as tiles under it, not as their paths in its text (the user, 2026-11-24)
   const onPage = pickedOf(text), { text: said, files } = attachments(onPage.text);
   const long = said.length > 600 || said.split("\n").length > 6;
@@ -553,8 +621,8 @@ export function UserMessage({ message: m }: { message: Message }) {
     <>
       {/* what tazuna told the model with this message, as a note of its own with room under it (review 16: "told the model:
           the user undid…" sat on the message's edge, its files listed .pyc and all); the whole of it on hover */}
-      {note && <div title={note[1]} className="mb-2 flex items-center gap-1.5 text-[11.5px] text-faint"><Info size={12} strokeWidth={1.5} className="flex-none" aria-hidden="true" />
-        <span className="truncate">{told(note[1])}</span></div>}
+      {notes.map((note, i) => <div key={i} title={note} className="mb-2 flex items-center gap-1.5 text-[11.5px] text-faint"><Info size={12} strokeWidth={1.5} className="flex-none" aria-hidden="true" />
+        <span className="truncate">{told(note)}</span></div>)}
       <div className="flex items-start gap-1">
         {/* a long message (a pasted log, eight lines of links) folds to six lines; all of it on a click (design review 5) */}
         <div className="min-w-0">
@@ -571,6 +639,7 @@ export function UserMessage({ message: m }: { message: Message }) {
           {onPage.picks.length > 0 && <div className="mt-1.5 flex flex-wrap gap-1.5">{onPage.picks.map((p, i) => <span key={i} title={p.line} className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-field px-2 py-1 text-[12px] text-ink-2">
             <SquareMousePointer size={13} strokeWidth={1.5} className="flex-none text-muted" aria-hidden="true" /><span className="truncate">{p.name}</span><span className="flex-none font-mono text-[11px] text-faint">{p.tag}</span></span>)}</div>}
           {m.earlier && <EarlierCard earlier={m.earlier} />}
+          {m.named && <NamedSent named={m.named} />}
         </div>
         {/* Reserve exact width of Edit + Fork buttons (50 px when both offered, 24 px when Edit alone) so long messages never reflow when busy ends (review 25, P1). */}
         {onEdit && (busy || !m.edit) && <span aria-hidden="true" className={`mt-1.5 flex-none ${onFork ? "w-[50px]" : "w-6"}`} />}
@@ -583,8 +652,8 @@ export function UserMessage({ message: m }: { message: Message }) {
           </span>
         )}
       </div>
-      {m.queued && <div className="mt-1 flex flex-wrap items-center gap-2 text-[11.5px] text-faint"><span className="font-medium text-live-ink">Queued</span>{m.hold ? `On hold: ${m.hold}` : "After this reply"}{m.held && <Sep />}
-        {m.held && onSendNow && <button onClick={() => onSendNow(m.text)} title={m.hold ? "Send this message now; the ones behind it follow once it is answered" : stopping ? "Stopping the reply: this message goes once it ends (click again to stop it at once)"
+      {m.queued && <div className="mt-1 flex flex-wrap items-center gap-2 text-[11.5px] text-faint"><span className="font-medium text-live-ink">Queued</span>{m.hold ? `On hold: ${m.hold}` : paused ? "Goes once Claude goes on" : "After this reply"}{m.held && <Sep />}
+        {m.held && onSendNow && !paused && <button onClick={() => onSendNow(m.text)} title={m.hold ? "Send this message now; the ones behind it follow once it is answered" : stopping ? "Stopping the reply: this message goes once it ends (click again to stop it at once)"
           : "Stop the reply and send this message now (a command still running stops too)"} className={textAction}>{stopping ? "Stopping…" : "Send now"}</button>}
         {m.held && onEditHeld && <button onClick={() => onEditHeld(m.text)} title="Move back into the message box to edit"
           className={textAction}>Edit</button>}
@@ -607,6 +676,25 @@ function EarlierCard({ earlier: e }: { earlier: NonNullable<Extract<Message, { r
         <button onClick={() => setOpen(!open)} aria-expanded={open} className={`flex-none ${textAction}`}>{open ? "Hide" : "Show what was sent"}</button>
       </div>
       {open && <pre className="mt-2 max-h-[320px] select-text overflow-auto whitespace-pre-wrap break-words font-mono text-[11.5px] text-ink-2">{e.text}</pre>}
+    </div>
+  );
+}
+
+/** What went along for the chats a message names by their IDs. Their titles are in the message already: one quiet line, and the
+ * summaries themselves, exactly as the model got them, on a click. */
+function NamedSent({ named: n }: { named: NonNullable<Extract<Message, { role: "user" }>["named"]> }) {
+  const [open, setOpen] = useState(false), known = useContext(ChatsCtx), many = n.chats.length;
+  // (one that stands alone in the words, without "chat", and in none of the lists)
+  useEffect(() => { ask(n.chats.filter((id) => !known.has(id))); }, [n.chats.join(), known]);
+  return (
+    <div className="mt-1 max-w-full text-[12px]">
+      <button onClick={() => setOpen(!open)} aria-expanded={open} title={open ? "Hide what was sent" : "Show what was sent"} className="-ml-1.5 inline-flex min-h-6 max-w-full items-center gap-1.5 rounded px-1.5 text-muted hover:bg-hover hover:text-ink">
+        <CornerDownRight size={12} strokeWidth={1.5} className="flex-none text-faint" aria-hidden="true" />
+        <span className="truncate">With a summary of {many > 1 ? `those ${many} chats` : "that chat"}</span>
+        <span className="flex-none text-faint">about {short(n.tokens)} tokens</span>
+        <ChevronRight size={12} strokeWidth={1.5} className={`flex-none text-faint transition-transform duration-150 ${open ? "rotate-90" : ""}`} aria-hidden="true" />
+      </button>
+      {open && <pre className="tz-fade mt-1.5 max-h-[320px] select-text overflow-auto whitespace-pre-wrap break-words rounded-lg border border-line px-3 py-2 font-mono text-[11.5px] text-ink-2">{n.text}</pre>}
     </div>
   );
 }
@@ -740,7 +828,9 @@ function CopyAnswer({ text }: { text: string }) {
 export function MessageImages({ message: m }: { message: Message }) {
   const { onImage } = useTranscript();
   const prose = m.role === "agent" ? m.prose.join("\n") : "";
-  const paths = [...new Set([...prose.matchAll(/`([^`\s]+\.(?:png|jpe?g|gif|webp|svg))`/gi)].map((x) => x[1]).filter((p) => !/^(https?|data):/.test(p) && !elsewhere(p) && !prose.includes(`](${p})`)))].slice(0, 4);
+  const paths = [...new Set([...prose.matchAll(/`([^`\s]+\.(?:png|jpe?g|gif|webp|svg))`/gi)].map((x) => x[1]).filter((p) => !/^(https?|data):/.test(p) && !elsewhere(p) && !prose.includes(`](${p})`)
+    // (one a model made here stands in its card already)
+    && !(m.role === "agent" && m.made?.some((x) => x.m.put === p))))].slice(0, 4);
   const [got, setGot] = useState<Record<string, string>>({}), [show, setShow] = useState<{ pics: Pic[]; at: number } | null>(null);
   useEffect(() => { for (const p of paths) if (onImage && !got[p]) onImage(p).then((src) => setGot((g) => ({ ...g, [p]: src }))).catch(() => {}); }, [paths.join("|")]);
   const shown = paths.filter((p) => got[p]);
@@ -757,6 +847,24 @@ export function MessageImages({ message: m }: { message: Message }) {
       {show && <Viewer {...show} onClose={() => setShow(null)} />}
     </div>
   );
+}
+
+/** The sounds an answer only names (`out/theme.wav` in code marks), under it on one card as its pictures are: up to four, each
+ * only if it is there. One that plays in the answer (Sounds.tsx), or that its own card put there, does so once. */
+export function MessageSounds({ message: m }: { message: Message }) {
+  const from = useContext(PicturesCtx), canPeek = useContext(MarkdownPeekCtx), box = useRef<HTMLDivElement>(null), here = useRef(true);
+  const prose = m.role === "agent" ? m.prose.join("\n") : "";
+  const paths = !from?.sound ? [] : [...new Set([...prose.matchAll(/`([^`\n]+)`/g)].map((x) => x[1]).filter((p) => SOUND.test(p) && !/[*{}<>|]|^(https?|data):/.test(p) && !elsewhere(p) && !prose.includes(`](${p})`)
+    && !(m.role === "agent" && m.made?.some((x) => x.m.put === p))))].slice(0, 4);
+  // (read once, to see that it is there and to play it: a copy each time, as unpacking takes the bytes)
+  const [got, setGot] = useState<Record<string, ArrayBuffer>>({}), [near, setNear] = useState(false);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
+  useNear(box, paths.length > 0 && !near, () => setNear(true));
+  useEffect(() => { if (near) for (const p of paths) if (!got[p]) from!.sound!(p).then((b) => { if (here.current) setGot((g) => ({ ...g, [p]: b })); }, () => {}); }, [near, paths.join("|")]);
+  const there = paths.filter((p) => got[p]), source = useMemo(() => ({ ...from!, sound: async (p: string) => got[p].slice(0) }), [from, got]);
+  if (!paths.length) return null;
+  return <div ref={box}>{there.length > 0 && <PicturesCtx.Provider value={source}><div className="prose-answer"><Sounds list={there.map((target) => ({ alt: "", target }))}
+    onOpen={canPeek ? (path) => window.dispatchEvent(new CustomEvent("tazuna-peek", { detail: { path } })) : undefined} /></div></PicturesCtx.Provider>}</div>;
 }
 
 /** A turn that gave no answer and cost nothing has no receipt ("$0 | 0 s" under a failed attempt). */
@@ -794,7 +902,11 @@ export function MessageMeta({ message: m, index }: { message: Message; index?: n
             // what a compaction's turn paid for, said first: its line was "$0.344 | 1 min 2 s" alone (the user, 2026-12-01)
             a.compaction === "only" && <span className="text-muted">Compacting the conversation</span>,
             // a plan without a reference price: no "$0" (the user, 2026-11-25)
-            <span className="font-medium text-muted">{refless(a.billing) ? "not billed" : priceSaid(a.cost, nearOf(a))}{a.billing?.plan && !refless(a.billing) && " at API prices, not billed"}</span>,
+            <span className="font-medium text-muted">{refless(a.billing) ? "not billed" : priceSaid(a.billing?.plan ? ownOf(a) : a.cost == null ? null : a.cost - onPlanToo(a), nearOf(a))}{a.billing?.plan && !refless(a.billing) && " at API prices, not billed"}</span>,
+            // on a plan, what a listener and subagents on other models were paid beside it (a provider's turn has it in its
+            // sum); and the other way round, what subagents used of the Claude plan
+            !!a.billing?.plan && asideOf(a) > 0 && <>{usdExact(asideOf(a))} {asideSaid(a)}</>,
+            !a.billing?.plan && onPlanToo(a) > 0 && <>{usdExact(onPlanToo(a))} of subagents not billed</>,
             // (nothing cached, a conversation's first call: no "(0% cached)")
             !!a.in && <>{tok(a.in)} in{a.cachedPct != null && a.cachedPct > 0 && <span className="ml-1">({pctText(a.cachedPct)}% cached)</span>}</>,
             !!a.in && <>{tok(a.out ?? 0)} out</>,
@@ -806,7 +918,7 @@ export function MessageMeta({ message: m, index }: { message: Message; index?: n
           ]} />
         </button>
         <span className="flex-1" />
-        {text && <span className="inline-flex gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+        {text && <span className="tz-acts inline-flex gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
           {/* a plain chat's answer: the agent can take its question (it has a shell and the web) */}
           {m.chat && m.ask && onSendToAgent && <button disabled={busy} onClick={() => onSendToAgent(m.ask!)} title="Ask the agent instead: it can run commands and read the web"
             className="inline-flex items-center gap-1 rounded px-1 hover:bg-hover hover:text-ink disabled:opacity-50"><SquareTerminal size={12} strokeWidth={1.5} />Send to agent</button>}
@@ -830,6 +942,9 @@ export async function demo() {
   // another seed is another run, a program's version is not; what tazuna refused for you is no "declined" of yours (review 55)
   const ran = (command: string, more: Partial<ToolStep> = {}): ToolStep => ({ kind: "tool", name: "Bash", verb: "Ran", target: command, secs: 0, ok: true, input: { command }, ...more });
   must(!sameRun(ran("SEED=1 npm test"), ran("SEED=2 npm test")) && !sameRun(ran("./day1"), ran("./day2")) && sameRun(ran("python -m pytest"), ran("cd /p && python3 -m pytest 2>&1 | tail -5")), "the same run");
+  const page = (on: string, o: Partial<ToolStep> = {}): ToolStep => ({ verb: "On the page:", target: on, secs: 1, ok: true, kind: "tool", name: "mcp__tazuna_window__browser", input: { do: [{ do: "open", on }, { do: "look" }] }, result: `1. opened ${on}\n2. looked`, ...o });
+  must(workSummary([page("a.example"), page("www.a.example/two"), page("b.example/x"), page("c.example", { result: "1. open: c.example could not be reached.\n(not done after that: look)", ok: false })]) === "opened 2 sites", "each site once, only those that opened");
+  must(workSummary([page("a.example")]) === "used the browser", "one is no number");
   must(workSummary([ran("ls"), ran("rm -rf a", { ok: false, declined: true, refused: true }), ran("rm b", { ok: false, declined: true })]) === "ran 1 command, declined 1, refused 1", "refused in the fold's words");
   console.log("transcript ok");
 }

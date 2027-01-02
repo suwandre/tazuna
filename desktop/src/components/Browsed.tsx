@@ -1,11 +1,11 @@
 // A step on a page, opened: what was done there, one line each, and what the page said to it (the short text the agent reads
 // a page as, or the picture it took).
-import { ArrowLeft, Clock, CornerDownLeft, Download, Eye, Globe, KeyRound, Keyboard, MousePointerClick, MoveVertical, Palette, Scaling, TextSearch } from "lucide-react";
+import { ArrowLeft, Clock, CornerDownLeft, Download, Ear, Eye, Globe, KeyRound, Keyboard, MousePointerClick, MoveVertical, Palette, Scaling, TextSearch } from "lucide-react";
 import { actionsOf, browsedParts, intoOf, NOT, saidOf, targetOf, whyNot, type Does } from "../lib/onpage";
 import { Pictures } from "./Pictures";
 
-const ICON: Record<Does, typeof Globe> = { open: Globe, read: TextSearch, click: MousePointerClick, type: Keyboard, scroll: MoveVertical, look: Eye, size: Scaling, back: ArrowLeft, login: KeyRound, key: CornerDownLeft, wait: Clock, design: Palette, save: Download };
-const SAID: Record<Does, string> = { open: "Opened", read: "Read", click: "Clicked", type: "Typed", scroll: "Scrolled", look: "Took a picture", size: "Resized to", back: "Went back", login: "You signed in on", key: "Pressed", wait: "Waited", design: "Read the design", save: "Saved" };
+const ICON: Record<Does, typeof Globe> = { open: Globe, read: TextSearch, click: MousePointerClick, type: Keyboard, scroll: MoveVertical, look: Eye, listen: Ear, size: Scaling, back: ArrowLeft, login: KeyRound, key: CornerDownLeft, wait: Clock, design: Palette, save: Download };
+const SAID: Record<Does, string> = { open: "Opened", read: "Read", click: "Clicked", type: "Typed", scroll: "Scrolled", look: "Took a picture", listen: "Heard", size: "Resized to", back: "Went back", login: "You signed in on", key: "Pressed", wait: "Waited", design: "Read the design", save: "Saved" };
 
 export function Browsed({ input, result, ok }: { input?: Record<string, unknown> | null; result: string; ok: boolean }) {
   const all = actionsOf(input), { text, pictures } = browsedParts(result, all.length), said = saidOf(result, all.length);

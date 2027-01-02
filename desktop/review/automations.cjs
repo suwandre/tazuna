@@ -98,7 +98,9 @@ async function open(browser, { w = 1300, h = 860, theme = 'light', none = false,
     await t.p.keyboard.press('Escape'); await t.wait();
     await t.view.getByLabel('At what time').fill('07:45');
     await t.pick('Where it runs', /^Chat/);
-    await t.pick('Whether it is worth a run: looked at first, without a model', /^Only if a command/);
+    await t.word('Whether it is worth a run: looked at first').click(); const worth = t.view.getByRole('menuitemradio', { name: /^Only if/ }); await worth.first().waitFor();
+    check('only what there is can be chosen', await worth.count() === 2 && !/small model/.test((await worth.allInnerTexts()).join()), await worth.allInnerTexts());
+    await worth.filter({ hasText: 'a command' }).click(); await t.wait(80);
     const save = t.view.getByRole('button', { name: 'Save', exact: true });
     check('a check with no command is not saved', await save.isDisabled());
     await t.view.getByLabel('The command').fill('test -e go');
@@ -193,7 +195,7 @@ async function open(browser, { w = 1300, h = 860, theme = 'light', none = false,
     const t = await open(browser, { w: 560, h: 780 });
     same('narrow: the list, nothing sideways', await t.sideways(), 0); await t.shot('list');
     await t.one('Nightly tests'); await t.wait(); same('narrow: one, nothing sideways', await t.sideways(), 0); await t.shot('copy');
-    for (const about of ['How often', 'Where it runs', 'Whether it is worth a run: looked at first, without a model', 'What it may do while nobody is there']) {
+    for (const about of ['How often', 'Where it runs', 'Whether it is worth a run: looked at first', 'What it may do while nobody is there']) {
       await t.word(about).click(); await t.wait();
       check(`narrow: the menu of ${about} is on screen`, await t.view.getByRole('menu').first().evaluate((e) => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; }));
       await t.p.keyboard.press('Escape'); await t.wait(60);

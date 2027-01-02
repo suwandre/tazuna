@@ -69,13 +69,44 @@ pub fn pictures(text: &str) -> Vec<(Range<usize>, Range<usize>)> {
     out
 }
 
+/// What the keys take as one letter: a pasted image, and a chat named by its ID (chats.rs), whose title stands for it. Each with
+/// what the screen shows of it.
+pub type Piece = (Range<usize>, Shown);
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shown {
+    /// A part of the text: an image's file name.
+    Part(Range<usize>),
+    Chat(&'static str),
+}
+
+impl Shown {
+    pub fn of<'a>(&self, text: &'a str) -> &'a str {
+        match self {
+            Shown::Part(r) => &text[r.clone()],
+            Shown::Chat(t) => t,
+        }
+    }
+}
+
+pub fn pieces(text: &str) -> Vec<Piece> {
+    let mut out: Vec<Piece> = pictures(text).into_iter().map(|(all, name)| (all, Shown::Part(name))).collect();
+    let chats = crate::chats::shown_in(text);
+    if !chats.is_empty() {
+        out.retain(|p| !chats.iter().any(|c| c.0.start < p.0.end && p.0.start < c.0.end));
+        out.extend(chats.into_iter().map(|(at, t)| (at, Shown::Chat(t))));
+        out.sort_by_key(|p| p.0.start);
+    }
+    out
+}
+
 /// Where what stands right after `at` ends, and where what stands right before it starts: a letter with its marks, a joined
 /// emoji, a pasted image (`pics`).
-fn after(text: &str, pics: &[(Range<usize>, Range<usize>)], at: usize) -> Option<usize> {
+fn after(text: &str, pics: &[Piece], at: usize) -> Option<usize> {
     pics.iter().find(|p| p.0.start == at).map(|p| p.0.end).or_else(|| text[at..].graphemes(true).next().map(|g| at + g.len()))
 }
 
-fn before(text: &str, pics: &[(Range<usize>, Range<usize>)], at: usize) -> Option<usize> {
+fn before(text: &str, pics: &[Piece], at: usize) -> Option<usize> {
     pics.iter().find(|p| p.0.end == at).map(|p| p.0.start).or_else(|| text[..at].graphemes(true).next_back().map(|g| at - g.len()))
 }
 
@@ -214,11 +245,11 @@ impl Editor {
     }
 
     pub fn left(&mut self) {
-        self.cursor = before(&self.text, &pictures(&self.text), self.cursor).unwrap_or(0);
+        self.cursor = before(&self.text, &pieces(&self.text), self.cursor).unwrap_or(0);
     }
 
     pub fn right(&mut self) {
-        self.cursor = after(&self.text, &pictures(&self.text), self.cursor).unwrap_or(self.text.len());
+        self.cursor = after(&self.text, &pieces(&self.text), self.cursor).unwrap_or(self.text.len());
     }
 
     /// The text between the cursor and `to` taken out, as one undo step (none where there is nothing between).
@@ -240,7 +271,7 @@ impl Editor {
     }
 
     fn jumped(&self, right: bool) -> usize {
-        let (t, pics, mut at, mut word) = (&self.text, pictures(&self.text), self.cursor, 0);
+        let (t, pics, mut at, mut word) = (&self.text, pieces(&self.text), self.cursor, 0);
         while let Some(next) = if right { after(t, &pics, at) } else { before(t, &pics, at) } {
             let k = kind(&t[at.min(next)..at.max(next)], false);
             if word > 0 && k != word {
@@ -360,7 +391,7 @@ impl Editor {
     /// The cursor's column on the line `start..end`, or that line's end if it is shorter: counted in whole letters, never
     /// between one and its marks.
     fn under(&self, start: usize, end: usize) -> usize {
-        let (pics, mut at, mut col) = (pictures(&self.text), self.line_start(), 0);
+        let (pics, mut at, mut col) = (pieces(&self.text), self.line_start(), 0);
         while let Some(next) = after(&self.text, &pics, at).filter(|_| at < self.cursor) {
             (at, col) = (next, col + 1);
         }
@@ -424,7 +455,7 @@ impl Editor {
 
     /// The start of the next word (`right`), or of this one or the one before; `big`: words are what stands between spaces.
     fn by_word(&self, right: bool, big: bool) -> usize {
-        let (t, pics, mut at) = (&self.text, pictures(&self.text), self.cursor);
+        let (t, pics, mut at) = (&self.text, pieces(&self.text), self.cursor);
         let step = |at: usize| {
             let next = if right { after(t, &pics, at) } else { before(t, &pics, at) }?;
             Some((next, kind(&t[at.min(next)..at.max(next)], big)))
@@ -446,7 +477,7 @@ impl Editor {
 
     /// The last letter of this word, or of the next one from there.
     fn word_end(&self, big: bool) -> usize {
-        let (t, pics, mut at, mut last) = (&self.text, pictures(&self.text), self.cursor, self.cursor);
+        let (t, pics, mut at, mut last) = (&self.text, pieces(&self.text), self.cursor, self.cursor);
         at = after(t, &pics, at).unwrap_or(at);
         let mut word = 0;
         while let Some(next) = after(t, &pics, at) {
@@ -481,7 +512,7 @@ impl Editor {
             "G" => (self.cursor, how) = (line(&self.text, n.unwrap_or(usize::MAX)), 'l'),
             // to a letter of this line ("fx"), or just before it ("tx"); F and T to the left
             _ if keys.len() > 1 && keys.starts_with(['f', 'F', 't', 'T']) => {
-                let (pics, to, right) = (pictures(&self.text), &keys[1..], keys.starts_with(['f', 't']));
+                let (pics, to, right) = (pieces(&self.text), &keys[1..], keys.starts_with(['f', 't']));
                 let whole = |i: &usize| after(&self.text, &pics, *i) == Some(i + to.len());
                 let hits = |a: usize, z: usize| self.text[a..z].match_indices(to).map(|m| a + m.0).filter(whole).collect::<Vec<_>>();
                 let at = if right { hits(after(&self.text, &pics, from).unwrap_or(from).min(self.line_end()), self.line_end()).get(times - 1).copied() } else { hits(self.line_start(), from).iter().rev().nth(times - 1).copied() }?;
@@ -589,7 +620,7 @@ impl Editor {
             "k" => (0..times).for_each(|_| self.up()),
             _ => match what.strip_prefix('r').filter(|r| !r.is_empty()) {
                 Some(with) if self.cursor < self.line_end() => {
-                    let to = after(&self.text, &pictures(&self.text), self.cursor).unwrap_or(self.cursor);
+                    let to = after(&self.text, &pieces(&self.text), self.cursor).unwrap_or(self.cursor);
                     self.step();
                     self.text.replace_range(self.cursor..to, with);
                 }
@@ -603,7 +634,7 @@ impl Editor {
     /// letter, whole lines. False: no such motion, or nowhere for it to go.
     fn operate(&mut self, op: char, over: &str, n: Option<usize>) -> bool {
         let (from, e) = (self.cursor, self.line_end());
-        let on = after(&self.text, &pictures(&self.text), from).map_or(0, |z| kind(&self.text[from..z], false));
+        let on = after(&self.text, &pieces(&self.text), from).map_or(0, |z| kind(&self.text[from..z], false));
         let (mut a, mut z, lines) = if over.chars().eq([op]) {
             (from, self.motion("j", Some(n.unwrap_or(1) - 1)).map_or(from, |m| m.0), true)
         } else if matches!(over, "iw" | "aw") {
@@ -614,7 +645,7 @@ impl Editor {
             // `cw` changes the word and leaves the space after it, as Vim does
             let over = match over { "w" if op == 'c' && on > 0 => "e", "W" if op == 'c' && on > 0 => "E", o => o };
             let Some((to, how)) = self.motion(over, n) else { return false };
-            let to = if how == 'i' { after(&self.text, &pictures(&self.text), to).unwrap_or(to) } else { to };
+            let to = if how == 'i' { after(&self.text, &pieces(&self.text), to).unwrap_or(to) } else { to };
             // the last word of a line: up to its end, not into the next one
             let to = if matches!(over, "w" | "W") && to > e && from < e && n.unwrap_or(1) == 1 { e } else { to };
             (from.min(to), from.max(to), how == 'l')
@@ -646,7 +677,7 @@ impl Editor {
 
     /// The run of like letters the cursor stands in, within its line (`iw`).
     fn word_here(&self) -> (usize, usize) {
-        let (t, pics, mut a, mut z) = (&self.text, pictures(&self.text), self.cursor, self.cursor);
+        let (t, pics, mut a, mut z) = (&self.text, pieces(&self.text), self.cursor, self.cursor);
         let Some(k) = after(t, &pics, z).map(|q| kind(&t[z..q], false)) else { return (a, z) };
         while let Some(p) = before(t, &pics, a).filter(|&p| kind(&t[p..a], false) == k) {
             a = p;
@@ -791,7 +822,12 @@ pub fn describe(cmd: &str) -> &'static str {
     match cmd {
         "add-dir" => "Another folder the agent may work in (remove, or none to list)",
         "agent" => "Send to the coding agent, past the chat router",
+        "back" => "Back to your own chat on this computer",
+        "open" => "A page there, or what runs there, in your browser (/open FILE or PORT)",
+        "terminal" => "A terminal on that computer, in this chat's folder",
         "good" | "bad" => "Rate the last run (kept on this machine)",
+        "build" => "Plan and build something big, with subagents for the parts (/build WHAT, or TODO.md)",
+        "subagents" => "Which models help with a big job, and when (/subagents)",
         "boss" => "A lead model directs Haiku workers (on, off, or a model)",
         "chat" => "A plain chat, or back to the profile before it",
         "changelog" => "What each tazuna version changed (click one for its notes)",
@@ -806,8 +842,16 @@ pub fn describe(cmd: &str) -> &'static str {
         "mode" => "The permission mode: auto, full, ask, edits, review or plan",
         "exit" => "Leave tazuna (ctrl-d too); tazuna -c comes back to it",
         "explorer" => "The model that searches the repo for the main one",
+        "firecrawl" => "Whether Firecrawl reads pages that block tazuna (on, off)",
+        "id" => "Copy this chat's ID, to name it in a message of any other",
+        "image" => "Pictures by an image model: /image and what it shows (alone: which model)",
+        "music" => "Music or a sound: /music and what it should sound like (alone: which model)",
+        "speak" => "A text read aloud, as a file: /speak and the words (alone: which model)",
+        "transcribe" => "A recording written down: /transcribe and its path (alone: which model)",
         "jira" => "A ticket's text as the message: /jira KEY [request]",
+        "keep-warm" => "Whether Claude's cache is kept while you are away (on, off)",
         "keys" => "All keyboard shortcuts",
+        "pause-at-limit" => "Claude pauses at 99% of the plan and goes on after the reset (on, off, skip)",
         "login" => "Save a provider's API key, or sign in (ChatGPT, Copilot, SuperGrok)",
         "automations" => "Messages that send themselves at a time (add, run, on, off)",
         "phone" => "Your conversations on your phone: connect one, or take it off",
@@ -818,6 +862,8 @@ pub fn describe(cmd: &str) -> &'static str {
         "new" => "A fresh conversation",
         "preset" => "A preset's settings for the rest of the session",
         "profile" => "How much of the repo's setup loads (repo, lean, chat)",
+        "listen" => "Who listens to recordings for the agent (a number picks one, off)",
+        "see" => "Who looks at pictures for a model that can't (a number picks one, off)",
         "recall" => "Whether the agent may look up earlier conversations (on, off)",
         "resume" => "Continue an earlier conversation of this folder",
         "project" => "File this conversation in a project of this folder (none takes it out)",
@@ -1035,6 +1081,30 @@ mod tests {
     }
 
     use super::*;
+
+    /// A chat's ID whose title is known is one letter to the keys too; one that is not known stays what was typed.
+    #[test]
+    fn a_named_chat_goes_as_one() {
+        let mut e = Editor::default();
+        e.insert("as in chat ed7k2, please");
+        e.cursor = "as in chat ed7k2".len();
+        e.left();
+        assert_eq!(e.cursor, "as in chat ed7k".len(), "not known yet");
+        crate::chats::know("ed7k2", "Fix it");
+        e.cursor = "as in chat ed7k2".len();
+        e.left();
+        assert_eq!(e.cursor, "as in ".len());
+        e.right();
+        e.backspace();
+        assert_eq!(e.text, "as in , please");
+        assert!(e.undo() && e.text == "as in chat ed7k2, please");
+        e.cursor = 0;
+        (0..3).for_each(|_| e.jump(true));
+        assert_eq!(&e.text[e.cursor..], ", please");
+        // beside a pasted image, in order
+        let p = pieces("chat ed7k2 @/tmp/tazuna-images-7/image-3.png [ed7k2]");
+        assert_eq!(p.iter().map(|p| p.1.of("chat ed7k2 @/tmp/tazuna-images-7/image-3.png [ed7k2]")).collect::<Vec<_>>(), ["chat “Fix it”", "image-3.png", "chat “Fix it”"]);
+    }
 
     /// Undo (design review 13): a typing run is one step, broken at a word's start, a pause or a cursor move; a paste, a
     /// kill and a stash are one step each; redo goes until new typing; the cursor comes back too; at most UNDO_MAX steps.

@@ -63,6 +63,12 @@ export function Pictures({ list, small }: { list: { alt: string; target: string 
   return small ? <>{all}</> : <div className={`figs ${list.length > 1 ? "many" : ""}`}>{all}</div>;
 }
 
+/** The sounds of an answer: what they are. They play in tazuna's window; no sound comes to a phone yet. */
+export function Sounds({ list, small }: { list: { alt: string; target: string }[]; small?: boolean; onOpen?: (path: string) => void }) {
+  const all = list.map((s, i) => { const file = s.target.slice(s.target.lastIndexOf("/") + 1); return <figure key={i} className="fig" data-sound={s.target}><div className="fig-row"><Icon n="sound" size={18} /><span><b>{s.alt || file}</b><small>{s.alt && s.alt !== file ? `${file}, plays` : "Plays"} in tazuna on your computer</small></span></div></figure>; });
+  return small ? <>{all}</> : <div className="figs">{all}</div>;
+}
+
 const LARGEST = 6, EASE = "cubic-bezier(.2,0,0,1)";
 /** One picture, as large as it fits; two fingers or a double tap make it larger, a finger moves it then. */
 function One({ p, zoomed }: { p: Pic; zoomed: (on: boolean) => void }) {

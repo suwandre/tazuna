@@ -1,0 +1,74 @@
+# Signs a release's files and publishes it: the last job of release.yml (a tag vX.Y.Z) and of desktop.yml (desktop-vX.Y.Z),
+# and by hand (`gh workflow run sign.yml -f tag=vX.Y.Z`) for a draft whose Mac files were built and uploaded by hand because
+# no macOS runner came. `tazuna upgrade` and the desktop's updater install nothing without this signature.
+# The key is in this job alone. Until 0.21.0 the desktop's builds had it, with every dependency's install and build script
+# running beside it. Here nothing of a dependency runs but Tauri's signer, and the packages install without their scripts.
+name: sign
+on:
+  workflow_call:
+    inputs:
+      tag: { type: string, required: true }
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY: { required: true }
+  workflow_dispatch:
+    inputs:
+      tag: { type: string, required: true, description: "the release's tag: vX.Y.Z or desktop-vX.Y.Z" }
+permissions:
+  contents: read
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+        working-directory: desktop
+      - name: the release's files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir files
+          case "$TAG" in
+            desktop-v*) gh release download "$TAG" -D files -p '*.app.tar.gz' -p '*.AppImage' -p '*-setup.exe' ;;
+            v*) gh release download "$TAG" -D files -p 'tazuna-*.tar.gz' -p 'tazuna-*.zip' ;;
+            *) echo "no release's tag: $TAG"; exit 1 ;;
+          esac
+      - name: sign
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: node desktop/scripts/sign.mjs "$TAG" files
+      # desktop-latest only holds latest.json and stays a prerelease, so it doesn't replace the CLI as the latest release. An
+      # older version finished late takes neither place from a newer one.
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
+          v="${TAG#desktop-}"; v="${v#v}"
+          gh release upload "$TAG" files/*.sig --clobber
+          case "$TAG" in
+            desktop-v*)
+              gh release upload "$TAG" files/latest.json --clobber
+              gh release edit "$TAG" --draft=false
+              gh release view desktop-latest >/dev/null 2>&1 || gh release create desktop-latest --prerelease --latest=false \
+                --title "tazuna desktop: update manifest" --notes "Holds latest.json, which installed tazuna desktop apps read to find updates. The builds are on the desktop-v* releases."
+              mkdir now && gh release download desktop-latest -D now -p latest.json || true
+              out=$([ -f now/latest.json ] && jq -r .version now/latest.json || echo 0)
+              if newer "$out" "$v"; then echo "installed apps go on to $out, which is out already"; else gh release upload desktop-latest files/latest.json --clobber; fi ;;
+            *)
+              (cd files && sha256sum tazuna-*.tar.gz tazuna-*.zip > SHA256SUMS.txt)
+              python3 packaging/render.py --version "$v" --checksums files/SHA256SUMS.txt --out files/pkg --release-date "$(date -u +%Y-%m-%d)"
+              tar -czf files/winget-manifests.tar.gz -C files/pkg/winget .
+              gh release upload "$TAG" files/SHA256SUMS.txt files/pkg/homebrew/tazuna.rb files/winget-manifests.tar.gz --clobber
+              out=$(gh release list --exclude-drafts --exclude-pre-releases --limit 40 --json tagName -q '.[].tagName' | sed -n 's/^v//p' | sort -V | tail -1)
+              if newer "${out:-0}" "$v"; then gh release edit "$TAG" --draft=false --latest=false; else gh release edit "$TAG" --draft=false --latest; fi ;;
+          esac

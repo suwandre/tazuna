@@ -40,6 +40,23 @@ fn tazuna_bin() -> String {
     carried.filter(|p| p.is_file()).map_or_else(|| "tazuna".into(), |p| p.to_string_lossy().into_owned())
 }
 
+/// The core to run, as every one of the window's is.
+fn tazuna_command() -> Command {
+    let mut cmd = Command::new(tazuna_bin());
+    // what the system starts for an automation that is due while the app is closed (`automations_due`)
+    if let Some(p) = app_file() {
+        cmd.env("TAZUNA_APP", p);
+    }
+    #[cfg(unix)]
+    if let Some(p) = PATH.get_or_init(login_path) {
+        cmd.env("PATH", p);
+    }
+    // the app has no console, so Windows would open a new one for the core: CREATE_NO_WINDOW
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
+    cmd
+}
+
 /// A window opened from the Finder or a desktop launcher gets a bare PATH (/usr/bin:/bin...), without the folders
 /// where tazuna and the `claude` CLI usually live: take the PATH the user's login shell sets up.
 #[cfg(unix)]
@@ -78,38 +95,32 @@ fn unseen(args: &[&str]) -> i32 {
 #[tauri::command]
 async fn start(app: AppHandle, core: State<'_, Core>, tid: String, cwd: Option<String>, profile: Option<String>, saved_model: Option<serde_json::Value>) -> Result<String, String> {
     stop_thread(&core, &tid);
+    // one of another computer of the user's (`@COMPUTER|FOLDER`, the core's far.rs): its core shows it, and works nowhere here
+    let far = cwd.clone().filter(|c| c.starts_with('@'));
     // a chat runs in the home folder: HOME, or USERPROFILE on Windows (which has no HOME, and "." is the app's own folder)
-    let dir = cwd.or_else(|| std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).ok()).unwrap_or_else(|| ".".into());
+    let dir = cwd.filter(|_| far.is_none()).or_else(|| std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).ok()).unwrap_or_else(|| ".".into());
     // a project moved or deleted since: the command it couldn't start in there was blamed, "No such file or directory"
     if !std::path::Path::new(&dir).is_dir() {
         return Err(format!("no such folder: {dir}"));
     }
     // one line each on stderr: where a start stops shows in a terminal or a CI log
     eprintln!("tazuna desktop: starting {} app-server in {dir}", tazuna_bin());
-    let mut cmd = Command::new(tazuna_bin());
+    let mut cmd = tazuna_command();
     cmd.arg("app-server").arg("--allow-non-git").current_dir(&dir);
-    // what the system starts for an automation that is due while the app is closed (`automations_due`)
-    if let Some(p) = app_file() {
-        cmd.env("TAZUNA_APP", p);
-    }
-    #[cfg(unix)]
-    if let Some(p) = PATH.get_or_init(login_path) {
-        cmd.env("PATH", p);
-    }
     // the agent gets the browser tool only where there is a window to show its page in (web.rs)
-    cmd.env("TAZUNA_BROWSER", "1");
+    match &far {
+        Some(f) => cmd.env("TAZUNA_FAR", f),
+        None => cmd.env("TAZUNA_BROWSER", "1"),
+    };
     if let Some(p) = profile {
         cmd.args(["--profile", &p]);
     }
-    // the app has no console, so Windows would open a new one for the core: CREATE_NO_WINDOW
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
     let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
         .map_err(|e| format!("could not start {} app-server: {e}", tazuna_bin()))?;
     eprintln!("tazuna desktop: app-server running (pid {})", child.id());
     let mut stdin = child.stdin.take().ok_or("no stdin")?;
     // The saved pick goes in before the window can send a message to this thread.
-    if let Some(req) = saved_model.as_ref().and_then(saved_pick) {
+    if let Some(req) = saved_model.as_ref().filter(|_| far.is_none()).and_then(saved_pick) {
         writeln!(stdin, "{req}").map_err(|e| e.to_string())?;
     }
     let stdout = child.stdout.take().ok_or("no stdout")?;
@@ -132,7 +143,7 @@ async fn start(app: AppHandle, core: State<'_, Core>, tid: String, cwd: Option<S
         }
     });
     core.threads.lock().unwrap().insert(tid, (run, child, stdin));
-    Ok(dir)
+    Ok(far.unwrap_or(dir))
 }
 
 /// The window's saved pick as the core takes it: a provider's model by its URL and key, a Claude model without them, or only
@@ -452,6 +463,32 @@ fn ui_log(msg: String) {
     eprintln!("tazuna desktop (page): {}", msg.chars().take(500).collect::<String>());
 }
 
+/// What the page's own storage would not take (src/lib/stored.ts): for the next start, by key, null for one taken out.
+fn unsaved_file() -> std::path::PathBuf {
+    desktop_dir().join("unsaved.json")
+}
+
+#[tauri::command]
+fn unsaved() -> Option<serde_json::Value> {
+    serde_json::from_slice(&std::fs::read(unsaved_file()).ok()?).ok()
+}
+
+/// (words not sent yet are in it: for the user alone)
+#[tauri::command]
+fn keep_unsaved(left: Option<serde_json::Value>) -> Result<(), String> {
+    let path = unsaved_file();
+    let Some(left) = left else {
+        return match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        };
+    };
+    write_atomic(&path, &left)?;
+    #[cfg(unix)]
+    let _ = std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600));
+    Ok(())
+}
+
 fn home_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_else(|_| ".".into()))
 }
@@ -466,13 +503,33 @@ fn widgets_dir() -> std::path::PathBuf {
     desktop_dir().join("plugins")
 }
 
-/// A plugin's code, fingerprinted: approval holds for this exact code (a change made outside creator mode asks again).
-/// Not a cryptographic hash: whoever can write the plugin can also write the approvals file.
+/// A plugin's code, fingerprinted (SHA-256): approval holds for this exact code (a change made outside creator mode asks
+/// again), and nobody can write another code with the same print.
 fn code_print(code: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(code).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The print before 0.23.0, a short one that was never meant to stand against someone who tries: `moved_over` alone reads it.
+fn old_print(code: &[u8]) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     code.hash(&mut h);
     format!("{:016x}", h.finish())
+}
+
+/// The approvals, those given before 0.23.0 for the code that is there now under today's print (nobody enables a plugin
+/// again for a new version of tazuna); whether any was moved over.
+fn moved_over(root: &std::path::Path, a: &mut serde_json::Map<String, serde_json::Value>) -> bool {
+    let mut any = false;
+    for (id, print) in a.iter_mut().filter(|(id, p)| widget_id_ok(id) && p.as_str().is_some_and(|p| p.len() == 16)) {
+        let Some(code) = std::fs::read(root.join(id).join("plugin.js")).ok().filter(|c| c.len() <= 1 << 20) else { continue };
+        if print.as_str() == Some(&old_print(&code)) {
+            *print = serde_json::json!(code_print(&code));
+            any = true;
+        }
+    }
+    any
 }
 
 /// plugins.json: {"<id>": "<fingerprint of the code the user enabled>"}.
@@ -496,7 +553,10 @@ fn widget_id_ok(id: &str) -> bool {
 #[tauri::command]
 fn widgets_list() -> Vec<serde_json::Value> {
     let Ok(rd) = std::fs::read_dir(widgets_dir()) else { return vec![] };
-    let ok = approvals();
+    let mut ok = approvals();
+    if moved_over(&widgets_dir(), &mut ok) {
+        let _ = save_approvals(&ok); // (not saved: moved over again at the next look)
+    }
     let mut out: Vec<serde_json::Value> = rd.flatten().filter_map(|e| {
         let id = e.file_name().into_string().ok().filter(|i| widget_id_ok(i))?;
         let manifest: serde_json::Value = std::fs::read_to_string(e.path().join("manifest.json")).ok()
@@ -959,18 +1019,26 @@ async fn pick_files(app: AppHandle) -> Vec<String> {
 /// The largest picture the window shows.
 const IMAGE_MAX: usize = 8 << 20;
 
+/// Where the file is that an answer names: from the conversation's folder, or anywhere here by its whole path.
+fn named_file(path: &str, cwd: Option<&str>) -> Result<std::path::PathBuf, String> {
+    let p = std::path::Path::new(path);
+    Ok(if let Ok(rest) = p.strip_prefix("~") { home_dir().join(rest) } else if p.is_absolute() { p.to_path_buf() } else { std::path::Path::new(cwd.ok_or("a relative path needs its folder")?).join(p) })
+}
+
 /// An image file as a data URL, for an attachment's thumbnail and an image an answer names (the page's own policy lets it
 /// load nothing from disk). Images only, by their extension, and up to 8 MB; `cwd` is the folder a relative path is from.
 #[tauri::command]
 async fn image_data(path: String, cwd: Option<String>) -> Result<String, String> {
-    let p = std::path::Path::new(&path);
-    let p = if let Ok(rest) = p.strip_prefix("~") { home_dir().join(rest) } else if p.is_absolute() { p.to_path_buf() } else { std::path::Path::new(&cwd.ok_or("a relative path needs its folder")?).join(p) };
+    on_this_computer(&path, cwd.as_slice())?;
+    let p = named_file(&path, cwd.as_deref())?;
     let mime = match p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
         Some("png") => "image/png", Some("jpg" | "jpeg") => "image/jpeg", Some("gif") => "image/gif", Some("webp") => "image/webp",
         Some("svg") => "image/svg+xml", Some("bmp") => "image/bmp", Some("avif") => "image/avif",
         _ => return Err("not an image".into()),
     };
-    if std::fs::metadata(&p).map_err(|e| e.to_string())?.len() > IMAGE_MAX as u64 { return Err("larger than 8 MB".into()); }
+    // (what a model made for the user may be a large one: a PNG in 4K)
+    let most = if p.starts_with(share_dir().join("made")) { 5 * IMAGE_MAX } else { IMAGE_MAX };
+    if std::fs::metadata(&p).map_err(|e| e.to_string())?.len() > most as u64 { return Err(format!("larger than {} MB", most >> 20)); }
     Ok(format!("data:{mime};base64,{}", base64(&std::fs::read(&p).map_err(|e| e.to_string())?)))
 }
 
@@ -1013,9 +1081,24 @@ async fn web_image(url: String) -> Result<String, String> {
     Ok(format!("data:{mime};base64,{}", base64(&bytes)))
 }
 
+/// Refuses a path on another computer (`\\host\share`, however its slashes stand), but for a project that is there itself:
+/// Windows signs in to a host as soon as a file on it is asked for, so a path in an answer would hand the user's login to
+/// whoever it names. Read before the disk is touched.
+fn on_this_computer(path: &str, roots: &[String]) -> Result<(), String> {
+    let flat = |s: &str| s.replace('\\', "/").to_lowercase();
+    let p = flat(path);
+    let far = p.starts_with("//") || p.starts_with("/??/");
+    // ("\\?\C:\x" is Windows' long way to write C:\x)
+    let drive = p.strip_prefix("//?/").or(p.strip_prefix("/??/")).is_some_and(|r| r.as_bytes().get(1) == Some(&b':'));
+    let project = || roots.iter().map(|r| flat(r)).any(|r| r.starts_with("//") && p.starts_with(&format!("{}/", r.trim_end_matches('/'))) && !p.contains("/../"));
+    if far && !drive && !project() { return Err("a path on another computer".into()); }
+    Ok(())
+}
+
 /// Resolves `path` inside canonicalized `cwd` or any canonicalized `extra_dirs` (added folders; review 25, D3).
 fn resolve_project_file(path: &str, cwd: Option<String>, extra_dirs: Option<Vec<String>>) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
     let root_raw = cwd.ok_or("no project folder")?;
+    on_this_computer(path, &[std::slice::from_ref(&root_raw), extra_dirs.as_deref().unwrap_or_default()].concat())?;
     let root = std::fs::canonicalize(&root_raw).map_err(|e| e.to_string())?;
     let mut roots = vec![root.clone()];
     for d in extra_dirs.unwrap_or_default() {
@@ -1050,6 +1133,104 @@ async fn read_file(path: String, cwd: Option<String>, extra_dirs: Option<Vec<Str
     let rel = real.strip_prefix(&owner).unwrap_or(&real).to_string_lossy().replace('\\', "/");
     let lines = text.lines().count();
     Ok(serde_json::json!({ "path": rel, "abs": plain_path(&real), "text": text, "lines": lines }))
+}
+
+/// A file of tazuna's own folder of things made (`share`/made), where `path` names one: it belongs to a card and to no project.
+/// None: `path` is somewhere else, which the project's rules are for.
+fn made_file(path: &str, share: &std::path::Path) -> Option<Result<std::path::PathBuf, String>> {
+    let made = share.join("made");
+    if !std::path::Path::new(path).starts_with(&made) { return None; }
+    let gone = |_| "it is not here any more".to_string();
+    Some(std::fs::canonicalize(&made).map_err(gone).and_then(|made| {
+        let real = std::fs::canonicalize(path).map_err(gone)?;
+        // (a link or a ".." out of it is not in it)
+        if real.starts_with(&made) { Ok(real) } else { Err("the file is outside tazuna's folder".into()) }
+    }))
+}
+
+/// A sound file's bytes: one an answer names (components/Sounds.tsx) or the preview plays (Sound.tsx), or one a card has
+/// (Made.tsx). The project's or its added folders', from tazuna's own folder, or anywhere on this computer as a picture is
+/// (`image_data`); by its extension, up to 64 MB (what the browser saves at most). It is unpacked whole there: a packed file of
+/// an hour would take a gigabyte, so one that is longer than about 15 minutes is for another program.
+#[tauri::command]
+async fn sound_data(path: String, cwd: Option<String>, extra_dirs: Option<Vec<String>>) -> Result<tauri::ipc::Response, String> {
+    let real = sound_file(&path, cwd, extra_dirs)?;
+    let kind = real.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
+    if !matches!(kind.as_deref(), Some("mp3" | "wav" | "ogg" | "oga" | "opus" | "m4a" | "aac" | "flac" | "weba" | "aif" | "aiff")) { return Err("not a sound".into()); }
+    let meta = std::fs::metadata(&real).map_err(|e| e.to_string())?;
+    if !meta.is_file() { return Err("not a regular file".into()); }
+    if meta.len() > 64 << 20 { return Err("larger than 64 MB".into()); }
+    let bytes = std::fs::read(&real).map_err(|e| e.to_string())?;
+    if long_sound(kind.as_deref().unwrap_or_default(), &bytes) { return Err("it is too long for this player".into()); }
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+fn sound_file(path: &str, cwd: Option<String>, extra_dirs: Option<Vec<String>>) -> Result<std::path::PathBuf, String> {
+    if let Some(real) = made_file(path, &share_dir()) { return real; }
+    on_this_computer(path, &[cwd.as_slice(), extra_dirs.as_deref().unwrap_or_default()].concat())?;
+    if let Ok((_, real)) = resolve_project_file(path, cwd.clone(), extra_dirs) { return Ok(real); }
+    std::fs::canonicalize(named_file(path, cwd.as_deref())?).map_err(|e| e.to_string())
+}
+
+/// How long a recording is, in seconds (what having it written down costs goes by that): asked of the core, which reads its head.
+#[tauri::command]
+async fn sound_secs(path: String, cwd: Option<String>) -> Result<f64, String> {
+    let real = sound_file(&path, cwd, None)?;
+    let s = tauri::async_runtime::spawn_blocking(move || tazuna_json(&["secs", &real.to_string_lossy()])).await.map_err(|e| e.to_string())??;
+    s.as_f64().ok_or_else(|| "it does not say how long it is".into())
+}
+
+/// What was said into the microphone at the message box, written down by the model picked for it: the core's part, which has
+/// the user's keys. It comes as a WAV, lies in a file only this user can read for as long as that takes, and is deleted.
+#[tauri::command]
+async fn dictate(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let wav = paste_bytes(request.body()).ok().filter(|b| b.starts_with(b"RIFF") && b.len() < 64 << 20).ok_or("no recording to write down")?.into_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        let file = private_file("tazuna-desktop-voice", "said", "wav", &wav)?;
+        let said = tazuna_json(&["dictate", &file]);
+        let _ = std::fs::remove_file(&file);
+        let said = said?;
+        said["text"].as_str().map(String::from).ok_or_else(|| said["error"].as_str().unwrap_or("nothing came back").to_string())
+    }).await.map_err(|e| e.to_string())?
+}
+
+/// Who may have the microphone: tazuna's own window, for speaking a message. No camera, no place, and nothing for the providers'
+/// pages in the console windows (the browser's pages are refused by web.rs): without this the Mac's web view gives them to
+/// any page once the user has allowed the app.
+fn permitted(window: &str, what: &tauri::webview::PermissionKind) -> tauri::webview::PermissionResponse {
+    if window == "main" && matches!(what, tauri::webview::PermissionKind::Microphone) { tauri::webview::PermissionResponse::Allow } else { tauri::webview::PermissionResponse::Deny }
+}
+
+/// The web view on Linux has no microphone unless it is switched on.
+#[cfg(target_os = "linux")]
+fn with_microphone(app: &AppHandle) {
+    use webkit2gtk::{SettingsExt, WebViewExt};
+    let Some(w) = app.get_webview_window("main") else { return };
+    let _ = w.with_webview(|w| if let Some(s) = WebViewExt::settings(&w.inner()) { s.set_enable_media_stream(true) });
+}
+
+/// A recording the agent had listened to, as it was then: the core keeps it by what was told of it (src/hear.rs `sound_name`,
+/// the same name there), so a step plays what was heard and not what its file has become since.
+#[tauri::command]
+async fn heard_data(told: String) -> Result<tauri::ipc::Response, String> {
+    let bytes = std::fs::read(share_dir().join("heard").join(heard_name(&told))).map_err(|_| "it is not kept here")?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+fn heard_name(told: &str) -> String {
+    let h = told.trim().chars().take(600).collect::<String>().bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+    format!("{h:016x}.wav")
+}
+
+/// By what a file says of itself (FLAC, which can pack hours of silence into nothing), else by its size.
+fn long_sound(kind: &str, b: &[u8]) -> bool {
+    if b.starts_with(b"fLaC") {
+        let Some(h) = b.get(18..26) else { return true };
+        let h = h.iter().fold(0u64, |n, b| n << 8 | u64::from(*b));
+        let (rate, all) = (h >> 44, h & ((1 << 36) - 1));
+        return all == 0 || rate == 0 || all / rate > 900;
+    }
+    b.len() > 20 << 20 && !matches!(kind, "wav" | "aif" | "aiff")
 }
 
 /// A path as an editor (and a person) reads it: Windows' real paths start with `\\\\?\\`, which editors take for a file of that name.
@@ -1112,6 +1293,7 @@ fn open_file(path: String, line: Option<u32>, app: String, cwd: Option<String>, 
 /// that leads to a script is refused.
 const VIEWABLE: [&str; 8] = ["html", "htm", "pdf", "png", "jpg", "jpeg", "gif", "webp"];
 fn viewable_file(path: &str, cwd: Option<String>, extra_dirs: Option<Vec<String>>) -> Result<std::path::PathBuf, String> {
+    on_this_computer(path, &[cwd.as_slice(), extra_dirs.as_deref().unwrap_or_default()].concat())?;
     let real = if std::path::Path::new(path).is_absolute() {
         std::fs::canonicalize(path).map_err(|e| e.to_string())?
     } else {
@@ -1489,12 +1671,17 @@ fn a_picture_goes_on_the_clipboard_as_it_is() {
 
 fn save_pasted_image(bytes: &[u8], ext: &str) -> Result<String, String> {
     if bytes.is_empty() || bytes.len() > 20 << 20 { return Err("an image up to 20 MB".into()); }
-    let dir = std::env::temp_dir().join("tazuna-desktop-images");
+    private_file("tazuna-desktop-images", "paste", ext, bytes)
+}
+
+/// `bytes` in a folder of the app's own among the temporary ones, readable by this user alone: its path.
+fn private_file(folder: &str, name: &str, ext: &str, bytes: &[u8]) -> Result<String, String> {
+    let dir = std::env::temp_dir().join(folder);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     #[cfg(unix)]
     std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).map_err(|e| e.to_string())?;
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
-    let path = dir.join(format!("paste-{nanos}.{ext}"));
+    let path = dir.join(format!("{name}-{nanos}.{ext}"));
     std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
     Ok(path.to_string_lossy().into_owned())
 }
@@ -1538,8 +1725,8 @@ fn op(core: State<Core>, tid: String, msg: serde_json::Value) -> Result<(), Stri
 }
 
 fn is_window_op(msg: &serde_json::Value) -> bool {
-    msg.get("type").is_none() && matches!(msg["op"].as_str(), Some("add_dir" | "models" | "refresh_model_list" | "model" | "model_server" | "effort" | "sessions" | "search_sessions" | "resume" | "mode" | "answer" | "diff" | "undo" | "redo" | "settings" | "login" | "data" | "route" | "full" | "rename" | "hide" | "rewind" | "mcp" | "mcp_on" | "mcp_add" | "mcp_remove" | "mcp_restore" | "mcp_check" | "hook" | "setup" | "gallery" | "gallery_get" | "accounts" | "review" | "piece" | "git" | "allow_root" | "fork" | "fork_branch" | "context_info" | "usage" | "spend_cap" | "worktree_new" | "worktrees" | "worktree_remove" | "pr" | "create" | "create_enable" | "create_discard" | "retry" | "complete" | "agent" | "sub" | "task_stop" | "usage_sources" | "usage_track" | "usage_allowance" | "autocompact" | "reasoning_as_text" | "recall" | "move" | "project" | "pin"
-        | "phone" | "sync"
+    msg.get("type").is_none() && matches!(msg["op"].as_str(), Some("add_dir" | "models" | "seller_costs" | "seller_facts" | "refresh_model_list" | "model" | "model_server" | "effort" | "sessions" | "search_sessions" | "chats" | "resume" | "mode" | "answer" | "diff" | "undo" | "redo" | "allow_checks" | "settings" | "login" | "data" | "route" | "full" | "rename" | "hide" | "rewind" | "mcp" | "mcp_on" | "mcp_add" | "mcp_remove" | "mcp_restore" | "mcp_check" | "hook" | "setup" | "gallery" | "gallery_get" | "accounts" | "review" | "piece" | "git" | "allow_root" | "fork" | "fork_branch" | "context_info" | "usage" | "spend_cap" | "worktree_new" | "worktrees" | "worktree_remove" | "pr" | "create" | "create_enable" | "create_discard" | "retry" | "complete" | "agent" | "sub" | "task_stop" | "usage_sources" | "usage_track" | "usage_allowance" | "autocompact" | "reasoning_as_text" | "recall" | "keep_warm" | "firecrawl" | "pause_at_limit" | "go_on" | "ears" | "team" | "move" | "project" | "pin"
+        | "phone" | "sync" | "computers" | "pic" | "jobs" | "make"
         | "automations" | "automation_save" | "automation_on" | "automation_run" | "automation_stop" | "automation_remove" | "automation_read" | "automations_closed"))
 }
 
@@ -2601,8 +2788,12 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--phone-host") {
         std::process::exit(unseen(&["phone", "host", "--stay"]));
     }
-    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, web_image, read_file, open_file, open_local, open_cli, handed, paste_image, paste_clipboard_image, copied_files, copy_picture, save_picture, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, widgets_restore, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, clock24, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, busy, leave, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill, web::browser];
-    tauri::Builder::default()
+    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, unsaved, keep_unsaved, stop, send, op, trust, pick_folder, pick_files, image_data, web_image, read_file, sound_data, sound_secs, dictate, heard_data, open_file, open_local, open_cli, handed, paste_image, paste_clipboard_image, copied_files, copy_picture, save_picture, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, widgets_restore, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, clock24, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, busy, leave, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill, web::browser];
+    let app = tauri::Builder::default();
+    // (a check's window is not in sight: it must not take the keyboard from who works there, whose keys ended up in its box)
+    #[cfg(all(feature = "probe", target_os = "macos"))]
+    let app = app.activate_ignoring_other_apps(false);
+    app
         .register_uri_scheme_protocol("tzwidget", |ctx, req| {
             // the main window's alone (a panel's frame is inside it): a console page gets nothing
             if ctx.webview_label() != "main" {
@@ -2666,6 +2857,8 @@ fn main() {
                     let _ = app.emit("menu", e.id().0.clone());
                 });
             }
+            #[cfg(target_os = "linux")]
+            with_microphone(app.handle());
             #[cfg(feature = "probe")]
             probe::start(app);
             let _ = app;
@@ -2689,6 +2882,7 @@ fn main() {
                 std::thread::spawn(move || quit_all(old));
             }
         })
+        .on_permission_request(|w, what| permitted(w.label(), &what))
         .invoke_handler(move |invoke| main_only(invoke, commands))
         .on_window_event(|w, e| match e {
             tauri::WindowEvent::CloseRequested { api, .. } if w.label() == "main" => {
@@ -2711,6 +2905,105 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_microphone_is_for_the_main_window_alone() {
+        use tauri::webview::{PermissionKind as Kind, PermissionResponse as Said};
+        let may = |window: &str, what: Kind| matches!(super::permitted(window, &what), Said::Allow);
+        assert!(may("main", Kind::Microphone));
+        assert!(!may("main", Kind::Camera) && !may("main", Kind::Geolocation), "nothing else, not even here");
+        assert!(["console-openrouter", "browser-1", "main2", ""].iter().all(|w| !may(w, Kind::Microphone)), "no provider's page");
+    }
+
+    #[test]
+    fn what_was_said_lies_where_this_user_alone_reads_it() {
+        let folder = format!("tz-voice-{}", std::process::id());
+        let (a, b) = (super::private_file(&folder, "said", "wav", b"RIFF1").unwrap(), super::private_file(&folder, "said", "wav", b"RIFF2").unwrap());
+        assert!(a != b && a.ends_with(".wav") && std::fs::read(&a).unwrap() == b"RIFF1" && std::fs::read(&b).unwrap() == b"RIFF2", "{a} {b}");
+        let dir = std::env::temp_dir().join(&folder);
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&dir).unwrap().permissions()) & 0o777, 0o700);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The names the core gives them (src/hear.rs `a_recording_is_kept_by_what_was_told_of_it`).
+    #[test]
+    fn a_recording_is_found_by_what_was_told_of_it() {
+        assert_eq!(super::heard_name("abc"), "e71fa2190541574b.wav");
+        assert_eq!(super::heard_name("Heard by A through B, $0.007. é"), super::heard_name(" Heard by A through B, $0.007. é\n"));
+    }
+
+    #[test]
+    fn a_card_plays_what_was_made_and_nothing_beside_it() {
+        let share = std::env::temp_dir().join(format!("tz-made-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&share);
+        std::fs::create_dir_all(share.join("made/chat")).unwrap();
+        for f in ["made/chat/a line.mp3", "secret.mp3"] { std::fs::write(share.join(f), "x").unwrap(); }
+        let at = |p: &str| super::made_file(&share.join(p).to_string_lossy(), &share);
+        assert!(at("made/chat/a line.mp3").unwrap().unwrap().ends_with("a line.mp3"));
+        assert_eq!(at("made/chat/gone.mp3").unwrap().unwrap_err(), "it is not here any more");
+        assert_eq!(at("made/../secret.mp3").unwrap().unwrap_err(), "the file is outside tazuna's folder");
+        assert!(at("secret.mp3").is_none() && super::made_file("made/chat/a line.mp3", &share).is_none() && super::made_file("", &share).is_none());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(share.join("secret.mp3"), share.join("made/chat/link.mp3")).unwrap();
+            assert!(at("made/chat/link.mp3").unwrap().is_err());
+        }
+        std::fs::remove_dir_all(&share).unwrap();
+    }
+
+    #[test]
+    fn a_sound_is_found_where_the_answer_says_it_is() {
+        let base = std::env::temp_dir().join(format!("tz-heard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for d in ["project/out", "added", "else"] { std::fs::create_dir_all(base.join(d)).unwrap(); }
+        for f in ["project/out/a.wav", "added/b.wav", "else/c.wav"] { std::fs::write(base.join(f), f).unwrap(); }
+        let at = |p: &str| base.join(p).to_string_lossy().into_owned();
+        let get = |p: &str, cwd: bool| super::sound_file(p, cwd.then(|| at("project")), Some(vec![at("added")])).map(|f| std::fs::read_to_string(f).unwrap());
+        for (path, is) in [("out/a.wav".to_string(), "project/out/a.wav"), ("./out/a.wav".into(), "project/out/a.wav"), (at("project/out/a.wav"), "project/out/a.wav"), ("b.wav".into(), "added/b.wav"), (at("else/c.wav"), "else/c.wav"), ("../else/c.wav".into(), "else/c.wav")] {
+            assert_eq!(get(&path, true).as_deref(), Ok(is), "{path}");
+        }
+        // a chat without a folder: only by its whole path
+        assert_eq!(get(&at("else/c.wav"), false).as_deref(), Ok("else/c.wav"));
+        assert_eq!(super::sound_file("out/a.wav", None, None).unwrap_err(), "a relative path needs its folder");
+        for path in ["gone.wav", "//server/share/a.wav", "\\\\server\\a.wav"] { assert!(get(path, true).is_err(), "{path}"); }
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_sound_too_long_to_unpack_is_for_another_program() {
+        use super::long_sound;
+        // 44.1 kHz, two channels, 16 bits, and how many samples it says it has
+        let flac = |rate: u64, all: u64| { let mut b = b"fLaC\0\0\0\x22".to_vec(); b.extend([0; 10]); b.extend((rate << 44 | 1 << 41 | 15 << 36 | all).to_be_bytes()); b.extend([0; 16]); b };
+        for (b, is) in [(flac(44100, 44100 * 200), false), (flac(44100, 44100 * 901), true), (flac(44100, (1 << 36) - 1), true), (flac(44100, 0), true), (flac(0, 9), true), (b"fLaC\0".to_vec(), true)] { assert_eq!(long_sound("flac", &b), is, "{b:?}"); }
+        let much = vec![0; (20 << 20) + 1];
+        for (kind, is) in [("mp3", true), ("ogg", true), ("m4a", true), ("flac", true), ("wav", false), ("aiff", false)] { assert_eq!(long_sound(kind, &much), is, "{kind}"); }
+        assert!(!long_sound("mp3", &much[1..]) && !long_sound("mp3", b""));
+        // (its bytes say what it is, not its ending)
+        assert!(long_sound("wav", &flac(44100, 0)));
+    }
+
+    /// A plugin enabled before the longer print stays on, under the new one; a changed one, one that is gone and one with
+    /// today's print stay as they are.
+    #[test]
+    fn an_earlier_yes_moves_over() {
+        let root = std::env::temp_dir().join(format!("tazuna-prints-{}", std::process::id()));
+        for (id, code) in [("same", "a"), ("changed", "b"), ("today", "c")] {
+            std::fs::create_dir_all(root.join(id)).unwrap();
+            std::fs::write(root.join(id).join("plugin.js"), code).unwrap();
+        }
+        let before = serde_json::json!({"same": super::old_print(b"a"), "changed": super::old_print(b"was"), "today": super::code_print(b"c"),
+            "gone": super::old_print(b"a"), "../same": super::old_print(b"a")});
+        let mut a = before.as_object().unwrap().clone();
+        assert!(super::moved_over(&root, &mut a));
+        assert_eq!(super::code_print(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(a["same"], serde_json::json!(super::code_print(b"a")));
+        for id in ["changed", "today", "gone", "../same"] {
+            assert_eq!(a[id], before[id], "{id}");
+        }
+        assert!(!super::moved_over(&root, &mut a), "once");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// A picture on the web: one by its bytes, whatever its name or type; a page, an error, a huge one and another scheme are
     /// refused in words; nothing but tazuna's name goes along.
     #[test]
@@ -2916,6 +3209,22 @@ mod tests {
             assert!(ok(&at("trap.html"), None).is_err(), "named .html, leads to a script");
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A path on another computer is refused before it is asked for, however it is written; one of a project that is there
+    /// itself is not.
+    #[test]
+    fn no_path_in_an_answer_asks_another_computer() {
+        let ok = |p: &str, roots: &[&str]| super::on_this_computer(p, &roots.iter().map(|r| r.to_string()).collect::<Vec<_>>()).is_ok();
+        for bad in [r"\\host\share\a.png", "//host/share/a.png", r"\/host\a.png", r"/\host/a.png", r"\\?\UNC\host\share\a.png", r"\??\UNC\host\a.png", r"\\.\pipe\x", "//wsl$/Ubuntu/../../host/a.png"] {
+            assert!(!ok(bad, &["C:\\proj"]), "{bad}");
+            assert!(tauri::async_runtime::block_on(super::image_data(bad.into(), Some("/p".into()))).unwrap_err().contains("another computer"), "{bad}");
+            assert!(super::viewable_file(bad, None, None).unwrap_err().contains("another computer") && super::resolve_project_file(bad, Some("/p".into()), None).unwrap_err().contains("another computer"), "{bad}");
+        }
+        for good in ["/tmp/a.png", r"C:\proj\a.png", "a/b.png", r"\\?\C:\proj\a.png", "~/a.png", r"\proj\a.png"] {
+            assert!(ok(good, &[]), "{good}");
+        }
+        assert!(ok(r"\\WSL$\Ubuntu\home\me\proj\a.png", &[r"\\wsl$\Ubuntu\home\me\proj\"]) && !ok("//wsl$/Ubuntu/home/me/proj2/a.png", &[r"\\wsl$\Ubuntu\home\me\proj"]) && !ok("//wsl$/p/../../host/a.png", &["//wsl$/p"]));
     }
 
     /// The header's branch: from the nearest .git up the folders, a worktree's .git file followed, none when detached, none

@@ -1,4 +1,4 @@
-// Pictures, diagrams and tables in answers (2026-12-24) on a built desktop with the fixture bridge: each picture stands where
+// Pictures, sounds, diagrams and tables in answers (2026-12-24) on a built desktop with the fixture bridge: each picture stands where
 // it is named, at its size, and steps in the viewer; nothing comes from the web without a click; diagrams are drawn in the
 // window's colours or say why not; a table sorts, copies and charts what it holds. No model and no network is needed, the
 // machine's clipboard is not touched; about 20 seconds an engine.
@@ -16,8 +16,12 @@ const done = { kind: 'done', ok: true, secs: 41, turns: 3, cost: 0.042, usage: {
 const system = `(() => { const T = window.__TAURI_INTERNALS__, inv = T.invoke.bind(T); window.__asked = []; window.__web = []; window.__clip = [];
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (t) => { window.__clip.push(t); } } });
   const pic = (w, h) => "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '"><rect width="100%" height="100%" fill="#5b8"/></svg>');
+  window.__heard = []; const wav = (secs) => { const n = Math.round(8000 * secs), b = new DataView(new ArrayBuffer(44 + n * 2)), w = (at, s) => [...s].forEach((c, i) => b.setUint8(at + i, c.charCodeAt(0)));
+    w(0, "RIFF"); b.setUint32(4, 36 + n * 2, true); w(8, "WAVEfmt "); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, 8000, true); b.setUint32(28, 16000, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true); w(36, "data"); b.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) b.setInt16(44 + i * 2, Math.sin(i / 5) * Math.exp((-(i / 8000) * 3) / secs) * 2000, true); return b.buffer; };
   T.invoke = async (cmd, args, o) => {
     if (cmd === "image_data") { window.__asked.push(args.path); const m = /(\\d+)x(\\d+)[^/]*\\.\\w+$/.exec(args.path); if (/broken/.test(args.path)) return "data:image/png;base64,AAAA"; if (/huge/.test(args.path)) throw "larger than 8 MB"; const v = /drawn-(\\d+)-(\\d+)\\.svg$/.exec(args.path); if (v) return "data:image/svg+xml;base64," + btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + v[1] + " " + v[2] + '"><rect width="100%" height="100%" fill="#5b8"/></svg>'); if (!m) throw "No such file or directory (os error 2)"; return pic(m[1], m[2]); }
+    if (cmd === "sound_data") { window.__heard.push(args.path); window.__cwd = args.cwd; if (/gone|%20/.test(args.path)) throw "No such file or directory (os error 2)"; if (/huge/.test(args.path)) throw "larger than 64 MB"; if (/none/.test(args.path)) return new TextEncoder().encode("no sound at all").buffer; return wav(/jump/.test(args.path) ? 0.25 : 3); }
     if (cmd === "web_image") { window.__web.push(args.url); await new Promise((r) => setTimeout(r, 60)); if (/fails/.test(args.url) && window.__web.filter((u) => u === args.url).length < 2) throw "the site could not be reached"; return pic(800, 500); }
     return inv(cmd, args, o); }; })()`;
 
@@ -64,6 +68,33 @@ const parts = {
     await t.show('Gone: ![An old chart](out/gone.png)\n\n![Not one](out/broken.png)\n\n![](out/huge.png)\n\n![Far](//server/share/1x300x200.png) ![](file:////server/share/2x300x200.png) ![](%5C%5Cserver/3x300x200.png), `//server/share/4x300x200.png`');
     const says = (await t.a.last().innerText()).replace(/\n+/g, ' | '); check('one that is gone, broken or too large says so', /An old chart \| out\/gone\.png \| There is no file there \| Not one \| out\/broken\.png \| Not a picture \| out\/huge\.png \| Larger than 8 MB \| Open/.test(says), says);
     same("another computer's is never asked for", await t.p.evaluate(() => window.__asked.filter((p) => /server/.test(p))), []); check('and says why', /Not on this computer, so it is not loaded/.test(says), says);
+  },
+  // sounds stand in the answer as pictures do, on a card, and play there for real; nothing by itself, nothing twice
+  async sounds(t) {
+    const rows = () => t.p.evaluate(() => [...document.querySelectorAll('[data-find-root] .tz-sounds')].map((c) => [...c.querySelectorAll('[data-sound]')].map((e) => e.innerText.replace(/\s*\n\s*/g, ' | ')))), heard = () => t.p.evaluate(() => window.__heard);
+    const ready = async (n) => { for (let i = 0; i < 60 && (await t.p.locator('[data-find-root] [data-sound] button[aria-label=Play]:enabled').count()) < n; i++) await t.wait(50); };
+    await t.show('A slow theme for harp and flute:\n\n![Forest theme](out/forest.wav)\n\nAnd for the game:\n\n![Jump](assets/jump.wav)\n![Coin](assets/coin%20a.wav)\n\nIt is in [forest.wav](out/forest.wav) too, and `out/named.wav` and `out/forest.wav` and `out/gone.wav`.'); await ready(4);
+    same('each where it is named, two in a row on one card, one only named under the answer, once', await rows(), [['Forest theme | forest.wav | 0.0 s / 3.0 s'], ['Jump | jump.wav | 0.0 s / 0.3 s', 'Coin | coin%20a.wav | 0.0 s / 3.0 s'], ['named.wav | 0.0 s / 3.0 s']]);
+    same('a link in a sentence stays one', await t.a.first().locator('button.file-link').allInnerTexts(), ['forest.wav']);
+    check('a name with a space in it is found', (await heard()).includes('assets/coin a.wav'), await heard()); same('from the folder of the conversation', await t.p.evaluate(() => window.__cwd), '/Users/x/api-gateway'); same('nothing goes sideways', await sideways(t), [0, 0]);
+    const row = (file) => t.p.locator(`[data-find-root] [data-sound="${file}"]`), key = (file) => row(file).getByRole('button', { name: /^(Play|Pause)$/ }), at = async (file) => Number(await row(file).getByRole('slider').getAttribute('aria-valuenow')), on = async (file) => (await key(file).getAttribute('aria-label')) === 'Pause';
+    same('nothing plays by itself', await t.p.locator('[data-find-root] button[aria-label=Pause]').count(), 0);
+    const plays = async (file) => { for (let i = 0; i < 60; i++) { if ((await on(file)) && (await at(file)) > 0.2) return true; await t.wait(40); } return false; };
+    await key('out/forest.wav').click(); check('a click plays it, there', await plays('out/forest.wav'), await at('out/forest.wav')); await key('out/named.wav').click(); check('another one stops it', await plays('out/named.wav') && !(await on('out/forest.wav')), await at('out/forest.wav'));
+    // a reply that goes on, or the next one, leaves a sound that plays alone
+    await row('out/named.wav').getByRole('button', { name: 'Play it round and round' }).click(); same('round and round', await row('out/named.wav').getByRole('button', { name: 'Play it round and round' }).getAttribute('aria-pressed'), 'true'); await t.wait(3200); check('past its end it goes on', await on('out/named.wav'), await at('out/named.wav')); await key('out/named.wav').click();
+    const tall = await row('assets/jump.wav').boundingBox(); near('a row is one line high', tall.height, 62, 6);
+    await row('out/forest.wav').getByRole('button', { name: 'forest.wav', exact: true }).click(); await t.wait(250); const box = t.p.locator('[data-peek-dialog]'); check('its name opens the file by itself', /out\/forest\.wav/.test(await box.innerText()), await box.count()); await t.k.press('Escape'); await t.wait(200);
+    await t.show('Gone: ![Old theme](out/gone.wav)\n\n![](out/none.mp3)\n\n![](out/huge.wav)\n\n![Far](//server/share/a.wav)\n\n![On the web](https://example.com/a.mp3)'); await t.wait(400);
+    const says = (await t.a.last().innerText()).replace(/\n+/g, ' | ');
+    check('one that is gone, none, too large or elsewhere says so', /Old theme \| gone\.wav \| It cannot be played: there is no file there\..*none\.mp3 \| It cannot be played: this system’s page engine cannot play this kind of file\. \| huge\.wav \| It cannot be played: larger than 64 MB\. \| Far \| a\.wav \| It cannot be played: not on this computer, so it is not loaded\./.test(says), says);
+    same("another computer's is never asked for", (await heard()).filter((p) => /server/.test(p)), []); same('one on the web is a link', [await t.a.last().locator('a[href="https://example.com/a.mp3"]').innerText(), t.net], ['On the web', []]);
+    await t.show('| Sound | |\n|---|---|\n| Jump | ![Jump](assets/jump.wav) |\n| Coin | ![Coin](assets/coin.wav) |\n\n- [jump.wav](assets/jump.wav)\n- [coin.wav](assets/coin.wav)'); await ready(4);
+    same('in a table the player alone, a list of them one card', await t.p.evaluate(() => [document.querySelectorAll('.prose-answer td [data-sound] [role=slider]').length, document.querySelectorAll('.prose-answer ul').length, document.querySelectorAll('.tz-sounds > [data-sound]').length]), [2, 0, 2]); same('and nothing goes sideways', await sideways(t), [0, 0]);
+    // written word by word: a player once its mark is whole, the same one while the next words come
+    await t.put([ask('q'), say('![One](out/a.wav)\n\nA', true)], 'Writing'); await ready(1); await key('out/a.wav').click(); await plays('out/a.wav'); await t.put([ask('q'), say('![One](out/a.wav)\n![Two](out/b.wav)\n\nAnd more of it.', true)], 'Writing'); await t.wait(300); check('one that plays goes on as more is written', await on('out/a.wav'), await rows()); await key('out/a.wav').click();
+    // copied, it is its name; far up, it is not read
+    await t.put(Array.from({ length: 12 }, (_, i) => [ask(`Question ${i}`), say(`${'A line to read. '.repeat(60)}\n\n![Sound ${i}](far/${i}.wav)\n\n${'More of it here. '.repeat(120)}`), done]).flat()); await t.wait(500); const n = (await heard()).filter((p) => /^far/.test(p)).length; check('sounds far up are not read', n >= 1 && n <= 6, n);
   },
   // a page the agent read: its pictures are their words, whatever it names; the agent's answer beside it shows its own
   async steps(t) {

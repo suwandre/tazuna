@@ -19,7 +19,36 @@ esac
 mkdir -p "$dir"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-curl -fsSL "https://github.com/$repo/releases/latest/download/tazuna-$target.tar.gz" | tar -xz -C "$tmp"
+base="https://github.com/$repo/releases/latest/download"
+if [ -n "${TAZUNA_VERSION:-}" ]; then
+  ver="${TAZUNA_VERSION#v}"
+  base="https://github.com/$repo/releases/download/v$ver"
+fi
+archive="tazuna-$target.tar.gz"
+curl -fsSL "$base/$archive" -o "$tmp/$archive"
+if curl -fsSL "$base/SHA256SUMS.txt" -o "$tmp/SHA256SUMS.txt" 2>/dev/null; then
+  expected=$(awk -v f="$archive" '{name=$2; sub(/^\*/, "", name); sub(/^\.\//, "", name); if (name == f) {print $1; exit}}' "$tmp/SHA256SUMS.txt")
+  if [ -z "$expected" ]; then
+    echo "checksum error: $archive not listed in SHA256SUMS.txt" >&2
+    exit 1
+  fi
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual=$(sha256sum "$tmp/$archive" | awk '{print $1}')
+  elif command -v shasum >/dev/null 2>&1; then
+    actual=$(shasum -a 256 "$tmp/$archive" | awk '{print $1}')
+  else
+    echo "checksum error: neither sha256sum nor shasum found" >&2
+    exit 1
+  fi
+  if [ "$actual" != "$expected" ]; then
+    echo "checksum mismatch for $archive: expected $expected, got $actual" >&2
+    exit 1
+  fi
+elif [ -n "${TAZUNA_REQUIRE_CHECKSUM:-}" ] && [ "${TAZUNA_REQUIRE_CHECKSUM}" != "0" ]; then
+  echo "checksum error: SHA256SUMS.txt not found (TAZUNA_REQUIRE_CHECKSUM is set)" >&2
+  exit 1
+fi
+tar -xz -f "$tmp/$archive" -C "$tmp"
 chmod 755 "$tmp/tazuna"
 # a rename, so a running tazuna keeps its old binary
 mv -f "$tmp/tazuna" "$dir/tazuna"

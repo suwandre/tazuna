@@ -85,8 +85,13 @@ work.
 
 ## Machines (Tailscale)
 
+- A copy of the desktop app started for a test shares the page's storage with the installed one (`~/Library/WebKit/<identifier>`),
+  whatever HOME says: give it an identifier of its own (`TAURI_CONFIG`, as `bench/browser/window.mjs` does), or the user's open
+  window can save nothing any more (2026-12-31; from the version with `src/lib/stored.ts` on it loses nothing by it).
 - Mac: main workstation. Releases from any machine since 0.1.77: `./release.sh` checks, tags and pushes; CI builds
-  every platform.
+  every platform, and its last job signs the files and publishes. Where no Mac runner comes: `./release-mac.sh vX.Y.Z
+  --publish` (or `desktop-vX.Y.Z`) builds the Mac files here, uploads them and has sign.yml sign and publish. Never publish
+  the draft itself: unsigned, `tazuna upgrade` refuses it.
 - PC (Windows, RTX 5090 Laptop): Strata serves local models, e.g. Qwen3.8-Flash-Next on port 8093.
 - Bench VM (Ubuntu, `tazuna-bench`): bench rounds in the bubblewrap jail, reachable only over Tailscale. Set up by
   `bench/vm/provision.sh` and `provision-bench.sh`, so it can move to another host.

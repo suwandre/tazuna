@@ -1,6 +1,6 @@
 import { base } from "../lib/folders";
 import { Search } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useDialog } from "../lib/dialog";
 import { core, inTauri, menuKeys, type SearchHit } from "../lib/tazuna";
 import { keysOf, shortTitle } from "../lib/types";
@@ -8,7 +8,7 @@ import { dialogShell, KeyHints, Segmented } from "./Controls";
 import { age } from "./Sidebar";
 
 /** One thing the palette can do: shown under its group, found by its label and `keywords`. */
-export type Action = { id: string; group: string; label: string; hint?: string; keys?: string; keywords?: string; unavailable?: string; run: () => void };
+export type Action = { id: string; group: string; label: string; hint?: string; keys?: string; keywords?: string; unavailable?: string; /** a chat's ID: found by it, and said on the row then */ code?: string; run: () => void };
 
 // Cmd-K: every action of the window in one searchable list (new chat, folders, conversations, model, effort, mode, undo,
 // theme). Arrows move, Enter runs, Esc closes. With nothing typed it shows the first few of each group.
@@ -26,7 +26,7 @@ function marked(label: string, q: string) {
  * above Settings (design review 14). */
 export function ranked(actions: Action[], q: string): Action[] {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const hits = actions.filter((a) => { const t = `${a.group} ${a.label} ${a.hint ?? ""} ${a.keywords ?? ""}`.toLowerCase(); return words.every((w) => t.includes(w)); });
+  const hits = actions.filter((a) => { const t = `${a.group} ${a.label} ${a.hint ?? ""} ${a.keywords ?? ""} ${a.code ? `chat ${a.code}` : ""}`.toLowerCase(); return words.every((w) => t.includes(w)); });
   const rank = (a: Action) => Math.max(...words.map((w) => { const l = a.label.toLowerCase(), i = l.indexOf(w); return i === 0 ? 0 : new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(l) ? 1 : i > 0 ? 2 : 3; }));
   const r = new Map(hits.map((a) => [a, rank(a)])), best = new Map<string, number>();
   for (const a of hits) best.set(a.group, Math.min(best.get(a.group) ?? 9, r.get(a)!));
@@ -56,7 +56,7 @@ export function Palette({ actions, onClose, query = "", searchDirs = [], placeNa
   const dialog = useDialog();
   const list = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const latestQuery = useRef("");
+  const latestQuery = useRef(""), found = useRef<Record<string, SearchHit[]>>({});
   const switchMode = (next: "all" | "msgs") => {
     setMode(next);
     // Keep typing uninterrupted when switching Commands <-> Messages (review 25, P2).
@@ -75,7 +75,10 @@ export function Palette({ actions, onClose, query = "", searchDirs = [], placeNa
     // Guard against stale async search replies arriving out of order while typing rapidly (review 25, P2).
     const off = core.onSessionSearch((r) => {
       if (r.query.trim() !== latestQuery.current) return;
-      setHits(r.hits); setSearching(false);
+      // (each of the user's other computers answers for itself, a moment later)
+      found.current[r.pc ?? ""] = r.hits;
+      setHits([...found.current[""] ?? [], ...Object.entries(found.current).filter(([k]) => k).flatMap(([, h]) => h)]);
+      if (!r.pc) setSearching(false);
     });
     return () => { off.then((f) => f()); };
   }, []);
@@ -84,7 +87,7 @@ export function Palette({ actions, onClose, query = "", searchDirs = [], placeNa
     const trimmed = q.trim();
     latestQuery.current = trimmed;
     // Never leave the previous query's first result actionable under new text.
-    setHits([]); setFailed(false);
+    found.current = {}; setHits([]); setFailed(false);
     if (trimmed.length < 2) { setSearching(false); return; }
     setSearching(true);
     const t = setTimeout(() => { core.searchSessions(searchDirs, trimmed).catch(() => {
@@ -147,16 +150,17 @@ export function Palette({ actions, onClose, query = "", searchDirs = [], placeNa
               {q.trim().length >= 2 && !searching && hits.length === 0 && <div role="status" className="px-4 py-5 text-[12.5px] text-muted [overflow-wrap:anywhere]">
                 {failed ? "Could not search conversations. Edit your query to try again." : <>No messages match “{q.trim()}”. Try fewer words.</>}
               </div>}
-              {hits.map((h, i) => (
-                <button key={`${h.dir}:${h.id}`} data-i={i} onMouseMove={() => setSel(i)} onClick={() => openHit(h)}
+              {hits.map((h, i) => (<Fragment key={`${h.dir}:${h.id}`}>
+                {h.near && !hits[i - 1]?.near && <div className="flex items-baseline gap-2 px-3.5 pb-0.5 pt-2 text-[11.5px] font-medium text-faint">Close in meaning{i === 0 && <span className="font-normal">No message has all these words. These are about it</span>}</div>}
+                <button data-i={i} onMouseMove={() => setSel(i)} onClick={() => openHit(h)}
                   className={`flex w-full flex-col gap-0.5 px-3.5 py-2 text-left ${i === sel ? "bg-selected text-ink" : "text-ink-2"}`}>
                   <span className="flex w-full items-baseline gap-2">
                     <span className="min-w-0 flex-1 truncate font-medium text-ink">{shortTitle(h.title, h.named) || "(no message)"}</span>
                     <span className="flex-none text-[11.5px] tabular-nums text-faint">{placeName(h.dir)}, {age(h.at)}</span>
                   </span>
-                  <span className="line-clamp-2 text-[12px] text-muted">{marked(h.snippet, q)}</span>
+                  <span className="line-clamp-2 text-[12px] text-muted">{h.near ? h.snippet : marked(h.snippet, q)}</span>
                 </button>
-              ))}
+              </Fragment>))}
             </>
           ) : (
             <>
@@ -167,6 +171,7 @@ export function Palette({ actions, onClose, query = "", searchDirs = [], placeNa
                   <button data-i={i} disabled={!!a.unavailable} title={a.unavailable} onMouseMove={() => setSel(i)} onClick={() => run(a)}
                     className={`flex w-full items-center gap-3 px-3.5 py-[6px] text-left disabled:cursor-default disabled:text-faint ${i === sel ? "bg-selected text-ink" : "text-ink-2"}`}>
                     <span className="min-w-0 flex-1 truncate">{marked(a.label, q)}{(a.unavailable || a.hint) && <span className="ml-2 text-[12px] text-faint">{a.unavailable || a.hint}</span>}</span>
+                    {a.code && q.toLowerCase().split(/\s+/).some((w) => w.length > 1 && a.code!.startsWith(w)) && <span className="flex-none font-mono text-[11.5px] text-faint">{marked(a.code, q)}</span>}
                     {a.keys && <kbd className="rounded-[5px] border border-line px-[5px] py-px font-mono text-[11px] text-faint">{keysOf(a.keys)}</kbd>}
                   </button>
                 </div>

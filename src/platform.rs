@@ -14,6 +14,15 @@ pub fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).filter(|h| !h.is_empty()).map(PathBuf::from)
 }
 
+/// A path as other programs read it: Windows' real paths (`canonicalize`) start with `\\?\`, which git cannot open.
+pub fn plain_path(p: PathBuf) -> PathBuf {
+    match p.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.into(),
+        Some(rest) if rest.starts_with(r"UNC\") => format!(r"\\{}", &rest[4..]).into(),
+        _ => p,
+    }
+}
+
 /// Git Bash: TAZUNA_BASH, CLAUDE_CODE_GIT_BASH_PATH (Claude Code's own setting), Git's usual install folders; never
 /// System32's bash.exe, which starts WSL instead. The script and its arguments go in an environment variable: on the
 /// command line MSYS would re-parse quotes and backslashes its own way and expand wildcards (a failing CI run showed both).
@@ -341,6 +350,23 @@ pub fn detach(cmd: &mut Command) -> &mut Command {
         }
     }
     own_files(cmd)
+}
+
+/// For what may be asked to end (`Tree::ask_to_end`): it hears a Ctrl+C, though tazuna itself was started where nobody does (a
+/// script's `tazuna &`), which everything started from there takes along.
+pub fn hears_ctrl_c(cmd: &mut Command) -> &mut Command {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: signal is async-signal-safe, and changes the new process alone
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::signal(libc::SIGINT, libc::SIG_DFL);
+                Ok(())
+            });
+        }
+    }
+    cmd
 }
 
 /// The same from the other side (`own_files`), first thing in a core: pipes the desktop app was just making for something else.
@@ -703,6 +729,12 @@ fn start_tree(cmd: &mut Command, own_group: bool) -> std::io::Result<(std::proce
     }
 }
 
+/// Stops the process group `pid` leads (Unix: `spawn_tree`'s commands).
+pub fn kill_group(pid: u32) {
+    // (kill said "No such process" over the screen)
+    let _ = Command::new("kill").args(["-KILL", "--", &format!("-{pid}")]).stderr(std::process::Stdio::null()).status();
+}
+
 impl Tree {
     /// Asks the command and everything it started to end, as Ctrl+C in a terminal does: git takes its lock files with it, and
     /// pre-commit puts back the edits it had set aside, which it does on no other signal. Windows has only the stop.
@@ -717,7 +749,7 @@ impl Tree {
     pub fn kill(&self) {
         #[cfg(unix)]
         if self.own_group {
-            let _ = Command::new("kill").args(["-KILL", "--", &format!("-{}", self.pid)]).stderr(std::process::Stdio::null()).status(); // (it said "No such process" over the screen)
+            kill_group(self.pid);
         } else {
             kill_with_children(self.pid);
         }
@@ -1219,6 +1251,13 @@ pub fn sh_quote(p: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_real_path_of_windows_is_plain_for_other_programs() {
+        let is = |p: &str| super::plain_path(p.into()).to_string_lossy().into_owned();
+        assert_eq!((is(r"\\?\D:\a\.git\config"), is(r"\\?\UNC\pc\share\a")), (r"D:\a\.git\config".into(), r"\\pc\share\a".into()));
+        for same in [r"D:\a", "/home/me/a", r"\\?\Volume{x}\a", ""] { assert_eq!(is(same), same); }
+    }
+
     /// An event `poll` found stays found until it is read, though the console has nothing more; nothing there, and crossterm
     /// is not asked; the wait is one wait, not two.
     #[test]

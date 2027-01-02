@@ -10,5 +10,8 @@ await hand.click(...await spot("#name")); await hand.keys("ctrl", "shift", "b");
 await hand.click(...await spot("#name")); await hand.keys("ctrl", "w"); ok("Ctrl+W closes the tab, not the conversation", await until(`return !document.querySelector("[data-web]") && !!document.querySelector("[data-composer]")`, 2500));
 // the page's own question, when it is the user who pressed: a window of the system's, answered by hand
 await js(`window.dispatchEvent(new Event("tazuna-browse")); return 1`); await until(`return !!document.querySelector("[data-web]")`, 4000); await later(800);
-const log = async () => (await raw("return document.getElementById('log').textContent", id)).ok; await hand.click(...await spot("#del")); await later(900); await hand.keys("enter"); ok("the page's own question is answered by hand", await is(async () => (await log()) === "deleted", 4000), await log());
+const log = async () => (await raw("return document.getElementById('log').textContent", id)).ok; await hand.click(...await spot("#del"));
+// (on a slow machine it comes up after the first press: pressed again while it stands there, and a page behind it says nothing)
+let said; for (let i = 0; i < 4 && said !== "deleted"; i++) { await later(900); await hand.keys("enter"); await later(200); said = await log(); }
+ok("the page's own question is answered by hand", said === "deleted", said);
 await end();

@@ -200,6 +200,16 @@ button.bg-accent:not(:disabled):active { background-color: color-mix(in srgb, va
 /* a page on its way in the Browser tab: a line along its top, as browsers draw it */
 .tz-loading { background: linear-gradient(90deg, transparent, var(--live), transparent) 0 0 / 40% 100% no-repeat; animation: tz-loading 1.1s var(--ease-calm) infinite; }
 @keyframes tz-loading { from { background-position: -70% 0; } to { background-position: 170% 0; } }
+/* what a model for one job makes (Made.tsx): a sheet with nothing on it yet, creased, a light going over it; then the picture
+   unfolds from its corner, as paper does */
+.tz-blank { background: linear-gradient(118deg, transparent 38%, color-mix(in srgb, var(--ink) 5%, transparent) 50%, transparent 62%) 0 0 / 240% 100%,
+  linear-gradient(to bottom right, transparent calc(50% - .6px), var(--line) 50%, transparent calc(50% + .6px)), var(--field); animation: tz-sweep 2.6s steps(52) infinite; }
+.tz-blank.still { animation: none; background: linear-gradient(to bottom right, transparent calc(50% - .6px), var(--line) 50%, transparent calc(50% + .6px)), var(--field); }
+.tz-unfold { animation: tz-unfold .46s cubic-bezier(.2, .7, .2, 1) both; }
+@keyframes tz-unfold { from { clip-path: polygon(0 0, 0 0, 0 0); } to { clip-path: polygon(0 0, 210% 0, 0 210%); } }
+/* a number on its way in a table: a bar in its place that breathes (opacity alone, in steps: a hundred of them cost nothing) */
+.tz-bone { display: inline-block; height: 7px; border-radius: 4px; background: var(--line-strong); animation: tz-bone 1.2s steps(12) infinite alternate; }
+@keyframes tz-bone { from { opacity: .35; } to { opacity: 1; } }
 .tz-live { background: linear-gradient(90deg, var(--muted) 35%, var(--ink) 50%, var(--muted) 65%) 0 0 / 200% 100%;
   -webkit-background-clip: text; background-clip: text; color: transparent; animation: tz-sweep 1.6s steps(32) infinite; }
 /* the reply's own live status, "Working" (design review 13, D1 of mockups/v10.html): slower, and to the live ai-iro's ink
@@ -296,7 +306,7 @@ button.bg-accent:not(:disabled):active { background-color: color-mix(in srgb, va
 .tz-out[data-fades=under] { position: absolute; z-index: -1; inset: 0 0 0 auto; }
 /* under a dialog's frosted glass nothing turns or shimmers (lib/dialog.ts): it is out of sight, and each of its frames had
    the glass drawn anew. What a dialog itself shows goes on */
-[data-covered] :is(main, aside, footer) :is(.tz-live, .tz-shimmer, .tz-dots span, .animate-spin, .animate-pulse, .tz-mark-strokes > path, .tz-mark > svg):not([aria-modal=true] *) { animation-play-state: paused; }
+[data-covered] :is(main, aside, footer) :is(.tz-live, .tz-shimmer, .tz-bone, .tz-dots span, .animate-spin, .animate-pulse, .tz-mark-strokes > path, .tz-mark > svg):not([aria-modal=true] *) { animation-play-state: paused; }
 /* the window's own tooltip (lib/chrome.ts shows a control's `title` in it; the system's came late and in its own style);
    uses --pop so dark-mode tooltips lift off cards as every floating overlay does */
 .tz-tip { position: fixed; z-index: 100; max-width: 300px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line-strong);
@@ -316,6 +326,14 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
   .tz-scroller .tz-pills { min-height: 59px; } }
 [data-composer] textarea[aria-label=Message] { font-size: 14px; line-height: 1.55; }
 [data-composer] textarea[aria-hidden=true] { font-size: 14px; line-height: 1.55; }
+/* a chat named in the box (Composer's `Under`): the same words as the box's, unseen, its marks behind them. All that moves a
+   word (font, wrapping, the space round it) is as in the box */
+.tz-under { position: absolute; left: 0; padding: 2px 0 12px; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; font-size: 14px; line-height: 1.55; color: transparent; pointer-events: none; user-select: none; }
+.tz-under > [data-chat] { position: relative; padding: 1px 0; border-radius: 5px; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line); -webkit-box-decoration-break: clone; box-decoration-break: clone; transition: background-color .12s; }
+.tz-under > [data-chat] > svg { position: absolute; left: 5px; top: 50%; margin-top: -6px; color: var(--muted); }
+.tz-under > [data-over] { background: var(--selected); }
+.tz-under > [data-held] { box-shadow: inset 0 0 0 1px var(--line-strong); }
+.tz-under > [data-missing] { text-decoration: underline dotted var(--muted) 1px; text-underline-offset: 3px; }
 .tz-pills > span { min-width: 0; }
 .tz-pills .tz-pill { max-width: 100%; }
 .tz-pills .tz-pill > svg { flex: none; }
@@ -376,12 +394,18 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
 .prose-answer a, .prose-answer .file-link { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .prose-answer .file-link { max-width: 100%; overflow-wrap: anywhere; text-align: inherit; text-decoration-style: dotted; }
 .prose-answer .file-link:hover { text-decoration-style: solid; }
+/* a chat named by its ID (lib/chats.tsx): its title in the sentence, on the sentence's line, broken where the line is */
+.tz-chat-name { display: inline; padding: 0 5px 1px 4px; border-radius: 5px; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); font: inherit; text-align: inherit; user-select: text; cursor: pointer; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.tz-chat-name > svg { display: inline; margin-right: 4px; vertical-align: -0.12em; color: var(--muted); }
+.tz-chat-name:hover { background: var(--selected); }
+.prose-answer .tz-chat-name { background: var(--field); box-shadow: none; }
+.prose-answer .tz-chat-name:hover { background: var(--selected); }
 .prose-answer blockquote { margin: 12px 0; padding: 4px 16px; border-left: 2px solid var(--line-strong); color: var(--ink-2); }
 .prose-answer blockquote > :first-child { margin-top: 0; }
 .prose-answer blockquote > :last-child { margin-bottom: 0; }
 /* an item with more than one paragraph */
 .prose-answer li > p { margin: 0 0 6px; }
-.prose-answer li:is(:has(> p), :has(> .tz-pics)) + li { margin-top: 10px; }
+.prose-answer li:is(:has(> p), :has(> .tz-pics), :has(> .tz-sounds)) + li { margin-top: 10px; }
 .prose-answer li > :last-child { margin-bottom: 0; }
 .prose-answer kbd { padding: 1px 5px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 5px; background: var(--card);
   font-family: var(--font-ui); font-size: 0.78em; white-space: nowrap; }
@@ -446,6 +470,13 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
 .prose-answer .tz-pic.small { margin: 0; } .prose-answer .tz-pic.small .tz-shot { border-radius: 6px; } .prose-answer .tz-pic.small .tz-shot > img { max-height: 220px; } .prose-answer .tz-pic.small .tz-pic-wait { height: 80px; }
 .prose-answer .tz-pic-row { display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--muted); }
 .prose-answer .tz-pic-row > svg { flex: none; }
+/* sounds where the answer names them: a card, a row each, its name before the player or, where there is little room, over it */
+.prose-answer .tz-sounds { margin: 14px 0 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font: 12.5px/1.45 var(--font-ui); container-type: inline-size; }
+.tz-sound { display: flex; align-items: center; } .tz-sound + .tz-sound { border-top: 1px solid var(--line-soft); }
+.tz-sound-name { flex: 0 0 168px; min-width: 0; padding-left: 14px; } .tz-sound-name > * { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .tz-sound-name > span:first-child:not(:last-child) { color: var(--ink); font-weight: 500; }
+.prose-answer .tz-sound-file { width: fit-content; padding: 2px 0; color: var(--muted); font: 11.5px/1.5 var(--font-mono); text-align: left; } .prose-answer button.tz-sound-file:hover { background: none; color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; }
+.tz-sound-play { display: grid; align-items: center; flex: 1; min-width: 0; min-height: 62px; user-select: none; -webkit-user-select: none; } .prose-answer .tz-sound-play p { margin: 0; } .tz-sound.small { min-width: 250px; } .tz-sound.small .tz-sound-play { min-height: 50px; }
+@container (max-width: 440px) { .tz-sound { display: block; } .tz-sound-name { padding: 10px 14px 0; } }
 /* a diagram, in the code block's frame: no smaller than three quarters of its size, then it scrolls by itself */
 .prose-answer .code-head > .tz-diagram-as { overflow: visible; margin-left: -10px; font-family: inherit; } .tz-diagram-as > [role=radiogroup] { font-size: 12px; }
 /* a drawing wider than the column fades where more of it is (Diagram.tsx): cut clean, its last box out of sight, it looked
@@ -545,6 +576,14 @@ button.tz-pill:not(.tz-mode-full, .tz-mode-plan):not(:disabled):hover, button.tz
    words, then "of 128k", then the cache's warmth (`data-drop`, set as it fits), and never wraps */
 .tz-nums[data-drop="1"] .tz-n1, .tz-nums[data-drop="2"] :is(.tz-n1, .tz-n2), .tz-nums[data-drop="3"] :is(.tz-n1, .tz-n2, .tz-n3),
 .tz-nums[data-drop="4"] :is(.tz-n1, .tz-n2, .tz-n3, .tz-n4) { display: none; }
+/* (folded away while the Stats stand beside the box and say the same: the box is as it is without the strip, and grows back) */
+.tz-strip { transition: height .18s cubic-bezier(.2, 0, 0, 1), margin .18s cubic-bezier(.2, 0, 0, 1), opacity .12s, visibility .18s; }
+.tz-strip[data-away] { height: 0; margin-top: 0; margin-bottom: 0; border-width: 0; opacity: 0; visibility: hidden; overflow: hidden; }
+.tz-pillrow { height: 32px; transition: height .18s cubic-bezier(.2, 0, 0, 1), margin .18s cubic-bezier(.2, 0, 0, 1); }
+.tz-pillrow[data-away] { height: 0; margin-bottom: 0; }
+.tz-pillfold { transition: opacity .12s, visibility .18s; }
+.tz-pillfold[data-away] { opacity: 0; visibility: hidden; }
+.tz-pillrow:not([data-away]) > .tz-pillfold[data-away] { display: none; }
 /* a webview without color-mix (Safari 16.1 and older): the field under the warn text (5.0:1 light, 7.0:1 dark) and full borders */
 @supports not (color: color-mix(in srgb, red 50%, blue)) { .tz-mode-full { background-color: var(--field); border-color: var(--warn); } .tz-mode-plan { border-color: var(--live); } }
 /* Keep the working mark, labels and elapsed time, without continuous motion, even on tool and sidebar spinners. */
@@ -619,3 +658,137 @@ input.tz-word::-webkit-datetime-edit, input.tz-word::-webkit-datetime-edit-field
 .tz-field > input { position: absolute; inset: 0; width: 100%; opacity: 0; }
 .tz-field:focus-within > span { display: none; }
 .tz-field:focus-within > input { position: static; width: auto; opacity: 1; }
+
+/* ── one ground for the whole window (components/Quiet.tsx; lib/chrome.ts GROUND) ── */
+/* (the theme's --color-* are settled on the root, so what is changed here is said for both) */
+[data-quiet] { --desk: #fbfaf7; --main: #fbfaf7; --term: var(--card); --color-desk: var(--desk); --color-main: var(--main); --color-card: var(--card); --color-term: var(--term); --shadow-sheet: none;
+  /* the haze round the rail and the card: the ground's own colour, run out on all sides, the dots going on under it, dimmer */
+  --haze: color-mix(in srgb, var(--main) 80%, transparent); }
+.dark [data-quiet] { --desk: #100f0d; --main: #100f0d; --card: #1a1916; }
+[data-quiet].tz-desk-grain::before { display: none; }
+/* (the page itself behind the window: seen while it is made larger) */
+body:has(> #root > [data-quiet]) { background: #fbfaf7; } .dark body:has(> #root > [data-quiet]) { background: #100f0d; }
+/* the picture fades where words stand: clear behind the conversation, eased out on both sides of it, and a fifth of itself behind
+   a sidebar that is a column. A mask on the picture, not the ground's colour laid over it: that rounded to stripes on the dark
+   ground. `--ql`, how wide that sidebar is, and `--shift-l` and `--shift-r`, by what the conversation gives way to what stands at
+   the right (App `giveWay`), glide as it does */
+@property --ql { syntax: "<length>"; inherits: true; initial-value: 0px; }
+@property --shift-l { syntax: "<length>"; inherits: true; initial-value: 0px; }
+@property --shift-r { syntax: "<length>"; inherits: true; initial-value: 0px; }
+.tz-quiet-dots { position: absolute; inset: 0; z-index: -1; pointer-events: none; background-repeat: no-repeat; image-rendering: pixelated; transition: opacity .25s, --ql .18s cubic-bezier(.2, 0, 0, 1), --shift-l .18s cubic-bezier(.2, 0, 0, 1), --shift-r .18s cubic-bezier(.2, 0, 0, 1);
+  --qc: calc(50% + (var(--ql) + var(--shift-l) - var(--shift-r)) / 2); --dim: #00000030;
+  --m-mid: linear-gradient(to right, #000 calc(var(--qc) - 640px), #000000dc calc(var(--qc) - 575px), #00000080 calc(var(--qc) - 505px), #00000024 calc(var(--qc) - 435px), transparent calc(var(--qc) - 375px), transparent calc(var(--qc) + 375px), #00000024 calc(var(--qc) + 435px), #00000080 calc(var(--qc) + 505px), #000000dc calc(var(--qc) + 575px), #000 calc(var(--qc) + 640px));
+  --m-side: linear-gradient(to right, var(--dim) calc(var(--ql) - 6px), #000 calc(var(--ql) + min(var(--ql), 70px)));
+  -webkit-mask-image: var(--m-mid), var(--m-side); mask-image: var(--m-mid), var(--m-side);
+  -webkit-mask-composite: source-in; mask-composite: intersect; }
+/* one's own. As it is, a photo is solid where dots leave the ground between them: it is a tint of itself, never a wall. (At twice
+   this the haze round the rail and the card had to cut dark holes in it) */
+.tz-quiet-dots[data-at=soft] { opacity: .45; } .tz-quiet-dots[data-at=medium] { opacity: .8; }
+/* (none of it behind the window's top row and its status bar, as the dots are drawn. It rises from the foot: faint at the top, where
+   the rail and the card have their words, so they need no dark hole cut for them) */
+.tz-quiet-dots[data-photo] { --m-ends: linear-gradient(to bottom, transparent 36px, #0000002e 130px, #00000048 30%, #00000090 48%, #000 70%, #000 calc(100% - 170px), transparent calc(100% - 30px)); -webkit-mask-image: var(--m-mid), var(--m-side), var(--m-ends); mask-image: var(--m-mid), var(--m-side), var(--m-ends); }
+.tz-quiet-dots[data-photo] { image-rendering: auto; background-position: center; opacity: .26; } .tz-quiet-dots[data-photo][data-at=soft] { opacity: .16; } .tz-quiet-dots[data-photo][data-at=strong] { opacity: .42; }
+/* a whole page over the conversation stands on the same ground: Automations in the conversation's own column, so the picture is as
+   it was; Review from edge to edge, so there it is a quarter of itself all over */
+[data-quiet][data-still] main > :not(section), [data-quiet][data-still] .tz-dock { visibility: hidden; }
+[data-quiet] main > section.bg-main { background: none; }
+[data-still=review] > .tz-quiet-dots { --m-mid: none; --m-side: none; opacity: .25; } [data-still=review] > .tz-quiet-dots[data-photo] { opacity: .08; }
+/* (words on it keep 4.5:1, over a white photo too; a softer edge, as there is no ground between dots to hide it) */
+[data-quiet]:has(> .tz-quiet-dots[data-photo]) { --haze: color-mix(in srgb, var(--main) 72%, transparent); --haze-out: 0 0 64px 30px; }
+/* one distance from the window's edge for all of it (App: rim); the top row keeps the traffic lights' line */
+[data-quiet] > .grid { padding: 0 var(--free-r) 0 var(--free-l); }
+[data-quiet] > footer.bg-desk { background: none; padding: 0 max(14px, calc(var(--rim) + 8px)); margin-bottom: max(0px, calc(var(--rim) - 10px)); }
+[data-quiet] main > header { padding-right: var(--top-r); }
+/* the sidebar and what stands at the right (work panel, side chat, a subagent's sheet): on the same ground, no fill, no rule */
+[data-quiet] > div > div.bg-desk { background: none; }
+[data-quiet] aside[aria-label=Conversations] .border-t { border-color: transparent; }
+[data-quiet] main { background: none; box-shadow: none !important; }
+[data-quiet] main > header, [data-quiet] :is(aside[data-side].shadow-sheet, main > section) > .border-b, [data-quiet] main > section nav.border-r { border-color: transparent; }
+[data-quiet] .tz-doc-edges::before, [data-quiet] .tz-doc-edges::after { left: calc(50% - 378px); right: calc(50% - 378px); }
+/* what one types or clicks into (the message box, a side chat, a subagent's own conversation, a page, the terminal) has a box;
+   what is only looked at (the rail, the card, Work, Subagents) has none */
+/* the conversation gives way to what stands at the right, and its terminal with it */
+[data-quiet] :is(main > :not(header), [data-term]:not([data-term=wide])) { margin-left: var(--shift-l, 0px); margin-right: var(--shift-r, 0px); transition: margin .18s cubic-bezier(.2, 0, 0, 1), padding .18s cubic-bezier(.2, 0, 0, 1), height .18s cubic-bezier(.2, 0, 0, 1), visibility var(--late, 0s); }
+/* out of sight only once it is away, back in sight at once: what is still hidden does not take the keyboard */
+[data-quiet][data-still] main > :not(section), [data-quiet] [data-term][inert] { --late: .18s; }
+.tz-sizing [data-quiet] :is(main > :not(header), [data-term]), .tz-sizing .tz-quiet-dots { transition: none; }
+/* (its own share of the room is counted from the sheet's width, not from what the margins leave, and glides with them: at once at
+   its end it left the message box 30 px for a moment) */
+[data-quiet] .tz-keep > .tz-col { padding-left: max(var(--tz-pad, 0px), calc(50% - 378px - (var(--shift-l, 0px) + var(--shift-r, 0px)) / 2)); padding-right: max(var(--tz-pad, 0px), var(--tz-sbw, 0px), calc(50% - 378px - (var(--shift-l, 0px) + var(--shift-r, 0px)) / 2)); }
+[data-quiet] { --term-gap: 18px; }
+[data-quiet] [data-term] > section { left: var(--in-l, 0px); right: 8px; width: min(700px, calc(100% - var(--in-l, 0px) - 64px)); margin: 0 auto !important; border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: none !important; }
+[data-quiet] [data-term=wide] > section { left: 10px; right: 7px; width: auto; margin: 0 !important; }
+/* at the right, under the window's top row: as tall as what is in it, to the window's foot */
+[data-quiet] .tz-dock { position: absolute; z-index: 5; top: calc(48 * var(--tz-pt) + 8px); right: calc(var(--rim) + var(--sb, 0px)); bottom: 12px; display: flex; flex-direction: column; align-items: stretch; pointer-events: none; animation: tz-fade .18s ease-out; }
+[data-quiet] .tz-dock[data-foot] { bottom: calc(var(--tz-term-h) + 24px); }
+.tz-dock > * { pointer-events: auto; } .tz-dock > :first-child { min-height: 0; max-height: 100%; } .tz-dock[data-tall] > :first-child { height: 100%; }
+.tz-dock[data-tall] > :first-child > div { height: 100%; }
+/* (as tall as what is in it, and never taller than its room: then it scrolls. Beside the sheet its width alone may not give way) */
+.tz-dock:not([data-tall]) > :first-child > div { flex: 0 1 auto; }
+.tz-dock aside[data-side] { width: 100%; margin: 0; max-height: 100%; background: var(--card); border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: none !important; --main: var(--card); --color-main: var(--card); }
+.tz-dock aside[data-side] > .border-b { height: 42px; }
+.tz-dock aside[data-side] > .px-3:last-child { padding-bottom: 12px; }
+.tz-dock aside[data-side] .tz-scroller > :first-child { margin-top: -18px; }
+/* (one left edge for its name, its words and its box's words, and as much room as a receipt's line takes: its seconds fell under it) */
+.tz-dock aside[data-side] > :first-child { padding-left: 18px; } .tz-dock aside[data-side] .px-7 { padding-left: 18px; padding-right: 18px; }
+.tz-dock aside[data-side] .tz-acts { position: absolute; right: 18px; background: var(--card); } .tz-dock aside[data-side] .tz-scroller { padding-bottom: 12px; } .tz-dock aside[data-side] > .px-3:last-child { padding-left: 10px; padding-right: 10px; }
+.tz-dock [role=tabpanel] :is(section, aside > div, .border-t) { border-color: transparent; }
+/* (looked at, not worked in: no box, the dots dimmer behind it; nearly gone, as what varies there is drawn in dots too) */
+.tz-dock:not([data-tall]):not(:has(> aside)) > :first-child { border-radius: 14px; background: var(--haze); box-shadow: var(--haze-out, 0 0 34px 26px) var(--haze); clip-path: inset(-8px -96px -96px calc(-1 * var(--haze-l, 96px))); }
+.tz-dock .tz-dockhead { margin-top: 0; padding: 0 0 0 2px; height: 32px; }
+.tz-dock .tz-dockhead [role=tablist] { background: none; padding: 0; gap: 2px; } .tz-dock .tz-dockhead .tz-seg-thumb { background: var(--selected); box-shadow: none; border-radius: 9px; }
+.tz-dock .tz-dockhead [role=tab] { height: 30px; padding: 0 10px; border-radius: 9px; } .tz-dock .tz-dockhead [role=tab][aria-selected=false]:hover { background: var(--hover); }
+.tz-dock .tz-dockhead [role=tab][aria-selected=false] .tz-tabword { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.tz-dock [role=tabpanel] { padding-left: 0; padding-right: 0; } .tz-dock [role=tabpanel] > aside { padding-right: 8px; }
+.tz-dock[data-tall] #tz-panel-term { background: var(--card); border: 1px solid var(--line-strong); border-radius: 12px; margin-top: 8px; padding: 6px 12px 10px; }
+[data-quiet] .tz-dock { --haze: color-mix(in srgb, var(--main) 94%, transparent); }
+/* the Stats on one ground: under a column of dots its own light, falling off; its switch is two words, the chosen one on a shade */
+.tz-dotfall { -webkit-mask-image: linear-gradient(to bottom, #00000058, #00000012); mask-image: linear-gradient(to bottom, #00000058, #00000012); }
+[data-quiet] section[aria-label=Stats] [role=radiogroup] { background: none; border-color: transparent; } [data-quiet] section[aria-label=Stats] .tz-seg-thumb { background: var(--hover); box-shadow: none; border-color: transparent; }
+/* the rail and the card: no box; each stands in its own haze */
+[data-quiet] :is(.tz-quiet-rail, .tz-quiet-card) { position: absolute; top: calc(48 * var(--tz-pt) + 10px); border-radius: 14px; background: var(--haze); box-shadow: var(--haze-out, 0 0 34px 26px) var(--haze); animation: tz-fade .2s ease-out;
+  /* (the haze stops under the window's top row: it lay over the title) */ clip-path: inset(-8px -96px -96px); }
+/* the sidebar, slim: its own parts, each row as wide as its icon. Its words with the pointer or the keyboard on it, and while its
+   list is open; never as tall as its column, so it is no wall */
+[data-quiet] .tz-quiet-rail { z-index: 22; left: calc(var(--rim) - 5px); width: 42px; max-height: calc(100% - 48 * var(--tz-pt) - 24px); padding: 5px; overflow: hidden; display: flex; flex-direction: column; gap: 10px; transition: width .18s cubic-bezier(.2, 0, 0, 1), background-color .18s, box-shadow .18s; }
+[data-quiet] .tz-quiet-rail:is(:hover, :has(:focus-visible)) { width: 268px; --haze: color-mix(in srgb, var(--main) 94%, transparent); transition-delay: .09s; }
+[data-quiet] .tz-quiet-rail[data-open] { width: 300px; --haze: color-mix(in srgb, var(--main) 94%, transparent); transition-delay: 0s; }
+/* (with the conversation's words right beside it the picture is clear there anyway, and its haze lay on their first letters) */
+[data-near] .tz-quiet-rail:not(:is(:hover, :has(:focus-visible), [data-open])) { background: none; box-shadow: none; }
+/* where its words would lie on the conversation's it is a card over them, as a menu is */
+[data-tight] .tz-quiet-rail:is(:hover, :has(:focus-visible), [data-open]) { background: var(--pop); box-shadow: var(--shadow-pop); }
+[data-still=review] .tz-quiet-rail:is(:hover, :has(:focus-visible), [data-open]) { background: var(--pop); box-shadow: var(--shadow-pop); }
+.tz-qpart { display: flex; flex: none; flex-direction: column; gap: 2px; } .tz-qpart:empty { display: none; } .tz-qchats { flex: 0 1 auto; min-height: 0; overflow: hidden auto; scrollbar-width: none; }
+.tz-qpart :is(button, a) { display: flex; flex: none; align-items: center; gap: 0; width: 258px; min-height: 32px; padding: 0; border-radius: 9px; color: var(--muted); font-size: 13px; text-align: left; white-space: nowrap; overflow: hidden; }
+.tz-quiet-rail[data-open] .tz-qpart :is(button, a) { width: 290px; } .tz-quiet-rail:not(:is(:hover, :has(:focus-visible), [data-open])) .tz-qpart :is(button, a) { width: 32px; }
+.tz-qpart :is(button, a):enabled:hover { background: var(--hover); color: var(--ink); } .tz-qpart :is(button, a)[aria-current] { background: var(--selected); color: var(--ink); }
+.tz-qpart :is(button, a) > svg:first-child { flex: none; margin: 0 8px; color: inherit; } .tz-qrow > i { flex: none; display: grid; place-items: center; width: 32px; height: 32px; }
+.tz-qpart > .border-t { border: 0; padding: 0; }
+.tz-qpart :is(button, a) > span { padding-left: 4px; } .tz-qpart :is(button, a) > :is(span, kbd):last-child { margin-right: 10px; } .tz-qpart :is(button, a) > kbd { margin-left: auto; }
+.tz-qpart :is(button, a) > :is(span, kbd) { opacity: 0; transition: opacity .12s; }
+.tz-quiet-rail:is(:hover, :has(:focus-visible), [data-open]) .tz-qpart :is(button, a) > span { opacity: 1; transition-delay: .1s; }
+.tz-qword { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; }
+.tz-qword kbd, .tz-qword small { margin-left: auto; flex: none; font: 11.5px var(--font-ui); color: var(--faint); } .tz-qword small.asking { color: var(--warn); } .tz-qword small.working { color: var(--live-ink); } .tz-qword small.stopped { color: var(--bad); }
+.tz-qtitle { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* a result that waits or a run, on the icon's corner while the words are away */
+.tz-qbadge { display: none; } .tz-qpart .tz-qbadge { display: block; flex: none; width: 7px; height: 7px; margin: -12px 6px 0 -13px; border-radius: 50%; background: var(--live); box-shadow: 0 0 0 2px var(--main); } .tz-qbadge.running { animation: tz-qpulse 1.6s ease-in-out infinite; }
+.tz-quiet-rail:is(:hover, :has(:focus-visible), [data-open]) .tz-qbadge { opacity: 0; }
+/* its list, under the search that now is a bar */
+.tz-quiet-rail[data-open] .tz-qsearch { box-shadow: inset 0 0 0 1px var(--line-strong); }
+.tz-quiet-rail .tz-edges { margin-top: -6px; padding-top: 4px; width: 290px; scrollbar-width: none; animation: tz-fade .18s ease-out; }
+.tz-qdot { width: 8px; height: 8px; border-radius: 50%; background: var(--control); } .tz-qdot.idle, .tz-qdot.paused { background: none; box-shadow: inset 0 0 0 1.5px var(--control); }
+.tz-qdot.asking { background: var(--warn); box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--warn) 24%, transparent); } .tz-qdot.stopped { background: var(--bad); } .tz-qdot.news { background: var(--ok); }
+.tz-qdot.working { background: var(--live); animation: tz-qpulse 1.6s ease-in-out infinite; } @keyframes tz-qpulse { 50% { opacity: .35; } }
+[data-quiet] .tz-quiet-card { z-index: 5; right: calc(var(--rim) - 4px + var(--sb, 0px)); width: 272px; padding: 5px; font-size: 12.5px; color: var(--muted); --ring: var(--main); }
+.tz-quiet-card > * + * { margin-top: 12px; }
+.tz-qline { display: flex; width: 100%; align-items: center; gap: 9px; min-height: 32px; padding: 0 9px; border-radius: 9px; text-align: left; } .tz-qline:hover { background: var(--hover); }
+.tz-qhead { display: flex; width: 100%; align-items: center; gap: 6px; padding: 4px 6px 4px 9px; border-radius: 9px; font-size: 11.5px; color: var(--faint); } .tz-qhead > span:first-child { font-weight: 500; margin-right: auto; } .tz-qhead:hover, .tz-qmore:hover { color: var(--ink); }
+.tz-qsub { position: relative; border-radius: 9px; } .tz-qsub > button { display: flex; width: 100%; align-items: center; gap: 10px; padding: 5px 9px; text-align: left; border-radius: 9px; } .tz-qsub:hover { background: var(--hover); --ring: var(--hover); }
+.tz-qstop { position: absolute; right: 6px; top: 5px; background: var(--hover); opacity: 0; } .tz-qsub:is(:hover, :focus-within) .tz-qstop { opacity: 1; }
+.tz-qmore { padding: 3px 9px 5px 43px; font-size: 12px; color: var(--muted); }
+.tz-face { background: none; box-shadow: none !important; border-radius: 0; } .tz-face.running > svg { animation: tz-qpulse 1.6s ease-in-out infinite; }
+.tz-av.tz-face.f0 { color: oklch(.55 .15 300); } .tz-av.tz-face.f1 { color: oklch(.55 .11 215); } .tz-av.tz-face.f2 { color: oklch(.58 .15 350); } .tz-av.tz-face.f3 { color: oklch(.55 .15 265); } .tz-av.tz-face.f4 { color: oklch(.56 .1 185); } .tz-av.tz-face.f5 { color: oklch(.56 .1 55); }
+.dark .tz-av.tz-face.f0 { color: oklch(.76 .12 300); } .dark .tz-av.tz-face.f1 { color: oklch(.79 .1 215); } .dark .tz-av.tz-face.f2 { color: oklch(.78 .11 350); } .dark .tz-av.tz-face.f3 { color: oklch(.74 .12 265); } .dark .tz-av.tz-face.f4 { color: oklch(.8 .09 185); } .dark .tz-av.tz-face.f5 { color: oklch(.77 .09 55); }
+@media (prefers-reduced-motion: reduce) { .tz-qdot.working, .tz-face.running > svg { animation: none; } .tz-quiet-rail, .tz-qpart *, .tz-quiet-dots, [data-quiet] main > *, [data-quiet] [data-term] { transition: none !important; } .tz-qbadge.running { animation: none; } }
+/* Review begins beside the rail, under its own top row */
+[data-quiet]:has([data-slim]) section[aria-label="Review changes"] > :not(:first-child) { margin-left: 46px; }

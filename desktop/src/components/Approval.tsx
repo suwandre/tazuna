@@ -1,4 +1,5 @@
-import { Globe, KeyRound, ListChecks, MessageCircleQuestion, ShieldQuestion } from "lucide-react";
+import { Globe, Images, KeyRound, ListChecks, MessageCircleQuestion, Mic, Music, ShieldQuestion } from "lucide-react";
+import { isMake } from "../lib/making";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useQuestions } from "../lib/asking";
 import { BROWSE, usePageShown } from "../lib/browser";
@@ -130,7 +131,8 @@ type AskProps = { asking: NonNullable<View["asking"]>; onAnswer: (allow: boolean
    * the diff's) */ keys?: boolean;
   /** what the asked call was given (its step's input): an edit or a write shows what would change */
   input?: Record<string, unknown> | null;
-  /** the conversation's folder: the file's path is shown from it */ cwd?: string; /** the conversation: whether its page is in sight */ tid?: string };
+  /** the conversation's folder: the file's path is shown from it */ cwd?: string; /** the conversation: whether its page is in sight */ tid?: string;
+  /** the other computer it would run on */ on?: string };
 
 export const Approval = (p: AskProps) => (p.asking.questions?.length ? <Questions {...p} key={JSON.stringify(p.asking.questions)} /> : <YesNo {...p} />);
 
@@ -194,7 +196,7 @@ function Questions({ asking, onAnswer, onChoices, onShow, keys = true }: AskProp
 // tazuna's permission question over the composer: allow once, always (this command or tool, for the session), or
 // decline. y / a / n answer from the keyboard (see `answers`); nothing answers in the first 600 ms of each question, so a
 // key meant for something else cannot approve a question that just appeared (the terminal's ANSWER_DELAY_MS).
-function YesNo({ asking, onAnswer, onShow, keys = true, input, cwd, tid }: AskProps) {
+function YesNo({ asking, onAnswer, onShow, keys = true, input, cwd, tid, on }: AskProps) {
   // a destructive command, in whatever mode it is asked (the core's `risky` and `risky_why`; an older core's note says so):
   // why, under the title, as the terminal says it; Allow then no filled button, as plain as Decline, so a reflex click
   // does not take it, and never "always" (design review 13). Risky with no reason said: its note, as before
@@ -230,7 +232,7 @@ function YesNo({ asking, onAnswer, onShow, keys = true, input, cwd, tid }: AskPr
   // from the project's folder, wrapped where it is long: PathLabel's `wrap`)
   const tool = asking.tool.replace(/^mcp__(lean|tazuna_history|tazuna_window)__/, "");
   const what = asking.what;
-  const btn = cardButton, plan = asking.plan, page = asking.page, inSightThere = usePageShown(tid), about = page && pageAsks(page, what, inSightThere);
+  const MakeIcon = asking.notice?.job === "voice" || asking.notice?.job === "write" ? Mic : asking.notice?.job === "music" ? Music : Images, btn = cardButton, plan = asking.plan, notice = asking.notice, page = asking.page, inSightThere = usePageShown(tid), about = page && pageAsks(page, what, inSightThere);
   // a command without its `cd <project> &&` (review 16: half of it at 80 columns was the folder it already runs in); a cd
   // into a folder inside the project is said under it, one elsewhere stays in the command
   const cd = /^bash$/i.test(tool) ? stripCd(what, cwd) : null, shown = cd ? cd.cmd : what, dirSaid = cd?.dir || null;
@@ -239,36 +241,37 @@ function YesNo({ asking, onAnswer, onShow, keys = true, input, cwd, tid }: AskPr
       {/* the one thing waiting on you: the warn colour on its edge, its words in ink (it read as one more card) */}
       <div className={cardShell}>
         <div className="mb-1.5 flex items-center gap-2 text-[12.5px] font-medium text-ink">
-          {plan != null ? <ListChecks size={15} strokeWidth={1.5} className="text-warn" /> : page?.kind === "login" ? <KeyRound size={15} strokeWidth={1.5} className="text-warn" /> : page ? <Globe size={15} strokeWidth={1.5} className="text-warn" /> : <ShieldQuestion size={15} strokeWidth={1.5} className="text-warn" />}
-          {plan != null ? "Go ahead with this plan?" : about ? <span className="min-w-0 [overflow-wrap:anywhere]">{about.title}</span> : /^bash$/i.test(tool) ? "Allow a shell command?" : writes(asking.tool) ? "Allow this edit?" : `Allow ${tool}?`}
+          {plan != null ? <ListChecks size={15} strokeWidth={1.5} className="text-warn" /> : page?.kind === "login" ? <KeyRound size={15} strokeWidth={1.5} className="text-warn" /> : notice && isMake(asking.tool) ? <MakeIcon size={15} strokeWidth={1.5} className="text-warn" /> : page || notice ? <Globe size={15} strokeWidth={1.5} className="text-warn" /> : <ShieldQuestion size={15} strokeWidth={1.5} className="text-warn" />}
+          {plan != null ? "Go ahead with this plan?" : notice ? `${notice.title}${on ? ` on ${on}` : ""}` : about ? <span className="min-w-0 [overflow-wrap:anywhere]">{about.title}</span> : `${/^bash$/i.test(tool) ? "Allow a shell command" : writes(asking.tool) ? "Allow this edit" : `Allow ${tool}`}${on ? ` on ${on}` : ""}?`}
           {asking.queued > 0 && <span className="flex items-center text-faint"><Sep />{asking.queued} more waiting</span>}
           {asking.reviewing && <span role="status" className="flex items-center text-muted"><Sep />the reviewer is checking it; you can answer first</span>}
         </div>
         {/* one of several agents at work: whose command this is */}
         {asking.by && <div className="-mt-0.5 mb-1.5 pl-[23px] text-[12px] text-muted">Asked by {asking.by}</div>}
         {why && <div className="-mt-0.5 mb-1.5 pl-[23px] text-[12px] text-warn">{why}</div>}
+        {notice && <p className="-mt-0.5 mb-2 pl-[23px] text-[12.5px] leading-relaxed text-muted">{notice.text}</p>}
         {/* an edit or a write: the file, then what would change in it, as the step shows it (it showed the file's name
             alone, design review 12); its own scroll, so the buttons stay in sight */}
         {plan != null ? <div tabIndex={0} role="region" aria-label="The plan" className="prose-answer mb-2.5 max-h-[min(26rem,45vh)] overflow-auto rounded-md border border-line-soft bg-main px-3.5 py-2.5 select-text"><Markdown text={plan} /></div>
           // a page: what working there means, or the very place on it that would be pressed, as it looks now
-          : page ? <>{about!.note && <p className="-mt-0.5 mb-2.5 pl-[23px] text-[12.5px] leading-relaxed text-muted">{about!.note}</p>}
+          : page ? <>{about!.sites && <p className="-mt-0.5 mb-1 max-h-[min(8rem,20vh)] overflow-auto pl-[23px] text-[12.5px] leading-relaxed text-ink select-text [overflow-wrap:anywhere]">{about!.sites}</p>}{about!.note && <p className="-mt-0.5 mb-2.5 pl-[23px] text-[12.5px] leading-relaxed text-muted">{about!.note}</p>}
             {page.shot && !inSightThere && <img src={page.shot} alt={`The place on ${page.host} that would be pressed`} className="mb-2.5 ml-[23px] max-h-[min(12rem,26vh)] max-w-[calc(100%-23px)] rounded-md border border-line" />}</>
           : input && writes(asking.tool) ? <div className="mb-2.5"><PathLabel path={what} cwd={cwd} wrap className="text-[12px] select-text" />
           <Given name={asking.tool} input={input} cap="max-h-[min(14rem,28vh)]" cwd={cwd} /></div>
           : <Whole text={shown} />}
         {dirSaid && <div className="-mt-1.5 mb-2.5 text-[11.5px] text-faint">in {dirSaid}</div>}
         <div className="flex flex-wrap items-center gap-1.5">
-          <button disabled={!ready} onClick={() => answer(true, false)} className={`${btn} border ${risky ? "border-line text-ink" : "border-transparent bg-accent text-on-accent"}`}>{plan != null ? "Go ahead" : about?.yes ?? "Allow"}{keyLetters && <> <kbd className={`ml-1 font-mono ${risky ? "text-faint" : "opacity-70"}`}>y</kbd></>}</button>
+          <button disabled={!ready} onClick={() => answer(true, false)} className={`${btn} border ${risky ? "border-line text-ink" : "border-transparent bg-accent text-on-accent"}`}>{plan != null ? "Go ahead" : notice?.yes ?? about?.yes ?? "Allow"}{keyLetters && <> <kbd className={`ml-1 font-mono ${risky ? "text-faint" : "opacity-70"}`}>y</kbd></>}</button>
           {always && (
             <button disabled={!ready} onClick={() => answer(true, true)} className={`${btn} border border-line text-ink`}
               title={about ? about.alwaysNote : `${asking.note ? `${asking.note}, ` : ""}for the rest of the session`}>
               {about?.always ?? "Allow for session"}{keyLetters && <> <kbd className="ml-1 font-mono text-faint">a</kbd></>}
             </button>
           )}
-          <button disabled={!ready} onClick={() => answer(false, false)} className={`${btn} border border-line ${risky ? "text-ink" : "text-muted"}`}>{plan != null ? "Keep planning" : about?.no ?? "Decline"}{keyLetters && <> <kbd className="ml-1 font-mono text-faint">n</kbd></>}</button>
+          <button disabled={!ready} onClick={() => answer(false, false)} className={`${btn} border border-line ${risky ? "text-ink" : "text-muted"}`}>{plan != null ? "Keep planning" : notice?.no ?? about?.no ?? "Decline"}{keyLetters && <> <kbd className="ml-1 font-mono text-faint">n</kbd></>}</button>
           {page && (page.kind === "press" || page.kind === "login") && !inSightThere && <button onClick={() => window.dispatchEvent(new Event(BROWSE))} className={`${btn} border border-line text-ink`}>Show the page</button>}
           {keys && inText && <span className="ml-1 text-[11.5px] text-faint">{keysOf("⇧Tab")} to answer by key</span>}
-          {(asking.once || risky) && !why && <span className="ml-1 text-[11.5px] text-faint">{asking.note}</span>}
+          {(asking.once || risky) && !why && !notice && <span className="ml-1 text-[11.5px] text-faint">{asking.note}</span>}
         </div>
       </div>
     </div>

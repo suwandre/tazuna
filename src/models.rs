@@ -9,6 +9,7 @@ use crate::model_servers;
 use serde_json::Value;
 use std::path::Path;
 
+pub(crate) mod antseed;
 pub(crate) mod tokenrouter;
 
 pub const LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
@@ -230,24 +231,24 @@ pub struct Pin {
 }
 
 /// An Antseed seller as its gateway reports it: trust score (0-100), success rate (0-1), median time to the first token,
-/// median tokens a second, health ("healthy", "degraded"...). None where it reports none.
+/// health ("healthy", "degraded"...). None where it reports none. Not its tokens a second (antseed.rs `whole`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Seller {
     pub peer: String,
     pub trust: Option<f64>,
     pub success: Option<f64>,
     pub first_token_ms: Option<u64>,
-    pub tps: Option<f64>,
     pub health: String,
+    pub window: Option<u64>,
 }
 
 impl Seller {
-    /// In words, what is known: "98% success, 0.8 s first token, 178 tok/s, trust 81".
+    /// In words, what is known: "98% success, 0.8 s first token, trust 81".
     pub fn said(&self) -> String {
         let parts = [
+            self.window.map(|w| format!("{} context", crate::ui::human(w))),
             self.success.map(|s| format!("{}% success", (s * 100.0).round())),
             self.first_token_ms.map(|t| format!("{:.1} s first token", t as f64 / 1000.0)),
-            self.tps.map(|t| format!("{} tok/s", t.round())),
             self.trust.map(|t| format!("trust {}", t.round())),
             (!self.health.is_empty() && self.health != "healthy").then(|| self.health.clone()),
         ];
@@ -315,7 +316,7 @@ fn scores(file: &Value, model: &str) -> (String, String) {
 }
 
 /// A price per M tokens in three significant digits, without the dollar sign: 0.01296 is 0.013, 1.17647 is 1.18.
-fn per_m(x: f64) -> String {
+pub(crate) fn per_m(x: f64) -> String {
     if x <= 0.0 {
         return "0".into();
     }
@@ -555,7 +556,7 @@ pub fn claude_payer(key_source: Option<&str>, set: impl Fn(&str) -> bool) -> (bo
 /// A host that is the user's own: this machine, one on their network (a private, link-local or carrier-shared address,
 /// IPv6's too; a `.local`, `.lan` or `.internal` name, a Tailscale one; a name without a dot), so a turn there pays nobody.
 /// It named `gpu-box.local` and `[` (of `[::1]`) as providers (design review 11), and `gpu.tail1234.ts.net` (12).
-fn own_machine(host: &str) -> bool {
+pub(crate) fn own_machine(host: &str) -> bool {
     use std::net::IpAddr;
     let h = host.to_ascii_lowercase();
     let v4 = |a: std::net::Ipv4Addr| a.is_loopback() || a.is_private() || a.is_link_local() || a.is_unspecified() || (a.octets()[0] == 100 && a.octets()[1] & 0xc0 == 64);
@@ -943,7 +944,7 @@ fn mortera_choices(list: &Value, file: &Value, trusted: &impl Fn(&str) -> bool) 
 /// Completions) among them, without the `:batch` copies. Newest free models first, then the newest paid ones (the user's order,
 /// 2026-11-11). Free ones are rate-limited by OpenRouter and their providers may keep or train on prompts: their note
 /// says so. Prices from the list, per token in USD.
-fn openrouter_choices(list: &Value, file: &Value, trusted: &impl Fn(&str) -> bool) -> Vec<Choice> {
+pub(crate) fn openrouter_choices(list: &Value, file: &Value, trusted: &impl Fn(&str) -> bool) -> Vec<Choice> {
     let mut rows: Vec<(bool, i64, Choice)> = list["data"].as_array().into_iter().flatten().filter_map(|m| {
         let id = m["id"].as_str()?;
         let params: Vec<&str> = m["supported_parameters"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
@@ -1045,7 +1046,7 @@ pub(crate) const OMNIROUTE: &str = "http://localhost:20128/v1";
 /// read only at start showed Antigravity's models after a switch to Antigravity CLI, 2026-11-17). No key, or OmniRoute
 /// not running: nothing, at once.
 pub fn refresh_omniroute() {
-    let Some(k) = key("OMNIROUTE_API_KEY") else { return };
+    let Some(k) = key("OMNIROUTE_API_KEY").filter(|_| listens(OMNIROUTE)) else { return };
     let http: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(3))).build().into();
     let Ok(mut r) = http.get(&format!("{OMNIROUTE}/models")).header("Authorization", format!("Bearer {}", k.trim())).call() else { return };
     let Ok(body) = r.body_mut().with_config().limit(20 << 20).read_to_string() else { return };
@@ -1182,6 +1183,24 @@ pub fn save_antseed_url(typed: &str) -> anyhow::Result<String> {
 /// gateway lists, and nothing where it does not answer.
 pub fn forget_antseed_list(dir: &Path) {
     let _ = std::fs::remove_file(dir.join(ANTSEED_FILE));
+    let _ = std::fs::remove_file(dir.join(ANTSEED_MAKERS));
+}
+
+/// Antseed's models that make pictures and those that read aloud, with who sells them (make.rs `trim_antseed`).
+pub const ANTSEED_MAKERS: &str = "antseed-makers.json";
+
+/// That list again, from the user's gateway: 1.1 MB as it comes, 130 KB as it is kept (2026-12-31). Of a kind it does not
+/// answer for, an older gateway say, what was there stays.
+pub fn refresh_antseed_makers() {
+    let (Some(k), Ok(dir)) = (key("ANTSEED_API_KEY"), crate::labels::dir()) else { return };
+    let old: Value = std::fs::read_to_string(dir.join(ANTSEED_MAKERS)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let mut all: Vec<Value> = vec![];
+    for kind in ["image", "speech"] {
+        let got = list_body(&format!("{}/models?type={kind}", antseed_url()), Some(&k), 40 << 20).ok().and_then(|b| serde_json::from_str::<Value>(&b).ok());
+        let now = crate::make::trim_antseed(got.as_ref().and_then(|v| v["data"].as_array()).map_or(&[], Vec::as_slice));
+        if now.is_empty() { all.extend(old["data"].as_array().into_iter().flatten().filter(|m| m["type"] == kind).cloned()) } else { all.extend(now) }
+    }
+    let _ = keep_list(ANTSEED_MAKERS, &serde_json::json!({"data": all}).to_string(), !all.is_empty(), "Antseed");
 }
 
 /// The model lists of the gateways (OmniRoute's, Antseed's), where the picker opens and at start. `wait`: on a thread
@@ -1218,18 +1237,18 @@ pub fn gateway_here(l: &Login) -> bool {
 /// Antseed's model list into the data folder, trimmed (`trim_antseed`), at most every 5 minutes: Antseed itself refreshes
 /// its sellers that often (`peerRefreshIntervalMs`), and the whole list is 2.8 MB (0.1 s from the gateway, 2026-12-18), too
 /// much to read at every picker open. No key, or no gateway running: nothing (at once on this machine; a gateway elsewhere
-/// gets 30 s for the 2.8 MB).
+/// gets 90 s: its 4 MB, sent as they are, took 3 to 54 s on one evening's line, 2026-12-30; the text models alone are 2.7).
 pub fn refresh_antseed() {
     let Some(k) = key("ANTSEED_API_KEY") else { return };
     let Ok(dir) = crate::labels::dir() else { return };
     let fresh = std::fs::metadata(dir.join(ANTSEED_FILE)).and_then(|m| m.modified()).ok()
         .is_some_and(|t| t.elapsed().is_ok_and(|e| e.as_secs() < 300));
-    if fresh {
+    if fresh || antseed_on_this_machine() && !listens(&antseed_url()) {
         return;
     }
-    let wait = if antseed_on_this_machine() { 3 } else { 30 };
+    let wait = if antseed_on_this_machine() { 3 } else { 90 };
     let http: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(wait))).build().into();
-    let Ok(mut r) = http.get(&format!("{}/models", antseed_url())).header("Authorization", format!("Bearer {}", k.trim())).call() else { return };
+    let Ok(mut r) = http.get(&format!("{}/models?type=text", antseed_url())).header("Authorization", format!("Bearer {}", k.trim())).call() else { return };
     let Ok(body) = r.body_mut().with_config().limit(40 << 20).read_to_string() else { return };
     let Some(list) = serde_json::from_str::<Value>(&body).ok().as_ref().and_then(trim_antseed) else { return };
     let tmp = dir.join(format!("{ANTSEED_FILE}.{}.tmp", std::process::id()));
@@ -1240,12 +1259,13 @@ pub fn refresh_antseed() {
 
 /// Antseed's /models as tazuna keeps it: the text models on Chat Completions that may take tools (most sellers state no
 /// capabilities: a model is left out only where every seller that does says it takes none; none of Claude Fable 5.2's
-/// sellers state any), each with its aliases, its sellers' prices, trust score, speed and health, whether a seller says it
-/// reasons, Antseed's reference price where it has one (input, output), and a window: the smallest a seller states (the
-/// gateway may send a call to any of them), else the model's own. Image, video, speech and routing services stay out:
+/// sellers state any), each with its aliases, its sellers' prices, trust score, speed, health and free calls, whether a seller says it
+/// reasons, Antseed's reference price where it has one (input, output), and each seller's window. Any seller keeps the
+/// smallest stated window, else the model's own. Image, video, speech and routing services stay out:
 /// 505 of 934 models kept, 2.8 MB to 645 KB (2026-12-18). None: no model left.
 fn trim_antseed(v: &Value) -> Option<Value> {
-    const PEER: [&str; 7] = ["peerId", "displayName", "inputUsdPerMillion", "outputUsdPerMillion", "cachedInputUsdPerMillion", "effectiveReputationScore", "performance"];
+    const PEER: [&str; 8] = ["peerId", "displayName", "inputUsdPerMillion", "outputUsdPerMillion", "cachedInputUsdPerMillion", "effectiveReputationScore", "performance", "freeTier"];
+    let copied = antseed::copied(v);
     let models: Vec<Value> = v["data"].as_array()?.iter().filter_map(|m| {
         let peers = m["peers"].as_array().filter(|p| !p.is_empty())?;
         let chat = m["supported_protocols"].as_array().is_some_and(|p| p.iter().any(|x| x == "openai-chat-completions"));
@@ -1256,8 +1276,16 @@ fn trim_antseed(v: &Value) -> Option<Value> {
         let window = peers.iter().filter_map(|p| p["capabilities"]["contextWindow"].as_u64()).filter(|w| *w > 0).min()
             .or(m["context_length"].as_u64().filter(|w| *w > 0));
         let reasoning = peers.iter().any(|p| p["capabilities"]["reasoning"] == true);
+        // (the names it is sold under, to the letter: what it was used is kept by their hashes, antseed.rs `question`)
+        let services: std::collections::BTreeSet<&str> = peers.iter().filter_map(|p| p["serviceId"].as_str()).collect();
         let peers: Vec<Value> = peers.iter().map(|p| {
             let mut o: serde_json::Map<String, Value> = PEER.iter().filter(|k| !p[**k].is_null()).map(|k| (k.to_string(), p[*k].clone())).collect();
+            if let Some(n) = p["peerId"].as_str().and_then(|id| copied.get(id)) {
+                o.insert("performance".into(), serde_json::json!({"copied": n}));
+            }
+            if let Some(w) = p["capabilities"]["contextWindow"].as_u64().filter(|w| *w > 0) {
+                o.insert("context_length".into(), w.into());
+            }
             if let Some(s) = p["health"]["status"].as_str() {
                 o.insert("health".into(), Value::String(s.into()));
             }
@@ -1266,7 +1294,7 @@ fn trim_antseed(v: &Value) -> Option<Value> {
         let r = &m["reference_price"];
         let reference = r["input_usd_per_million"].as_f64().zip(r["output_usd_per_million"].as_f64()).map(|(i, o)| [i, o]);
         Some(serde_json::json!({"id": m["id"], "aliases": m["aliases"], "context_length": window, "reasoning": reasoning,
-            "reference_price": reference, "peers": peers}))
+            "reference_price": reference, "services": services, "peers": peers}))
     }).collect();
     (!models.is_empty()).then(|| serde_json::json!({"data": models}))
 }
@@ -1361,8 +1389,8 @@ fn antseed_choices(list: &Value, md: &str, file: &Value, trusted: &impl Fn(&str)
                     trust: p["effectiveReputationScore"].as_f64(),
                     success: perf["successRate"].as_f64(),
                     first_token_ms: perf["firstTokenMsP50"].as_f64().map(|t| t.round() as u64),
-                    tps: perf["tokensPerSecondP50"].as_f64(),
                     health: p["health"].as_str().unwrap_or_default().into(),
+                    window: p["context_length"].as_u64().filter(|w| *w > 0),
                 }),
             })
         }).collect();
@@ -1377,7 +1405,7 @@ fn antseed_choices(list: &Value, md: &str, file: &Value, trusted: &impl Fn(&str)
             place: format!("Antseed ({sellers})"),
             efforts,
             price: if free > 0 { "free".into() } else { price_text(shown.0, shown.1, shown.2) },
-            note: crate::ui::said_together([l.note, how.as_str(), doubt.as_str(), "not checked yet: effort levels, cache and quality not measured"]),
+            note: crate::ui::said_together([l.note, how.as_str(), doubt.as_str(), "not measured by tazuna yet: effort levels, cache and quality"]),
             stale: false,
             state,
             bench: scores(file, model).0,
@@ -1401,7 +1429,16 @@ fn antseed_cached(p: &Value) -> Option<f64> {
 /// the cached price weighs most. For ranking sellers: the cheapest by input alone can barely discount the cache
 /// (GPT 6.3 Astra: Apicalypse 0.07 in, 0.059 cached; Universal AI Models 0.0693 in, 0.0046 cached).
 fn per_call(input: f64, output: f64, cached: f64) -> f64 {
-    0.02 * input + 0.98 * cached + 0.0035 * output
+    per_call_at(USUAL_CACHED, input, output, cached)
+}
+
+/// The share of input tazuna's own runs read from the cache.
+const USUAL_CACHED: f64 = 0.98;
+
+/// `per_call` at a seller's own cache rate (`antseed::facts`). Against what buyers paid 387 offers in a week, 98% for all
+/// was typically off by a factor of 1.73 and the seller's own rate by 1.14; its rate of the week before, by 1.34 (2026-12-29).
+fn per_call_at(cached_share: f64, input: f64, output: f64, cached: f64) -> f64 {
+    (1.0 - cached_share) * input + cached_share * cached + 0.0035 * output
 }
 
 /// An Antseed model's sellers' prices (USD per million: input, output, cached; cached as billed, `antseed_cached`): the
@@ -1427,15 +1464,21 @@ pub(crate) fn antseed_listed(m: &Value, peer: Option<&str>) -> Option<((f64, f64
     let peers = m["peers"].as_array()?;
     let peers: Vec<Value> = peers.iter().filter(|p| peer.is_none_or(|id| p["peerId"] == id)).cloned().collect();
     let (_, (i, o, c), _) = antseed_prices(&peers)?;
-    let window = trim_antseed(&serde_json::json!({"data": [m]})).and_then(|t| listed_window(&t["data"][0]));
+    let window = trim_antseed(&serde_json::json!({"data": [m]})).and_then(|t| seller_window(&t["data"][0], peer));
     Some(((i, c.unwrap_or(i), o), window))
+}
+
+/// Only a pin fixes which seller will serve the request. Fall back to the conservative model window for Any seller,
+/// an old catalog, or a seller that did not state its own limit.
+fn seller_window(m: &Value, peer: Option<&str>) -> Option<(u64, bool)> {
+    peer.and_then(|id| m["peers"].as_array()?.iter().find(|p| p["peerId"] == id).and_then(listed_window)).or_else(|| listed_window(m))
 }
 
 /// The window of `model` in Antseed's kept list (`trim_antseed`), found by its id or an alias.
 fn antseed_window(list: &Value, model: &str) -> Option<(u64, bool)> {
-    let model = unpinned(model);
-    list["data"].as_array()?.iter().find(|m| m["id"] == model || m["aliases"].as_array().is_some_and(|a| a.iter().any(|x| x == model)))
-        .and_then(listed_window)
+    let base = unpinned(model);
+    let m = list["data"].as_array()?.iter().find(|m| m["id"] == base || m["aliases"].as_array().is_some_and(|a| a.iter().any(|x| x == base)))?;
+    seller_window(m, model.strip_suffix(base).and_then(|p| p.strip_suffix('@')))
 }
 
 /// Effort levels as OmniRoute spells them at the end of a model's id (agy/gemini-4-argon-high), lowest first.
@@ -1679,6 +1722,11 @@ pub fn refresh_openrouter() {
     for (name, ..) in PUBLIC {
         let _ = refresh_public(name);
     }
+    refresh_images();
+    refresh_writers();
+    if voices_wanted() { refresh_voices() }
+    // (its sellers and their prices change by the hour: only for who has something made there)
+    if crate::make::uses("Antseed") { refresh_antseed_makers() }
     refresh_lists(&[tokenrouter::KEY]);
     // models.dev's catalog after the price lists: a slow models.dev held them up for up to 60 s (review 11)
     refresh_modelsdev();
@@ -1687,6 +1735,83 @@ pub fn refresh_openrouter() {
 /// The providers whose list is public: its name in LOGINS, the list, its file in the data folder.
 pub const PUBLIC: [(&str, &str, &str); 3] = [("OpenRouter", "https://openrouter.ai/api/v1/models", "openrouter-models.json"),
     ("Kenari", "https://kenari.id/v1/models", "kenari-models.json"), ("SubRouter", "https://subrouter.ai/api/pricing", "subrouter-pricing.json")];
+
+/// OpenRouter's models that make pictures: its list above has only those that also write.
+pub const OPENROUTER_IMAGES: &str = "openrouter-images.json";
+
+/// Its models that write down speech, which are in neither.
+pub const OPENROUTER_WRITERS: &str = "openrouter-writers.json";
+
+/// The first of them again, for who has a key there (make.rs).
+pub fn refresh_images() {
+    refresh_made("https://openrouter.ai/api/v1/models?output_modalities=image", OPENROUTER_IMAGES);
+}
+
+pub fn refresh_writers() {
+    refresh_made("https://openrouter.ai/api/v1/models?output_modalities=transcription", OPENROUTER_WRITERS);
+}
+
+fn refresh_made(url: &str, file: &str) {
+    if key("OPENROUTER_API_KEY").is_none() {
+        return;
+    }
+    let _ = list_body(url, None, 10 << 20).and_then(|body| keep_list(file, &body, serde_json::from_str::<Value>(&body).is_ok_and(|v| v["data"].as_array().is_some_and(|d| !d.is_empty())), host_of(url)));
+}
+
+/// OpenRouter's models that read aloud, with their voices: neither list above has them.
+pub const OPENROUTER_VOICES: &str = "openrouter-voices.json";
+
+/// Mistral's models that read aloud and those that write down speech, and the voices it has.
+pub const MISTRAL_VOICES: &str = "mistral-sound.json";
+
+/// That list again, both parts of it with the key.
+pub fn refresh_mistral_voices() {
+    const URL: &str = "https://api.mistral.ai/v1";
+    let Some(k) = key("MISTRAL_API_KEY") else { return };
+    let get = |what: &str| list_body(&format!("{URL}/{what}"), Some(&k), 10 << 20).ok().and_then(|b| serde_json::from_str::<Value>(&b).ok());
+    let (Some(models), Some(voices)) = (get("models"), get("audio/voices?limit=100")) else { return };
+    let v = serde_json::json!({"data": models["data"].as_array().into_iter().flatten().filter(|m| ["audio_speech", "audio_transcription", "audio_transcription_realtime"].iter().any(|c| m["capabilities"][*c] == true)).collect::<Vec<_>>(), "voices": voices["items"]});
+    let _ = keep_list(MISTRAL_VOICES, &v.to_string(), v["data"].as_array().is_some_and(|d| !d.is_empty()), host_of(URL));
+}
+
+/// Whether `file` in the data folder is not there, or was fetched over a day ago.
+pub fn day_old(file: &str) -> bool {
+    older(file, 86_400)
+}
+
+/// The same for any number of seconds.
+pub fn older(file: &str, secs: u64) -> bool {
+    !crate::labels::dir().and_then(|d| Ok(std::fs::metadata(d.join(file))?.modified()?)).is_ok_and(|t| t.elapsed().is_ok_and(|e| e.as_secs() < secs))
+}
+
+/// Whether that list is due: it is of use at SubRouter and Cheaper Inference too, which sell the same voices and do not name them.
+pub fn voices_wanted() -> bool {
+    ["OPENROUTER_API_KEY", "SUBROUTER_API_KEY", "CHEAPER_INFERENCE_API_KEY"].iter().any(|k| key(k).is_some()) && day_old(OPENROUTER_VOICES)
+}
+
+/// That list again: the prices are in one of OpenRouter's lists, what a model takes in another.
+pub fn refresh_voices() {
+    const PRICES: &str = "https://openrouter.ai/api/v1/models?output_modalities=speech";
+    let get = |url: &str| list_body(url, None, 10 << 20).ok().and_then(|b| serde_json::from_str::<Value>(&b).ok());
+    let Some(prices) = get(PRICES) else { return };
+    let list = voice_list(&prices, &get("https://openrouter.ai/api/v1/audio/speech/models").unwrap_or_default());
+    let _ = keep_list(OPENROUTER_VOICES, &list.to_string(), list["data"].as_array().is_some_and(|d| !d.is_empty()), host_of(PRICES));
+}
+
+/// Both in one, with what sound.rs and make.rs read of them: `in` and `out`, dollars a letter or a token (or a second), the
+/// voices, the kinds of file, whether it takes directions (`how`), and the most letters at once.
+fn voice_list(prices: &Value, takes: &Value) -> Value {
+    let all = |v: &Value| v["data"].as_array().cloned().unwrap_or_default();
+    let more = all(takes);
+    serde_json::json!({"data": all(prices).iter().filter_map(|m| {
+        let t = more.iter().find(|x| x["id"] == m["id"]);
+        let can = t.and_then(|t| t["output_modalities"].as_array()?.iter().find(|o| o["type"] == "speech")).map(|o| o["supported_parameters"].clone()).unwrap_or_default();
+        let price = |k: &str| m["pricing"][k].as_str().and_then(|p| p.parse::<f64>().ok()).or(m["pricing"][k].as_f64()).unwrap_or(0.0);
+        let voices = [&m["supported_voices"], &can["voice"]["values"]].into_iter().find(|v| v.as_array().is_some_and(|a| !a.is_empty())).cloned().unwrap_or_else(|| serde_json::json!([]));
+        Some(serde_json::json!({"id": m["id"].as_str()?, "name": m["name"].as_str().map(|n| n.split_once(": ").map_or(n, |n| n.1)), "in": price("prompt"), "out": price("completion"), "voices": voices, "formats": can["response_format"]["values"],
+            "how": can["instructions"].is_object(), "most": t.and_then(|t| t["input_modalities"].as_array()?.iter().find_map(|i| i["max_characters"].as_u64()))}))
+    }).collect::<Vec<_>>()})
+}
 
 /// One public list again (`PUBLIC`); Err: why it could not be, the copy from before staying as it is.
 pub fn refresh_public(name: &str) -> Result<(), String> {
@@ -1817,13 +1942,13 @@ fn list_file(l: &Login) -> String {
 }
 
 /// models.dev's catalog (MIT), trimmed: `trim_modelsdev`'s lines for the providers in LOGINS. The built-in copy is the data
-/// folder's modelsdev3.tsv as a release found it (`gzip -9n < ~/.local/share/tazuna/modelsdev3.tsv > src/modelsdev.tsv.gz`);
+/// folder's modelsdev4.tsv as a release found it (`gzip -9n < ~/.local/share/tazuna/modelsdev4.tsv > src/modelsdev.tsv.gz`);
 /// the data folder's is renewed at most once a day (`refresh_modelsdev`). modelsdev2: the window column (2026-11-27), in a
 /// file of its own, since a tazuna before it reads only lines of five columns and would have lost every models.dev row.
 /// modelsdev3: Claude's models too (2026-11-30), so a copy trimmed without them (an unchanged catalog keeps its copy) is
-/// not read as current.
+/// not read as current. modelsdev4: whether a model takes pictures (2027-01-01, see.rs), for the same reason.
 const MODELSDEV_URL: &str = "https://models.dev/api.json";
-const MODELSDEV: &str = "modelsdev3.tsv";
+pub(crate) const MODELSDEV: &str = "modelsdev4.tsv";
 const MODELSDEV_BUILTIN: &[u8] = include_bytes!("modelsdev.tsv.gz");
 
 /// A gzip file's deflate data (RFC 1952: the header and its optional fields skipped).
@@ -1850,6 +1975,15 @@ pub(crate) fn gz_data(b: &[u8]) -> Option<&[u8]> {
 /// A gzip file's contents (at most 64 MB).
 pub(crate) fn gunzip(b: &[u8]) -> Option<Vec<u8>> {
     miniz_oxide::inflate::decompress_to_vec_with_limit(gz_data(b)?, 64 << 20).ok()
+}
+
+/// The first `most` bytes of what is packed in `b`, or as far as it unpacks; `b` itself when it is not packed after all.
+pub(crate) fn gunzip_start(b: &[u8], most: usize) -> Vec<u8> {
+    use std::io::Read;
+    let Some(packed) = gz_data(b) else { return b.to_vec() };
+    let mut out = Vec::new();
+    let _ = Inflate::new(packed).take(most as u64).read_to_end(&mut out);
+    out
 }
 
 /// Deflate data read as it inflates: the refresh parses models.dev's catalog from it without holding the 6.5 MB it
@@ -1937,7 +2071,7 @@ fn modelsdev_providers(r: &mut dyn std::io::Read) -> Option<std::collections::Ha
 /// own loop on that provider's key), with its input, output and cached-input price per M (empty where none is listed, or
 /// below 0 or above $1,000: not a price), its effort levels ("*": it reasons, levels not named) and its window in tokens:
 /// `limit.input` with an "i" after it where listed (input alone; the output has its own budget), else `limit.context`
-/// (input and output together); empty where neither is.
+/// (input and output together); empty where neither is. Last whether it takes pictures (1 or 0; empty: not said).
 fn model_lines(ms: &std::collections::BTreeMap<String, MdModel>) -> String {
     let mut out = String::new();
     for (m, v) in ms {
@@ -1954,7 +2088,8 @@ fn model_lines(ms: &std::collections::BTreeMap<String, MdModel>) -> String {
             (None, Some(c)) => c.to_string(),
             _ => String::new(),
         };
-        out.push_str(&format!("{m}\t{}\t{}\t{}\t{levels}\t{window}\n", n("input"), n("output"), n("cache_read")));
+        let sees = v.modalities["input"].as_array().map_or("", |i| if i.iter().any(|x| x == "image") { "1" } else { "0" });
+        out.push_str(&format!("{m}\t{}\t{}\t{}\t{levels}\t{window}\t{sees}\n", n("input"), n("output"), n("cache_read")));
     }
     out
 }
@@ -1987,7 +2122,7 @@ fn fetched_at(tsv: &str) -> u64 {
 
 /// The catalog /model reads: the data folder's copy where it is newer than the binary's own (after an upgrade the binary's
 /// is), with every provider it lacks from the binary's (one renamed upstream vanished, review 11).
-fn modelsdev_tsv(dir: Option<&Path>) -> String {
+pub(crate) fn modelsdev_tsv(dir: Option<&Path>) -> String {
     let builtin = gunzip(MODELSDEV_BUILTIN).and_then(|b| String::from_utf8(b).ok()).unwrap_or_default();
     let Some(cache) = dir.and_then(|d| std::fs::read_to_string(d.join(MODELSDEV)).ok()).filter(|t| fetched_at(t) > fetched_at(&builtin)) else {
         return builtin;
@@ -2046,8 +2181,8 @@ fn refresh_modelsdev_at(url: &str, dir: &Path) {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
             let tmp = dir.join(format!("{MODELSDEV}.tmp"));
             if std::fs::write(&tmp, format!("#etag {tag}\n#at {now}\n{t}")).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
-                // the copies before modelsdev3 (an older tazuna fetches its own again if it still runs)
-                for old in ["modelsdev.tsv", "modelsdev2.tsv"] {
+                // the copies before modelsdev4 (an older tazuna fetches its own again if it still runs)
+                for old in ["modelsdev.tsv", "modelsdev2.tsv", "modelsdev3.tsv"] {
                     let _ = std::fs::remove_file(dir.join(old));
                 }
             }
@@ -2102,10 +2237,23 @@ pub fn refresh_local() -> bool {
 }
 
 /// Whether a program listens at `url`, an address of this computer: one that does is there at once. Windows tries a closed port
-/// again for two seconds: asked for a list one after the other, the four held up the start by six where Claude cannot run.
+/// again for two seconds: asked for a list one after the other, the four held up the start by six where Claude cannot run, and a
+/// gateway that was not running (OmniRoute's, Antseed's) every opened conversation by three (until 0.37.0). `localhost` is
+/// either of its two addresses, both asked at once.
 fn listens(url: &str) -> bool {
     let at = url.trim_start_matches("http://").split('/').next().unwrap_or_default();
-    at.parse().map_or(true, |a| std::net::TcpStream::connect_timeout(&a, std::time::Duration::from_millis(250)).is_ok())
+    let all: Vec<std::net::SocketAddr> = match at.strip_prefix("localhost:") {
+        Some(port) => ["127.0.0.1", "[::1]"].iter().filter_map(|h| format!("{h}:{port}").parse().ok()).collect(),
+        None => at.parse().into_iter().collect(),
+    };
+    if all.is_empty() { return true }
+    let (tx, rx) = std::sync::mpsc::channel();
+    for a in all {
+        let tx = tx.clone();
+        std::thread::spawn(move || tx.send(std::net::TcpStream::connect_timeout(&a, std::time::Duration::from_millis(250)).is_ok()));
+    }
+    drop(tx);
+    rx.iter().any(|there| there)
 }
 
 /// Each of `servers` that answers with a list (and names the owner it must): {name: {url, data}}.
@@ -2348,7 +2496,7 @@ pub fn listed_window(m: &Value) -> Option<(u64, bool)> {
 
 /// Where tazuna keeps the model list of the provider at `url` in the data folder (`refresh_openrouter`,
 /// `refresh_omniroute`, `refresh_lists`); None for one it keeps none of.
-fn kept_list(url: &str) -> Option<String> {
+pub(crate) fn kept_list(url: &str) -> Option<String> {
     let url = listed(url);
     if let Some((_, name)) = keyed_lists().find(|(l, _)| l.url == url) {
         return Some(name);
@@ -2578,7 +2726,8 @@ pub fn try_key(l: &Login, key: &str) -> Tried {
 
 fn try_key_at(url: &str, messages: bool, key: &str) -> Tried {
     let secs = |n| Some(std::time::Duration::from_secs(n));
-    let http: ureq::Agent = ureq::Agent::config_builder().timeout_connect(secs(3)).timeout_recv_response(secs(3)).timeout_recv_body(secs(1)).http_status_as_error(false).build().into();
+    let http: ureq::Agent = ureq::Agent::config_builder().timeout_connect(secs(3)).timeout_recv_response(secs(3)).timeout_recv_body(secs(1)).http_status_as_error(false)
+        .max_redirects(0).max_redirects_will_error(false).build().into(); // (the key goes to the provider alone: engine.rs `calls`)
     let ask = |key: Option<&str>| {
         let mut r = http.get(url);
         if messages {
@@ -2644,7 +2793,7 @@ thread_local! {
     static SAVED: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) };
 }
 
-fn saved_key(var: &str) -> Option<String> {
+pub(crate) fn saved_key(var: &str) -> Option<String> {
     let of = |v: &Value| v[var].as_str().map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
     SAVED.with_borrow(|s| s.as_ref().map(of)).unwrap_or_else(|| of(&saved_keys()))
 }
@@ -3573,7 +3722,7 @@ mod tests {
         }
         all["deepseek"]["models"] = serde_json::json!({
             "deepseek-flash": {"tool_call": true, "reasoning": true, "reasoning_options": [{"type": "toggle"}, {"type": "effort", "values": ["low", "high", "max"]}],
-                "modalities": {"output": ["text"]}, "cost": {"input": 0.15, "output": 0.6, "cache_read": 0.003}, "limit": {"context": 1_000_000, "output": 384_000}},
+                "modalities": {"input": ["text", "image"], "output": ["text"]}, "cost": {"input": 0.15, "output": 0.6, "cache_read": 0.003}, "limit": {"context": 1_000_000, "output": 384_000}},
             "thinker": {"tool_call": true, "reasoning": true, "cost": {"input": 0, "output": 0}, "limit": {"context": 400_000, "input": 272_000}},
             "thinker:free": {"tool_call": true, "reasoning": true, "cost": {"input": 0, "output": 0}},
             "minus": {"tool_call": true, "cost": {"input": -1, "output": -1}},
@@ -3589,8 +3738,8 @@ mod tests {
         all["opencode"]["models"]["glm-5-free"] = serde_json::json!({"tool_call": true, "cost": {"input": 0, "output": 0}});
         all.insert("not-listed".into(), serde_json::json!({"models": {"x": {"tool_call": true}}}));
         let tsv = trim_modelsdev(&mut Value::Object(all).to_string().as_bytes()).expect("a models.dev file");
-        // the last column: the input window (`limit.input` where listed, else `limit.context`)
-        assert!(tsv.contains("=deepseek\nabsurd\t\t2\t\t\t\ndeepseek-flash\t0.15\t0.6\t0.003\tlow high max\t1000000\nminus\t\t\t\t\t\nno-price\t\t\t\t\t\nthinker\t0\t0\t\t*\t272000i\nthinker:free\t0\t0\t\t*\t\n=moonshotai\nplain\t1\t2\t\t\t\n"),
+        // the last columns: the input window (`limit.input` where listed, else `limit.context`), and whether it takes pictures
+        assert!(tsv.contains("=deepseek\nabsurd\t\t2\t\t\t\t\ndeepseek-flash\t0.15\t0.6\t0.003\tlow high max\t1000000\t1\nminus\t\t\t\t\t\t\nno-price\t\t\t\t\t\t\nthinker\t0\t0\t\t*\t272000i\t\nthinker:free\t0\t0\t\t*\t\t\n=moonshotai\nplain\t1\t2\t\t\t\t0\n"),
                 "below 0 or above $1,000 is no price: {tsv}");
         // the window: the provider's own section's, and the largest any section gives (never the first one found: sections
         // disagree, OpenRouter's llama-3.3-70b read 12,288 from another's); none for a server on this machine
@@ -3697,6 +3846,29 @@ mod tests {
     }
 
     #[test]
+    fn the_start_of_something_packed() {
+        let text = "a page ".repeat(10_000).into_bytes();
+        let mut gz = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3];
+        gz.extend(miniz_oxide::deflate::compress_to_vec(&text, 6));
+        gz.extend([0; 8]);
+        assert_eq!(super::gunzip_start(&gz, 1 << 20), text);
+        assert_eq!(super::gunzip_start(&gz, 1000), text[..1000], "no more than asked for, however much it unpacks to");
+        let half = super::gunzip_start(&gz[..gz.len() / 2], 1 << 20);
+        assert!(!half.is_empty() && text.starts_with(&half), "cut off");
+        assert_eq!(super::gunzip_start(b"<html>not packed</html>", 1000), b"<html>not packed</html>");
+    }
+
+    /// The built-in catalog anew, for a release or a new column: `TAZUNA_MODELSDEV_OUT=DIR cargo test -- --ignored
+    /// the_builtin_catalog_anew`, then `gzip -9n < DIR/modelsdev4.tsv > src/modelsdev.tsv.gz`.
+    #[test]
+    #[ignore = "fetches models.dev"]
+    fn the_builtin_catalog_anew() {
+        let dir = std::path::PathBuf::from(std::env::var("TAZUNA_MODELSDEV_OUT").expect("TAZUNA_MODELSDEV_OUT"));
+        refresh_modelsdev_at(MODELSDEV_URL, &dir);
+        assert!(fetched_at(&std::fs::read_to_string(dir.join(MODELSDEV)).unwrap()) > 0);
+    }
+
+    #[test]
     fn the_catalog_refresh_keeps_a_good_copy() {
         use std::io::{Read, Write};
         // a stub models.dev, answering each request in turn; it hands back what each request said
@@ -3737,6 +3909,7 @@ mod tests {
         // the copies from before modelsdev3 (five columns; no Claude): gone once the new one is written
         std::fs::write(dir.join("modelsdev.tsv"), "#at 1\n=deepseek\nold\t1\t2\t\t\n").unwrap();
         std::fs::write(dir.join("modelsdev2.tsv"), "#at 1\n=deepseek\nold\t1\t2\t\t\t\n").unwrap();
+        std::fs::write(dir.join("modelsdev3.tsv"), "#at 1\n=deepseek\nold\t1\t2\t\t\t\n").unwrap();
         let file = dir.join(MODELSDEV);
         let stale = || std::fs::File::options().append(true).open(&file).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 86_400)).unwrap();
         let read = || std::fs::read_to_string(&file).unwrap();
@@ -3745,9 +3918,9 @@ mod tests {
         let req = rx.recv().unwrap();
         assert!(req.contains("accept-encoding: gzip") && !req.contains("if-none-match"), "{req}");
         let first = read();
-        assert!(first.starts_with("#etag W/\"1\"\n#at ") && first.contains("\n=deepseek\nm\t1\t2\t\t\t\n") && !first.contains("unlisted"), "{first}");
+        assert!(first.starts_with("#etag W/\"1\"\n#at ") && first.contains("\n=deepseek\nm\t1\t2\t\t\t\t\n") && !first.contains("unlisted"), "{first}");
         assert!(fetched_at(&first) + 60 > std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs());
-        assert!(!dir.join("modelsdev.tsv").exists() && !dir.join("modelsdev2.tsv").exists(), "the old copies left");
+        assert!(["modelsdev.tsv", "modelsdev2.tsv", "modelsdev3.tsv"].iter().all(|f| !dir.join(f).exists()), "the old copies left");
         // fresh (under a day): no request at all
         refresh_modelsdev_at(&url, &dir);
         // a day on: asked with its ETag; 304 keeps the copy and makes it fresh again
@@ -3767,7 +3940,7 @@ mod tests {
         stale();
         refresh_modelsdev_at(&url, &dir);
         rx.recv().unwrap();
-        assert!(read().starts_with("#etag W/\"4\"\n#at ") && read().contains("\n=deepseek\nm\t1\t2\t\t\t\n"));
+        assert!(read().starts_with("#etag W/\"4\"\n#at ") && read().contains("\n=deepseek\nm\t1\t2\t\t\t\t\n"));
         assert!(rx.try_recv().is_err(), "one request each, none when fresh");
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -3973,6 +4146,24 @@ mod tests {
         let mut paygo = row.clone();
         paygo.route = Some(("https://api.z.ai/api/paas/v4".into(), "ZAI_API_KEY".into(), "1,0.1,2".into()));
         assert_eq!((provider_of(&paygo).as_str(), login_of(&paygo).unwrap().note), ("Z.ai", ""), "the same key, another endpoint");
+    }
+
+    /// A gateway of the user's that is not running is known at once, on Windows too: a closed port there is tried for two
+    /// seconds, and what a conversation was asked meanwhile waited. `localhost` is there on either of its addresses.
+    #[test]
+    fn who_does_not_listen_holds_nobody_up() {
+        use std::net::TcpListener;
+        let port = |l: &TcpListener| l.local_addr().unwrap().port();
+        let closed = port(&TcpListener::bind("127.0.0.1:0").unwrap());
+        let began = std::time::Instant::now();
+        assert!(!listens(&format!("http://localhost:{closed}/v1")) && !listens(&format!("http://127.0.0.1:{closed}/v1")));
+        assert!(began.elapsed() < std::time::Duration::from_millis(1500), "{:?}", began.elapsed());
+        for at in ["127.0.0.1:0", "[::1]:0"] {
+            // (a machine without IPv6 has only the first)
+            let Ok(l) = TcpListener::bind(at) else { continue };
+            assert!(listens(&format!("http://localhost:{}/v1", port(&l))), "{at}");
+        }
+        assert!(listens("https://gateway.example/v1") && listens("http://box.example:80/v1"), "one elsewhere is asked itself");
     }
 
     #[test]
@@ -4637,7 +4828,7 @@ mod tests {
             {"id": "deepseek-v4-1-flash", "type": "text", "aliases": ["deepseek-v4-1-flash", "deepseek-v4.1-flash"], "supported_protocols": ["openai-chat-completions"],
              "reference_price": {"input_usd_per_million": 0.05, "output_usd_per_million": 0.48, "cached_input_usd_per_million": 0.018}, "peers": [
                 {"peerId": aa, "displayName": "Forge", "inputUsdPerMillion": 0, "outputUsdPerMillion": 0, "cachedInputUsdPerMillion": 0, "effectiveReputationScore": 81.4,
-                 "performance": {"successRate": 1, "tokensPerSecondP50": 180}, "health": {"status": "healthy", "checkedAt": 1}, "freeTier": {"base": {}},
+                 "performance": {"successRate": 1, "tokensPerSecondP50": 180}, "health": {"status": "healthy", "checkedAt": 1}, "freeTier": {"base": {"maxRequestsPerIp": 20}}, "provider": "x", "serviceId": "deepseek-v4.1-flash",
                  "capabilities": {"contextWindow": 1048576, "toolUse": true, "reasoning": true}},
                 {"peerId": bb, "displayName": "Best", "inputUsdPerMillion": 0.0029, "outputUsdPerMillion": 0.0177, "cachedInputUsdPerMillion": 0.0007, "capabilities": {"contextWindow": 1000000}},
                 {"peerId": cc, "displayName": "Cent", "inputUsdPerMillion": 0.015, "outputUsdPerMillion": 0.06, "capabilities": null}]},
@@ -4656,7 +4847,8 @@ mod tests {
         assert_eq!((ms[0]["context_length"].as_u64(), ms[0]["reasoning"].as_bool(), ms[1]["context_length"].is_null()), (Some(1_000_000), Some(true), true));
         assert_eq!((&ms[0]["reference_price"], &ms[1]["reference_price"]), (&serde_json::json!([0.05, 0.48]), &Value::Null));
         assert_eq!(ms[0]["peers"][0], serde_json::json!({"peerId": aa, "displayName": "Forge", "inputUsdPerMillion": 0, "outputUsdPerMillion": 0,
-            "cachedInputUsdPerMillion": 0, "effectiveReputationScore": 81.4, "performance": {"successRate": 1, "tokensPerSecondP50": 180}, "health": "healthy"}));
+            "cachedInputUsdPerMillion": 0, "effectiveReputationScore": 81.4, "performance": {"successRate": 1, "tokensPerSecondP50": 180}, "freeTier": {"base": {"maxRequestsPerIp": 20}}, "context_length": 1048576, "health": "healthy"}));
+        assert_eq!(ms[0]["services"], serde_json::json!(["deepseek-v4.1-flash"]));
         assert!(trim_antseed(&serde_json::json!({"data": [raw["data"][4]]})).is_none(), "nothing for an agent: no list (the last copy stays)");
         // --provider on its gateway: the row's price (the cheapest paid seller's), its sellers' window
         assert_eq!(antseed_listed(&raw["data"][0], None), Some(((0.0029, 0.0007, 0.0177), Some((1_000_000, false)))));
@@ -4664,11 +4856,16 @@ mod tests {
         assert_eq!(antseed_listed(&raw["data"][5], None), None);
         // a pinned seller: its own price, free where it is; none for a seller the model does not have
         assert_eq!(antseed_listed(&raw["data"][0], Some(&cc)), Some(((0.015, 0.015, 0.06), Some((1_000_000, false)))));
-        assert_eq!(antseed_listed(&raw["data"][0], Some(&aa)).map(|p| p.0), Some((0.0, 0.0, 0.0)));
+        assert_eq!(antseed_listed(&raw["data"][0], Some(&aa)), Some(((0.0, 0.0, 0.0), Some((1_048_576, false)))), "--provider: the pinned seller's window");
         assert_eq!(antseed_listed(&raw["data"][0], Some(&dd)), None);
         assert_eq!((antseed_window(&kept, "deepseek-v4.1-flash"), antseed_window(&kept, "deepseek-v4-1-flash"), antseed_window(&kept, "kimi-k3")),
                    (Some((1_000_000, false)), Some((1_000_000, false)), None), "by its id or an alias");
-        assert_eq!(antseed_window(&kept, &format!("{bb}@deepseek-v4.1-flash")), Some((1_000_000, false)), "pinned: the model's window");
+        assert_eq!(antseed_window(&kept, &format!("{aa}@deepseek-v4.1-flash")), Some((1_048_576, false)), "a pin by alias gets the seller's larger window");
+        assert_eq!(antseed_window(&kept, &format!("{bb}@deepseek-v4-1-flash")), Some((1_000_000, false)));
+        assert_eq!(antseed_window(&kept, &format!("{cc}@deepseek-v4.1-flash")), Some((1_000_000, false)), "unknown seller window: conservative fallback");
+        let mut old = kept.clone();
+        old["data"][0]["peers"][0].as_object_mut().unwrap().remove("context_length");
+        assert_eq!(antseed_window(&old, &format!("{aa}@deepseek-v4.1-flash")), Some((1_000_000, false)), "pre-upgrade catalog");
         assert_eq!((unpinned(&format!("{bb}@deepseek-v4.1-flash")), unpinned("deepseek-v4.1-flash-1017@fast"), unpinned("x@y")),
                    ("deepseek-v4.1-flash", "deepseek-v4.1-flash-1017@fast", "x@y"), "only a 40-digit peer id is a seller");
         // rows: the id models.dev knows, its levels; "free" shown where a seller is, the route on the cheapest paid one
@@ -4690,7 +4887,7 @@ mod tests {
         let forge = pinned(ds, 1);
         assert_eq!((forge.model.clone(), forge.label.as_str(), forge.price.as_str(), forge.route.as_ref().unwrap().2.as_str()),
                    (format!("{aa}@deepseek-v4.1-flash"), "deepseek-v4.1-flash (Forge)", "free", "0,0,0"));
-        assert_eq!(forge.place, "Antseed, Forge only (100% success, 180 tok/s, trust 81; pinned; tab: next)");
+        assert_eq!(forge.place, "Antseed, Forge only (1.05M context, 100% success, trust 81; pinned; tab: next)");
         let cent = pinned(ds, 3);
         assert_eq!((cent.price.as_str(), cent.route.as_ref().unwrap().2.as_str(), cent.place.as_str()), ("0.015 / 0.015 / 0.06", "0.015,0.015,0.06", "Antseed, Cent only (pinned; tab: next)"));
         assert_eq!((pin_of(ds, &cent.model), pin_of(ds, &ds.model), pin_of(ds, "")), (Some(3), None, None));
@@ -4794,5 +4991,13 @@ mod tests {
         ENV_AT.set(None);
         KEYS_AT.set(None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn two_lists_of_voices_become_one() {
+        let prices = serde_json::json!({"data": [{"id": "a/one", "name": "A: One", "supported_voices": ["x"], "pricing": {"prompt": "0.000015", "completion": "0"}}, {"id": "b/two", "name": "Two", "supported_voices": null, "pricing": {"completion": "0.0025"}}, {"name": "no id"}]});
+        let takes = serde_json::json!({"data": [{"id": "b/two", "input_modalities": [{"type": "text", "max_characters": 3000}], "output_modalities": [{"type": "speech", "supported_parameters": {"voice": {"type": "enum", "values": ["y"]}, "response_format": {"type": "enum", "values": ["mp3"]}, "instructions": {"type": "string"}}}]}]});
+        assert_eq!(voice_list(&prices, &takes), serde_json::json!({"data": [{"id": "a/one", "name": "One", "in": 0.000015, "out": 0.0, "voices": ["x"], "formats": null, "how": false, "most": null}, {"id": "b/two", "name": "Two", "in": 0.0, "out": 0.0025, "voices": ["y"], "formats": ["mp3"], "how": true, "most": 3000}]}));
+        assert_eq!(voice_list(&Value::Null, &takes), serde_json::json!({"data": []}));
     }
 }

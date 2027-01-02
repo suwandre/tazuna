@@ -15,6 +15,7 @@ const system = `(() => { const T = window.__TAURI_INTERNALS__, inv = T.invoke.bi
     if (cmd === "paste_image") { const n = ++k, s = window.__saves[n - 1] ?? 0; window.__sent.push([o?.headers?.["x-ext"], ...args.slice(0, 4)]); await new Promise((r) => setTimeout(r, s === "fail" ? 20 : s)); if (s === "fail") throw "no room"; return "/tmp/paste-" + n + ".png"; }
     if (cmd === "pick_files" && window.__pick) { await new Promise((r) => setTimeout(r, window.__pick.ms)); return window.__pick.files; }
     if (cmd === "copied_files") return window.__copied ?? [];
+    if (cmd === "send") (window.__went ??= []).push(args.text);
     return inv(cmd, args, o); };
   window.__drag = (type, paths = []) => T.emit("tauri://drag-" + type, { paths, position: { x: 600, y: 400 } }); })()`;
 
@@ -50,6 +51,19 @@ const parts = {
     same('dropped, in their order', await t.chips(), ['one.png', 'folder', 'two.pdf']); same('and nothing hangs over the page', await over(), 0); check('and the box has the keyboard', await t.focused());
     await t.k.press('Control+,'); await t.wait(500); await drag('enter', ['/a/hidden.png']); same('nothing to drop on under Settings', await over(), 0);
     await drag('drop', ['/a/hidden.png']); await t.k.press('Escape'); await t.wait(400); same('a drop there does not go into the box behind', (await t.chips()).length, 3);
+  },
+  // a command with words after it: its page opens and the words stay, a switch goes to the core with its value, and none of
+  // them is a message for the model (`/login KEY` was one until 0.37.0)
+  async commands(t) {
+    const went = () => t.p.evaluate(() => (window.__went ?? []).splice(0)), enter = async (s) => { await t.box.fill(s); await t.k.press('Escape'); await t.k.press('Enter'); await t.wait(450); };
+    const page = () => t.p.evaluate(() => document.querySelector('[role=dialog] [role=tab][aria-selected=true], [role=dialog] nav [aria-current]')?.innerText.trim() ?? null), shut = async () => { await t.k.press('Escape'); await t.wait(350); };
+    for (const [line, tab] of [['/login sk-test-1', 'Providers'], ['/mcp add files npx x', 'Tools & plugins'], ['/data any', 'Privacy & spend']]) {
+      await enter(line); same(`${line}: its page`, await page(), tab); same(`${line}: no message`, await went(), []); await shut(); same(`${line}: the words stay`, await t.text(), line);
+    }
+    await enter('/subagents'); same('a name alone opens the settings', [await page(), await went()], ['Models by job', []]); await shut(); same('and leaves the box empty', await t.text(), '');
+    await enter('/resume grey cat'); same('/resume and words: the search has them', await t.p.locator('[role=dialog] input, [role=combobox]').first().inputValue(), 'grey cat'); same('and no message', await went(), []); await shut();
+    await enter('/model opus'); check('/model and words: the picker', (await t.p.getByPlaceholder(/model/i).count()) > 0); same('and no message', await went(), []); await shut();
+    await enter('/subagents auto'); same('a switch and its value goes to the core', await went(), ['/subagents auto']); same('and leaves the box', await t.text(), '');
   },
   async pick(t) {
     const pick = async (ms, file) => { await t.p.evaluate((x) => { window.__pick = x; }, { ms, files: [file] }); await t.p.getByTitle(/^Attach files/).click(); };

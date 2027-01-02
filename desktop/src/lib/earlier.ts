@@ -22,17 +22,19 @@ const text = (v: unknown) => (typeof v === "string" ? v.trim() : typeof v === "n
 export function earlierSaid(input: Record<string, unknown> | null | undefined, before: string[]): { verb: string; target: string; detail?: string } {
   // still coming: most calls are searches
   if (!input) return { verb: SEARCHED, target: "" };
-  const handle = text(input.conversation).replace(/^\[|\]$/g, ""), message = text(input.message), query = text(input.query);
+  const handle = text(input.conversation).replace(/^(?:chat )?\[?|\]$/gi, "").toLowerCase(), message = text(input.message), query = text(input.query);
+  // words looked for in one conversation (with only a date it lists that one's messages, as without: src/recall.rs `within`)
+  if (handle && !message && query && !/^[\d\s-]*\d{4}-\d\d-\d\d[\d\s-]*$/.test(query)) return { verb: IN_ONE, target: query };
   if (handle || message) {
     const title = handle && before.map((r) => talkLine(r.split("\n").find((l) => l.startsWith(`[${handle}] `)) ?? "")?.title).find(Boolean);
     return { verb: READ, target: title ? `“${title}”` : "", detail: message ? `message ${message}` : undefined };
   }
   return query ? { verb: SEARCHED, target: query } : { verb: LISTED, target: "" };
 }
-const SEARCHED = "Searched earlier conversations", READ = "Read an earlier conversation", LISTED = "Listed earlier conversations";
+const SEARCHED = "Searched earlier conversations", IN_ONE = "Searched an earlier conversation", READ = "Read an earlier conversation", LISTED = "Listed earlier conversations";
 /** Its steps' verbs while they run, and all of them for a fold's summary. */
-export const EARLIER_NOW: Record<string, string> = { [SEARCHED]: "Searching earlier conversations", [READ]: "Reading an earlier conversation", [LISTED]: "Listing earlier conversations" };
-export const EARLIER_WAIT: Record<string, string> = { [SEARCHED]: "Search earlier conversations", [READ]: "Read an earlier conversation", [LISTED]: "List earlier conversations" };
+export const EARLIER_NOW: Record<string, string> = { [SEARCHED]: "Searching earlier conversations", [IN_ONE]: "Searching an earlier conversation", [READ]: "Reading an earlier conversation", [LISTED]: "Listing earlier conversations" };
+export const EARLIER_WAIT: Record<string, string> = { [SEARCHED]: "Search earlier conversations", [IN_ONE]: "Search an earlier conversation", [READ]: "Read an earlier conversation", [LISTED]: "List earlier conversations" };
 
 /** "[k3f9a] “fix the login” (yesterday 14:02, 3 messages)" */
 function talkLine(line: string): Omit<FoundTalk, "messages"> | null {
@@ -43,7 +45,8 @@ function talkLine(line: string): Omit<FoundTalk, "messages"> | null {
 }
 
 export function looked(result: string): Looked {
-  const lines = result.split("\n"), first = lines[0] ?? "";
+  // (one of another project says so first: the row's title and its folder say it here)
+  const lines = result.replace(/^\(a conversation of another project, [^\n]*\)\n/, "").split("\n"), first = lines[0] ?? "";
   const one = /^Message (\d+) of (\d+)$/.exec(first);
   if (one) return { kind: "message", n: Number(one[1]), of: Number(one[2]), parts: parts(lines.slice(1).join("\n")) };
   if (/^\d+ messages?; give `message` N/.test(first)) {
@@ -65,7 +68,7 @@ export function looked(result: string): Looked {
     else if (last && (m = /^ {4}(reply|did): (.*)$/.exec(l))) last[m[1] as "reply" | "did"] = m[2];
   }
   // nothing found: its first sentence; the rest tells the agent what else to try
-  if (!talks.length) return { kind: "none", text: /^[^\n]*?\.(?= |$)/.exec(result.trim())?.[0] ?? result.trim() };
+  if (!talks.length) return { kind: "none", text: /^[^\n]*?\.(?= |$)/.exec(lines.join("\n").trim())?.[0] ?? lines.join("\n").trim() };
   const of = /^The best \d+ of (\d+) messages/.exec(first), older = /^\((\d+) older not shown\)$/m.exec(result);
   return { kind: "found", talks, of: of ? Number(of[1]) : undefined, older: older ? Number(older[1]) : undefined, latest: /latest first/.test(first) || undefined, output: /^Nothing said/.test(first) || undefined };
 }
@@ -94,9 +97,10 @@ function ended(t: string): ReadPart[] {
   return [...(said ? [{ who: "agent" as const, text: said }] : []), ...(m && m[1] !== "It finished." ? [{ who: "end" as const, text: m[1] }] : [])];
 }
 
-/** How a search went, beside its row: "3 conversations", "nothing found". */
-export function earlierCount(result: string): string | undefined {
+/** How a search went, beside its row: "3 conversations", "nothing found"; `one`: it was in one, so its messages count. */
+export function earlierCount(result: string, one = false): string | undefined {
   const l = looked(result);
+  if (l.kind === "found" && one) { const n = l.of ?? l.talks.reduce((n, t) => n + t.messages.length, 0); return `${n} message${n === 1 ? "" : "s"}`; }
   if (l.kind === "found") { const n = l.talks.length + (l.older ?? 0); return `${n} conversation${n === 1 ? "" : "s"}`; }
   if (l.kind === "none") return "nothing found";
   return l.kind === "index" ? `${l.rows.length} message${l.rows.length === 1 ? "" : "s"}` : undefined;
@@ -135,6 +139,12 @@ export function demo() {
   must([earlierSaid({ conversation: "[k3f9a]", message: 2 }, ["x", search]), earlierSaid({ conversation: "zzzzz" }, [search]), earlierSaid({ message: "3" }, []), earlierSaid({ query: " refunds " }, []), earlierSaid({}, []), earlierSaid(null, [])],
     [{ verb: READ, target: "“why is (refund) rounding “off”?”", detail: "message 2" }, { verb: READ, target: "" }, { verb: READ, target: "", detail: "message 3" }, { verb: SEARCHED, target: "refunds" }, { verb: LISTED, target: "" }, { verb: SEARCHED, target: "" }], "a call's words");
   must([earlierCount(search), earlierCount("Nothing in 1 earlier conversation of this project has these words."), earlierCount("Message 1 of 2\nUser: x"), earlierCount("5 conversations, latest first.\n[k3f9a] “x” (today 14:20, 1 message)\n  message 1 asked: x\n(4 older not shown)")], ["2 conversations", "nothing found", undefined, "5 conversations"], "how it went");
+  // in one conversation, also one of another project
+  const there = "(a conversation of another project, its files are in /Users/x/it (old))\n";
+  must([earlierSaid({ conversation: "chat K3F9A", query: "seed" }, [search]), earlierSaid({ conversation: "k3f9a", query: "2026-12-20" }, []).verb, earlierSaid({ conversation: "k3f9a", query: "seed", message: 2 }, []).verb],
+    [{ verb: IN_ONE, target: "seed" }, READ, READ], "a search in one");
+  must([earlierCount(there + search, true), earlierCount(there + "1 message with these words. Read…\n[k3f9a] “x” (3 messages)\n  message 1, today 14:20: hm\n", true), earlierCount(there + "Nothing in this conversation has these words. Other words may.", true)], ["14 messages", "1 message", "nothing found"], "its count");
+  must([looked(there + "Message 1 of 2\nUser: x"), looked(there + "Nothing in this conversation has these words. Other words may.")], [looked("Message 1 of 2\nUser: x"), { kind: "none", text: "Nothing in this conversation has these words." }], "one of another project");
   must(searchedWords("What was the refunds rounding 2026-12-20 bug, Größe"), ["refund", "round", "bug", "größe"], "the words marked");
   const talk = [{ role: "user", text: "fix  it" }, { role: "agent" }, { role: "user", text: "and the refund: why?" }];
   must([messageAt(talk, 2, "…the refund: why?"), messageAt(talk, 1, "…the refund: why?"), messageAt(talk, 9, "gone"), messageAt(talk, 1)], [2, 2, -1, 0], "the message it is");

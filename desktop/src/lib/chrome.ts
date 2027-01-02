@@ -137,7 +137,15 @@ export function installExits() {
  * size (the webview's own zoom, as a browser's), the type answers are set in, the work panel's Stats as tiles or rows, and
  * where the conversation's numbers stand (under the box, the default; above it; in the status bar; off), and whether they and
  * the Stats count live while a reply streams (on, the default; "off": as each model call ends). */
-export const THEME = "tazuna.theme", ACCENT = "tazuna.accent", ZOOM = "tazuna.zoom", PROSE = "tazuna.prose", STATS = "tazuna.stats", NUMBERS = "tazuna.numbers", LIVE = "tazuna.live-stats";
+export const THEME = "tazuna.theme", ACCENT = "tazuna.accent", ZOOM = "tazuna.zoom", PROSE = "tazuna.prose", STATS = "tazuna.stats", NUMBERS = "tazuna.numbers", LIVE = "tazuna.live-stats", GROUND = "tazuna.ground", SIDEBAR = "tazuna.sidebar", GROUND_AS = "tazuna.ground-as", GROUND_AT = "tazuna.ground-strength";
+/** What the window lies on: one ground for all of it with a still picture in dots ("dots", the default), the same without it
+ * ("plain"), or the conversation as a sheet on its desk ("sheet", the look until 0.40). */
+export const groundNow = () => { const g = typeof localStorage === "undefined" ? null : localStorage.getItem(GROUND); return g === "plain" || g === "sheet" || g === "own" ? g : "dots"; };
+/** The sidebar on one ground: slim (icons, its words and lists over the conversation), or a column of its own. */
+export const sidebarNow = () => (localStorage.getItem(SIDEBAR) === "full" ? "full" : "slim");
+/** One's own picture: in dots as the window's own one is, or as it is; and how much of it is seen. */
+export const groundAs = () => (localStorage.getItem(GROUND_AS) === "photo" ? "photo" : "dots");
+export const groundAt = () => { const s = localStorage.getItem(GROUND_AT); return s === "soft" || s === "strong" ? s : "medium"; };
 /** The accents (design review 13, D2 of mockups/v10.html): Ai, styles.css's own tokens (the default since design review 14:
  * nothing kept, or none of these, is Ai; one picked by hand stays), or one drawn for both themes in styles.css
  * (`[data-accent=…]`). */

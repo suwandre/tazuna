@@ -16,10 +16,12 @@ export type Site = { host: string; may: "ask" | "always"; signedIn: boolean; loc
 export type Page = {
   /** empty: nothing open */ url: string; title: string; loading: boolean; /** why it did not open, in words ("" where it did) */ failed: string; back: boolean; forward: boolean; holder: Holder;
   /** what the agent does on it right now ("Reading the page") */ doing: string;
-  size: PageSize; picking: boolean; picks: Picked[];
+  size: PageSize; /** whether it plays something that is heard, or the user wants no sound of it */ sound?: "" | "on" | "off"; picking: boolean; picks: Picked[];
   servers: { url: string; what: string }[]; lately: { url: string; title: string }[]; sites: Site[];
+  /** the sites opened in this conversation, in the order they came, each on the page it was left on (or why it did not open) */ been: Been[];
 };
-export const BLANK: Page = { url: "", title: "", loading: false, failed: "", back: false, forward: false, holder: "you", doing: "", size: "fit", picking: false, picks: [], servers: [], lately: [], sites: [] };
+export type Been = { url: string; title: string; failed: string };
+export const BLANK: Page = { url: "", title: "", loading: false, failed: "", back: false, forward: false, holder: "you", doing: "", size: "fit", picking: false, picks: [], servers: [], lately: [], sites: [], been: [] };
 
 const pages = new Map<string, Page>(), ears = new Set<() => void>(); let shown: string | null = null;
 const tell = () => ears.forEach((f) => f());
@@ -29,9 +31,15 @@ const subscribe = (f: () => void) => { ears.add(f); return () => { ears.delete(f
 export const usePageShown = (tid?: string): boolean => useSyncExternalStore(subscribe, () => !!tid && shown === tid);
 export const pageShown = (tid: string | null) => { if (shown !== tid) { shown = tid; tell(); } };
 /** A picture of the page in its frame, while something of the window's lies over it: the page itself is over all the window
- * draws, so it goes for as long. */
-const stills = new Map<string, string>();
-listen<{ tid: string; src: string | null }>("tazuna-browser-still", ({ payload: { tid, src } }) => { if (src) stills.set(tid, src); else stills.delete(tid); tell(); }).catch(() => {});
+ * draws, so it goes for as long. While the agent works there new ones follow (web.rs `renew`), each shown once it can be drawn:
+ * the frame is never empty between two. */
+const stills = new Map<string, string>(), latest = new Map<string, string | null>();
+listen<{ tid: string; src: string | null }>("tazuna-browser-still", ({ payload: { tid, src } }) => {
+  latest.set(tid, src);
+  const put = () => { if (latest.get(tid) !== src) return; if (src) stills.set(tid, src); else { stills.delete(tid); latest.delete(tid); } tell(); };
+  if (!src || !stills.has(tid)) return put();
+  const next = new Image(); next.src = src; next.decode().then(put, put);
+}).catch(() => {});
 export const useStill = (tid: string): string | undefined => useSyncExternalStore(subscribe, () => stills.get(tid));
 /** A file a page sent, kept in the downloads folder. */
 listen<{ path: string | null; ok: boolean }>("tazuna-browser-saved", ({ payload: { path, ok } }) => { const name = path?.split(/[\\/]/).pop(); toast(ok && name ? `${name} is in your downloads` : "The page's file could not be saved", { kind: ok ? "ok" : "error" }); }).catch(() => {});
@@ -48,6 +56,8 @@ export const useTaken = (): string | null => useSyncExternalStore(subscribe, () 
 export const onFirstPage = (f: (tid: string) => void) => { const off = listen<string>("tazuna-browser-open", (e) => f(e.payload)); return () => { off.then((g) => g()).catch(() => {}); }; };
 /** The event that opens the Browser tab (a step's Watch): `window.dispatchEvent(new Event(BROWSE))`. */
 export const BROWSE = "tazuna-browse";
+/** What is said of a page's place, by number: a later one may arrive first. (From the clock: a window loaded anew goes on.) */
+let places = Date.now();
 const ask = (tid: string, msg: Record<string, unknown>) => invoke("browser", { tid, msg }).catch(() => {});
 /** What the user asked for and did not get is said (an address that is none, a page that is gone). */
 const said = (tid: string, msg: Record<string, unknown>) => invoke("browser", { tid, msg }).then(() => {}, (e) => { toast(String(e), { kind: "error", key: "browser" }); });
@@ -56,10 +66,12 @@ export const browser = {
   /** then the keyboard is the page's, as in any browser, unless something of the window's has it by then */
   go: (tid: string, url: string) => said(tid, { do: "go", url }).then(() => { if (document.hasFocus() && (document.activeElement ?? document.body) === document.body && pages.get(tid)?.url) ask(tid, { do: "keys" }); }), back: (tid: string) => said(tid, { do: "back" }), forward: (tid: string) => said(tid, { do: "forward" }),
   reload: (tid: string) => said(tid, { do: "reload" }), size: (tid: string, size: PageSize) => ask(tid, { do: "size", size }), pick: (tid: string, on: boolean) => said(tid, { do: "pick", on }), unpick: (tid: string, id: string) => ask(tid, { do: "unpick", id }),
+  /** its sound off, or on again */
+  mute: (tid: string, on: boolean) => ask(tid, { do: "mute", on }),
   /** the page taken from the agent, and given back to it */
   take: (tid: string) => ask(tid, { do: "take" }), give: (tid: string) => ask(tid, { do: "give" }),
   site: (tid: string, host: string, may: Site["may"] | "forget") => said(tid, { do: "site", host, may }), outside: (tid: string) => said(tid, { do: "outside" }),
-  /** where the page lies: the frame's box in the window, null while the tab is not shown */ place: (tid: string, box: Box | null) => ask(tid, { do: "place", box }),
+  /** where the page lies: the frame's box in the window, null while the tab is not shown */ place: (tid: string, box: Box | null) => ask(tid, { do: "place", n: ++places, box }),
 };
 
 /** `covered`: something of the window's lies over it. */
@@ -96,6 +108,8 @@ export function follow(tid: string, box: HTMLElement, how: () => { r: number; zo
 export function addressSaid(url: string): { host: string; rest: string } {
   try { const u = new URL(url); return { host: u.host, rest: `${u.pathname === "/" ? "" : u.pathname}${u.search}${u.hash}` }; } catch { return { host: url, rest: "" }; }
 }
+/** A site's name, as short as people say it. */
+export const siteOf = (url: string): string => addressSaid(url).host.replace(/^www\./, "");
 /** What was typed as an address: a port alone is this computer's, a word with a dot is a site, all else is looked up. */
 export function addressOf(typed: string): string {
   const t = typed.trim();

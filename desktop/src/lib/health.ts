@@ -26,20 +26,25 @@ const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "
 /** claude's /usage reset as a time. The date and the time are separated by a comma ("Dec 26, 3am (Europe/Berlin)") or, in
  * an older CLI, by "at" ("Nov 21 at 2:59am"); a time alone ("5:29pm (Europe/Berlin)") is in your own time zone. Without the
  * comma the date was dropped and the weekly window counted down to the next day's clock time, a day early (the user, Windows
- * with a newer claude, 2026-12-24); the 5-hour window hid it, its reset always being less than a day off. */
+ * with a newer claude, 2026-12-24); the 5-hour window hid it, its reset always being less than a day off. A reset in the
+ * next year carries it ("Jan 2, 2027 at 3am"), and the date was dropped the same way (the user, 2026-12-30). So the text is
+ * read from its start: a date in a form not known here is no time at all, never the next day's. */
 export function parseReset(text: string, now = Date.now()): number | undefined {
-  const m = text.match(/(?:([A-Za-z]{3})\w*\s+(\d{1,2})(?:\s+at\s+|,\s*))?(\d{1,2})(?::(\d{2}))?\s*(am|pm)/i);
+  const m = text.match(/^\s*(?:([A-Za-z]{3})[a-z]*\s+(\d{1,2})(?:,?\s+(\d{4}))?(?:\s+at\s+|,\s*|\s+))?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i);
   if (!m) return undefined;
   const d = new Date(now);
-  let h = Number(m[3]) % 12;
-  if (m[5].toLowerCase() === "pm") h += 12;
-  d.setHours(h, Number(m[4] ?? 0), 0, 0);
+  let h = Number(m[4]) % 12;
+  if (m[6].toLowerCase() === "pm") h += 12;
   if (m[1]) {
     const mo = MONTHS.indexOf(m[1].toLowerCase());
     if (mo < 0) return undefined;
-    d.setMonth(mo, Number(m[2]));
-    if (d.getTime() < now - 86_400_000) d.setFullYear(d.getFullYear() + 1);
-  } else if (d.getTime() < now) d.setDate(d.getDate() + 1);
+    d.setFullYear(m[3] ? Number(m[3]) : d.getFullYear(), mo, Number(m[2]));
+  }
+  // the time after the day: set on today first, a clock change between the two could move it
+  d.setHours(h, Number(m[5] ?? 0), 0, 0);
+  if (m[1] ? !m[3] && d.getTime() < now - 86_400_000 : d.getTime() < now) {
+    if (m[1]) d.setFullYear(d.getFullYear() + 1); else d.setDate(d.getDate() + 1);
+  }
   return d.getTime();
 }
 
@@ -62,6 +67,12 @@ export function whenReset(at: number | undefined, now = Date.now()): string | un
   const d = new Date(at);
   if (mins < 7 * 24 * 60) return `${d.toLocaleString("en-US", { weekday: "short" })} ${clock(d)}`;
   return `${d.toLocaleString("en-US", { month: "short" })} ${d.getDate()}`;
+}
+
+/** When something goes on, after those words: "at 06:50" today, "Sat 3am" from tomorrow on. */
+export function goesOnAt(at: number, now = Date.now()): string {
+  const d = new Date(at);
+  return d.toDateString() === new Date(now).toDateString() ? `at ${clock(d)}` : `${d.toLocaleString("en-US", { weekday: "short" })} ${clock(d)}`;
 }
 
 /** The exact time, for a hover: "Thursday, November 21, 3:00 AM". */
@@ -122,7 +133,7 @@ export function items(acc: Accounts | null, fallback: { plan5h: number | null; p
     // starts a new one, and the bar said "100% 5 h, resets now" through two refreshes (the user, 2026-11-20).
     const over = resetsAt != null && resetsAt <= now, used = over ? 0 : r.used;
     out.push({ key: `claude:${w}`, provider: "Claude", name: `Claude plan, ${w}`, group: "Claude plan", label: w.charAt(0).toUpperCase() + w.slice(1), over,
-      note: over ? "over: a new one starts with your next message" : resetsAt ? `resets ${whenReset(resetsAt, now)}` : undefined, pct: used, value: `${Math.round(used)}%`,
+      note: over ? "over: a new one starts with your next message" : resetsAt ? `resets ${whenReset(resetsAt, now)}` : r.resets ? `resets ${r.resets}` : undefined, pct: used, value: `${Math.round(used)}%`,
       level: byPct(used), short: `Claude ${w} ${Math.round(used)}%`, resetsAt, stopped: used >= 100,
       // past 100% Claude stops, or bills extra usage where it is turned on (it went on silently into extra usage, 2026-11)
       advice: used >= 90 ? `Your Claude ${w} is at ${Math.round(used)}%. Once it is full Claude stops, or bills extra usage if you turned that on.${until(resetsAt)}`
@@ -291,6 +302,18 @@ export function demo() {
   const r = [whenReset(t0 + 42 * 60_000, t0), whenReset(t0 + 134 * 60_000, t0), whenReset(new Date(2026, 10, 21, 3, 0).getTime(), t0), whenReset(new Date(2026, 10, 26, 17, 13).getTime(), t0),
     whenReset(parseReset("Nov 21 at 2:59am (Europe/Berlin)", t0), t0), whenReset(parseReset("5:29pm (Europe/Berlin)", t0), t0)];
   if (r.join("|") !== "in 42 min|in 2 h 14 min|Sat 3am|Nov 26|Sat 2:59am|in 2 h 29 min") throw new Error(`resets: ${r.join("|")}`);
+  // a reset in the next year carries it ("Jan 2, 2027 at 3am"): the date counts, not the next 3am; a date in a form not
+  // known here is no time at all, and the card says claude's own words
+  const dec = new Date(2026, 11, 30, 11, 53).getTime(), jan2 = new Date(2027, 0, 2, 3, 0).getTime();
+  const forms = ["Jan 2, 2027 at 3am (Europe/Berlin)", "Jan 2, 2027, 3am (Europe/Berlin)", "Jan 2 at 3am (Europe/Berlin)", "Jan 2, 3am", "January 2 2027 3:00am"].map((f) => parseReset(f, dec));
+  const none = ["2 Jan 2027 at 3am", "Sat 3am", "2027-01-02 3am", "Foo 2, 2027 at 3am", "soon", ""].map((f) => parseReset(f, dec));
+  if (forms.some((f) => f !== jan2) || none.some((f) => f !== undefined)) throw new Error(`a reset's date: ${JSON.stringify([forms, none])}`);
+  const ny = items({ ...acc, plan: [{ label: "Current session", used: 13, resets: "Dec 30 at 3:50pm (Europe/Berlin)" }, { label: "Current week (all models)", used: 46, resets: "Jan 2, 2027 at 3am (Europe/Berlin)" },
+    { label: "Current week (Fable)", used: 5, resets: "Sat 3am" }] }, { plan5h: null, planWeek: null }, dec);
+  if (untilShort(ny[0].resetsAt, dec) !== "3h 57m" || untilShort(ny[1].resetsAt, dec) !== "2d 15h" || ny[1].note !== "resets Sat 3am" || ny[2].resetsAt !== undefined || ny[2].note !== "resets Sat 3am" || ny[2].over)
+    throw new Error(`a week over New Year: ${JSON.stringify(ny.slice(0, 3).map((i) => [i.note, i.over]))}`);
+  // the year said and gone by: over, not next year's
+  if (!items({ ...acc, plan: [{ label: "Current week (all models)", used: 46, resets: "Jan 2, 2027 at 3am" }] }, { plan5h: null, planWeek: null }, jan2 + 60_000)[0].over) throw new Error("a week over since New Year");
   // the levels by the core's numbers and state, not its words: rupiah low, a plan's fullest window, a key without its
   // scope, spending that is not a balance, a key's own limit (review of the balances)
   const rows = items({ credits: [{ provider: "Mortera", left: "Rp 797 left (about $0.05)", short: "Rp 797 left", usd_left: 0.05, state: "low", page: "" },

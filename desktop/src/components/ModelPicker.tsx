@@ -3,7 +3,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import type { ModelChoice, Models } from "../lib/tazuna";
 import { choiceKey, idOf, levelsText, moved, oldLists, PINS, pinnedRows, pins, priceOf, sameIds, since } from "../lib/routes";
 import { andList, besidePrice, capital, matchesWords, modelLabel, unDot } from "../lib/types";
+import { groupsOf, jobOf, JOB_NAME, MAKES, type Jobs, type MakeId, type Making } from "../lib/making";
 import { menuItem, menuRow, rovingKeys, Segmented } from "./Controls";
+import { JobList, JobRow } from "./JobPicker";
 import { Sep } from "./Sep";
 
 // The model picker over the composer: the terminal's /model catalog, grouped by provider. With nothing typed it lists the
@@ -15,29 +17,31 @@ import { Sep } from "./Sep";
  * `line`: the line being typed, for a menu that completes it, which must never lie on it (review 30: on the start page
  * `/` was typed under its own menu). `whole`: a list left with a strip takes the page's height, over its button too: as
  * much as it holds, or (`"tall"`) all it may, for one that is still filling. */
-export function usePlace(box: RefObject<HTMLElement | null>, want = 420, { width, line, whole }: { width?: number; line?: () => { top: number; bottom: number } | null; whole?: true | "tall" } = {}): { style: CSSProperties; side: string } {
+export function usePlace(box: RefObject<HTMLElement | null>, want = 420, { width, line, whole, least, enough }: { /** a list that scrolls: the height it is still good at, so it goes down where that fits */ enough?: number; width?: number; line?: () => { top: number; bottom: number } | null; whole?: true | "tall"; /** the height under which it had better cover the box */ least?: number } = {}): { style: CSSProperties; side: string } {
   const [p, setP] = useState<{ down: boolean; lift: number; max: number; horizontal?: CSSProperties } | null>(null);
   useLayoutEffect(() => {
     const el = box.current, anchor = el?.parentElement;
     if (!el || !anchor) return;
     const card = anchor.closest("[data-composer], [data-commit]") ?? anchor;
     let clip: Element | null = card.parentElement;
-    while (clip && clip !== document.body && !/auto|scroll|hidden/.test(getComputedStyle(clip).overflowY)) clip = clip.parentElement;
+    // (.tz-frame: the window's own frames cut by `clip`. Without them a conversation's box, in no scroller, took the window for its room;
+    // any `clip` would be too much, as what glides open has it for a moment)
+    while (clip && clip !== document.body && !clip.matches(".tz-frame") && !/auto|scroll|hidden/.test(getComputedStyle(clip).overflowY)) clip = clip.parentElement;
     const boundary = clip ?? document.body;
     const measure = () => {
       // (not placed yet, it may stand out on the right, and taking the focus there scrolled the page sideways: Chromium)
       if (boundary.scrollLeft) boundary.scrollLeft = 0;
       const a = anchor.getBoundingClientRect(), button = anchor.querySelector(":scope > button")?.getBoundingClientRect() ?? a, b = card.getBoundingClientRect(), v = boundary.getBoundingClientRect();
-      const above = b.top - v.top - 12, below = v.bottom - b.bottom - 12, need = Math.min(want, el.scrollHeight);
+      const above = b.top - v.top - 12, below = v.bottom - b.bottom - 12, need = Math.min(want, enough ?? el.scrollHeight);
       // (on the start page downwards where it fits: the sentence is at the box's lower edge, the greeting over it)
       let down = card !== anchor && card.closest(".tz-scroller") ? below >= need || below > above : above < need && below > above, lift = down ? b.bottom - a.bottom : a.top - b.top, room = down ? below : above;
       // no room on either side of the box (a long draft makes it tall): from its button, over the box's own text, rather than
       // a strip that showed no row (2026-12-01: the picker was a search field and its column heads)
       // (three rows of a completion are enough beside the box: over it, it hides what is being written)
-      if (room < Math.min(need, line ? 125 : 320)) {
+      if (room < Math.min(need, line ? 125 : least ?? 320)) {
         const by = line?.() ?? a, up = by.top - v.top - 12, dn = v.bottom - by.bottom - 12;
         down = up < need && dn > up; lift = down ? by.bottom - a.bottom : a.top - by.top; room = down ? dn : up;
-        if (whole && room < 260) { down = false; room = Math.min(whole === "tall" ? want : need, v.height - 24); lift = a.top - v.top - 20 - room; }
+        if (whole && room < Math.min(need, least ?? 260)) { down = false; room = Math.min(whole === "tall" ? want : need, v.height - 24); lift = a.top - v.top - 20 - room; }
       }
       let horizontal: CSSProperties | undefined;
       if (width != null) {
@@ -51,6 +55,8 @@ export function usePlace(box: RefObject<HTMLElement | null>, want = 420, { width
     const resized = new ResizeObserver(measure);
     resized.observe(boundary);
     resized.observe(card);
+    // (what stands around the box: a line that came over it moved the box down, and the open menu's foot was cut off, 2026-12-31)
+    if (clip?.firstElementChild) resized.observe(clip.firstElementChild);
     window.addEventListener("resize", measure);
     // closed: focus back on the button that opened it (it fell to the page)
     // (after the commit, and only if it is really gone: a development remount ran this and took the focus from its search)
@@ -228,7 +234,7 @@ const CATALOG_STATUS = {
 const listButton = "shrink-0 rounded-md border border-line px-2 py-1 text-[11.5px] text-ink enabled:hover:bg-hover focus-visible:outline focus-visible:outline-accent disabled:text-faint";
 const names = (l: string[]) => (l.length < 4 ? andList(l) : `${l.slice(0, 2).join(", ")} and ${l.length - 2} more`);
 
-export function ModelPicker({ models, current, onPick, onClose, onKey, onRefreshModelList, onModelServers, onBestOf, efforts = [], effort, onEffort }: { models: Models | null; onPick: (c: ModelChoice) => void; /** `kept`: with Enter, the model as it is */ onClose: (kept?: boolean) => void;
+export function ModelPicker({ models, current, onPick, onClose, onKey, onRefreshModelList, onModelServers, onBestOf, efforts = [], effort, onEffort, jobs, making, startAt, onMaking, onJobs }: { models: Models | null; onPick: (c: ModelChoice) => void; /** `kept`: with Enter, the model as it is */ onClose: (kept?: boolean) => void;
   onModelServers?: () => void;
   /** the conversation's model (its id): its row comes first, as "Current", even when it cannot run (the core marks only a
    * row that can) */
@@ -240,7 +246,11 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
   onRefreshModelList?: (provider?: string) => void;
   /** the current model's effort levels, chosen at the top (one pill for model and effort since desktop 0.1.70, as Claude,
    * MonoCode and DeepSeek Harness have it) */
-  efforts?: string[]; effort?: string; onEffort?: (e: string) => void }) {
+  efforts?: string[]; effort?: string; onEffort?: (e: string) => void;
+  /** the models that make pictures, video, music and voices, on keys of their own over the search: one picked there takes what
+   * is written at the box, with no command before it. `startAt`: whose models it opens on; `onJobs`: to their page in Settings */
+  jobs?: Jobs | null; making?: Making | null; startAt?: MakeId | null; onMaking?: (m: Making) => void; onJobs?: () => void }) {
+  const makes = jobs && onMaking ? MAKES.filter((id) => jobOf(jobs, id)?.models.length) : [], [[kind, byKey], setKind] = useState<["chat" | MakeId, boolean]>([startAt ?? making?.job ?? "chat", false]);
   const [q, setQ] = useState("");
   const [prov, setProv] = useState("All");
   const [pinned, setPinned] = useState(pins.keys), [recents] = useState(pins.recent);
@@ -289,7 +299,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
   // to it, the arrows, Home and End between rows, ArrowUp from the first back to the search; Enter or Space on a row is
   // its button's own. Not while an input method composes (its Enter takes the word)
   const keys = (e: React.KeyboardEvent) => {
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (kind !== "chat" || e.nativeEvent.isComposing || e.keyCode === 229) return;
     const rows = [...(box.current?.querySelectorAll<HTMLButtonElement>("button[data-row]:not(:disabled)") ?? [])];
     const inSearch = e.target === search.current, i = rows.indexOf(e.target as HTMLButtonElement);
     const inTabs = !!(e.target as Element | null)?.closest?.("[role=tablist]");
@@ -375,6 +385,8 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
   // the score column only where a row has one (a "Score" header stood over an empty column, design review 12)
   const scored = groups.some(([, rows]) => rows.some((c) => c.bench));
   const query = q.trim().toLowerCase();
+  // a name typed here that makes something ("muse image") is found too, under what it makes
+  const made = query && prov === "All" ? makes.flatMap((id) => { const rows = groupsOf(jobOf(jobs, id)!, null, query).flatMap(([, r]) => r); return rows.length ? [[id, rows] as const] : []; }) : [];
   const resetSearch = () => { setQ(""); setProv("All"); search.current?.focus(); };
   useLayoutEffect(() => { if (list.current) list.current.scrollTop = 0; }, [query, prov]);
   // a list that is loading or failed, and one that became ready while the picker was open; not "Models ready" under every
@@ -392,9 +404,11 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
   return (
     <div ref={box} role="dialog" aria-label="Model and effort" style={above ? { ...place.style, height: place.style.maxHeight } : place.style} onKeyDown={keys}
       className={`tz-pop absolute ${place.side} left-0 z-10 flex flex-col overflow-hidden rounded-xl border border-line-strong bg-card shadow-composer`}>
+      {makes.length > 0 && <div className="flex-none px-2.5 pb-1 pt-2"><Segmented label="What it makes" value={kind} options={[["chat", "Chat"], ...makes.map((id) => [id, id === "music" ? "Music" : JOB_NAME[id]] as const)]} onChange={(v, byKey) => setKind([v, !!byKey])} /></div>}
+      {kind !== "chat" ? <JobList key={kind} quiet={byKey} job={jobOf(jobs, kind)!} now={making?.job === kind ? making.model : jobOf(jobs, kind)!.pick} inSettings={making?.job !== kind} onPick={(model) => onMaking!({ job: kind, model })} onProviders={onJobs} /> : <>
       <div className="flex items-center gap-2 border-b border-line-soft px-3 py-2 text-muted">
         <Search size={14} strokeWidth={1.5} />
-        <input ref={search} autoFocus aria-label="Search models and providers" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search models and providers" className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-faint" />
+        <input ref={search} autoFocus={!byKey} aria-label="Search models and providers" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search models and providers" className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-faint" />
         {/* up here, where it takes no room from the rows: a line under them covered the one it was to hold still */}
         <span aria-live="polite" className="flex-none empty:hidden">{added > 0 && <button type="button" onClick={() => { settle(); search.current?.focus(); }} title={`The lists changed while this was open: ${added} more ${added === 1 ? "model" : "models"}`}
           className="-my-1 min-h-6 rounded px-1.5 text-[11.5px] text-accent-ink hover:bg-hover">Show {added} new</button>}</span>
@@ -442,7 +456,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
           <span className="w-[140px] flex-none text-right" title="dollars per million tokens: input / cached input / output (– where the provider lists no cached price)">$ per M, in / cached / out</span>
           <span className="mr-1.5 w-6 flex-none" aria-hidden="true" /></div>}
         {!models && <div className="px-3 py-2 text-[12.5px] text-faint">Loading…</div>}
-        {models && groups.length === 0 && <div role="status" className="px-4 py-4 text-[12.5px] text-muted">
+        {models && groups.length === 0 && made.length === 0 && <div role="status" className="px-4 py-4 text-[12.5px] text-muted">
           {query || prov !== "All" ? <>
             <div className="font-medium text-ink">No matching models{prov !== "All" ? ` in ${prov.replace(/^provider:/, "")}` : ""}</div>
             <button type="button" onClick={resetSearch} className="-ml-1.5 mt-1 min-h-6 rounded px-1.5 text-accent-ink hover:bg-hover">Clear search and filters</button>
@@ -514,6 +528,13 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
             ); }); })()}
           </div>
         ); })}
+        {made.map(([id, rows]) => (
+          <div key={id} role="group" aria-label={JOB_NAME[id]}>
+            <div className="flex items-center px-3 pb-0.5 pt-2.5 text-[13px] font-semibold text-muted">{JOB_NAME[id]}
+              {rows.length > 4 && <button type="button" onClick={() => setKind([id, false])} className="-my-1 ml-auto min-h-6 flex-none rounded px-1.5 text-[11.5px] font-normal text-accent-ink hover:bg-hover">All {rows.length}</button>}</div>
+            {rows.slice(0, 4).map((m) => <JobRow key={`${m.via}|${m.id}`} m={m} via unit onPick={() => onMaking!({ job: id, model: m.id })} />)}
+          </div>
+        ))}
         {folded > 0 && <button type="button" data-row onClick={() => { setShowOff(true); search.current?.focus(); }} title="Models that need a key, a sign-in or an install first"
           className={`${menuRow} items-center py-2 text-[11.5px] text-faint outline-offset-[-2px] hover:text-muted focus-visible:bg-hover`}>
           <span className="flex-1">{folded} more that can't run yet</span><span className="text-accent-ink">Show</span></button>}
@@ -559,6 +580,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
       {onBestOf && <button data-row="footer" tabIndex={0} onClick={() => onBestOf()} title="One task on two to four models, each in a worktree of its own; then you compare"
         className="flex flex-none items-center gap-2 border-t border-line-soft px-3 py-[7px] text-left text-ink outline-offset-[-2px] hover:bg-hover focus-visible:bg-hover">
         <span className="w-3.5 flex-none text-muted"><Columns3 size={14} strokeWidth={1.5} /></span>Try on several models…</button>}
+      </>}
     </div>
   );
 }
@@ -566,11 +588,11 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
 /** A small menu on the composer that closes on a click outside or Esc, placed as the model picker is (usePlace). The
  * keyboard moves through it: focus on the checked item (or the first) when it opens, arrows and Home/End between items,
  * Tab closes it (until desktop 0.1.77 focus stayed on the button and the arrows did nothing). */
-export function Menu({ children, onClose, width = 240 }: { children: React.ReactNode; onClose: () => void; width?: number }) {
+export function Menu({ children, onClose, width = 240, height = 420, least, enough, className = "overflow-y-auto", own }: { enough?: number; children: React.ReactNode; onClose: () => void; width?: number; height?: number; least?: number; className?: string; /** what is in it takes the keyboard by itself (a search field) */ own?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
-  const place = usePlace(box, 420, { width, whole: true });
+  const place = usePlace(box, height, { width, whole: true, least, enough });
   const items = () => [...(box.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
-  useEffect(() => { const all = items(); (all.find((b) => b.querySelector("svg.lucide-check")) ?? all[0])?.focus(); }, []);
+  useEffect(() => { if (own) return; const all = items(); (all.find((b) => b.querySelector("svg.lucide-check")) ?? all[0])?.focus(); }, []);
   const keys = (e: React.KeyboardEvent) => {
     const all = items(), i = all.indexOf(document.activeElement as HTMLButtonElement);
     const go = (n: number) => { e.preventDefault(); all[(n + all.length) % all.length]?.focus(); };
@@ -584,7 +606,7 @@ export function Menu({ children, onClose, width = 240 }: { children: React.React
     window.addEventListener("keydown", esc, true);
     return () => { document.removeEventListener("mousedown", away); window.removeEventListener("keydown", esc, true); };
   }, [onClose]);
-  return <div ref={box} role="menu" onKeyDown={keys} style={{ width, ...place.style }} className={`tz-pop absolute ${place.side} left-0 z-10 overflow-y-auto rounded-xl border border-line-strong bg-card py-[5px] shadow-composer [&_button]:outline-offset-[-2px] [&_button:focus-visible]:bg-hover`}>{children}</div>;
+  return <div ref={box} role="menu" onKeyDown={keys} style={{ width, ...place.style }} className={`tz-pop absolute ${place.side} left-0 z-10 ${className} rounded-xl border border-line-strong bg-card py-[5px] shadow-composer [&_button]:outline-offset-[-2px] [&_button:focus-visible]:bg-hover`}>{children}</div>;
 }
 
 /** In the picker's place when it throws: what happened, and a way back to it (`onAgain` draws it anew, its search empty). */

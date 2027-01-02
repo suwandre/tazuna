@@ -1,9 +1,9 @@
 # The desktop app (desktop/, docs/DESKTOP.md) for macOS, Linux and Windows, with the tazuna it carries built from the same
 # commit (desktop/scripts/sidecar.mjs). A tag desktop-vX.Y.Z (the version in desktop/src-tauri/tauri.conf.json) makes a
 # release with the installers; a run by hand (gh workflow run desktop.yml) or a pull request that touches the app builds
-# them as artifacts only. Not code-signed: macOS and Windows warn on first open. A release's builds for the updater are
-# signed with tazuna's updater key (secret TAURI_SIGNING_PRIVATE_KEY; its public half is in tauri.conf.json), and the last
-# job writes latest.json onto the release and onto the desktop-latest release, which installed apps read.
+# them as artifacts only. Not code-signed: macOS and Windows warn on first open. The last job (sign.yml) signs a release's
+# packages for the updater with tazuna's key (secret TAURI_SIGNING_PRIVATE_KEY; its public half is in tauri.conf.json) and
+# writes latest.json onto the release and onto the desktop-latest release, which installed apps read.
 name: desktop
 on:
   push:
@@ -12,13 +12,17 @@ on:
   pull_request:
     paths: ["desktop/**", "src/**", ".github/workflows/desktop.yml"]
 permissions:
-  contents: write
+  contents: read
 jobs:
   release:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -42,6 +46,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       # pinned to a commit, as in release.yml
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -56,6 +62,9 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
           # for the smoke only: software OpenGL (a runner has no GPU) and a screenshot tool
           sudo apt-get install -y libgl1-mesa-dri libegl1 imagemagick
+      # (before the certificate: the packages' install scripts run here)
+      - run: npm ci
+        working-directory: desktop
       # The macOS app is signed with tazuna's own certificate (self-signed: secrets MACOS_CERTIFICATE, a base64 .p12, and
       # MACOS_CERTIFICATE_PASSWORD), so every build is the same app to macOS: "dev.tazuna.desktop, signed by this
       # certificate". Unsigned (ad hoc), a build's identity was its own hash, and macOS asked for the Desktop folder again
@@ -80,18 +89,7 @@ jobs:
           echo "APPLE_SIGNING_IDENTITY=tazuna desktop" >> "$GITHUB_ENV"
       - name: build (the app and the tazuna it carries)
         working-directory: desktop
-        shell: bash
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
-        run: |
-          npm ci
-          # a release also builds the signed update packages (.app.tar.gz, AppImage, setup .exe, each with its .sig)
-          if [ "${{ github.event_name }}" = push ]; then
-            npx tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}'
-          else
-            npx tauri build
-          fi
+        run: npx tauri build
       # what macOS will know the app by: with the certificate it must be the app's id and the certificate, not a hash
       - name: the app's signature (macOS)
         if: runner.os == 'macOS'
@@ -100,6 +98,8 @@ jobs:
         run: |
           app=desktop/src-tauri/target/release/bundle/macos/tazuna.app
           codesign --verify --deep --strict "$app"
+          codesign -d --entitlements - "$app" 2>/dev/null | grep -q com.apple.security.device.audio-input || { echo "it could not use the microphone"; exit 1; }
+          plutil -extract NSMicrophoneUsageDescription raw "$app/Contents/Info.plist"
           req=$(codesign -d -r- "$app" 2>&1 | tail -1)
           echo "$req"
           [ -z "$MAC_CERT" ] || echo "$req" | grep -q 'identifier "dev.tazuna.desktop" and certificate leaf' || { echo "not signed with tazuna's certificate"; exit 1; }
@@ -146,56 +146,45 @@ jobs:
         run: |
           mkdir out
           b=desktop/src-tauri/target/release/bundle
-          for f in "$b"/dmg/*.dmg "$b"/deb/*.deb "$b"/rpm/*.rpm "$b"/appimage/*.AppImage "$b"/msi/*.msi "$b"/nsis/*.exe \
-                   "$b"/macos/*.app.tar.gz "$b"/*/*.sig; do
-            [ -f "$f" ] && cp "$f" out/
+          # the Mac's package for the updater is the app in an archive (Linux and Windows update from the installers)
+          if [ "$RUNNER_OS" = macOS ]; then COPYFILE_DISABLE=1 tar --format ustar --no-xattrs --no-mac-metadata -C "$b/macos" -czf out/tazuna.app.tar.gz tazuna.app; fi
+          for f in "$b"/dmg/*.dmg "$b"/deb/*.deb "$b"/rpm/*.rpm "$b"/appimage/*.AppImage "$b"/msi/*.msi "$b"/nsis/*.exe; do
+            if [ -f "$f" ]; then cp "$f" out/; fi
           done
           ls -la out
-      - name: upload to the release
-        if: github.event_name == 'push'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" out/*
-      - if: github.event_name != 'push'
-        uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7
         with:
           name: tazuna-desktop-${{ matrix.name }}
           path: out/
           retention-days: 7
-  # Publish only after every build and smoke passed, with a manifest for all three signed update packages.
-  # desktop-latest only holds latest.json and stays a prerelease, so it doesn't replace the CLI as the latest release.
-  manifest:
+          overwrite: true
+  # What was built goes onto the draft even while another system's build waits for a runner (macOS ones are often short).
+  # The only job here that may write to the repository besides the two that make and publish the release: a build runs what
+  # its dependencies bring, so it gets no such right and no key.
+  upload:
     needs: build
-    if: github.event_name == 'push'
+    if: ${{ github.event_name == 'push' && !cancelled() }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - name: write latest.json
-        env:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: tazuna-desktop-*
+          path: out
+          merge-multiple: true
+      - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: |
-          tag="$GITHUB_REF_NAME"
-          mkdir sig && gh release download "$tag" -p '*.sig' -D sig
-          TAG="$tag" python3 - <<'PY'
-          import datetime, glob, json, os
-          tag, repo = os.environ["TAG"], os.environ["GH_REPO"]
-          base = f"https://github.com/{repo}/releases/download/{tag}/"
-          kinds = {".app.tar.gz": "darwin-aarch64", ".AppImage": "linux-x86_64", "-setup.exe": "windows-x86_64"}
-          platforms = {}
-          for sig in sorted(glob.glob("sig/*.sig")):
-              name = os.path.basename(sig)[:-4]
-              for end, key in kinds.items():
-                  if name.endswith(end):
-                      platforms[key] = {"signature": open(sig).read().strip(), "url": base + name}
-          assert len(platforms) == 3, f"expected macOS, Linux and Windows update packages, got {sorted(platforms)}"
-          v = tag.removeprefix("desktop-v")
-          now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-          json.dump({"version": v, "notes": f"tazuna desktop {v}", "pub_date": now, "platforms": platforms}, open("latest.json", "w"), indent=1)
-          print(open("latest.json").read())
-          PY
-          gh release upload "$tag" latest.json --clobber
-          gh release edit "$tag" --draft=false
-          gh release view desktop-latest >/dev/null 2>&1 || gh release create desktop-latest --prerelease --latest=false \
-            --title "tazuna desktop: update manifest" --notes "Holds latest.json, which installed tazuna desktop apps read to find updates. The builds are on the desktop-v* releases."
-          gh release upload desktop-latest latest.json --clobber
+        run: ls -la out && gh release upload "$GITHUB_REF_NAME" out/* --clobber
+  # Publish only after every build and smoke passed: the update packages signed, latest.json written (sign.yml)
+  manifest:
+    needs: [build, upload]
+    if: github.event_name == 'push'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/sign.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}

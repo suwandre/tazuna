@@ -60,11 +60,11 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     // too, there were two spinners a few rows apart, and "✓ done" under "✓ Done" (review 55). Scrolled up, that end is out of
     // sight and the state is here. A question, what keeps tazuna from running and work in the background are said always.
     let busy = working(s, v);
-    let above = v.scroll == 0 && v.asking.is_none() && (busy || s.retry_in(v.clock_ms).is_some() || (matches!(s.activity, Activity::Ready | Activity::Done) && v.bg_running == 0 && glyph != "!"));
+    let above = v.scroll == 0 && v.asking.is_none() && (busy || s.paused.is_some() || s.retry_in(v.clock_ms).is_some() || (matches!(s.activity, Activity::Ready | Activity::Done) && v.bg_running == 0 && glyph != "!"));
     // nothing can run yet: in a narrow column the command alone (at 40 columns the sentence left no room for the prompt)
     let label = match &v.cant_run { Some(why) if col.width < 60 && glyph == "!" => why.status(true).to_string(), _ => label };
     let state = if above { String::new() } else { format!("{glyph} {}", if busy && s.waiting_note.is_none() { "working" } else { &label }).trim_start().to_string() };
-    let hint = if busy { esc_hint(v) } else { "" };
+    let hint = if busy || s.paused.is_some() { esc_hint(v) } else { "" };
     let said = vec![Span::styled(state.clone(), st(color)), Span::styled(if state.is_empty() { hint.trim_start() } else { hint }, st(th.faint))];
     let typing = v.live && !v.input.is_empty() && v.asking.is_none();
     // a note for a moment ("copied 12 chars", the design ctrl-t switched to); while typing it is the row under the draft
@@ -103,13 +103,14 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
         // empty Zen composer shows its cursor and the cold cache's warning too
         let mut sp = vec![Span::styled(" › ", st(th.accent)), empty_cursor(v, th)];
         let mut extras = vec![];
-        if v.cold > 0 {
-            extras.push(Span::styled(format!("  [cache cold: next re-reads {}]", human(v.cold)), st(th.warn)));
+        if let Some(said) = cold_said(v.cold, true, (text_w as usize).saturating_sub(4)) {
+            extras.push(Span::styled(said, st(th.warn)));
         }
         let used = 4 + Line::from(extras.clone()).width();
-        let ph = placeholder_fit(PLACEHOLDER, (text_w as usize).saturating_sub(used));
+        let ph = placeholder(s);
+        let ph = placeholder_fit(&ph, (text_w as usize).saturating_sub(used));
         if !ph.is_empty() {
-            sp.push(Span::styled(ph, st(th.faint).add_modifier(Modifier::ITALIC)));
+            sp.push(Span::styled(ph.to_string(), st(th.faint).add_modifier(Modifier::ITALIC)));
         }
         sp.extend(extras);
         vec![Line::from(sp)]
@@ -126,7 +127,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     ])
     .areas(col);
     let text = Rect { x: input.x - shift, width: text_w, ..input };
-    split_row(f, top, Line::from(Span::styled("tazuna", st(th.faint).add_modifier(Modifier::ITALIC))), Line::from(right), None);
+    split_row(f, top, Line::from([vec![Span::styled("tazuna", st(th.faint).add_modifier(Modifier::ITALIC))], on_computer(s, th)].concat()), Line::from(right), None);
     if !one_row && !extra.is_empty() {
         split_row(f, under, Line::default(), Line::from(extra), None);
     }

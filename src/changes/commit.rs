@@ -28,6 +28,8 @@ struct Held {
     stopped: bool,
     /// it was ended, not only asked to: a lock it held is still there
     killed: bool,
+    /// the core goes (`Desk::end`): what a hook still does is not waited for
+    leaving: bool,
     tree: Option<Tree>,
     last: Option<Made>,
 }
@@ -137,7 +139,7 @@ impl Desk {
         if h.busy {
             return None;
         }
-        (h.busy, h.stopped, h.killed, h.tree) = (true, false, false, None);
+        (h.busy, h.stopped, h.killed, h.leaving, h.tree) = (true, false, false, false, None);
         drop(h);
         Some(Hold(self.clone()))
     }
@@ -168,8 +170,9 @@ impl Desk {
     }
 
     /// The core goes: what is at work is asked to end, and the repository is as it was before that, within 2.5 seconds. A hook
-    /// that takes longer is left to it: git is gone by then, so nothing is committed.
+    /// that takes longer is left to it: git is gone by then, so nothing is committed, and the branch and the index are back.
     pub fn end(&self) {
+        self.0.lock().unwrap().leaving = true;
         self.stop();
         let from = Instant::now();
         while self.0.lock().unwrap().busy && from.elapsed() < Duration::from_millis(2500) {
@@ -193,7 +196,7 @@ impl Desk {
         }
         let (r, w) = std::io::pipe()?;
         c.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(w.try_clone()?).stderr(w);
-        let (mut child, tree) = platform::spawn_tree(&mut c)?;
+        let (mut child, tree) = platform::spawn_tree(platform::hears_ctrl_c(&mut c))?;
         drop(c); // and with it this side's end of the pipe it writes to
         {
             let mut h = self.0.lock().unwrap();
@@ -237,8 +240,10 @@ impl Desk {
             if ended.is_none() && child.try_wait()?.is_some() {
                 ended = Some(Instant::now());
             }
-            // (what a hook left running holds the pipe open. After a stop it is waited for: it may be putting files back)
-            if ended.is_some_and(|t| t.elapsed() > Duration::from_millis(500)) && (!self.stopped() || self.killed()) {
+            // (what a hook left running holds the pipe open. After a stop it is waited for: it may be putting files back. Not
+            // where the core goes: this side's own putting back has to fit in too, and the hook has its time after that)
+            let waits = { let h = self.0.lock().unwrap(); h.stopped && !h.killed && !h.leaving };
+            if ended.is_some_and(|t| t.elapsed() > Duration::from_millis(500)) && !waits {
                 break;
             }
         }
@@ -249,12 +254,12 @@ impl Desk {
 }
 
 /// Not done: `why` for what the window offers next, `said` for the user.
-fn no(why: &str, said: &str) -> Result<Value> {
+pub(super) fn no(why: &str, said: &str) -> Result<Value> {
     Ok(json!({"ok": false, "why": why, "error": said}))
 }
 
 /// The same, with the last lines of what was printed.
-fn no_with(why: &str, said: &str, output: &str) -> Result<Value> {
+pub(super) fn no_with(why: &str, said: &str, output: &str) -> Result<Value> {
     let lines: Vec<&str> = output.lines().collect();
     let last = lines[lines.len().saturating_sub(60)..].join("\n");
     let from = last.len().saturating_sub(6000);
@@ -266,13 +271,15 @@ fn no_with(why: &str, said: &str, output: &str) -> Result<Value> {
 /// What this returns does it and answers as a `git` line. `tell`: what git, a hook or gh prints meanwhile.
 pub fn begin(cwd: &Path, cmd: &Value, desk: &Desk) -> impl FnOnce(&dyn Fn(&str)) -> Value + Send + use<> {
     let (cwd, cmd, desk) = (cwd.to_path_buf(), cmd.clone(), desk.clone());
-    let reads = cmd["do"] == "state";
+    let reads = matches!(cmd["do"].as_str(), Some("state" | "branches"));
     let hold = if reads { None } else { desk.take() };
     move |tell| {
         let r = match cmd["do"].as_str().unwrap_or_default() {
             "state" => state(&cwd),
+            "branches" => super::branch::list(&cwd),
             _ if hold.is_none() => no("busy", "The last step is still at work."),
             "commit" => commit(&cwd, &cmd, &desk, tell),
+            "switch" => super::branch::switch(&cwd, &cmd),
             "undo" => undo(&cwd, &desk),
             "identity" => identity(&cwd, &cmd),
             "push" => push(&cwd, &cmd, &desk, tell),
@@ -299,7 +306,7 @@ fn asked(repo: &Repo, args: &[&str]) -> Option<String> {
 
 /// git as in the user's terminal: none of the settings the review reads with (hooks would get them too), and no question
 /// on a terminal that is not there.
-fn own(repo: &Repo) -> Command {
+pub(super) fn own(repo: &Repo) -> Command {
     let mut c = platform::git();
     c.current_dir(&repo.top).env("GIT_TERMINAL_PROMPT", "0").env("GIT_EDITOR", "true");
     c
@@ -318,7 +325,7 @@ fn under_way(repo: &Repo) -> &'static str {
     [("MERGE_HEAD", "merge"), ("CHERRY_PICK_HEAD", "cherry-pick"), ("REVERT_HEAD", "revert")].into_iter().find(|(f, _)| there(f)).map_or("", |(_, w)| w)
 }
 
-fn branch_of(repo: &Repo) -> Option<String> {
+pub(super) fn branch_of(repo: &Repo) -> Option<String> {
     asked(repo, &["symbolic-ref", "-q", "HEAD"]).map(|r| short(&r).to_string())
 }
 
@@ -340,7 +347,7 @@ fn called(address: &str) -> String {
 }
 
 /// The remote a branch goes to, as git picks it: the one set for its pushes, for all pushes, the branch's own, else origin.
-fn remote_of(repo: &Repo, branch: Option<&str>) -> Option<String> {
+pub(super) fn remote_of(repo: &Repo, branch: Option<&str>) -> Option<String> {
     let all = asked(repo, &["remote"])?;
     let set = |k: String| asked(repo, &["config", "--get", &k]).filter(|r| all.lines().any(|a| a == r));
     branch.and_then(|b| set(format!("branch.{b}.pushRemote")))
@@ -363,7 +370,7 @@ fn page(url: &str) -> Option<(String, String)> {
 }
 
 /// The remote's default branch: as it says itself, else one of the usual names it has (or, with no remote, this repository).
-fn default_of(repo: &Repo, remote: Option<&str>) -> Option<String> {
+pub(super) fn default_of(repo: &Repo, remote: Option<&str>) -> Option<String> {
     let is = |r: String| asked(repo, &["rev-parse", "-q", "--verify", &r]).is_some();
     let Some(r) = remote else { return ["main", "master"].into_iter().find(|b| is(format!("refs/heads/{b}"))).map(String::from) };
     asked(repo, &["symbolic-ref", "-q", &format!("refs/remotes/{r}/HEAD")]).and_then(|h| h.strip_prefix(&format!("refs/remotes/{r}/")).map(String::from))
@@ -419,7 +426,7 @@ fn head_of(repo: &Repo) -> Head {
 }
 
 /// Where `rev` points; None: nowhere.
-fn tip(repo: &Repo, rev: &str) -> Option<String> {
+pub(super) fn tip(repo: &Repo, rev: &str) -> Option<String> {
     asked(repo, &["rev-parse", "-q", "--verify", &format!("{rev}^{{commit}}")])
 }
 
@@ -452,6 +459,18 @@ fn start(repo: &Repo, b: &str, was: &Head) -> Result<()> {
     })
 }
 
+/// git's HEAD moved, tried again for a second: a program that holds the file just then (a virus scanner, an editor's git) kept
+/// it where it was, and a refused commit left the folder on the branch made for it.
+fn move_head(repo: &Repo, args: &[&str]) -> Result<()> {
+    let from = Instant::now();
+    loop {
+        match run(repo.git().args(args), None) {
+            Err(_) if from.elapsed() < Duration::from_secs(1) => std::thread::sleep(Duration::from_millis(50)),
+            r => return r.map(drop),
+        }
+    }
+}
+
 /// HEAD back from the branch made for a commit, and that branch gone, where both still stand at `base`: one that somebody
 /// went on with stays. (No file is touched: it is the same commit.)
 fn head_back(repo: &Repo, made: &str, was: &Head, base: Option<&str>) -> Result<()> {
@@ -459,9 +478,9 @@ fn head_back(repo: &Repo, made: &str, was: &Head, base: Option<&str>) -> Result<
         return Ok(());
     }
     match was {
-        Head::Branch(r) => run(repo.git().args(["symbolic-ref", "HEAD", r]), None)?,
-        Head::Commit(id) => run(repo.git().args(["update-ref", "--no-deref", "HEAD", id]), None)?,
-    };
+        Head::Branch(r) => move_head(repo, &["symbolic-ref", "HEAD", r])?,
+        Head::Commit(id) => move_head(repo, &["update-ref", "--no-deref", "HEAD", id])?,
+    }
     if let Some(b) = base {
         let _ = run(repo.git().args(["update-ref", "-d", made, b]), None);
     }
@@ -961,11 +980,26 @@ mod tests {
         t.git(&["merge", "-q", "--no-commit", "side"]);
         // to a branch of its own: still a merge, and one a hook refuses is still under way
         t.hook("pre-commit", "exit 1");
-        assert_eq!((&t.go(&desk, json!({"to": "merged"}))["why"], &t.step(&desk, "state")["under"], t.say(&["branch", "--show-current"])), (&json!("hook"), &json!("merge"), "main".into()));
+        let v = t.go(&desk, json!({"to": "merged"}));
+        assert_eq!((&v["why"], &t.step(&desk, "state")["under"], t.say(&["branch", "--show-current"])), (&json!("hook"), &json!("merge"), "main".into()), "{v}");
         t.hook("pre-commit", "exit 0");
         t.hook("post-checkout", "exit 1");
         let v = t.go(&desk, json!({"to": "merged"}));
         assert_eq!((&v["ok"], &v["branch"], t.say(&["show", "HEAD:out/b.txt"]), t.say(&["rev-list", "--count", "HEAD^2..HEAD"])), (&json!(true), &json!("merged"), "theirs".into(), "2".into()), "{v}");
+    }
+
+    /// Another program has git's HEAD for a moment (a virus scanner, an editor) as a refused commit is put back: seen once on
+    /// Windows, where the folder stayed on the branch that was made for the commit.
+    #[test]
+    fn a_refused_commit_goes_back_though_head_is_held_for_a_moment() {
+        let (t, desk) = (T::new("commit-held"), Desk::default());
+        t.write("a.txt", "one\n");
+        t.commit();
+        t.write("a.txt", "two\n");
+        // (let go of by the hook itself: a thread beside it once did not find the file, in a full run)
+        t.hook("pre-commit", "echo no; : > .git/HEAD.lock; (sleep 0.5; rm .git/HEAD.lock) >/dev/null 2>&1 & exit 1");
+        let v = t.go(&desk, json!({"to": "other"}));
+        assert_eq!((&v["why"], t.say(&["branch", "--show-current"]), t.say(&["branch", "--format=%(refname:short)"])), (&json!("hook"), "main".into(), "main".into()), "{v}");
     }
 
     /// A stop is Ctrl+C: a hook that set the edits aside that are not staged puts them back, and where it does not, this does.
@@ -983,7 +1017,8 @@ mod tests {
         t.write("b.txt", "b, not staged\n");
         let before = t.status();
         let aside = "git diff > .git/aside; git checkout -- .; ";
-        for (i, hook) in [format!("{aside}trap 'sleep 1; git apply .git/aside; touch .git/tidied; exit 1' INT; touch .git/at-0; sleep 60; exit 1"), format!("{aside}touch .git/at-1; sleep 60")].iter().enumerate() {
+        // (short sleeps: a stop that comes as the shell starts one is lost in the child, and the shell waits for its end first)
+        for (i, hook) in [format!("{aside}trap 'sleep 1; git apply .git/aside; touch .git/tidied; exit 1' INT; touch .git/at-0; while :; do sleep 0.1; done"), format!("{aside}touch .git/at-1; sleep 60")].iter().enumerate() {
             t.hook("pre-commit", hook);
             let v = t.stopped(&desk, &format!(".git/at-{i}"), || t.go(&desk, json!({"what": "staged"})));
             assert_eq!((&v["why"], t.status(), std::fs::read_to_string(t.0.join("a.txt")).unwrap(), std::fs::read_to_string(t.0.join("b.txt")).unwrap()), (&json!("stopped"), before.clone(), "two and more\n".into(), "b, not staged\n".into()), "{i}: {v}");
@@ -1225,15 +1260,18 @@ mod tests {
         let stopper = std::thread::spawn(move || { let start = at(); d.stop(); start });
         let v = t.go(&desk, json!({}));
         assert_eq!((&v["why"], stopper.join().unwrap().elapsed() < Duration::from_secs(20), t.0.join(".git/index.lock").exists(), t.status()), (&json!("stopped"), true, false, before.clone()), "{v}");
-        // the same where the whole core goes meanwhile: all is as before by the time it is gone
-        t.hook("pre-commit", "touch .git/at-2; sleep 60");
-        let (d, cmd) = (desk.clone(), json!({"do": "commit", "what": "all", "mark": t.review()["marks"]["all"], "message": "m", "to": "fix/x"}));
-        let (dir, at) = (t.0.clone(), runs(".git/at-2"));
-        let step = std::thread::spawn(move || answer(&dir, &cmd, &d, &|_| {}));
-        let start = at();
-        desk.end();
-        assert_eq!((start.elapsed() < Duration::from_secs(20), t.status(), t.say(&["branch"])), (true, before.clone(), "* main".into()));
-        assert_eq!(step.join().unwrap()["why"], "stopped");
+        // the same where the whole core goes meanwhile: all is as before by the time it is gone, with a hook that goes on too (a
+        // shell does, where the Ctrl+C came between two of its commands)
+        for (i, hook) in ["touch .git/at-end-0; sleep 60", "trap '' INT; touch .git/at-end-1; sleep 8"].iter().enumerate() {
+            t.hook("pre-commit", hook);
+            let (d, cmd) = (desk.clone(), json!({"do": "commit", "what": "all", "mark": t.review()["marks"]["all"], "message": "m", "to": "fix/x"}));
+            let (dir, at) = (t.0.clone(), runs(&format!(".git/at-end-{i}")));
+            let step = std::thread::spawn(move || answer(&dir, &cmd, &d, &|_| {}));
+            let start = at();
+            desk.end();
+            assert_eq!((start.elapsed() < Duration::from_secs(20), t.status(), t.say(&["branch"])), (true, before.clone(), "* main".into()), "{i}");
+            assert_eq!(step.join().unwrap()["why"], "stopped");
+        }
         // one that does not listen is ended after a while
         t.hook("pre-commit", "trap '' INT; touch .git/at-3; sleep 60; sleep 60");
         let v = t.stopped(&desk, ".git/at-3", || t.go(&desk, json!({})));

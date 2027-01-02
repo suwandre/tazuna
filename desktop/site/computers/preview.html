@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en" data-look="dark">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
+<title>Chats of your other computers: preview</title>
+<style>
+:root { --bg:#050505; --bar:#0c0b0a; --line:#26241f; --ink:#f5f1e9; --muted:#aaa499; --faint:#8b857a; --key:#26241f; --field:#141310; --accent:#86b9db; --shadow:0 24px 70px #000a, 0 0 0 1px #2c2a25; color-scheme:dark }
+[data-look=light] { --bg:#dcd6ca; --bar:#f3efe7; --line:#cfc8ba; --ink:#23221e; --muted:#5b574f; --faint:#6b665c; --key:#fffefb; --field:#e6e0d4; --accent:#1d5f86; --shadow:0 24px 60px #4a412c40, 0 0 0 1px #c9c1b1; color-scheme:light }
+* { box-sizing:border-box } body { margin:0; height:100dvh; display:flex; flex-direction:column; background:var(--bg); color:var(--ink); font:13px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif; transition:background .2s }
+header { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:10px 22px; padding:10px 18px; background:var(--bar); border-bottom:1px solid var(--line) }
+.set { display:flex; align-items:center; gap:9px } .set > span { color:var(--muted); font-size:12px }
+.seg { display:inline-flex; padding:2px; border-radius:7px; background:var(--field) } .seg button { font:inherit; font-size:12.5px; color:var(--muted); background:none; border:0; border-radius:5px; padding:3px 11px; cursor:pointer; white-space:nowrap } .seg button:hover { color:var(--ink) }
+.seg button[aria-pressed=true] { background:var(--key); color:var(--ink); font-weight:500; box-shadow:0 0 0 1px var(--line) } button:focus-visible { outline:2px solid var(--accent); outline-offset:1px } .end { margin-left:auto }
+main { flex:1; min-height:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; padding:18px 18px 12px }
+.win { width:100%; max-width:1380px; flex:1; min-height:0; max-height:880px; border-radius:11px; overflow:hidden; box-shadow:var(--shadow) } iframe { display:block; width:100%; height:100%; border:0 }
+.term { width:max-content; max-width:100%; border-radius:11px; overflow:auto hidden; box-shadow:var(--shadow); outline:none } .term .top { position:sticky; left:0; display:flex; align-items:center; gap:8px; height:34px; padding:0 13px; font-size:12px; color:var(--faint); background:var(--bar); border-bottom:1px solid var(--line) }
+.term i { width:12px; height:12px; border-radius:50% } .term .top b { font-weight:400; margin:0 auto; padding-right:56px }
+pre { margin:0; padding:10px 12px; font-family:Menlo, "SF Mono", "Cascadia Mono", "DejaVu Sans Mono", Consolas, monospace; font-variant-ligatures:none; line-height:1.18; cursor:default; user-select:none } pre div { height:1.18em; white-space:pre } pre div.row { cursor:pointer }
+.keys { display:flex; flex-wrap:wrap; justify-content:center; gap:6px 14px; align-items:center; min-height:28px; color:var(--muted); font-size:12.5px } .keys button { font:inherit; color:inherit; background:none; border:0; padding:2px 4px; border-radius:5px; cursor:pointer } .keys button:hover { color:var(--ink) }
+kbd { display:inline-block; min-width:22px; text-align:center; margin-right:5px; padding:1px 6px; border:1px solid var(--line); border-radius:5px; background:var(--bar); font:11.5px ui-monospace, Menlo, monospace; color:var(--ink) }
+.say { color:var(--ink); min-height:20px; font-size:12.5px } [hidden] { display:none !important }
+@media (max-width:760px) { header { gap:8px 14px; padding:8px 12px } main { padding:10px } .end { margin-left:0 } }
+</style>
+</head>
+<body>
+<header>
+  <div class="set"><div class="seg" id="what" role="group" aria-label="Which app"></div></div>
+  <div class="set"><span>PC 1 is</span><div class="seg" id="how" role="group" aria-label="How PC 1 is"></div></div>
+  <div class="set" data-only="desktop"><span>Other computers</span><div class="seg" id="n" role="group" aria-label="How many other computers"></div></div>
+  <div class="set" data-only="terminal"><span>Layout</span><div class="seg" id="design" role="group" aria-label="The terminal's layout"></div></div>
+  <div class="set end"><div class="seg" id="look" role="group" aria-label="Light or dark"></div></div>
+</header>
+<main>
+  <div class="win" data-only="desktop"><iframe title="The desktop app" id="win"></iframe></div>
+  <div class="term" data-only="terminal" tabindex="0" id="term" aria-label="The terminal"><div class="top"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><b>api-gateway: tazuna</b></div><pre id="screen"></pre></div>
+  <div class="say" data-only="terminal" role="status" id="say"></div>
+  <div class="keys" data-only="terminal" id="keys"></div>
+</main>
+<script>
+const $ = (s) => document.querySelector(s), S = { what: "desktop", how: "on", n: 1, design: "zen", look: "dark", ...JSON.parse(sessionStorage.getItem("s") ?? "{}") };
+const CHOICES = { what: [["desktop", "Desktop"], ["terminal", "Terminal"]], how: [["on", "online"], ["off", "offline"], ["read", "read only"], ["new", "not connected yet"]], n: [[1, "1"], [2, "2"], [4, "4"]], design: [["zen", "Zen"], ["cockpit", "Cockpit"]], look: [["dark", "Dark"], ["light", "Light"]] };
+const far = () => $("#win").contentWindow?.far, keep = () => sessionStorage.setItem("s", JSON.stringify(S));
+for (const [id, list] of Object.entries(CHOICES)) for (const [v, label] of list) { const b = document.createElement("button"); b.textContent = label; b.dataset.v = v; b.onclick = () => { S[id] = v; if (id === "how") asked = false; apply(id); if (S.what === "terminal") $("#term").focus(); }; $("#" + id).append(b); }
+function paint() { for (const id in CHOICES) for (const b of $("#" + id).children) b.setAttribute("aria-pressed", String(b.dataset.v === String(S[id]))); for (const e of document.querySelectorAll("[data-only]")) e.hidden = e.dataset.only !== S.what; $("#how [data-v=read]").hidden = S.what === "terminal"; if (S.what === "terminal" && S.how === "read") { S.how = "on"; toWindow(); return paint(); } document.documentElement.dataset.look = S.look; keep(); }
+const toWindow = () => far()?.set({ n: S.n, on: S.how !== "off", may: S.how === "read" ? "read" : S.how === "new" ? "off" : "write" });
+function apply(id) { paint(); if (id === "look") $("#win").contentWindow.tazuna?.look(S.look); if (id === "how" || id === "n") toWindow(); if (id === "how" && S.what === "terminal" && T.at === "list") T.sel = 0; draw(); }
+// the window: what it does by itself (it asked PC 1, and PC 1 said yes) is shown in the bar too
+$("#win").onload = () => { const f = far(); if (!f) return; toWindow(); f.moved = () => { S.how = f.at.may === "write" ? (f.at.on ? "on" : "off") : f.at.may === "read" ? "read" : "new"; paint(); }; };
+$("#win").src = `window/index.html?look=${S.look}`;
+
+// the terminal: frames the program itself drew (`computers_preview` in src/ui/mod.rs), and the few keys that lead from one to the next
+let F = null, asked = false, timer; const T = { at: "list", pc: 0, sel: 0, chat: "", since: 0, answer: "", born: performance.now() }; const ROWS = { on: ["stock", "prices", "minimum", null, null, null], off: ["prices", "", "minimum", null, "", ""] };
+const say = (t) => { $("#say").textContent = t; clearTimeout(say.t); if (t) say.t = setTimeout(() => ($("#say").textContent = ""), 5000); };
+const part = () => { const s = (performance.now() - T.born) / 1000; return s < 25 ? 0 : s < 40 ? 1 : 2; };
+function name() {
+  const how = S.how === "new" ? (asked ? "asks" : "new") : S.how === "off" ? "off" : "on";
+  if (T.at === "home") return "home"; if (T.at === "list") return `list ${T.pc} ${how} ${T.sel}`;
+  const away = how !== "on"; if (T.chat === "minimum") return `minimum ${away ? "off" : "on"}`;
+  if (T.chat === "prices") { const n = away ? (T.stood ??= part()) : (T.stood = undefined, part()); return away ? `prices ${n} off` : n < 2 ? `prices ${n} ${Math.floor(performance.now() / 125) % 8}` : "prices 2 0"; }
+  return T.answer ? `stock ${T.answer}${away ? " off" : ""}` : away ? "stock off" : "stock ask";
+}
+let shown = "";
+function draw() {
+  if (S.what !== "terminal" || !F) return; const key = `${S.design} ${S.look}`, n = name(), secs = T.chat === "prices" && T.at === "chat" && !n.endsWith("off") ? Math.floor((performance.now() - T.born) / 1000) + 11 : 0, id = `${key} ${n} ${secs}`; if (id === shown) return; shown = id;
+  const f = F[key][n], bg = F[`zen ${S.look}`].home[0][0][2]; $("#screen").style.background = bg; $("#screen").replaceChildren(...f.map((row, y) => { const d = document.createElement("div");
+    for (let [t, fg, b, m] of row) { if (secs) t = t.replace(/^0 s\b/, `${secs} s`).replace(/( {1,3})0 s\b/, `$1${secs} s`); const s = document.createElement("span"); s.textContent = t; s.style.cssText = `color:${fg ?? "inherit"};${b && b !== bg ? `background:${b};` : ""}${m & 1 ? "font-weight:700;" : ""}${m & 2 ? "font-style:italic" : ""}`; d.append(s); }
+    const text = d.textContent; if (T.at === "list" && /│ [› ] {1,4}(now|\d+[mhd]) /.test(text)) { d.className = "row"; d.onclick = () => { T.sel = [...$("#screen").querySelectorAll(".row")].indexOf(d); press("Enter"); }; }
+    if (T.at === "list" && /This Mac.*PC 1/.test(text)) { d.className = "tabs"; d.style.cursor = "pointer"; d.onclick = () => press("Tab"); } return d; }));
+  legend();
+}
+function legend() {
+  const k = T.at === "list" ? [...(T.pc && S.how === "new" ? (asked ? [["c", "c", "takes it back"]] : [["⏎", "Enter", "asks PC 1"]]) : [["↑", "ArrowUp"], ["↓", "ArrowDown", "move"], ["⏎", "Enter", "opens"]]), ["tab", "Tab", "the next computer"], ["esc", "Escape", "closes"]] : [...(name() === "stock ask" ? [["y", "y", "allows"], ["n", "n", "declines"]] : []), ["/resume", "Escape", T.at === "chat" ? "back to the list" : "the list"]];
+  $("#keys").replaceChildren(...k.map(([cap, key, what]) => { const b = document.createElement("button"); b.innerHTML = `<kbd>${cap}</kbd>${what ?? ""}`; b.onclick = () => { press(key); $("#term").focus(); }; return b; }));
+}
+function press(key) {
+  const rows = T.pc ? (S.how === "new" ? 0 : 6) : 5, off = S.how === "off";
+  if (T.at !== "list") { if (key === "Escape" || key === "Enter" || key === "/") { T.at = "list"; } else if ((key === "y" || key === "a" || key === "n") && name() === "stock ask") T.answer = key === "n" ? "no" : "yes"; else return; }
+  else if (key === "Tab") { T.pc = 1 - T.pc; T.sel = 0; }
+  else if (key === "ArrowDown" || key === "ArrowUp") { if (rows) T.sel = (T.sel + (key === "ArrowDown" ? 1 : rows - 1)) % rows; }
+  else if (key === "Escape") T.at = "home";
+  else if (key === "c" && asked) asked = false;
+  else if (key === "Enter") {
+    if (!T.pc) { T.at = "home"; say(T.sel === 2 ? "" : "This Mac's chats open as they do today; the preview shows only one."); }
+    else if (S.how === "new") { if (!asked) { asked = true; setTimeout(() => { if (asked && S.how === "new") { S.how = "on"; asked = false; T.sel = 0; paint(); toWindow(); draw(); say("PC 1 said yes."); } }, 5000); } }
+    else { const c = ROWS[off ? "off" : "on"][T.sel]; if (c) { T.at = "chat"; T.chat = c; } else say(c === "" ? "This one was not opened here before: it opens once PC 1 is back." : "The preview has only the first three."); }
+  } else return;
+  draw();
+}
+$("#term").onkeydown = (e) => { if (e.metaKey || e.ctrlKey || e.altKey) return; const was = shown; if (["ArrowDown", "ArrowUp", "Tab", "Enter", "Escape", "y", "n", "a", "c", "/"].includes(e.key) && !(e.key === "Tab" && (e.shiftKey || T.at !== "list"))) { e.preventDefault(); press(e.key); } };
+const fit = () => { const w = Math.min(innerWidth - 60, 1250), h = innerHeight - $("header").offsetHeight - 34 - 130; $("#screen").style.fontSize = `${Math.max(10, Math.min(15, Math.floor(Math.min(w / (112 * .6021), h / (32 * 1.18)) * 2) / 2))}px`; }; addEventListener("resize", fit);
+fetch("frames.json").then((r) => r.json()).then((f) => { F = f; fit(); draw(); }); setInterval(draw, 125); paint(); if (S.what === "terminal") $("#term").focus();
+</script>
+</body>
+</html>

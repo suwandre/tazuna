@@ -1,8 +1,9 @@
 import { Activity, Coins, Database, Gauge, Timer } from "lucide-react";
+import { OnCtx } from "../lib/computers";
 import { useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
-import { LIVE, STATS, useLook } from "../lib/chrome";
+import { GROUND, LIVE, STATS, groundNow, useLook } from "../lib/chrome";
 import { CONTEXT_WARN, compactable, costSaid, stats, usage, windowSaid, type Point } from "../lib/fromView";
-import { blend, lastSpeed, liveRow, outNow, settled, still, useFrame, useLive, useWarm, warmSaid, type Live } from "../lib/live";
+import { blend, cacheOf, lastSpeed, liveRow, outNow, settled, still, useFrame, useLive, useWarm, warmSaid, type Live } from "../lib/live";
 import type { ModelChoice, View } from "../lib/tazuna";
 import { median, pctText, tenths, usd } from "../lib/types";
 import { Segmented } from "./Controls";
@@ -175,6 +176,65 @@ function Line({ points, max }: { points: Point[]; max?: number }) {
   );
 }
 
+// On one ground (lib/chrome.ts GROUND) the Stats lie on it as all does that is only looked at: no boxes and no rules, their order
+// and the room between them say what belongs together (the user, 2027-01-01: "more elegant, more minimalistic", all of it kept).
+// What varies by call is drawn in the ground's own dots.
+
+const CELL = 5, DOT = 2.5, ROWS = 7;
+const dot = (c: number, y: number) => `M${c * CELL},${(ROWS - 1 - y) * CELL}h${DOT}v${DOT}h-${DOT}z`;
+/** How many dots stand side by side in it. */
+function useCols() {
+  const ref = useRef<HTMLDivElement>(null), [cols, setCols] = useState(0);
+  useLayoutEffect(() => { const el = ref.current; if (!el) return; const read = () => setCols(Math.floor((el.clientWidth + CELL - DOT) / CELL)); read(); const o = new ResizeObserver(read); o.observe(el); return () => o.disconnect(); }, []);
+  return [ref, cols] as const;
+}
+/** A share of something, as a row of dots. */
+function DotBar({ pct, warn }: { pct: number; warn?: boolean }) {
+  const [ref, cols] = useCols(), on = pct <= 0 ? 0 : Math.max(1, Math.round((cols * Math.min(100, pct)) / 100)), row = (from: number, to: number) => Array.from({ length: Math.max(0, to - from) }, (_, i) => `M${(from + i) * CELL},0h${DOT}v${DOT}h-${DOT}z`).join("");
+  return <div ref={ref} aria-hidden="true" className="h-[2.5px]"><svg className="block h-[2.5px] w-full overflow-visible"><path d={row(on, cols)} className="fill-line-strong" /><path d={row(0, on)} className={warn ? "fill-warn" : "fill-live"} /></svg></div>;
+}
+/** One number call by call, in dots: a column is a call, or as many as it takes to fit them all, then from the least to the most of
+ * them, so no spike is lost; what is under it dimmer. From 0. The pointer, or the arrows once it has the focus, says a column's. */
+function DotChart({ points, fmt, name, max, live, follow }: { points: Point[]; fmt: (v: number) => string; name: string; max?: number; live: boolean; follow: boolean }) {
+  const [ref, cols] = useCols(), [at, setAt] = useState<number | null>(null), n = points.length;
+  const hi = useTween(max ?? (Math.max(0, ...points.map((p) => p[1])) * 1.05 || 1), live, follow), level = (v: number) => Math.max(0, Math.min(ROWS - 1, Math.round((v / hi) * (ROWS - 1))));
+  const bins = Array.from({ length: n ? cols : 0 }, (_, c) => { const from = Math.floor((c * n) / cols), of = points.slice(from, Math.max(from + 1, Math.floor(((c + 1) * n) / cols))), v = of.map((p) => p[1]); return { a: of[0][0], b: of[of.length - 1][0], lo: Math.min(...v), hi: Math.max(...v) }; });
+  let under = "", on = "";
+  bins.forEach((b, c) => { const lo = level(b.lo), top = level(b.hi); for (let y = 0; y < lo; y++) under += dot(c, y); for (let y = lo; y <= top; y++) on += dot(c, y); });
+  const c = at == null ? null : Math.min(at, bins.length - 1), tip = c == null ? null : bins[c], x = c == null ? 0 : (100 * c) / Math.max(1, cols - 1);
+  const said = tip && `${tip.a === tip.b ? `call ${tip.a}` : `calls ${tip.a} to ${tip.b}`}: ${fmt(tip.lo) === fmt(tip.hi) ? fmt(tip.hi) : `${fmt(tip.lo)} to ${fmt(tip.hi)}`}`;
+  const step = (d: number) => { const from = at ?? cols - 1; let to = from + d; while (d && Math.abs(d) === 1 && bins[to] && bins[to].a === bins[from].a) to += d; setAt(Math.max(0, Math.min(cols - 1, to))); };
+  return (
+    <div className="relative mt-2 rounded-sm" tabIndex={n ? 0 : -1} role="group" aria-label={said ? `${name}: ${said}` : `${name}, call by call: arrows move along the calls`}
+      onPointerMove={(e) => { const q = ref.current!.getBoundingClientRect(); if (n) setAt(Math.max(0, Math.min(cols - 1, Math.floor(((e.clientX - q.left) / q.width) * cols)))); }} onPointerLeave={() => setAt(null)} onFocus={() => setAt((v) => v ?? cols - 1)} onBlur={() => setAt(null)}
+      onKeyDown={(e) => { const d = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : e.key === "Home" ? -cols : e.key === "End" ? cols : 0; if (d && n) { e.preventDefault(); step(d); } }}>
+      <div ref={ref} aria-hidden="true" className="relative" style={{ height: (ROWS - 1) * CELL + DOT }}>
+        {/* (a picture of its own: WebKit fades no single path) */}
+        <svg className="tz-dotfall absolute inset-0 size-full"><path d={under} className="fill-live" /></svg>
+        <svg className="absolute inset-0 size-full overflow-visible"><path d={on} className={`fill-live ${tip ? "opacity-45" : ""}`} />
+        {tip && <path d={Array.from({ length: ROWS }, (_, y) => dot(c!, y)).join("")} className="fill-line-strong" />}
+        {tip && <path d={Array.from({ length: level(tip.hi) - level(tip.lo) + 1 }, (_, y) => dot(c!, level(tip.lo) + y)).join("")} className="fill-ink" />}</svg></div>
+      {said && <div className="tz-float pointer-events-none absolute bottom-[calc(100%+6px)] z-10 whitespace-nowrap rounded-md border border-line-strong px-2 py-[3px] text-[11.5px] tabular-nums text-ink" style={{ left: `${x}%`, transform: `translateX(-${x}%)` }}>{said}</div>}
+    </div>
+  );
+}
+function Figure({ name, value, sub, zero, est }: { name: string; value: ReactNode; sub?: string; zero?: boolean; est?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null), len = useRef(-1);
+  useLayoutEffect(() => { const el = ref.current, n = el?.textContent?.length ?? 0; if (el && n !== len.current) { len.current = n; fitText(el); } });
+  useEffect(() => { const el = ref.current; if (!el) return; const o = new ResizeObserver(() => fitText(el)); o.observe(el); return () => o.disconnect(); }, []);
+  return (
+    <div data-figure="" className="min-w-0">
+      <div className={label}>{name}</div>
+      <div ref={ref} className={`mt-px truncate tabular-nums ${zero ? "text-[13.5px] leading-[26px] text-faint" : `text-[20px] font-medium leading-[26px] tracking-[-0.02em] ${est ? "text-muted" : "text-ink"}`}`}>{value}</div>
+      {sub && <div className="text-[11.5px] leading-snug text-muted">{sub}</div>}
+    </div>
+  );
+}
+const Said = ({ name, value, sub, zero, est }: { name: string; value: string; sub?: string; zero?: boolean; est?: boolean }) => (
+  <div className="flex flex-wrap items-baseline justify-end gap-x-1.5"><span className={`${label} mr-auto`}>{name}</span>
+    <span className="flex items-baseline gap-1.5"><span className={`tabular-nums ${zero ? "text-[13px] text-faint" : `text-[13.5px] font-medium ${est ? "text-muted" : "text-ink"}`}`}>{value}</span>{sub && <span className="text-[11.5px] text-muted">{sub}</span>}</span></div>
+);
+
 type Scope = "turn" | "all";
 /** Opens the work panel at Stats over this scope (a click on one of the composer's numbers; `from`: where the focus goes back
  * when a panel over the conversation shuts). App opens it unless a side chat or a subagent has the column. */
@@ -183,9 +243,9 @@ export const openStats = (scope: Scope, from: HTMLElement) => window.dispatchEve
 let taken = 0;
 
 export function StatsSection() {
-  const { view, active, statsAsk } = useContext(WorkCtx);
+  const { view, active, statsAsk, compact } = useContext(WorkCtx);
   const [scope, setScope] = useState<Scope>("turn");
-  const rows = useLook(STATS) === "rows";
+  const rows = useLook(STATS) === "rows", calm = (useLook(GROUND), groundNow() !== "sheet");
   useEffect(() => { if (statsAsk && statsAsk.n > taken) { taken = statsAsk.n; setScope(statsAsk.scope); } }, [statsAsk?.n]);
   const live = !!view && !["Ready", "Done"].includes(view.activity);
   // a conversation with no model call yet, nor one running: nothing real to show
@@ -202,18 +262,20 @@ export function StatsSection() {
       </div>
       {/* another conversation or scope starts afresh: its numbers jump, never slide from the last ones' (the review of
           2026-11-25); the switch stays outside, so it keeps the keyboard's focus */}
-      <Numbers key={`${active ?? ""}:${scope}`} view={view} scope={scope} live={live} rows={rows} />
+      <Numbers key={`${active ?? ""}:${scope}`} view={view} scope={scope} live={live} rows={rows} calm={calm} onCompact={compact} />
     </section>
   );
 }
 
-function Numbers({ view: core, scope, live, rows }: { view: View; scope: Scope; live: boolean; rows: boolean }) {
+function Numbers({ view: core, scope, live, rows, calm, onCompact }: { view: View; scope: Scope; live: boolean; rows: boolean; calm: boolean; onCompact?: () => Promise<unknown> }) {
+  // (beside them the message box says nothing: how long the cache stays warm and Compact, which stand there, are here then)
+  const cache = cacheOf(core), warm = useWarm(cache), [compacting, compact] = useCompact(core.blocks.length, live, onCompact), running = !!core.compacting;
   // the call in flight drawn every frame while it streams (Live stats): its numbers estimates (`f`), in `muted`
   const { view, streaming: f } = useLive(core, (lv) => { const s = stats(lv, scope), m = (p: Point[]) => median(p.map((x) => x[1])) ?? 0;
     // what it shows that the call moves: a frame that changes none of it draws nothing
     return [tok(s.input), share(s.hit ?? 0), tok(s.out), Math.round(s.tps ?? 0), usd(s.cost ?? 0), dur(s.secs), tok(lv.context), usage(lv).contextPct,
       secs(last(s.ttft) ?? 0), secs(m(s.ttft)), Math.round(last(s.speed) ?? 0), Math.round(m(s.speed)), share(last(s.hits) ?? 0), s.ttft.length, s.speed.length].join(); });
-  const s = stats(view, scope), u = usage(view);
+  const s = stats(view, scope), u = usage(view), offer = view.context > 0 && (running || (!!onCompact && compactable(core.compact, u, live)));
   // a sparkline's 3 points are finished calls': the one in flight (live) is no reason for its tile to come, then go at its end
   const base = useMemo(() => stats(core, scope), [core, scope]);
   // every number tweens while a reply runs, and follows the estimate while a call streams; the counts never count back
@@ -250,6 +312,31 @@ function Numbers({ view: core, scope, live, rows }: { view: View; scope: Scope; 
       </div>
     );
   }
+  if (calm) {
+    const warmth = cache && warm != null ? warm < 0 ? (cache.guess ? "probably cold" : "cold") : `warm ${warm < 1 ? "<1m" : `${warm}m`}` : null;
+    const plots: [string, Point[], number, (v: number) => string, number | null, number?][] = [["Time to first token", s.ttft, t.ttft, secs, ttftMed], ["Writing speed", s.speed, t.speed, perSec, speedMed], ["Cached per call", s.hits, t.hits, share, hitsMed, 100]];
+    const enough = [base.ttft, base.speed, base.hits];
+    return (
+      <div className="flex flex-col gap-[18px] pt-2.5">
+        <div>
+          <Said name="Context" value={tok(Math.round(t.ctx))} zero={!view.context} est={f} sub={u.contextMax ? `of ${u.contextFull ? windowSaid(u) : u.contextMax}` : undefined} />
+          {u.contextMax && <div className="mt-2"><DotBar pct={u.contextPct} warn={u.contextPct >= CONTEXT_WARN} /></div>}
+          {(u.contextMax || warmth || offer) && <div className="mt-2 flex min-h-[18px] items-center gap-2 text-[11.5px] text-muted">
+            {u.contextMax && <span className={`tabular-nums ${u.contextPct >= CONTEXT_WARN ? "text-warn" : ""}`}>{u.contextPct === 0 && view.context > 0 ? "<1" : u.contextPct}% used</span>}
+            {offer && <CompactButton pending={compacting || running} onClick={running ? () => {} : compact} className="h-[22px] px-2 text-[11.5px]" />}
+            {warmth && <span title={warmSaid(cache!, warm!)} className={`ml-auto tabular-nums ${warm! < 1 ? "text-warn" : ""}`}>cache {warmth}</span>}</div>}
+        </div>
+        <div className="grid grid-cols-2 gap-x-4 gap-y-3.5">
+          <Figure name="In" value={tok(Math.round(t.input))} zero={!s.input} est={f} sub={s.hit == null ? undefined : `${share(t.hit)} cached overall`} />
+          <Figure name="Out" value={tok(Math.round(t.out))} zero={!s.out} est={f} sub={s.tps == null ? s.untimed : `${perSec(t.tps)} writing`} />
+          <Figure name="Cost" value={s.cost == null ? "–" : <>{about}{usd(t.cost)}</>} zero={!s.cost} est={f} sub={s.how} />
+          <Figure name="Calls" value={String(Math.round(t.calls))} zero={!s.calls} sub={s.secs ? `${dur(t.secs)} working` : undefined} />
+        </div>
+        {plots.map(([name, points, now, fmt, mid, max], i) => enough[i].length >= 3 && <div key={name}>
+          <Said name={name} value={fmt(now)} est={f} sub={mid == null ? undefined : `median ${fmt(mid)}`} /><DotChart name={name} points={points} fmt={fmt} max={max} live={live} follow={f} /></div>)}
+      </div>
+    );
+  }
   return (
     <div className="pt-1">
       <div className="mb-2 grid grid-cols-2 gap-2">
@@ -278,9 +365,9 @@ function Numbers({ view: core, scope, live, rows }: { view: View; scope: Scope; 
   );
 }
 
-const strip = (top?: boolean) => `-ml-4 -mr-3 flex h-8 items-center whitespace-nowrap bg-[color-mix(in_srgb,var(--field)_40%,var(--card))] pl-[9px] pr-[5px] text-[12.5px] tabular-nums text-muted ${top ? "-mt-3 mb-2.5 rounded-t-[calc(var(--radius-xl)-1px)] border-b border-line" : "-mb-2 mt-2 rounded-b-[calc(var(--radius-xl)-1px)] border-t border-line"}`;
+const strip = (top?: boolean) => `tz-strip -ml-4 -mr-3 flex h-8 items-center whitespace-nowrap bg-[color-mix(in_srgb,var(--field)_40%,var(--card))] pl-[9px] pr-[5px] text-[12.5px] tabular-nums text-muted ${top ? "-mt-3 mb-2.5 rounded-t-[calc(var(--radius-xl)-1px)] border-b border-line" : "-mb-2 mt-2 rounded-b-[calc(var(--radius-xl)-1px)] border-t border-line"}`;
 /** The strip's place while its conversation is still on its way: the box keeps its height. */
-export const NumbersSoon = ({ top }: { top?: boolean }) => <div aria-hidden="true" className={strip(top)} />;
+export const NumbersSoon = ({ top, away }: { top?: boolean; away?: boolean }) => <div aria-hidden="true" data-away={away || undefined} className={strip(top)} />;
 /** The conversation's numbers in the composer's own strip, along its lower edge or its top (design review 14, M-A of
  * mockups/v13.html; Settings › Appearance › Conversation numbers): its context against the model's window, its cost
  * (`costSaid`), the cache's share, and a speed, appended last so nothing moves when it comes: while a call streams (Live
@@ -293,16 +380,16 @@ export const NumbersSoon = ({ top }: { top?: boolean }) => <div aria-hidden="tru
  * core's `cache`), after the cache's share, how long its cache stays warm ("warm 4m", "cold"); from CONTEXT_WARN of the
  * window the bar and the percent in the warning colour and, between replies where claude takes it, a Compact button
  * (`onCompact` sends /compact; none while an earlier message is being edited), pending until the turn runs. */
-export function ConvNumbers({ view: core, choice, busy, turns, top, onCompact }: { view: View; choice?: ModelChoice; busy: boolean; turns: Turn[]; top?: boolean; onCompact?: () => Promise<unknown> }) {
+export function ConvNumbers({ view: core, choice, busy, turns, top, away, onCompact }: { view: View; choice?: ModelChoice; busy: boolean; turns: Turn[]; top?: boolean; /** the Stats beside it say all of it: it folds away, and the box grows back with it */ away?: boolean; onCompact?: () => Promise<unknown> }) {
   const row = useRef<HTMLDivElement>(null);
-  const warm = useWarm(core.cache);
+  const cache = cacheOf(core), warm = useWarm(cache);
   const [compacting, compact] = useCompact(core.blocks.length, busy, onCompact);
   const { view, streaming: est, on } = useLive(core, (lv) => { const s = stats(lv, "all"), c = liveRow(lv);
     return [tok(lv.context), usage(lv).contextPct, usd(s.cost ?? s.done), c?.tps ? Math.round(c.tps) : secs((c?.first_ms ?? 0) / 1000)].join(); });
   const settle = on && busy, ctx = Math.round(useTween(view.context, settle, est, true));
   const s = stats(view, "all"), u = usage({ ...view, context: ctx }), n = useTween(s.cost ?? s.done, settle, est, true);
   // while a reply runs the strip says "so far" (or, on a plan, at API prices): the cost or the finished turns' sum, eased as one number
-  const paid = costSaid(busy ? { ...s, cost: s.cost == null ? null : n, done: n } : s, choice, busy);
+  const paid = costSaid(busy ? { ...s, cost: s.cost == null ? null : n, done: n } : s, choice, busy, useContext(OnCtx));
   // the speed: the call's own once timed (eased onto from the one before), between calls the reply's, else the last reply's
   // with a speed; eased between them (it jumped at each call's end)
   const last = useMemo(() => lastSpeed(core), [core.blocks, core.calls]), c = est ? liveRow(view) : undefined;
@@ -333,10 +420,10 @@ export function ConvNumbers({ view: core, choice, busy, turns, top, onCompact }:
   if (u.cachedPct > 0) parts.push(["cache", "Input read from the provider's cache in this conversation", <>
     <Database size={14} strokeWidth={1.5} className="text-faint" /><span className="font-medium text-ink">{pctText(u.cachedPct)}%</span><span className="-ml-0.5">cached</span></>, `${u.cachedPct}`]);
   // under a minute and cold in the warning colour: the next message re-reads the whole context
-  if (core.cache && warm != null) { const left = warm < 1 ? "<1m" : `${warm}m`;
-    parts.push(["warm", warmSaid(core.cache, warm), <>
-      <Timer size={14} strokeWidth={1.5} className={warm < 1 ? "text-warn" : "text-faint"} />{warm < 0 ? <span className="text-warn">cold</span>
-        : <span className={warm < 1 ? "text-warn" : ""}>warm <span className={`font-medium ${warm < 1 ? "" : "text-ink"}`}>{left}</span></span>}</>, warm < 0 ? "cold" : `warm ${left}`]); }
+  if (cache && warm != null) { const left = warm < 1 ? "<1m" : `${warm}m`;
+    parts.push(["warm", warmSaid(cache, warm), <>
+      <Timer size={14} strokeWidth={1.5} className={warm < 1 ? "text-warn" : "text-faint"} />{warm < 0 ? <span className="text-warn">{cache.guess ? "probably cold" : "cold"}</span>
+        : <span className={warm < 1 ? "text-warn" : ""}>warm <span className={`font-medium ${warm < 1 ? "" : "text-ink"}`}>{left}</span></span>}</>, warm < 0 ? cache.guess ? "probably cold" : "cold" : `warm ${left}`]); }
   if (sp) parts.push(["speed", sp[2], <><Activity size={14} strokeWidth={1.5} className="text-live" /><Num hold={settle} est={est} className={`font-medium ${est ? "" : "text-ink"}`}>{sp[0]}</Num>
     {sp[1] && <span className="-ml-0.5">{sp[1]}</span>}</>, sp.slice(0, 2).join()]);
   // fitted when a part comes or goes or a text's length changes, not every frame
@@ -344,11 +431,11 @@ export function ConvNumbers({ view: core, choice, busy, turns, top, onCompact }:
   useLayoutEffect(() => { fit(row.current); }, [shape]);
   useEffect(() => { const el = row.current; if (!el) return; const r = new ResizeObserver(() => fit(el)); r.observe(el); return () => r.disconnect(); }, [!parts.length]);
   // (the first reply's numbers come half a second into it: their place is there from its start, so the box does not grow)
-  if (!parts.length) return busy ? <NumbersSoon top={top} /> : null;
+  if (!parts.length) return busy ? <NumbersSoon top={top} away={away} /> : null;
   // tabIndex: WebKit's Tab skips buttons; data-panel: a press here is not "outside" a work panel open over the conversation
   const part = "flex h-6 items-center gap-1.5 rounded-md px-[7px] hover:bg-hover hover:text-ink-2";
   return (
-    <div ref={row} aria-label="This conversation's numbers" role="group"
+    <div ref={row} aria-label="This conversation's numbers" role="group" data-away={away || undefined} inert={away}
       className={`tz-nums ${strip(top)}`}>
       {parts.map(([k, title, inner], i) => (
         <span key={k} className={`flex flex-none items-center ${k === "cache" ? "tz-n1" : k === "warm" ? "tz-n4" : ""}`}>

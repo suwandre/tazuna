@@ -115,13 +115,19 @@ export function useLive(v: View, shown: (live: View) => string) {
   return { view: streaming ? now() : settled(v), streaming, on };
 }
 
-type Cache = NonNullable<View["cache"]>;
+/** The cache of a view's conversation: Claude's, whose life is known, or the own loop's, of which it is known only when it
+ * has probably expired (`guess`: until then nothing is said of it). */
+export type Cache = NonNullable<View["cache"]> & { guess?: boolean };
+export const cacheOf = (v?: Pick<View, "cache" | "own_cache"> | null): Cache | null => {
+  const o = v?.own_cache;
+  return v?.cache ?? (o ? { ttl_ms: 3_600_000, warm_until: o.cold_from, rebuild: o.tokens, rebuild_usd: o.usd, plan: false, guess: true } : null);
+};
 const warmIn = (c: Cache) => { const ms = c.warm_until - Date.now(); return ms > 0 ? Math.floor(ms / 60_000) : -1; };
 /** What `said` makes of the whole minutes Claude's cache stays warm (0: under one; -1: cold); null with no cache to tell
  * (the own loop, before claude's first call). Looked at as its minute ends (and every 15 s: the computer may have slept),
  * drawn again only when what it says changes; a cold one is looked at no more (each place looked once a second, for as long
  * as the window was open: review 37). */
-function useCacheSaid<T>(c: View["cache"], said: (minutes: number) => T): T | null {
+function useCacheSaid<T>(c: Cache | null | undefined, said: (minutes: number) => T): T | null {
   const [, seen] = useState(() => (c ? said(warmIn(c)) : null));
   useEffect(() => {
     if (!c) return;
@@ -132,14 +138,20 @@ function useCacheSaid<T>(c: View["cache"], said: (minutes: number) => T): T | nu
   }, [c?.warm_until]);
   return c ? said(warmIn(c)) : null;
 }
-/** The whole minutes Claude's cache stays warm (0: under one; -1: cold), drawn again as they change; null: no cache. */
-export const useWarm = (c: View["cache"]) => useCacheSaid(c, (m) => m);
-/** Whether Claude's cache is cold, drawn again only when that changes (the box's placeholder). */
-export const useCold = (c: View["cache"]) => useCacheSaid(c, (m) => m < 0) === true;
+/** The whole minutes the cache stays warm (0: under one; -1: cold), drawn again as they change; null: no cache, or a guess
+ * while it is probably there still. */
+export const useWarm = (c?: Cache | null) => useCacheSaid(c, (m) => (c?.guess && m >= 0 ? null : m));
+/** Whether the cache is cold, drawn again only when that changes (the box's placeholder). */
+export const useCold = (c?: Cache | null) => useCacheSaid(c, (m) => m < 0) === true;
+/** What the box says once it is cold; null where the next message re-reads too little to mention. The own loop's is a guess
+ * and says its price (it is paid; Claude's is mostly the plan's). */
+export const coldSaid = (c?: Cache | null) => (!c?.rebuild ? null : c.guess ? `Cache probably expired: the next message re-reads ${short(c.rebuild)} tokens${c.rebuild_usd ? `, about ${usd(c.rebuild_usd)}` : ""}`
+  : `Cache cold: the next message re-reads ${short(c.rebuild)} tokens`);
 /** The cache in a sentence (a tooltip): how long it stays warm, and what the next message re-reads once it is cold, with
  * ≈ dollars where known, "of plan usage" on the plan (as the terminal says it, main.rs rebuild_text), alone where an API
  * key, Bedrock or a gateway bills it. */
 export function warmSaid(c: Cache, m: number) {
+  if (c.guess) return `The last step was over an hour ago, and providers seldom keep a cache that long: the next message re-reads ${short(c.rebuild ?? 0)} tokens${c.rebuild_usd ? `, about ${usd(c.rebuild_usd)}` : ""}`;
   const life = c.ttl_ms >= 3_600_000 ? "1-hour" : "5-minute";
   const re = c.rebuild ? `the next message re-reads ${short(c.rebuild)} tokens${c.rebuild_usd != null ? ` (≈ ${usd(c.rebuild_usd)}${c.plan === false ? "" : " of plan usage"})` : ""}` : "";
   if (m < 0) return `Claude's ${life} cache is cold: ${re || "the next message writes it again"}`;
@@ -205,5 +217,9 @@ export function demoLive() {
   // the last reply's speed, or the last timed one's before an untimed reply
   const two = { blocks: [{ kind: "prompt" }, { kind: "done" }, { kind: "prompt" }, { kind: "done" }], calls: [{ block: 0, out: 400, tps: 200 }, { block: 2, out: 8, tps: null }] } as unknown as View;
   if (lastSpeed(two)?.tps !== 200 || lastSpeed(two)?.last !== false || lastSpeed({ ...two, calls: [] } as View) !== null) throw new Error(`live: the last speed ${JSON.stringify(lastSpeed(two))}`);
+  // the cache: Claude's as it is; the own loop's only once it has probably expired, with its price where it is paid
+  const own = { cold_from: 5, tokens: 243_280, usd: 0.0735 }, mine = { ttl_ms: 300_000, warm_until: 9, rebuild: 516_000, rebuild_usd: 2.58, plan: true };
+  const says = [cacheOf(null), cacheOf({ cache: null, own_cache: null }), coldSaid(cacheOf({ own_cache: own })), coldSaid(cacheOf({ own_cache: { ...own, usd: null } })), coldSaid(cacheOf({ cache: mine, own_cache: own })), coldSaid({ ...mine, rebuild: null }), warmSaid(cacheOf({ own_cache: own })!, -1)].join("|");
+  if (says !== "||Cache probably expired: the next message re-reads 243k tokens, about $0.073|Cache probably expired: the next message re-reads 243k tokens|Cache cold: the next message re-reads 516k tokens||The last step was over an hour ago, and providers seldom keep a cache that long: the next message re-reads 243k tokens, about $0.073") throw new Error(`live: the cache said ${says}`);
   console.log("live ok");
 }

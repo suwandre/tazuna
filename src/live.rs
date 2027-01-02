@@ -5,7 +5,7 @@
 //! next message resumes the session with `--resume`.
 
 use crate::session::HISTORY;
-use crate::{diag, review, route::{Lane, Profile}, runlog::{self, Run}, verify};
+use crate::{diag, pause, review, route::{Lane, Profile}, runlog::{self, Run}, verify};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::{
@@ -43,6 +43,8 @@ const API_SCOPE_RULE: &str = "\n- Do not change or remove exported APIs that cod
 pub fn is_command(text: &str) -> bool {
     text.trim_start().strip_prefix('/').and_then(|t| t.split_whitespace().next())
         .is_some_and(|w| !w.is_empty() && w.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_' || c == ':'))
+        // (the agent's work, whatever it begins with)
+        && crate::team::job(text).is_none()
 }
 
 /// The own loop (0.0.96): providers drop a model's earlier reasoning (DeepSeek through SubRouter's foxrouter and LingAI,
@@ -282,9 +284,9 @@ const ANSWER_REVIEW: &str = "Before you finish, check your answer against the co
 const COVER_ALL_RULE: &str = "Make your change, and its tests, cover every command, flag or API the task names, and each one's error cases, not only the main path: read the code behind each one before you change it.";
 
 /// The desktop app's conversations (2026-12-24, `Live::window`): its answers draw a picture where it is named and a Mermaid
-/// block as a diagram; without a word of it the agent said where the file was. About 95 tokens a request,
-/// cached. With it Opus 5.6 low and DeepSeek V4.1 Flash drew in 20 of 20 answers a picture helps, and in none of 20 others (bench/drawings).
-const WINDOW_RULE: &str = "Your answers show in a window that draws pictures and diagrams in place: write an image file as ![what it shows](path) on a line of its own, and a diagram as a ```mermaid block (flowchart, sequence, state, class, ER or Gantt). Use them only where seeing says more than reading.";
+/// block as a diagram, and since 2026-12-31 play a sound there; without a word of it the agent said where the file was. About
+/// 101 tokens a request, cached. With it Opus 5.6 low and DeepSeek V4.1 Flash drew in 20 of 20 answers a picture helps, and in none of 20 others (bench/drawings).
+const WINDOW_RULE: &str = "Your answers show in a window that draws pictures and diagrams and plays sounds in place: write an image or sound file as ![what it is](path) on a line of its own, and a diagram as a ```mermaid block (flowchart, sequence, state, class, ER or Gantt). Use them only where seeing or hearing says more than reading.";
 
 /// Live sessions in the repo profile (2026-12-01): claude refused git and edits outside a worktree it had entered, and the
 /// agent told the user to open a session in the other repository and paste a prompt there. ExitWorktree (keep) leaves the
@@ -445,18 +447,17 @@ fn diff_of(base: Option<&str>) -> String {
 /// file's own size was held against it: one of 4 to 5 MB was refused, and ended the run.)
 const MAX_IMAGE: u64 = 5 * 1024 * 1024 / 4 * 3;
 
+/// The most pixels an image may have, whatever its file's size: GPT-6.3 Astra at Mortera answered one of 25 million and sent
+/// nothing but keep-alive pings for 31 and 35 million, with every try, so a run hung on one 3.6 MB picture (2026-12-31).
+const MAX_PIXELS: u64 = 25_000_000;
+
 /// Images a message names (a pasted or dragged-in path, `@shot.png`) go along as image blocks; plain text otherwise. With it
 /// what the user should know: an image that did not go was left out without a word (review 42).
 fn user_content(text: &str, cwd: &Path) -> (Value, Vec<String>) {
-    let (mut images, mut notes, mut seen) = (vec![], vec![], vec![]);
-    for word in words(text) {
+    let (mut images, mut notes) = (vec![], vec![]);
+    for (word, path) in named_pictures(text, cwd) {
         let w = word.trim_start_matches('@');
         let ext = w.rsplit('.').next().unwrap_or_default().to_ascii_lowercase();
-        if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" | "heif" | "tif" | "tiff" | "bmp") || seen.iter().any(|s| s == w) {
-            continue;
-        }
-        seen.push(w.to_string());
-        let path = if Path::new(w).is_absolute() { PathBuf::from(w) } else { cwd.join(w) };
         let name = path.file_name().map_or(w.into(), |n| n.to_string_lossy()).into_owned();
         match std::fs::metadata(&path) {
             Ok(m) if m.is_file() => match image_to_send(&path, &ext, m.len()) {
@@ -475,7 +476,26 @@ fn user_content(text: &str, cwd: &Path) -> (Value, Vec<String>) {
     (Value::Array(images), notes)
 }
 
-/// An image file as it goes along: its media type and bytes. One too large, or in a format no provider takes, is made to fit
+/// The words of a message that name a picture, each once, and where it would be.
+fn named_pictures(text: &str, cwd: &Path) -> Vec<(String, PathBuf)> {
+    let mut all: Vec<(String, PathBuf)> = vec![];
+    for word in words(text) {
+        let w = word.trim_start_matches('@');
+        let ext = w.rsplit('.').next().unwrap_or_default().to_ascii_lowercase();
+        if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" | "heif" | "tif" | "tiff" | "bmp") && !all.iter().any(|a| a.0.trim_start_matches('@') == w) {
+            all.push((word.to_string(), if Path::new(w).is_absolute() { PathBuf::from(w) } else { cwd.join(w) }));
+        }
+    }
+    all
+}
+
+/// Those there are, by the paths they were given.
+fn pictures_in(text: &str, cwd: &Path) -> Vec<String> {
+    named_pictures(text, cwd).into_iter().filter(|p| p.1.is_file()).map(|p| p.0.trim_start_matches('@').to_string()).collect()
+}
+
+/// An image file as it goes along: its media type and bytes. One too large (its file or its pixels), or in a format no
+/// provider takes, is made to fit
 /// by the Mac's own `sips` (2,000 pixels are more than a model looks at); elsewhere, or where that fails: why it can't go.
 pub(crate) fn image_to_send(path: &Path, ext: &str, size: u64) -> Result<(&'static str, Vec<u8>), String> {
     let media = match ext {
@@ -486,9 +506,10 @@ pub(crate) fn image_to_send(path: &Path, ext: &str, size: u64) -> Result<(&'stat
         _ => None,
     };
     let read = |p: &Path| std::fs::read(p).map_err(|e| format!("it can't be read ({e})"));
-    match media {
-        Some(media) if size <= MAX_IMAGE => return Ok((media, read(path)?)),
-        _ => {}
+    let huge = image_size(path).filter(|&(w, h)| w as u64 * h as u64 > MAX_PIXELS);
+    let fits = size <= MAX_IMAGE && huge.is_none();
+    if let Some(media) = media && fits {
+        return Ok((media, read(path)?));
     }
     #[cfg(target_os = "macos")]
     {
@@ -501,11 +522,59 @@ pub(crate) fn image_to_send(path: &Path, ext: &str, size: u64) -> Result<(&'stat
             data
         };
         // (its size kept where that is enough: a HEIC photo that is only the wrong format)
-        if let Some(data) = (size <= MAX_IMAGE).then(|| fit(&[])).flatten().or_else(|| fit(&["-Z", "2000"])) {
+        if let Some(data) = fits.then(|| fit(&[])).flatten().or_else(|| fit(&["-Z", "2000"])) {
             return Ok(("image/jpeg", data));
         }
     }
-    Err(if media.is_some() { format!("it is {:.1} MB, and {:.1} MB is the most a provider takes", size as f64 / 1e6, MAX_IMAGE as f64 / 1e6) } else { "only PNG, JPEG, GIF and WebP can".into() })
+    Err(if let Some((w, h)) = huge {
+        format!("it is {w}x{h} pixels, and {} million pixels are the most a provider takes", MAX_PIXELS / 1_000_000)
+    } else if media.is_some() {
+        format!("it is {:.1} MB, and {:.1} MB is the most a provider takes", size as f64 / 1e6, MAX_IMAGE as f64 / 1e6)
+    } else {
+        "only PNG, JPEG, GIF and WebP can".into()
+    })
+}
+
+/// A PNG's or a JPEG's width and height.
+pub(crate) fn image_size(path: &Path) -> Option<(u32, u32)> {
+    png_size(path).or_else(|| webp_size(path)).or_else(|| jpeg_size(std::io::BufReader::new(std::fs::File::open(path).ok()?)))
+}
+
+/// A WebP's, from its first chunk: each of the three kinds writes it in its own way.
+fn webp_size(path: &Path) -> Option<(u32, u32)> {
+    let mut b = [0u8; 30];
+    std::io::Read::read_exact(&mut std::fs::File::open(path).ok()?, &mut b).ok()?;
+    if !b.starts_with(b"RIFF") || &b[8..12] != b"WEBP" { return None }
+    let le = |i: usize, n: usize| (0..n).fold(0u32, |v, k| v | u32::from(b[i + k]) << (8 * k));
+    match &b[12..16] {
+        b"VP8X" => Some((le(24, 3) + 1, le(27, 3) + 1)),
+        b"VP8 " if b[23..26] == [0x9d, 0x01, 0x2a] => Some((le(26, 2) & 0x3fff, le(28, 2) & 0x3fff)),
+        b"VP8L" if b[20] == 0x2f => Some(((le(21, 4) & 0x3fff) + 1, (le(21, 4) >> 14 & 0x3fff) + 1)),
+        _ => None,
+    }
+}
+
+/// A JPEG's width and height: in its frame header, past the segments before it (a photo's EXIF, its colour profile).
+fn jpeg_size(mut f: impl std::io::BufRead) -> Option<(u32, u32)> {
+    let mut b = [0u8; 2];
+    f.read_exact(&mut b).ok()?;
+    if b != [0xff, 0xd8] {
+        return None;
+    }
+    loop {
+        let mut head = [0u8; 4];
+        f.read_exact(&mut head).ok()?;
+        let (kind, len) = (head[1], u16::from_be_bytes([head[2], head[3]]) as u64);
+        if head[0] != 0xff || len < 2 {
+            return None;
+        }
+        if matches!(kind, 0xc0..=0xcf) && !matches!(kind, 0xc4 | 0xc8 | 0xcc) {
+            let mut frame = [0u8; 5];
+            f.read_exact(&mut frame).ok()?;
+            return Some((u16::from_be_bytes([frame[3], frame[4]]) as u32, u16::from_be_bytes([frame[1], frame[2]]) as u32));
+        }
+        std::io::copy(&mut std::io::Read::take(&mut f, len - 2), &mut std::io::sink()).ok()?;
+    }
 }
 
 /// A PNG's width and height, from its first bytes.
@@ -594,9 +663,9 @@ fn always_scope(tool: &str) -> &'static str {
 
 /// claude's own tools and the own loop's that change nothing of the user's by themselves; what an agent of theirs does is
 /// asked about on its own.
-const QUIET: [&str; 37] = ["Read", "Glob", "Grep", "LS", "NotebookRead", "LSP", "WebFetch", "WebSearch", "Agent", "Task", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate", "TaskOutput", "TaskStop", "TodoWrite", "TodoRead",
+const QUIET: [&str; 39] = ["Read", "Glob", "Grep", "LS", "NotebookRead", "LSP", "WebFetch", "WebSearch", "Agent", "Task", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate", "TaskOutput", "TaskStop", "TodoWrite", "TodoRead",
     "BashOutput", "KillShell", "KillBash", "Skill", "ToolSearch", "ListMcpResourcesTool", "ReadMcpResourceTool", "ReadMcpResourceDirTool", "EnterPlanMode", "StructuredOutput", "PushNotification",
-    "read", "search", "list", "grep", "glob", "fetch", "agent", "earlier"];
+    "read", "search", "list", "grep", "glob", "fetch", "agent", "earlier", crate::team::PLAN, crate::team::HELPER];
 
 /// Why an automation's run (automations.rs) may not make this call, with nobody there to ask: None where it may. A question
 /// to the user never; the rest in "all". Else no destructive command and nothing outside its folder, and in "read" no
@@ -614,16 +683,15 @@ fn alone_refuses(may: &str, tool: &str, input: &Value, cwd: &std::path::Path, ad
         return input["command"].as_str().and_then(|c| crate::risky::alone(may, c, cwd, added, start).0);
     }
     let name = own_tool(tool);
-    if matches!(name, "write" | "edit" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit") && (name == tool || tool.starts_with("mcp__lean__")) {
-        let path = ["file_path", "notebook_path", "path"].iter().find_map(|k| input[*k].as_str()).unwrap_or_default();
-        return match crate::engine::edits_alone(cwd, added, path) {
+    if let Some(paths) = edited(tool, input) {
+        return paths.into_iter().find_map(|path| match crate::engine::edits_alone(cwd, added, path) {
             Some(crate::engine::Place::Temporary) => None,
             _ if may == "read" => Some("it may only read".into()),
             Some(crate::engine::Place::Project) => None,
             None => Some(format!("{path} is outside its folder")),
-        };
+        });
     }
-    if name == tool || tool.starts_with("mcp__lean__") || (name == "earlier" && tool == format!("mcp__{HISTORY}__earlier")) {
+    if name == tool || tool.starts_with("mcp__lean__") || (name == "earlier" && tool == format!("mcp__{HISTORY}__earlier")) || crate::team::TOOLS.split(',').any(|t| t == tool) {
         return (!QUIET.contains(&name)).then(|| format!("{name} is not for a run with nobody there"));
     }
     if may != "read" {
@@ -643,6 +711,17 @@ fn alone_refuses(may: &str, tool: &str, input: &Value, cwd: &std::path::Path, ad
         None => reads && !changes,
     };
     (!ok).then(|| "it may only read, and this tool does not say that it does".into())
+}
+
+/// The files a call of one of the edit tools names, claude's and the own loop's; None for any other tool. Each field that
+/// may hold one counts, whichever the tool reads: a call can carry a harmless one beside it. None given: "".
+fn edited<'a>(tool: &str, input: &'a Value) -> Option<Vec<&'a str>> {
+    let name = own_tool(tool);
+    if !matches!(name, "write" | "edit" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit") || (name != tool && !tool.starts_with("mcp__lean__")) {
+        return None;
+    }
+    let paths: Vec<&str> = ["file_path", "notebook_path", "path"].iter().filter_map(|k| input[*k].as_str()).collect();
+    Some(if paths.is_empty() { vec![""] } else { paths })
 }
 
 /// A tool's name without its server ("mcp__lean__edit": edit).
@@ -702,6 +781,33 @@ pub fn route_file() -> Option<PathBuf> {
 /// session's alone).
 pub fn route_on() -> bool {
     route_file().and_then(|f| std::fs::read_to_string(f).ok()).is_none_or(|t| t.trim() != "off")
+}
+
+/// Where the switch for keeping a paused conversation's cache warm is kept (Settings: "Keep Claude's cache warm", /keep-warm,
+/// the app-server's `keep_warm` op): "off", missing for on.
+pub fn keep_warm_file() -> Option<PathBuf> {
+    crate::platform::home().map(|h| h.join(".config/tazuna/keep-warm"))
+}
+
+/// Whether a paused Claude conversation's cache is kept warm (`Live::keep_warm`): on until switched off, for the open
+/// conversations too. TAZUNA_KEEP_WARM (0 or 1) goes before it.
+pub fn keeps_warm() -> bool {
+    keeps_warm_in(std::env::var("TAZUNA_KEEP_WARM").ok().as_deref(), keep_warm_file().and_then(|f| std::fs::read_to_string(f).ok()).as_deref())
+}
+
+fn keeps_warm_in(env: Option<&str>, file: Option<&str>) -> bool {
+    !matches!(env.or(file).map(str::trim), Some("0" | "off"))
+}
+
+/// The total in claude's `get_session_cost` ("Estimated cost:        $0.0418"): the first amount in dollars.
+fn cost_said(text: &str) -> Option<f64> {
+    let n: String = text.split_once('$')?.1.chars().take_while(|c| c.is_ascii_digit() || matches!(c, '.' | ',')).filter(|c| *c != ',').collect();
+    n.trim_end_matches('.').parse().ok()
+}
+
+/// Whether one of claude's settings `files` has a hook for the end of a subagent. A side question ends with it too (2.1.357).
+fn hears_subagents(files: &[PathBuf]) -> bool {
+    files.iter().any(|f| std::fs::read_to_string(f).is_ok_and(|t| t.contains("\"SubagentStop\"")))
 }
 
 /// Where the reasoning-as-text setting is kept (Settings: "Send earlier reasoning back as text"; the app-server's
@@ -767,10 +873,8 @@ fn window_in(text: &str, model: &str) -> bool {
 
 /// Paid spend in the run log since `since` (seconds): the own loop's runs, whose log entry says claude_version null, but
 /// those on a plan's key (`plan`: their cost is a reference price, the plan pays; the user, 2026-11-25).
-pub fn paid_since(log: &str, since: u64) -> f64 {
-    log.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .filter(|r| r["ts"].as_u64().is_some_and(|t| t >= since) && r["meta"].get("claude_version").is_some_and(Value::is_null) && r["meta"]["plan"] != true)
-        .filter_map(|r| Some(r["cost_usd"].as_f64()? - r["plan_cost_usd"].as_f64().unwrap_or(0.0))).sum()
+pub fn paid_since(log: &Path, since: u64) -> f64 {
+    runlog::rows_since(log, since).filter(|r| r.meta.own && !r.meta.plan).filter_map(|r| Some(r.cost_usd? - r.plan_cost_usd.unwrap_or(0.0))).sum()
 }
 
 /// A message the user sent, as a point /rewind can go back to.
@@ -790,6 +894,8 @@ pub struct Checkpoint {
     pub epoch: u64,
     /// The earlier conversation's summary that went in front of it (recap.rs): a retry or an edit sends it again.
     pub recap: Option<crate::recap::Recap>,
+    /// The chats it names by their IDs that went with it (chats.rs): the conversation holds them from there on.
+    pub chats: Vec<crate::chats::Chat>,
     /// Sent into a session that already had a history: `before` None then means a reply this window does not know (a
     /// reopened conversation), not the start of the conversation.
     pub continued: bool,
@@ -808,6 +914,7 @@ struct Heard {
     before: Option<String>,
     images: bool,
     recap: Option<crate::recap::Recap>,
+    chats: Vec<crate::chats::Chat>,
 }
 
 /// What a conversation opened again says of its typed messages (`heard_before`), until they are the points it can go back to
@@ -820,13 +927,19 @@ struct Reopening {
     reply: Option<String>,
     /// The next session holds what came before it (an edit, a retry: a fork). Any other new one starts without it (a switch).
     forks: bool,
+    /// The message whose summaries come next: the one just sent, or one that waited and goes now.
+    now: usize,
 }
 
 impl Reopening {
     fn take(&mut self, e: &Value) {
         let text = e["text"].as_str().unwrap_or_default();
         match e["type"].as_str().unwrap_or_default() {
-            "harness_user" => self.heard.push(Heard { text: text.into(), uuid: String::new(), before: self.reply.clone(), images: e["images"] == true, recap: None }),
+            "harness_user" => {
+                self.now = self.heard.len();
+                self.heard.push(Heard { text: text.into(), uuid: String::new(), before: self.reply.clone(), images: e["images"] == true, recap: None, chats: vec![] });
+            }
+            "harness_held_start" => self.now = self.heard.iter().rposition(|h| h.text == text).unwrap_or(self.now),
             // taken back before it went
             "harness_unqueued" => {
                 if let Some(i) = self.heard.iter().rposition(|h| h.text == text) {
@@ -834,9 +947,9 @@ impl Reopening {
                 }
             }
             "harness_earlier" => {
-                if let Some(h) = self.heard.last_mut() {
-                    let s = |k: &str| e[k].as_str().unwrap_or_default().to_string();
-                    h.recap = Some(crate::recap::Recap { id: s("id"), title: s("title"), text: s("text"), ..Default::default() });
+                if let Some(h) = self.heard.get_mut(self.now).filter(|_| e["handed"] != true) {
+                    let r = crate::recap::Recap::of(e);
+                    if r.chats.is_empty() { h.recap = Some(r) } else { h.chats = r.chats }
                 }
             }
             "harness_notice" if text.starts_with("── rewound conversation") || text.starts_with("── rewound files and conversation") => {
@@ -861,12 +974,14 @@ impl Reopening {
                 let (Some(id), Some(reply)) = (e["session_id"].as_str(), e["uuid"].as_str()) else { return };
                 if self.session.as_deref() != Some(id) {
                     if self.session.is_some() && !self.forks {
-                        self.heard.iter_mut().for_each(|h| h.before = None);
+                        self.heard.iter_mut().for_each(|h| (h.before, h.chats) = (None, vec![]));
                     }
                     (self.session, self.forks) = (Some(id.into()), false);
                 }
                 self.reply = Some(reply.into());
             }
+            // a summary of a summary: a chat it was given goes again when it is named again
+            "system" if e["subtype"] == "compact_boundary" => self.heard.iter_mut().for_each(|h| h.chats.clear()),
             _ => {}
         }
     }
@@ -884,7 +999,7 @@ enum Back {
 }
 
 /// A random version-4 UUID (claude takes the message ids it is given, and they must be UUIDs).
-fn new_uuid() -> String {
+pub(crate) fn new_uuid() -> String {
     let mut b = crate::platform::random::<16>();
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
@@ -992,12 +1107,17 @@ pub struct Live {
     /// The message it waited on with nothing of an answer yet (`leave`).
     pub unanswered: Option<String>,
     rec: File,
+    /// Whether the last line did not reach the disk whole (`keep`); None: none ever failed.
+    rec_cut: Option<bool>,
     pub rec_path: PathBuf,
     t0: Instant,
     /// Runs in flight, oldest first (one per message; claude answers them in order).
     runs: VecDeque<Run>,
     /// claude reports cost cumulatively per process; this is the last total seen.
     proc_cost: f64,
+    /// The process was ended for another one (`respawn`: another effort, folder, MCP setting, a /build in a running chat),
+    /// which counts its cost from $0: its first result says so (`tazuna_anew`), for the totals (session.rs).
+    counts_anew: bool,
     /// Runs whose cost the own loop still asks SubRouter's account for (engine.rs `cost_settled`): its name for each, the
     /// run's id in the log once it is there, and the `generation` of the process that asks (None: a router's chat answer's own).
     settling: Vec<(String, Option<String>, Option<u64>)>,
@@ -1028,6 +1148,10 @@ pub struct Live {
     /// `--advisor MODEL`: Claude Code's advisor tool; the main model can ask MODEL for advice when it is stuck.
     pub advisor: Option<String>,
     pub verify: verify::Mode,
+    /// Whether the project's own checks may run by themselves (trust.rs `checks`). False until the caller knows.
+    pub checks_ok: bool,
+    /// They may not, and these would have run or will (verify.rs `would`): shown with the way to allow them.
+    pub checks_held: Option<String>,
     /// Passed to the tool server: shrink bash output above this many chars (0: off).
     pub bash_cap: usize,
     /// Type/compile errors after each edit (on by default, `--no-diagnostics`): the hook's state directory once started.
@@ -1080,9 +1204,25 @@ pub struct Live {
     pub window: bool,
     /// The window has a page of the web in its work panel, the agent's too (browse.rs), and this conversation's side of it.
     pub page: bool,
+    /// Whether the process that runs was given a listener for recordings (hear.rs; `hears` when it was started).
+    ears: bool,
+    /// Whether it was given one that looks at pictures (see.rs; `looks` when it was started).
+    eyes: bool,
+    /// Whether it was given a model that makes pictures (make.rs; `makes` when it was started).
+    maker: bool,
+    /** and for what there was a model then: one picked since is told to the agent with the next message */ kinds: Vec<crate::make::Job>,
+    /// This process's recording has a line in the run log, so its conversation finds it when it is opened again.
+    in_log: bool,
     desk: std::sync::Arc<crate::browse::Desk>,
     pub left_out: Vec<String>,
     requests_sent: u64,
+    /// The cache of this conversation being kept warm (`keep_warm`): the request that is out, since when (Unix ms), and what
+    /// storing the conversation again would cost.
+    warming: Option<(String, u64, Option<f64>)>,
+    /// Not again in this process: the cache was gone all the same, or what it cost cannot be read.
+    warm_off: bool,
+    /// When it was last looked at whether to: the settings' files are not read ten times a second.
+    warm_looked: Option<Instant>,
     /// Commands claude started that have not finished: claude wakes up again for background ones, so the session is
     /// not idle until they are done. Each with the subagent that started it, if one did: nobody wakes up for a shell
     /// that outlives its subagent, so it stops counting when the subagent ends (a search a subagent left running held a
@@ -1127,6 +1267,13 @@ pub struct Live {
     task: String,
     task_reviewed: bool,
     diag_dir: Option<PathBuf>,
+    /// The pause at 99% of the plan (pause.rs): the conversation's folder its hook reads, what is full now (a test's own), the
+    /// pause as it was last told, when it was looked at, and up to which window's end the user said to go on.
+    pause_dir: Option<PathBuf>,
+    plan_full: fn() -> Option<pause::Full>,
+    paused: Option<pause::Full>,
+    pause_looked: Option<Instant>,
+    go_on_until: u64,
     /// Add the repo's CLAUDE.md / AGENTS.md to the system prompt (lean profile; the repo profile lets Claude Code load them).
     pub project_instructions: bool,
     /// The repo's nested instruction files, listed on a thread as the session opens: the first message started the agent
@@ -1151,11 +1298,11 @@ pub struct Live {
     /// An earlier conversation's summary the next typed message takes in front of it (recap.rs: the window's `@` and
     /// "Continue from…", the terminal's `c` in /resume); once sent, kept for its notice (`recap_note`).
     pub recap: Option<crate::recap::Recap>,
-    recap_sent: Option<crate::recap::Recap>,
-    /// The summary the chat's conversation holds (the last that went with one of its messages, by its card: `heard`), until
-    /// a new conversation or a rewind to before that message: a message handed to the agent, whose conversation is its own,
-    /// takes it in front (`handed_text`).
-    recap_kept: Option<crate::recap::Recap>,
+    recap_sent: Vec<crate::recap::Recap>,
+    /// The summaries the chat's conversation holds (those that went with its messages, by their cards: `heard`), until a new
+    /// conversation or a rewind to before their message: a message handed to the agent, whose conversation is its own, takes
+    /// them in front (`handed_text`).
+    recap_kept: Vec<crate::recap::Recap>,
     /// TAZUNA_EARLIER_TOOL (recap.rs): the picked conversation's summary with the `earlier` tool (the default), alone
     /// (`off`), or a brief and the tool (`pointer`).
     pub lookup: crate::recap::Lookup,
@@ -1179,6 +1326,8 @@ pub struct Live {
     pub user_settings: bool,
     /// `--connectors`: the user's MCP servers and claude.ai connectors without the rest of ~/.claude (repo profile).
     pub connectors: bool,
+    /// Per-session MCP config file (e.g. from ACP `session/new` `mcpServers`), private 0600, deleted on Drop.
+    pub extra_mcp: Option<PathBuf>,
     /// Claude Code's Artifact tool (claude.ai artifacts: read, open), switched on by the CLI's own CLAUDE_CODE_ARTIFACT once
     /// the conversation holds an artifact link: its tools cost ~13.5k tokens a request, and print mode leaves them out, so
     /// a linked doc was out of reach and the docs connector refused it ("this kind of conversation cannot reach it",
@@ -1209,18 +1358,69 @@ pub struct Live {
     /// `--add-dir`, the own loop's TAZUNA_ADD_DIRS (its permission checks count them as the project), the review sandbox's
     /// writable roots. Recorded (`harness_dirs`), so a resumed conversation keeps them (`heard_before`).
     pub add_dirs: Vec<PathBuf>,
+    /// `/build` (team.rs): whether this conversation has helpers and the plan, and since its first message (`first`: claude
+    /// has the tools in its first prompt; `auto`: the rule in the instructions too). Recorded (`harness_team`), so that a
+    /// resumed conversation keeps its prompt.
+    led: Option<Led>,
+    /// Who they are now: made when first needed, again after a change of the model.
+    team: Option<crate::team::Team>,
+    plan: crate::team::Plan,
+    crew: std::sync::Arc<crate::team::Crew>,
+    /// Where its own loop says what the message at work has cost, for the others of a `/build` (team.rs `Crew::spends`).
+    pub spent_file: Option<PathBuf>,
+    /// What its helpers cost, for `--run`'s last line.
+    pub helped: f64,
+    /// This conversation is itself a helper's, by its id: in no list, its questions the lead's.
+    helper: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Led {
+    first: bool,
+    auto: bool,
 }
 
 impl Live {
     pub fn new(model: &str, effort: &str) -> Result<Self> {
-        let cwd = std::env::current_dir()?;
+        Self::at(model, effort, "")
+    }
+
+    /// A session rooted in `cwd` (e.g. an ACP session) without changing the process working directory.
+    pub fn in_cwd(cwd: PathBuf, model: &str, effort: &str) -> Result<Self> {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let end = format!("-acp-{}", N.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
+        Self::at_in(cwd, model, effort, &end)
+    }
+
+    #[cfg(test)]
+    pub fn cwd(&self) -> &Path {
+        &self.cwd
+    }
+
+    /// A helper's conversation (team.rs) on `who`.
+    pub fn helper(who: &crate::team::Who, id: &str) -> Result<Self> {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let mut l = Self::at(&who.model, &who.effort, &format!("-{id}-{}", N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)))?;
+        l.helper = Some(id.to_string());
+        (l.provider, l.price) = who.route.clone().map_or((None, None), |(u, k, p)| (Some((u, k)), Some(p).filter(|p| !p.is_empty())));
+        // (its calls follow each other: a longer life costs more to store and is never used)
+        (l.profile, l.verify, l.recall, l.cache_ttl) = (Profile::Repo, verify::Mode::Off, false, Some("5m".into()));
+        Ok(l)
+    }
+
+    /// `end`: the end of its recording's name, for one of several conversations of this process.
+    fn at(model: &str, effort: &str, end: &str) -> Result<Self> {
+        Self::at_in(std::env::current_dir()?, model, effort, end)
+    }
+
+    fn at_in(cwd: PathBuf, model: &str, effort: &str, end: &str) -> Result<Self> {
         let data = data_dir()?;
         let sessions = data.join("sessions");
         std::fs::create_dir_all(&sessions)?;
         let dir = cwd.file_name().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
         // the pid keeps sessions started in the same second in same-named directories apart
-        let rec_path = sessions.join(format!("{stamp}-{dir}-{}.jsonl", std::process::id()));
+        let rec_path = sessions.join(format!("{stamp}-{dir}-{}{end}.jsonl", std::process::id()));
         let mut rec = File::create(&rec_path).with_context(|| format!("creating {}", rec_path.display()))?;
         // same header as recordings/record.py, so a live session replays like any recording
         writeln!(rec, "{}", json!({"t": 0, "prompt": "", "effort": effort, "model": model, "cwd": cwd}))?;
@@ -1257,10 +1457,12 @@ impl Live {
             last_heard: None,
             reopening: Reopening::default(),
             rec,
+            rec_cut: None,
             rec_path,
             t0: Instant::now(),
             runs: VecDeque::new(),
             proc_cost: 0.0,
+            counts_anew: false,
             settling: vec![],
             runs_log: data.join("runs.jsonl"),
             mode: "live",
@@ -1278,6 +1480,8 @@ impl Live {
             boss_escalate: false,
             advisor: None,
             verify: verify::Mode::Auto,
+            checks_ok: false,
+            checks_held: None,
             bash_cap: crate::mcp::DEFAULT_BASH_CAP,
             diagnostics: false,
             self_review: false,
@@ -1316,11 +1520,24 @@ impl Live {
             alone_note: String::new(),
             window: false,
             page: false,
+            ears: false,
+            eyes: false,
+            maker: false,
+            kinds: vec![],
+            in_log: false,
             desk: Default::default(),
             left_out: vec![],
             requests_sent: 0,
+            warming: None,
+            warm_off: false,
+            warm_looked: None,
             tasks_done: None,
             diag_dir: None,
+            pause_dir: None,
+            plan_full: if cfg!(test) { || None } else { pause::full },
+            paused: None,
+            pause_looked: None,
+            go_on_until: 0,
             project_instructions: true,
             instruction_files: Some(listing),
             profile: Profile::Lean,
@@ -1331,8 +1548,8 @@ impl Live {
             conv: Vec::new(),
             carry: Vec::new(),
             recap: None,
-            recap_sent: None,
-            recap_kept: None,
+            recap_sent: vec![],
+            recap_kept: vec![],
             lookup: crate::recap::Lookup::from_env(),
             recall: crate::recall::enabled(),
             earlier_tool: None,
@@ -1342,6 +1559,7 @@ impl Live {
             data_any: false,
             user_settings: false,
             connectors: false,
+            extra_mcp: None,
             artifacts: std::env::var_os("CLAUDE_CODE_ARTIFACT").is_some(),
             instructions_used: (0, Vec::new()),
             verifying: false,
@@ -1355,7 +1573,19 @@ impl Live {
             escalate: None,
             escalated: false,
             add_dirs: Vec::new(),
+            led: None,
+            team: None,
+            plan: Default::default(),
+            crew: Default::default(),
+            spent_file: None,
+            helped: 0.0,
+            helper: None,
         })
+    }
+
+    /// Nobody opens this conversation again: a headless run's, a helper's.
+    fn quiet(&self) -> bool {
+        self.mode == "headless" || self.helper.is_some()
     }
 
     pub fn elapsed_ms(&self) -> f64 {
@@ -1421,7 +1651,14 @@ impl Live {
         // shown at once; the agent takes it now or once it is free (`hand_off`)
         self.within_cap()?;
         let e = self.record(json!({"type": "harness_user", "text": text}));
-        let sent = self.handed_text(text);
+        // the chats it names itself, but those that go with it anyway
+        let named = self.named(text, |h| self.recap_kept.iter().rev().flat_map(|r| &r.chats).find(|c| c.handle == h).map(|c| c.messages));
+        let mut sent = self.handed_text(text);
+        if let Some(r) = named {
+            sent = crate::recap::with_recap(&r, &sent);
+            let n = self.record({ let mut e = r.card(); e["handed"] = json!(true); e });
+            self.outbox.push(n);
+        }
         self.hand_off(text, &sent, HANDOFF_SENT)?;
         Ok(e)
     }
@@ -1450,14 +1687,28 @@ impl Live {
         &self.said[self.said.len().saturating_sub(6)..]
     }
 
-    /// What a message handed to the agent is sent as: the chat's exchanges before it (`earlier`), and in front the summary
-    /// of an earlier conversation the chat's conversation holds (`recap_kept`), which the agent's own conversation never had.
+    /// What a message handed to the agent is sent as: the chat's exchanges before it (`earlier`), and in front the summaries
+    /// of earlier conversations the chat's conversation holds (`recap_kept`), which the agent's own conversation never had.
+    /// ponytail: the last two; the exchanges name the chats before those, and the agent can look them up.
     fn handed_text(&self, text: &str) -> String {
+        let kept = &self.recap_kept[self.recap_kept.len().saturating_sub(2)..];
         let sent = with_earlier(text, self.earlier());
-        match &self.recap_kept {
-            Some(r) => crate::recap::with_recap(r, &sent),
-            None => sent,
+        match kept {
+            [] => sent,
+            all => crate::recap::with_recap(&crate::recap::Recap { text: all.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join("\n\n"), ..Default::default() }, &sent),
         }
+    }
+
+    /// The chats a typed message names by their IDs, as what goes in front of it (chats.rs): none it was given before (`held`:
+    /// how many of a chat's messages), but what was said there since.
+    fn named(&self, text: &str, held: impl Fn(&str) -> Option<usize>) -> Option<crate::recap::Recap> {
+        let ids = crate::chats::named_in(text);
+        if ids.is_empty() {
+            return None;
+        }
+        let here: Vec<&str> = self.conversation_id().into_iter().chain(self.earlier.iter().map(String::as_str)).collect();
+        let tool = self.lookup != crate::recap::Lookup::Off && self.recall_for_spawn().is_some();
+        crate::chats::tell(self.runs_log.parent()?, &self.cwd, &ids, &here, held, self.profile == Profile::Chat, tool)
     }
 
     /// A turn a chat handed over runs: its questions are the user's (review mode's reviewer does not answer them).
@@ -1490,17 +1741,17 @@ impl Live {
                 self.said.truncate(i);
             }
             self.told = self.told.min(self.said.len());
-            // back to before the message a picked conversation's summary went with (`rewind`)
-            if e["recap_gone"] == true {
-                self.recap_kept = None;
+            // back to before the messages these many summaries went with (`rewind`; until 0.26 `true`, for the one it kept)
+            match &e["recap_gone"] {
+                Value::Bool(true) => self.recap_kept.clear(),
+                n => self.recap_kept.truncate(self.recap_kept.len().saturating_sub(n.as_u64().unwrap_or(0) as usize)),
             }
         } else if line.starts_with("── ") {
-            (self.said, self.told, self.recap_kept) = (Vec::new(), 0, None);
+            (self.said, self.told, self.recap_kept) = (Vec::new(), 0, vec![]);
         }
-        // the summary that went with a message (`recap_note`): the chat's conversation holds it from now on
-        if e["type"] == "harness_earlier" {
-            let s = |k: &str| e[k].as_str().unwrap_or_default().to_string();
-            self.recap_kept = Some(crate::recap::Recap { id: s("id"), title: s("title"), text: s("text"), ..Default::default() });
+        // the summary that went with a message (`recap_notes`): the chat's conversation holds it from now on
+        if e["type"] == "harness_earlier" && e["handed"] != true {
+            self.recap_kept.push(crate::recap::Recap::of(e));
         }
         let Some(q) = e["tazuna_q"].as_str() else { return };
         let a = e["result"].as_str().filter(|a| e["subtype"] == "success" && e["is_error"] != true && !a.trim().is_empty());
@@ -1530,6 +1781,15 @@ impl Live {
         // the folders it had added, as they were last
         if e["type"] == "harness_user" {
             self.last_heard = e["text"].as_str().map(|t| (t.to_string(), self.last_assistant.clone(), e["images"] == true));
+        }
+        if e["type"] == "harness_team" {
+            self.led = (e["on"] == true).then(|| Led { first: e["first"] == true, auto: e["auto"] == true });
+        }
+        if e["type"] == "harness_plan" {
+            self.plan = crate::team::Plan::read(&e["steps"]);
+        }
+        if e["subtype"] == "task_started" {
+            self.crew.after(e["task_id"].as_str().unwrap_or_default());
         }
         if e["type"] == "harness_dirs" {
             self.add_dirs = e["dirs"].as_array().into_iter().flatten().filter_map(|d| d.as_str().map(PathBuf::from)).collect();
@@ -1593,13 +1853,13 @@ impl Live {
     /// asks there too: with reads and fetches both allowed, a fetched page could have the agent read ~/.ssh or .env and send
     /// it out in a URL (review, 2026-11-21).
     fn turn_mode(&self) -> (&str, &'static str) {
-        let lean = "mcp__lean__read,mcp__lean__write,mcp__lean__edit";
+        let lean = "mcp__lean__read";
         match (self.handoff.is_some(), self.provider.is_some(), self.profile) {
             (true, true, _) => ("handoff", ""),
             (true, false, _) => ("default", "mcp__lean__fetch,WebSearch"),
-            // reads and edits pre-allowed only in full and auto: the other modes ask about them too. bash is never
-            // pre-allowed: it comes to tazuna, which lets it run in full and in auto unless it is a destructive command
-            // (`auto_allows`); pre-allowed in full, it stayed so after a switch to auto (review, 2026-11-23)
+            // reads pre-allowed only in full and auto: the other modes ask about them too. bash and edits are never
+            // pre-allowed: they come to tazuna, which lets them run in full, and in auto unless risky.rs names them
+            // (`auto_allows`); pre-allowed in full, bash stayed so after a switch to auto (review, 2026-11-23)
             (false, false, Profile::Lean) if self.permission_mode == "bypassPermissions" => (&self.permission_mode, lean),
             (false, false, Profile::Lean) if self.permission_mode == "auto" => ("acceptEdits", lean),
             (false, false, _) if self.permission_mode == "auto" => ("acceptEdits", ""),
@@ -1676,9 +1936,8 @@ impl Live {
     /// A paid model (the own loop) in a live session stops at the user's cap; benchmarks have the usage guard instead.
     fn within_cap(&self) -> Result<()> {
         if self.provider.is_some() && self.mode != "headless" && !self.free() && let Some(cap) = spend_cap() {
-            let log = std::fs::read_to_string(&self.runs_log).unwrap_or_default();
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-            let spent = paid_since(&log, now.saturating_sub(86_400));
+            let spent = paid_since(&self.runs_log, now.saturating_sub(86_400));
             if spent >= cap {
                 bail!("API spend in the last 24 hours is ${spent:.2}, at your cap of ${cap:.2}: not sent. Raise the cap in the desktop's \
                     Settings or ~/.config/tazuna/spend-cap (\"off\" for none), or switch to a Claude model on your plan (/model)");
@@ -1690,11 +1949,15 @@ impl Live {
     #[inline(never)]
     fn send_message(&mut self, text: &str, attach: bool) -> Result<(f64, Value)> {
         self.within_cap()?;
+        if let Some(what) = crate::team::job(text).filter(|_| !self.has_own("/build")) {
+            self.lead(what)?;
+        }
         // held while the tests run, and while a turn a chat handed over runs: it goes to the session's own conversation after
         // that turn (`hand_back`), not into the one thrown away; and behind anything held before it
         // behind a hand-off that waits only for background commands, it starts now (send_held lets it pass)
         let behind = self.held.iter().any(|h| h.2.is_none()) || (!self.held.is_empty() && !self.runs.is_empty());
-        let held = self.verifying || self.handoff.is_some() || behind;
+        // and until the plan has room again (`hold`); one sent into a run at work goes with its next step, which waits itself
+        let held = self.verifying || self.handoff.is_some() || behind || (self.runs.is_empty() && self.hold().is_some());
         // the agent takes it itself, into the running turn at its next step or once that ends (claude; the own loop since
         // 2026-12-26, engine.rs `take_in`): until it does it waits on screen (`taken`). It stood as sent at once, its answer
         // pages below it (review 43)
@@ -1703,9 +1966,10 @@ impl Live {
             self.held.push_back((text.to_string(), attach, None));
             self.checks.give_way();
         } else {
-            self.start_run(text, attach, None)?;
+            self.start_run(text, attach, None, attach)?;
             if let Some(run) = self.runs.back_mut().filter(|_| waits) {
                 run.waiting = true;
+                run.told = std::mem::take(&mut self.recap_sent); // their cards come when it goes (`taken`)
             }
         }
         // a held message is drawn as queued until it goes (`harness_held_start`, design review 14)
@@ -1719,30 +1983,34 @@ impl Live {
             e["images"] = json!(true);
         }
         let e = self.record(e);
-        if let Some(n) = self.recap_note() {
-            self.outbox.push(n);
-        }
+        let notes = self.recap_notes();
+        self.outbox.extend(notes);
         Ok(e)
     }
 
-    /// claude has taken a message that waited in its queue: it stands in the transcript from here (`harness_held_start`).
-    fn taken(&mut self, i: usize) -> Option<(f64, Value)> {
-        let run = self.runs.get_mut(i).filter(|r| r.waiting)?;
+    /// claude has taken a message that waited in its queue: it stands in the transcript from here (`harness_held_start`), with
+    /// the cards of what went with it.
+    fn taken(&mut self, i: usize) -> Vec<(f64, Value)> {
+        let Some(run) = self.runs.get_mut(i).filter(|r| r.waiting) else { return vec![] };
         run.waiting = false;
+        (self.recap_sent, run.told) = (std::mem::take(&mut run.told), vec![]);
         let text = run.prompt.clone();
-        Some(self.record(json!({"type": "harness_held_start", "text": text})))
+        let mut out = vec![self.record(json!({"type": "harness_held_start", "text": text}))];
+        out.extend(self.recap_notes());
+        out
     }
 
-    /// The summary that went with the message just started, recorded after it (its card under the message, also when the
-    /// conversation is opened again).
-    fn recap_note(&mut self) -> Option<(f64, Value)> {
-        let r = self.recap_sent.take()?;
-        let mut e = json!({"type": "harness_earlier", "id": r.id, "title": r.title, "text": r.text});
-        // with the `earlier` tool too (bench/earlier checks the arm it ran)
-        if self.lookup != crate::recap::Lookup::Off && self.earlier_tool.as_deref() == Some(r.id.as_str()) {
-            e["tool"] = json!(true);
-        }
-        Some(self.record(e))
+    /// The summaries that went with the message just started, recorded after it (its cards under the message, also when the
+    /// conversation is opened again): a picked conversation's, and that of the chats it names.
+    fn recap_notes(&mut self) -> Vec<(f64, Value)> {
+        std::mem::take(&mut self.recap_sent).into_iter().map(|r| {
+            let mut e = r.card();
+            // with the `earlier` tool too (bench/earlier checks the arm it ran)
+            if r.chats.is_empty() && self.lookup != crate::recap::Lookup::Off && self.earlier_tool.as_deref() == Some(r.id.as_str()) {
+                e["tool"] = json!(true);
+            }
+            self.record(e)
+        }).collect()
     }
 
     /// The picked conversation this agent process gets the `earlier` tool for: none in a handed-over turn or a chat.
@@ -1776,7 +2044,8 @@ impl Live {
     }
 
     /// `sent`: what the model gets instead of `text` (a handed-over turn's message with the chat's exchanges before it).
-    fn start_run(&mut self, text: &str, attach: bool, sent: Option<&str>) -> Result<()> {
+    /// `typed`: the user's own words, which may name chats by their IDs (chats.rs).
+    fn start_run(&mut self, text: &str, attach: bool, sent: Option<&str>, typed: bool) -> Result<()> {
         // the first artifact link on the claude path: claude again with its Artifact tool, resuming the session (one cache
         // rebuild, as a model switch)
         if self.provider.is_none() && !self.artifacts && (artifact_link(text) || self.conv.iter().any(|(q, _)| artifact_link(q))) {
@@ -1786,13 +2055,21 @@ impl Live {
                 self.respawn(m, e);
             }
         }
+        // somebody listens to recordings since (hear.rs), or makes pictures, music, voices or texts (make.rs): the agent has the
+        // tool, in the words for what is on, from this message on, resuming the session. Switched off it stays until the next
+        // process, and says so: its list begins the cached prompt
+        let new_maker = || self.makes() && crate::make::on().iter().any(|j| !self.kinds.contains(j));
+        if self.child.is_some() && self.tasks.is_empty() && (!self.ears && self.hears() || !self.eyes && self.looks() || new_maker()) {
+            let (m, e) = (self.model.clone(), self.effort.clone());
+            self.respawn(m, e);
+        }
         let mut run = Run::new(text, self.elapsed_ms(), &self.cwd);
         // ponytail: taken while claude starts reading; an edit that lands first is counted as known, never as new. The
         // tree of the last run's start again (a question, not an edit): its baseline holds. One per message cost a
         // workspace repo 12 s and ~38 CPU-seconds each (2026-11-11). ponytail: the key is git's view of the tree, so an
         // `npm install` in between keeps the old baseline
         // the trees are compared on the check's thread: the one at this start is still being read
-        run.types_before = verify::typecheck_command(&self.verify, &self.cwd).map(|cmd| {
+        run.types_before = verify::typecheck_command(&self.own_checks(), &self.cwd).map(|cmd| {
             let (cwd, tree, last, checks) = (self.cwd.clone(), run.git_before.clone(), self.types_last.clone(), self.checks());
             std::sync::Arc::new(std::sync::Mutex::new(crate::runlog::Baseline::Pending(std::thread::spawn(move || {
                 let same = last.as_ref().is_some_and(|(was, _)| tree.with(|t| was.with(|w| w.zip(t).is_some_and(|(w, t)| w.same(t)))));
@@ -1837,21 +2114,43 @@ impl Live {
             false if named => r.sent_named(),
             tool => r.sent(self.lookup, tool),
         });
+        // the chats it names, found again on a retry or an edit: what the conversation holds of them is with its checkpoints
+        let (held, switches) = (&self.checkpoints, self.switches);
+        let told = (typed && sent.is_none()).then(|| self.named(text, |h| {
+            held.iter().rev().filter(|c| c.epoch == switches).flat_map(|c| &c.chats).find(|c| c.handle == h).map(|c| c.messages)
+        })).flatten();
+        // `/build`: the user's words and how to work (team.rs)
+        let brief = if sent.is_none() && !self.has_own("/build") && self.led.is_some() { crate::team::job(text).map(|what| {
+            let open = crate::looprun::open_items(&std::fs::read_to_string(self.cwd.join("TODO.md")).unwrap_or_default()).len();
+            let brief = self.team().brief(what, open);
+            if carry.is_empty() { brief } else { with_earlier(&brief, &carry) }
+        }) } else { None };
+        let first = brief.or(first);
         let sent = first.as_deref().unwrap_or(text);
-        let sent = match &went {
-            Some(r) => crate::recap::with_recap(r, sent),
-            None => sent.to_string(),
+        let went: Vec<crate::recap::Recap> = went.into_iter().chain(told).collect();
+        let sent = match &went[..] {
+            [] => sent.to_string(),
+            [r] => crate::recap::with_recap(r, sent),
+            all => crate::recap::with_recap(&crate::recap::Recap { text: all.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join("\n\n"), ..Default::default() }, sent),
         };
         // a typed message is a point /rewind can go back to (claude keeps the id we give it; the own loop marks where it
         // begins in its saved history); a handed-over turn is in a conversation of its own, not one to go back in
         let uuid = self.handoff.is_none().then(new_uuid);
         if let Some(u) = &uuid {
             self.checkpoints.push(Checkpoint { uuid: u.clone(), text: text.to_string(), before: self.last_assistant.clone(), carry: carry.clone(), attach, epoch: self.switches, recap: recap.clone(),
-                continued: self.session_id.is_some(), reopened: false, place: None });
+                chats: went.iter().flat_map(|r| r.chats.clone()).collect(), continued: self.session_id.is_some(), reopened: false, place: None });
         }
         // the images the user's own words name (not the earlier messages' or a repo map's), with all that is sent
         let (mut content, notes) = if attach { user_content(text, &self.cwd) } else { (Value::Null, vec![]) };
         run.images = content.is_array();
+        // (for a model that takes none, by its provider's list: their paths, and who tells it what they show)
+        let eyes = if self.child.is_some() { self.eyes } else { self.looks() };
+        let blind = run.images && eyes && self.sees() == Some(false);
+        if blind { content = Value::Null }
+        run.names = went.iter().flat_map(|r| &r.chats).map(|c| (c.handle.clone(), c.title.clone())).collect();
+        // (a recording among them, which no model here hears by itself: that it can be written down, for the model alone)
+        let sent = match attach.then(|| self.makes().then(|| crate::make::stt::note(&words(text), &self.cwd)).flatten()).flatten() { Some(n) => format!("{sent}\n\n{n}"), None => sent };
+        let sent = if blind { format!("{sent}\n\n[{} did not come along: you take no pictures. `see` tells you what one shows, by its path.]", pictures_in(text, &self.cwd).join(", ")) } else { sent };
         match content.as_array_mut().and_then(|parts| parts.last_mut()) {
             Some(t) => t["text"] = json!(sent),
             None => content = json!(sent),
@@ -1927,7 +2226,7 @@ impl Live {
 
     fn respawn(&mut self, model: String, effort: String) {
         self.end_child();
-        self.proc_cost = 0.0;
+        (self.proc_cost, self.counts_anew) = (0.0, true);
         (self.model, self.effort) = (model, effort);
     }
 
@@ -1948,6 +2247,7 @@ impl Live {
             if asks { drop(std::thread::spawn(end)) } else { end() }
         }
         self.generation += 1;
+        self.crew.tell_all(|| crate::team::Word::End); // (none is at work where this one rests)
     }
 
     /// `/model`: the rest of the session on another model. Between Claude models the conversation goes on, resumed on the
@@ -1966,6 +2266,7 @@ impl Live {
         // a picked level that goes along stays picked, also where it is the next model's own start
         let picked = self.claude_effort.as_ref() == Some(&effort);
         self.respawn(model.clone(), effort.clone());
+        self.team = None; // (made for its lead)
         self.provider = route.as_ref().map(|(u, k, _)| (u.clone(), k.clone()));
         self.guess_unpicked();
         self.effort_unpicked &= !picked;
@@ -2029,13 +2330,11 @@ impl Live {
             self.respawn(self.model.clone(), effort.clone());
         }
         self.effort_unpicked = false;
+        self.team = None;
         // a model without levels: "none", never "effort:  for the rest of the session" (design review 14)
         let level = if effort.is_empty() { "none" } else { effort.as_str() };
-        let text = if self.provider.is_some() {
-            format!("effort: {level} for the rest of the session (the conversation goes on)")
-        } else {
-            format!("effort: {level} for the rest of the session (the conversation goes on; Claude rebuilds its cache once)")
-        };
+        // (claude's cache stays: measured on Opus 5.6 and 5.5, Sonnet 5.6, Haiku 5.5 and Fable 5.2, claude 2.1.358, 2026-12-31)
+        let text = format!("effort: {level} for the rest of the session (the conversation goes on)");
         Ok(self.record(json!({"type": "harness_effort", "effort": effort, "model": model, "text": text})))
     }
 
@@ -2195,8 +2494,10 @@ impl Live {
         self.seen_elsewhere(); // the caller reads all of it now
         // a conversation's own: a resumed one gets its folders back from its recordings (`heard_before`)
         self.add_dirs.clear();
+        (self.led, self.team, self.plan) = (None, None, Default::default());
+        (self.crew, self.spent_file) = (Default::default(), None); // (`respawn` has ended them)
         (self.carry, self.continues, self.earlier, self.resume_at, self.pending_resume) = (Vec::new(), None, Vec::new(), None, None);
-        (self.recap, self.recap_sent, self.earlier_tool) = (None, None, None);
+        (self.recap, self.recap_sent, self.earlier_tool) = (None, vec![], None);
         self.recall = crate::recall::enabled();
         self.mapped = resume.is_some(); // a new conversation's first message gets the map
         let text = match &resume {
@@ -2251,10 +2552,15 @@ impl Live {
         let always = always && !page;
         // nor a destructive command (`risky` set in `poll`): always for a force push would have let every later one past
         // the question for the session (design review 13)
-        let always = allow && always && req["request"]["from_text"] != true && req["request"]["outside"] != true && req["request"]["handoff"] != true
+        let notice = req["request"]["notice"].is_string();
+        let always = allow && always && !notice && req["request"]["from_text"] != true && req["request"]["outside"] != true && req["request"]["handoff"] != true
             && req["request"]["risky"].is_null();
+        // Firecrawl: the user was told now, and their answer holds from here on, as the switch in Settings would
+        let unsaved = if notice { crate::keep_setting(crate::firecrawl::file(), Some(if allow { "on" } else { "off" })).err() } else { None };
         if always {
-            self.allowed.insert(always_key(&req));
+            let key = always_key(&req);
+            self.crew.tell_all(|| crate::team::Word::Allowed(key.clone()));
+            self.allowed.insert(key);
         }
         // an approved plan leaves plan mode: edits go ahead, commands still ask
         let leave_plan = (allow && tool == "ExitPlanMode").then(|| json!([{"type": "setMode", "mode": "acceptEdits", "destination": "session"}]));
@@ -2265,14 +2571,17 @@ impl Live {
         // the questions that waited behind it and an "always" covers: answered with it, as the same call after it would be
         // (review 43: "a" on `go test`, and the next question was `go test`)
         let mut also = vec![];
-        if always {
+        if always || notice {
             let covered: Vec<usize> = (0..self.pending.len()).filter(|i| {
                 let r = &self.pending[*i];
+                if notice || r["request"]["notice"].is_string() {
+                    return notice && r["request"]["notice"].is_string();
+                }
                 self.allowed.contains(&always_key(r)) && ["from_text", "outside", "handoff"].iter().all(|k| r["request"][*k] != true) && r["request"]["risky"].is_null()
             }).collect();
             for i in covered.into_iter().rev() {
                 if let Some(r) = self.pending.remove(i) {
-                    self.respond(&r, true, None);
+                    self.respond(&r, allow, None);
                     also.insert(0, i + 1);
                 }
             }
@@ -2280,6 +2589,9 @@ impl Live {
         let mut e = json!({"type": "harness_permission_done", "tool": tool, "allow": allow, "always": always, "mode": self.permission_mode});
         if !also.is_empty() {
             e["also"] = json!(also);
+        }
+        if let Some(why) = unsaved {
+            e["unsaved"] = json!(format!("{why:#}"));
         }
         Some(self.record(e))
     }
@@ -2310,6 +2622,12 @@ impl Live {
         if !req["request"]["page"].is_null() {
             return self.desk.answered(req["request_id"].as_str().unwrap_or_default(), allow, false);
         }
+        // a helper's question (team.rs)
+        if let Some(h) = req["request"]["helper"].as_str() {
+            let id = req["request_id"].as_str().and_then(|i| i.strip_prefix(h)?.strip_prefix('/')).unwrap_or_default().to_string();
+            self.crew.tell(h, crate::team::Word::Answer { id, allow, input: req["request"]["input"].clone() });
+            return;
+        }
         // an allowed lean bash command may move its shell (`cd`): the next question is read from where it went
         if allow && self.provider.is_none() && req["request"]["tool_name"] == "mcp__lean__bash" {
             self.shell_dir = self.risky(req).1;
@@ -2332,14 +2650,15 @@ impl Live {
         }
     }
 
-    /// Why a command question is one of the destructive commands auto asks about (risky.rs), and where it leaves claude's
-    /// lean bash; (None, _) for other tools. claude's own Bash goes back to the project when a `cd` leaves it (its CLI),
+    /// Why a question is about something auto asks about too (risky.rs), a destructive command or a change to one of three
+    /// places (`kept`), and where a command leaves claude's lean bash; (None, _) for other tools. claude's own Bash goes back to the project when a `cd` leaves it (its CLI),
     /// so it is read from there: within the project that only errs towards asking.
     fn risky(&self, req: &Value) -> (Option<String>, Option<PathBuf>) {
         let r = &req["request"];
         let tool = r["tool_name"].as_str().unwrap_or_default();
         if always_scope(tool) != "this command" {
-            return (None, self.shell_dir.clone());
+            let why = edited(tool, &r["input"]).into_iter().flatten().find_map(|p| crate::risky::kept(&self.cwd.join(p)));
+            return (why.map(String::from), self.shell_dir.clone());
         }
         let start = if tool == "mcp__lean__bash" { self.shell_dir.clone() } else { Some(self.cwd.clone()) };
         crate::risky::scan(r["input"]["command"].as_str().unwrap_or_default(), &self.cwd, &self.add_dirs, start.as_deref())
@@ -2366,7 +2685,7 @@ impl Live {
         while let Some(req) = self.pending.front() {
             let r = &req["request"];
             let tool = r["tool_name"].as_str().unwrap_or_default().to_string();
-            let theirs = !matches!(tool.as_str(), "AskUserQuestion" | "ExitPlanMode") && r["from_text"] != true;
+            let theirs = !matches!(tool.as_str(), "AskUserQuestion" | "ExitPlanMode") && r["from_text"] != true && r["notice"].is_null();
             // (a page's: full lets it work on any site; nobody but the user signs in)
             let page = r["page"]["kind"].as_str();
             let free = theirs && match self.permission_mode.as_str() {
@@ -2390,6 +2709,7 @@ impl Live {
         let shown = mode;
         let mode = if self.reviewer { "acceptEdits" } else { mode };
         self.permission_mode = mode.to_string();
+        self.crew.tell_all(|| crate::team::Word::Mode(mode.to_string()));
         // auto is tazuna's: claude runs as acceptEdits under it (`turn_mode`), the own loop knows it by name
         let mode = if mode == "auto" && self.provider.is_none() { "acceptEdits" } else { mode };
         // a handed-over turn keeps its own (`turn_mode`): the session's applies to the process `hand_back` starts anew
@@ -2456,10 +2776,11 @@ impl Live {
         }
         // a message it goes back before carried a picked conversation's summary: the conversation holds it no more, so the
         // hand-offs leave it out (`heard`; the edited message takes it again, `back_before`)
-        let gone = conversation && self.checkpoints[i..].iter().any(|c| c.recap.is_some());
+        let gone = if conversation { self.checkpoints[i..].iter().map(|c| usize::from(c.recap.is_some()) + usize::from(!c.chats.is_empty())).sum() } else { 0 };
         if conversation {
             self.checkpoints.truncate(i);
             self.before_here = cp.place.map_or(self.before_here, |p| p.0);
+            self.plan = Default::default();
             self.back_before(&cp);
             if let Some(j) = self.conv.iter().rposition(|c| c.0 == cp.text) {
                 self.conv.truncate(j);
@@ -2476,8 +2797,8 @@ impl Live {
         // `q`: the message in full, which the chat's exchanges go back to before (`heard`)
         let q = if conversation { json!(cp.text) } else { Value::Null };
         let mut e = json!({"type": "harness_notice", "text": format!("── rewound {what} to before: {} ──", crate::session::shown(&cp.text, 60)), "error": false, "q": q});
-        if gone {
-            e["recap_gone"] = json!(true);
+        if gone > 0 {
+            e["recap_gone"] = json!(gone);
         }
         Ok(self.record(e))
     }
@@ -2501,7 +2822,7 @@ impl Live {
         // unanswered message and names none of these, takes it after the steps of the first try
         let (before, images) = self.last_heard.clone().filter(|h| h.0 == text).map_or((None, false), |h| (h.1, h.2));
         let again = self.checkpoints.iter().all(|c| c.reopened) && self.session_id.is_some() && self.profile != Profile::Chat;
-        let cp = cp.or_else(|| (again && self.provider.is_none()).then(|| Checkpoint { uuid: String::new(), text: text.to_string(), before, carry: vec![], attach: images, epoch: self.switches, recap: None, continued: true, reopened: true, place: None }));
+        let cp = cp.or_else(|| (again && self.provider.is_none()).then(|| Checkpoint { uuid: String::new(), text: text.to_string(), before, carry: vec![], attach: images, epoch: self.switches, recap: None, chats: vec![], continued: true, reopened: true, place: None }));
         if cp.is_none() && !again {
             bail!("that message cannot be sent again from here (it was handed to the agent): send it again");
         }
@@ -2518,11 +2839,10 @@ impl Live {
         }
         let attach = cp.map_or(images, |c| c.attach);
         // its message stays in `conv`, unanswered, for this try's answer
-        self.start_run(text, attach, None)?;
+        self.start_run(text, attach, None, true)?;
         let e = self.record(json!({"type": "harness_retry"}));
-        if let Some(n) = self.recap_note() {
-            self.outbox.push(n);
-        }
+        let notes = self.recap_notes();
+        self.outbox.extend(notes);
         Ok(e)
     }
 
@@ -2577,7 +2897,7 @@ impl Live {
         let Some(id) = self.session_id.clone() else { return };
         let point = |i: usize, uuid: String, carry| {
             let h: &Heard = &heard[i];
-            Checkpoint { uuid, text: h.text.clone(), before: h.before.clone(), carry, attach: h.images, epoch: self.switches, recap: h.recap.clone(), continued: true, reopened: true,
+            Checkpoint { uuid, text: h.text.clone(), before: h.before.clone(), carry, attach: h.images, epoch: self.switches, recap: h.recap.clone(), chats: h.chats.clone(), continued: true, reopened: true,
                 place: Some((i, heard[..i].iter().filter(|x| x.text == h.text).count())) }
         };
         let mut points = vec![];
@@ -2653,6 +2973,10 @@ impl Live {
 
     /// Stops one background task (claude's `stop_task`); the run and other tasks go on.
     pub fn stop_task(&mut self, id: &str) -> Option<(f64, Value)> {
+        // (one tazuna runs: team.rs)
+        if self.crew.tell(id, crate::team::Word::Stop) {
+            return Some(self.record(json!({"type": "harness_task_stop", "task": id})));
+        }
         let stdin = self.stdin.as_mut()?;
         self.requests_sent += 1;
         // the task's id in the request's, for claude's answer (a refusal is said: `poll`)
@@ -2660,6 +2984,30 @@ impl Live {
         writeln!(stdin, "{req}").and_then(|_| stdin.flush()).ok()?;
         // the subagent says "stopped by you" once claude reports it stopped (subagents.rs)
         Some(self.record(json!({"type": "harness_task_stop", "task": id})))
+    }
+
+    /// Ends a helper that is over (team.rs), and with it what it still runs in the background, a server or a watcher: an agent
+    /// that is killed leaves that on its port with nobody who knows of it. claude says a command is stopped before it is, and
+    /// the own loop ends what it started as it ends itself, so both get a moment to end by themselves.
+    pub fn finish(&mut self) {
+        let running: Vec<String> = self.tasks.keys().cloned().collect();
+        if running.is_empty() && !self.own_engine {
+            return;
+        }
+        for id in &running {
+            self.stop_task(id);
+        }
+        let begun = Instant::now();
+        let within = |ms| begun.elapsed() < std::time::Duration::from_millis(ms);
+        while !self.tasks.is_empty() && self.child.is_some() && within(1000) {
+            self.poll();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        self.stdin = None;
+        // (shorter than the lead waits for it as it goes itself: `drop`)
+        while self.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None))) && within(1800) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     /// The user's stop (esc, ctrl-c in the terminal): `interrupt`, and the messages typed behind the run that the agent has
@@ -2714,7 +3062,10 @@ impl Live {
         self.unanswered = self.runs.front().filter(|r| r.unanswered() && !is_command(&r.prompt)).map(|r| r.prompt.clone());
         if !self.runs.is_empty() || !self.held.is_empty() {
             let logged = self.logs.len();
-            let _ = self.stop();
+            // (one stopped just before is on its way to say what it cost: a second stop would kill it first)
+            if self.interrupting.is_none() {
+                let _ = self.stop();
+            }
             self.held.clear(); // a chat's hand-off: nothing starts now
             // its result, for the cost
             let until = Instant::now() + std::time::Duration::from_millis(500);
@@ -2744,7 +3095,7 @@ impl Live {
 
     /// The front run's row in `open/` (runlog.rs `OpenRun`), once the conversation has an id to be found by.
     fn note_open(&mut self) {
-        if self.mode == "headless" {
+        if self.quiet() {
             return;
         }
         let line = self.runs.front().filter(|r| !is_command(&r.prompt) && self.session_id().is_some()).map(|r| r.cut(self.elapsed_ms(), &self.meta()));
@@ -2761,7 +3112,7 @@ impl Live {
     /// What became of this conversation in another tazuna process, looked up while nothing runs here (continuity.rs): the
     /// run log's length and the names in `open/`, and the log's new lines only where there are some.
     pub fn elsewhere(&mut self) -> Elsewhere {
-        if !self.idle() || self.fork_next || self.mode == "headless" {
+        if !self.idle() || self.fork_next || self.quiet() {
             return Elsewhere::Nothing;
         }
         let Some(id) = self.conversation_id().map(String::from) else { return Elsewhere::Nothing };
@@ -2845,12 +3196,18 @@ impl Live {
 
     fn interrupt_with(&mut self, cancel_queued: bool) -> Option<(f64, Value)> {
         let lag = self.clicked_w.take().map(|c| wall_now().saturating_sub(c));
+        // a message that waits for the plan's next window, with nothing at work, is not sent: back in the box
+        if self.runs.is_empty() && !self.verifying && self.paused.is_some() {
+            self.give_back_held();
+            return None;
+        }
         // nothing runs: nothing to stop. A stop sent then stayed marked as waiting for its answer, and the next run was
         // killed as "the model did not respond" a moment after it began (review 16: a Retry after a model change)
         if self.idle() && self.pending.is_empty() {
             return None;
         }
         self.desk.over();
+        self.crew.tell_all(|| crate::team::Word::Stop);
         // a stop also answers open questions: no
         while let Some(req) = self.pending.pop_front() {
             self.respond(&req, false, None);
@@ -2906,6 +3263,7 @@ impl Live {
         if let Some(lag) = lag {
             times["lag_ms"] = json!(lag);
         }
+        self.crew.tell_all(|| crate::team::Word::End);
         let start = Instant::now();
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
@@ -2944,23 +3302,401 @@ impl Live {
         self.page && self.alone.is_none() && self.mode != "headless" && self.profile != Profile::Chat
     }
 
+    /// Whether the agent can have recordings listened to: the user picked who does (hear.rs). Not where nobody is there, nor
+    /// in a turn a chat handed over.
+    fn hears(&self) -> bool {
+        self.alone.is_none() && self.handoff.is_none() && self.mode != "headless" && self.profile != Profile::Chat && crate::hear::chosen().is_some()
+    }
+
+    /// Whether it can have pictures looked at (see.rs): the user picked who does, and the model it runs on takes none or may not.
+    /// Every Claude sees. A chat has it too: pictures are what is asked about there.
+    fn looks(&self) -> bool {
+        self.provider.is_some() && self.alone.is_none() && self.handoff.is_none() && self.mode != "headless" && crate::see::chosen().is_some() && self.sees() != Some(true)
+    }
+
+    /// Whether its model takes pictures (None: nobody says).
+    fn sees(&self) -> Option<bool> {
+        crate::see::sees(self.provider.as_ref().map(|p| (p.0.as_str(), p.1.as_str())), &self.model)
+    }
+
+    /// Its model sent a picture back while this tazuna ran: the window says so at the next one.
+    pub fn sent_back(&self) -> bool {
+        self.provider.as_ref().is_some_and(|p| crate::see::refused(&p.0, &self.model))
+    }
+
+    /// The engine's variables for that: the tool, and that no picture is to go to the model itself.
+    fn eyes_env(&mut self, cmd: &mut Command) {
+        for k in ["TAZUNA_EYES", "TAZUNA_BLIND"] { cmd.env_remove(k); }
+        self.eyes = self.looks();
+        if self.eyes {
+            cmd.env("TAZUNA_EYES", "1");
+            if self.sees() == Some(false) { cmd.env("TAZUNA_BLIND", "1"); }
+        }
+    }
+
+    /// Whether it can have pictures, music or voices made: the user picked a model that does (make.rs). Where `hears` is, for the same reasons;
+    /// not a helper of a `/build` (team.rs), whose cards nobody would see: its lead has them made.
+    fn makes(&self) -> bool {
+        self.helper.is_none() && self.alone.is_none() && self.handoff.is_none() && self.mode != "headless" && self.profile != Profile::Chat && !crate::make::on().is_empty()
+    }
+
+    /// Where the user's own pictures go, and how what becomes of them comes back here (`Msg::Page`). A conversation without a
+    /// session gets a name of its own, as one with only a chat's answer does, so that it is listed and can be opened again.
+    fn for_making(&mut self) -> (crate::make::Place, crate::make::Say) {
+        if self.conversation_id().is_none() {
+            self.continue_from(format!("chat-index-{}", new_uuid()));
+        }
+        let place = crate::make::Place { cwd: self.cwd.clone(), base: self.places().0.to_path_buf(), chat: self.conversation_id().unwrap_or_default().into() };
+        let (tx, g) = (self.tx.clone(), self.generation);
+        (place, std::sync::Arc::new(move |v| drop(tx.send((g, Msg::Page(v))))))
+    }
+
+    /// A line in the run log for what the user did without the agent, so that this process's recording is found again: at no
+    /// cost (that has a line of its own, by who was paid).
+    fn note_own(&mut self, said: &str, t: f64) {
+        let Some(id) = self.conversation_id().map(String::from) else { return };
+        let mut meta = self.meta();
+        (meta["session_id"], meta["mode"], meta["verify"]) = (json!(id), json!("make"), json!("off"));
+        let line = Run::chat(said, t).finish(Some(&json!({"type": "result", "subtype": "success", "is_error": false, "total_cost_usd": 0.0, "duration_ms": 0})), t, &meta, &self.cwd);
+        self.append_log(&line);
+        self.in_log = true;
+        // (no agent has run on the model that was picked: without this, opened again it went on on another one)
+        crate::continuity::keep_pick(self);
+    }
+
+    /// Pictures the user asks for at the message box (make.rs `own`): the message, their card, and the work begun.
+    pub fn make_own(&mut self, cmd: &Value) -> Result<(f64, Value), String> {
+        let (place, say) = self.for_making();
+        let (made, work) = crate::make::own(cmd, place, say)?;
+        let said = cmd["said"].as_str().or(cmd["words"].as_str()).unwrap_or_default();
+        // (named, so that this part of the recording is known to be this conversation's)
+        let e = json!({"type": "harness_make", "text": said, "made": made, "tazuna_session_id": self.conversation_id()});
+        let (t, e) = self.record(e);
+        self.note_own(said, t);
+        std::thread::spawn(work);
+        Ok((t, e))
+    }
+
+    /// Another round on a card, or what the user did with it: recorded, and in the run log if this process has no line there.
+    pub fn make_again(&mut self, made: &Value, cmd: &Value) -> Result<(), String> {
+        let (place, say) = self.for_making();
+        std::thread::spawn(crate::make::again(made, cmd, place, say)?);
+        self.keep_card(made);
+        Ok(())
+    }
+
+    pub fn note_card(&mut self, made: &Value) -> (f64, Value) {
+        self.keep_card(made);
+        self.record_card(made)
+    }
+
+    fn record_card(&mut self, made: &Value) -> (f64, Value) {
+        let e = json!({"type": "harness_made", "made": made, "tazuna_session_id": self.conversation_id()});
+        self.record(e)
+    }
+
+    fn keep_card(&mut self, made: &Value) {
+        if !self.in_log {
+            let t = self.elapsed_ms();
+            self.note_own(made["title"].as_str().unwrap_or("Pictures"), t);
+        }
+    }
+
+    /// A task's event into the list the terminal shows (ctrl-b): claude's, or a helper's that tazuna runs (team.rs).
+    fn task_said(&mut self, e: &Value) {
+        let (Some("system"), Some(what), Some(id)) = (e["type"].as_str(), e["subtype"].as_str(), e["task_id"].as_str()) else { return };
+        let at = self.bg.iter().position(|t| t.id == id);
+        match (what, at.map(|i| &mut self.bg[i])) {
+            ("task_started", t) => {
+                // an agent continued with SendMessage starts again under its id: running again, not the ended
+                // row it left (a resumed implementation agent worked for minutes with no sign of it, 2026-11-10)
+                let call = e["tool_use_id"].as_str().map(|c| (c.to_string(), e["prompt"].as_str().unwrap_or_default().to_string()));
+                if let Some(t) = t {
+                    (t.status, t.started, t.ended, t.doing) = ("running".into(), Instant::now(), None, String::new());
+                    if let Some(d) = e["description"].as_str().filter(|d| !d.is_empty()) {
+                        t.description = d.to_string();
+                    }
+                    if let Some(c) = call.filter(|c| !t.calls.iter().any(|(id, _)| *id == c.0)) {
+                        t.calls.push(c);
+                    }
+                } else {
+                    self.bg.push(BgTask { id: id.to_string(), kind: e["task_type"].as_str().unwrap_or("task").to_string(),
+                        description: e["description"].as_str().unwrap_or_default().to_string(), status: "running".into(),
+                        started: Instant::now(), ended: None, output: String::new(),
+                        agent: e["subagent_type"].as_str().unwrap_or_default().to_string(), tokens: 0, tools: 0, doing: String::new(),
+                        calls: call.into_iter().collect() });
+                }
+            }
+            ("task_progress", Some(t)) => {
+                t.tokens = e["usage"]["total_tokens"].as_u64().unwrap_or(t.tokens);
+                t.tools = e["usage"]["tool_uses"].as_u64().unwrap_or(t.tools);
+                // (a helper's sums alone say no step)
+                if let Some(d) = e["description"].as_str().filter(|d| !d.is_empty()) {
+                    t.doing = d.to_string();
+                }
+            }
+            ("task_updated", Some(t)) => if let Some(st) = e["patch"]["status"].as_str() {
+                t.status = st.to_string();
+                if st != "running" {
+                    t.ended.get_or_insert_with(Instant::now);
+                }
+            },
+            ("task_notification", Some(t)) => {
+                t.status = e["status"].as_str().unwrap_or("ended").to_string();
+                t.ended.get_or_insert_with(Instant::now);
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether this conversation has the plan and helpers now (not in a turn a chat handed over, which is another agent's).
+    fn leads(&self) -> bool {
+        self.led.is_some() && self.handoff.is_none() && self.profile != Profile::Chat && self.helper.is_none()
+    }
+
+    /// The project's or the user's own command by that name ("/build"): theirs goes first.
+    pub fn has_own(&self, command: &str) -> bool {
+        crate::behave::expand(&self.cwd, self.behave_scope(), command).is_some()
+    }
+
+    /// The helpers by the settings, for the model that leads now.
+    fn made(&self) -> (crate::team::Team, Vec<String>) {
+        let lead = crate::team::Who { model: self.model.clone(), effort: self.effort.clone(), name: crate::ui::model_short(&self.model).to_string(),
+            route: self.provider.clone().map(|(u, k)| (u, k, self.price.clone().unwrap_or_default())) };
+        let (all, any) = (std::cell::OnceCell::new(), self.data_any);
+        crate::team::Team::new(&crate::team::Settings::read(), &lead, crate::team::native(self.profile, self.provider.is_none()), |model, route| {
+            let cs = all.get_or_init(|| crate::app_catalog().unwrap_or_default());
+            let c = match route {
+                None => crate::models::claude_row(cs, model),
+                Some((url, var)) => crate::app_model_choice(cs, &json!({"model": model, "url": url, "key_env": var})),
+            };
+            use crate::models::State;
+            match c {
+                Some(c) if matches!(c.state, State::Ready | State::Unchecked) || c.state == State::Untrusted && any => Ok((c.route.clone(), c.efforts.clone())),
+                Some(c) if c.state == State::Untrusted => Err("may not see your code: its provider is not on your trusted list"),
+                _ => Err("can't run now"),
+            }
+        })
+    }
+
+    fn team(&mut self) -> &crate::team::Team {
+        if self.team.is_none() {
+            self.team = Some(self.made().0);
+        }
+        self.team.as_ref().expect("set above")
+    }
+
+    /// `/build`: this conversation gets the plan and its helpers, by the settings as they are now. Its agent starts again
+    /// with them where it runs without (the conversation goes on).
+    fn lead(&mut self, what: &str) -> Result<()> {
+        if self.profile == Profile::Chat {
+            bail!("/build works on a project's files: this is a chat without any. Open the project's folder first");
+        }
+        if self.boss.is_some() {
+            bail!("/build has subagents of its own: turn /boss off first");
+        }
+        if self.handoff.is_some() {
+            bail!("wait until the run has finished (or stop it with esc), then /build");
+        }
+        if what.is_empty() && self.conv.is_empty() && self.session_id().is_none() && crate::looprun::open_items(&std::fs::read_to_string(self.cwd.join("TODO.md")).unwrap_or_default()).is_empty() {
+            bail!("What to build? /build and what you want, or a TODO.md with open items (\"- [ ] item\") in this folder");
+        }
+        let (team, missing) = self.made();
+        if self.led.is_some() && self.team.as_ref().is_none_or(|t| *t == team) {
+            self.team = Some(team);
+            return Ok(());
+        }
+        // (a message into the reply at work goes by the helpers it has)
+        if !self.idle() {
+            if self.led.is_some() { return Ok(()) }
+            bail!("wait until the run has finished (or stop it with esc), then /build");
+        }
+        let led = self.led.unwrap_or(Led { first: self.session_id.is_none(), auto: false });
+        (self.led, self.team) = (Some(led), Some(team));
+        if self.child.is_some() {
+            self.respawn(self.model.clone(), self.effort.clone());
+        }
+        let e = self.record(json!({"type": "harness_team", "on": true, "first": led.first, "auto": led.auto}));
+        self.outbox.push(e);
+        for m in missing {
+            let e = self.record(json!({"type": "harness_info", "text": format!("{m}: the lead does its part itself (/subagents, or Settings > Subagents)")}));
+            self.outbox.push(e);
+        }
+        Ok(())
+    }
+
+    /// A new conversation with helpers from its start ("Auto" in the settings), decided as its first agent starts.
+    fn lead_by_itself(&mut self) {
+        let fresh = self.led.is_none() && self.session_id.is_none() && self.continues.is_none() && self.handoff.is_none() && self.helper.is_none();
+        if !fresh || self.mode == "headless" || self.alone.is_some() || self.boss.is_some() || self.profile == Profile::Chat || cfg!(test) || !crate::team::Settings::read().auto() {
+            return;
+        }
+        self.led = Some(Led { first: true, auto: true });
+        let e = self.record(json!({"type": "harness_team", "on": true, "first": true, "auto": true}));
+        self.outbox.push(e);
+    }
+
+    /// A call of the plan or for a helper: answered here, or by the helper once it is done. None: another tool's.
+    fn team_call(&mut self, e: &Value) -> Option<Option<(f64, Value)>> {
+        let (p, now) = (&e["request"]["message"]["params"], |t: String, bad: bool| crate::browse::answer_to(e, json!({"content": [{"type": "text", "text": t}], "isError": bad})));
+        match p["name"].as_str()? {
+            crate::team::PLAN => {
+                let was = self.plan.clone();
+                let r = self.plan.call(&p["arguments"]);
+                let line = now(r.clone().unwrap_or_else(|e| e), r.is_err());
+                self.page_says(line);
+                let steps = self.plan.json();
+                Some((self.plan != was).then(|| self.record(json!({"type": "harness_plan", "steps": steps}))))
+            }
+            crate::team::HELPER => {
+                if self.interrupting.is_some() {
+                    self.page_says(now("The user stopped this.".into(), true));
+                    return Some(None);
+                }
+                let team = self.team().clone();
+                let (cwd, dirs, alone, note, mode, cap) = (self.cwd.clone(), self.add_dirs.clone(), self.alone.clone(), self.alone_note.clone(), self.mode, self.bash_cap);
+                let (user_settings, instructions, any, pauses) = (self.user_settings, self.project_instructions, self.data_any, self.plan_full);
+                let (log, spent) = (self.runs_log.clone(), self.crew.spends("helper"));
+                let step = p["arguments"]["description"].as_str().and_then(crate::team::step_of).filter(|n| (1..=self.plan.0.len()).contains(n));
+                let from = crate::team::From { team, step, mode: self.permission_mode.clone(), allowed: self.allowed.clone(), settings: Box::new(move |l: &mut Live| {
+                    (l.cwd, l.add_dirs, l.alone, l.alone_note, l.mode, l.bash_cap) = (cwd, dirs, alone, note, mode, cap);
+                    (l.user_settings, l.project_instructions, l.data_any, l.plan_full) = (user_settings, instructions, any, pauses);
+                    (l.runs_log, l.spent_file) = (log, spent);
+                }) };
+                let (tx, g, e2) = (self.tx.clone(), self.generation, e.clone());
+                let say = move |v: Value| {
+                    let v = match v.get("report") {
+                        Some(r) => crate::browse::answer_to(&e2, json!({"content": [{"type": "text", "text": r[0]}], "isError": r[1]})),
+                        None => v,
+                    };
+                    let _ = tx.send((g, Msg::Page(v)));
+                };
+                let call = p["_meta"]["claudecode/toolUseId"].as_str().unwrap_or_default();
+                if let Err(why) = crate::team::begin(&self.crew, from, call, &p["arguments"], say) {
+                    self.page_says(now(why, true));
+                    return Some(None);
+                }
+                Some(self.begun(p["arguments"]["description"].as_str().unwrap_or_default()))
+            }
+            _ => None,
+        }
+    }
+
+    /// A subagent with this title begins: the step it works on is at work, whether the lead ticks it or not.
+    fn begun(&mut self, title: &str) -> Option<(f64, Value)> {
+        let step = self.plan.0.get_mut(crate::team::step_of(title)?.checked_sub(1)?).filter(|s| s.1 == "todo")?;
+        step.1 = "doing";
+        let steps = self.plan.json();
+        Some(self.record(json!({"type": "harness_plan", "steps": steps})))
+    }
+
+    // ── what a helper's thread needs of its conversation (team.rs) ──
+
+    pub fn allow_all(&mut self, keys: std::collections::HashSet<String>) {
+        self.allowed.extend(keys);
+    }
+
+    /// The question it waits with.
+    pub fn asks_now(&self) -> Option<&Value> {
+        self.pending.front()
+    }
+
+    /// The user's answer to that question, with their choices in its input.
+    pub fn answer_with(&mut self, allow: bool, input: Value) -> Option<(f64, Value)> {
+        self.pending.front_mut()?["request"]["input"] = input;
+        self.answer(allow, false)
+    }
+
+    /// "Always", said elsewhere in this conversation: the questions it covers are answered.
+    pub fn allowed_now(&mut self, key: &str) -> Vec<(f64, Value)> {
+        self.allowed.insert(key.to_string());
+        let mut out = vec![];
+        while self.pending.front().is_some_and(|r| self.allowed.contains(&always_key(r)) && ["from_text", "outside", "handoff"].iter().all(|k| r["request"][*k] != true) && r["request"]["risky"].is_null()) {
+            out.extend(self.answer(true, false));
+        }
+        out
+    }
+
+    pub fn at_work(&self) -> bool {
+        !self.runs.is_empty()
+    }
+
+    /// Its turn is over, and all that is left is commands it started in the background.
+    pub fn only_commands(&self) -> bool {
+        self.runs.is_empty() && !self.verifying && self.held.is_empty() && self.pending.is_empty() && !self.tasks.is_empty()
+            && self.tasks.keys().all(|id| self.bg.iter().any(|t| t.id == *id && t.kind != "local_agent"))
+    }
+
+    /// Nothing of it is billed: Claude on the plan, or a provider's plan.
+    pub fn is_on_plan(&self) -> bool {
+        if self.provider.is_some() { self.on_plan() } else { self.claude_bill.0 }
+    }
+
+    /// Who is paid for it.
+    pub fn paid_to(&self) -> String {
+        self.provider.as_ref().map(|(u, k)| crate::models::provider_name(u, k)).or_else(|| self.claude_bill.1.map(String::from)).unwrap_or_else(|| "Claude".into())
+    }
+
     /// What the page has to say (`Msg::Page`). Its questions wait with the others; full answers them itself, but for a
     /// sign-in, which only the user can do.
     fn page_says(&mut self, v: Value) -> Option<(f64, Value)> {
         if let (Some(line), Some(stdin)) = (v.get("answer"), self.stdin.as_mut()) {
             let _ = writeln!(stdin, "{line}").and_then(|_| stdin.flush());
         }
+        // (what a listener cost: into the conversation's sum, as real money)
+        if let Some(p) = v.get("heard") {
+            let mut e = json!({"type": "harness_heard", "cost": p["cost"], "model": p["model"], "via": p["via"]});
+            // (what for, where that was no listening: a receipt said "for listening" of a picture made on a plan)
+            if let Some(w) = p["mode"].as_str().filter(|w| *w != "hear") { e["what"] = json!(w); }
+            // (the user's own pictures: in the conversation's sum, not in what a reply cost)
+            if p["own"] == true {
+                e["own"] = json!(true);
+            }
+            return Some(self.record(e));
+        }
+        if let Some(m) = v.get("made") {
+            return Some(self.record_card(m));
+        }
+        // (a helper's: its start, steps and end, its own messages, what it cost)
+        if let Some(mut e) = v.get("task").cloned() {
+            e["tazuna_w"] = json!(wall_now());
+            self.task_said(&e);
+            return Some(self.record(e));
+        }
+        if let Some(e) = v.get("sub") {
+            return Some(self.record(e.clone()));
+        }
+        if let Some(h) = v.get("helped") {
+            self.helped += h["cost"].as_f64().unwrap_or(0.0);
+            let mut e = h.clone();
+            e["type"] = json!("harness_helped");
+            return Some(self.record(e));
+        }
         if let Some(id) = v.get("gone") {
             return self.take_back(id);
         }
+        if v["ask"]["request"]["helper"].is_string() {
+            let mut e = v["ask"].clone();
+            if self.interrupting.is_some() {
+                self.respond(&e, false, None);
+                return None;
+            }
+            e["asked"] = json!(format!("{}-{:x}", e["request_id"].as_str().unwrap_or_default(), SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
+            let tool = e["request"]["tool_name"].as_str().unwrap_or_default().to_string();
+            let scope = if e["request"]["outside"] == true { "once only: outside the project" } else if e["request"]["from_text"] == true { "once only: the model wrote this call as text" } else if e["request"]["risky"].is_null() { always_scope(&tool) } else { RISKY_ONCE };
+            let q = json!({"type": "harness_permission", "tool": tool, "input": e["request"]["input"], "scope": scope});
+            self.pending.push_back(e);
+            return Some(self.record(q));
+        }
         let mut e = v.get("ask")?.clone();
-        let full = self.permission_mode == "bypassPermissions" && e["request"]["page"]["kind"] != "login";
+        let full = self.permission_mode == "bypassPermissions" && !matches!(e["request"]["page"]["kind"].as_str(), Some("login" | "price"));
         if full || self.interrupting.is_some() {
             self.respond(&e, full && self.interrupting.is_none(), None);
             return None;
         }
         e["asked"] = json!(format!("{}-{:x}", e["request_id"].as_str().unwrap_or_default(), SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
-        let q = json!({"type": "harness_permission", "tool": crate::browse::TOOL, "input": e["request"]["input"], "scope": "this site"});
+        let price = e["request"]["page"]["kind"] == "price";
+        let q = json!({"type": "harness_permission", "tool": e["request"]["tool_name"], "input": e["request"]["input"], "scope": if price { "once only" } else { "this site" }});
         self.pending.push_back(e);
         Some(self.record(q))
     }
@@ -2975,11 +3711,22 @@ impl Live {
                     self.settled(&e);
                     out.push(self.record(e));
                 }
+                // what a helper of the agent that was left had cost (`kill`): money, whoever hears of it
+                if let Msg::Page(v) = &msg && v.get("helped").is_some() {
+                    out.extend(self.page_says(v.clone()));
+                }
+                // pictures under way outlive the process that asked for them (make.rs)
+                if let Msg::Page(v) = msg && (v.get("made").is_some() || v.get("heard").is_some()) {
+                    out.extend(self.page_says(v));
+                }
                 continue;
             }
             match msg {
                 Msg::Line(l) => {
                     let Ok(mut e) = serde_json::from_str::<Value>(&l) else { continue };
+                    if e["type"] == "rate_limit_event" && self.provider.is_none() && !cfg!(test) {
+                        pause::note(&e); // for every tazuna here
+                    }
                     if e["type"] == "system" && e["subtype"] == "init" {
                         // who pays claude's runs (models::claude_payer): its key's source, and the billing variables set in
                         // the environment it runs in (this one), written into the init by name for the session and its replays
@@ -2992,14 +3739,14 @@ impl Live {
                         self.note_open();
                         // the worktree claude keeps this session in, as its ~/.claude.json says (read only; nothing where
                         // it cannot be read): the window's "Worktree only" (session.rs)
-                        if self.provider.is_none() && self.mode != "headless"
+                        if self.provider.is_none() && !self.quiet()
                             && let Some(w) = self.session_id.as_deref().zip(claude_config()).and_then(|(id, f)| claude_worktree(&f, id))
                         {
                             e["tazuna_worktree"] = json!(w);
                         }
                         self.claude_version = e["claude_code_version"].as_str().map(String::from);
                         self.cancel_queued = e["capabilities"].as_array().is_some_and(|c| c.iter().any(|x| x == "interrupt_cancel_queued_v1"));
-                        if self.mode != "headless" {
+                        if !self.quiet() {
                             // claude's commands and skills here, for the menu of the next conversation in this folder before
                             // its first turn. Only where claude runs its own commands: the own loop's init lists /compact
                             // alone since it compacts (2026-11-27), and saving it erased the folder's claude list (2026-12-02)
@@ -3034,6 +3781,8 @@ impl Live {
                         }
                         continue;
                     }
+                    // its model sent a picture back, whatever its provider's list says: known for the next message (see.rs)
+                    if e["subtype"] == "images_dropped" && let Some((url, _)) = &self.provider { crate::see::has_refused(url, &self.model); }
                     // claude takes a question back: a hook answered it, or the call it was about is gone. It stayed open here,
                     // and the answer went to nothing
                     if e["type"] == "control_cancel_request" {
@@ -3043,15 +3792,30 @@ impl Live {
                     // a call of the browser tool, over the agent's own channel (browse.rs)
                     if e["type"] == "control_request" && e["request"]["subtype"] == "mcp_message" {
                         let (tx, g) = (self.tx.clone(), self.generation);
-                        crate::browse::message(&self.desk, &e, &self.permission_mode, &self.cwd, self.interrupting.is_some(), move |v| drop(tx.send((g, Msg::Page(v)))));
+                        if self.leads() && e["request"]["message"]["method"] == "tools/call" && let Some(ev) = self.team_call(&e) {
+                            out.extend(ev);
+                            continue;
+                        }
+                        let team = if self.leads() { let first = self.led.is_some_and(|l| l.first); self.team().tools(first) } else { vec![] };
+                        let has = crate::browse::Offers { page: self.browses(), ears: self.ears, eyes: self.eyes, makes: self.maker, base: Some(self.places().0.to_path_buf()), chat: self.conversation_id().unwrap_or_default().into(), team };
+                        crate::browse::message(&self.desk, &e, &self.permission_mode, &self.cwd, self.interrupting.is_some(), has, move |v| drop(tx.send((g, Msg::Page(v)))));
                         continue;
                     }
                     if e["subtype"] == "compact_boundary" {
                         self.desk.forget(false);
+                        // (a summary of a summary: a chat it was given goes again when it is named again)
+                        self.checkpoints.iter_mut().for_each(|c| c.chats.clear());
                     }
                     if e["type"] == "control_request" && e["request"]["subtype"] == "can_use_tool" && self.interrupting.is_some() {
                         // asked as the user's stop was on its way: the answer is no, and nobody is asked under "Stopped"
                         self.respond(&e, false, None);
+                        continue;
+                    }
+                    // Firecrawl is about to be asked for the first time: the user is told in every mode, full too. Where nobody is
+                    // there to read it, it is not asked, and nothing is kept: the next one who is there is told
+                    let notice = e["type"] == "control_request" && e["request"]["notice"].is_string();
+                    if notice && let Some(said) = crate::firecrawl::answered().or((self.alone.is_some() || self.mode == "headless").then_some(false)) {
+                        self.respond(&e, said, None);
                         continue;
                     }
                     if e["type"] == "control_request" && e["request"]["subtype"] == "can_use_tool" {
@@ -3096,7 +3860,7 @@ impl Live {
                                 e["request"]["why"] = json!(why);
                             }
                             self.respond(&e, ok, None);
-                        } else if !from_text && !outside && (handoff_free || self.handoff.is_none() && (self.allowed.contains(&always_key(&e)) || self.auto_allows(&e, risky.is_none()))) {
+                        } else if !notice && !from_text && !outside && (handoff_free || self.handoff.is_none() && (self.allowed.contains(&always_key(&e)) || self.auto_allows(&e, risky.is_none()))) {
                             self.respond(&e, true, None);
                         } else if self.mode == "headless" {
                             // nobody is there to answer: a question (AskUserQuestion, or any tool in ask mode) would wait forever
@@ -3110,7 +3874,9 @@ impl Live {
                             if let Some(why) = &risky {
                                 e["request"]["risky"] = json!(why);
                             }
-                            let scope = if from_text {
+                            let scope = if notice {
+                                "once only"
+                            } else if from_text {
                                 "once only: the model wrote this call as text"
                             } else if outside {
                                 "once only: outside the project"
@@ -3123,7 +3889,7 @@ impl Live {
                             };
                             // whose call it is, where an agent asks: the own loop says its task (engine.rs `agents`), claude its id
                             if e["request"]["agent"].is_null() && let Some(id) = e["request"]["agent_id"].as_str() {
-                                e["request"]["agent"] = json!(self.bg.iter().find(|t| t.id == id).map_or("", |t| t.description.as_str()));
+                                e["request"]["agent"] = json!(self.bg.iter().find(|t| t.id == id).map_or("", |t| crate::team::plain(&t.description)));
                             }
                             out.push(self.record(json!({"type": "harness_permission", "tool": tool, "input": e["request"]["input"], "scope": scope})));
                             e["asked"] = json!(format!("{}-{:x}", e["request_id"].as_str().unwrap_or_default(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
@@ -3135,6 +3901,14 @@ impl Live {
                         if let Some(u) = e["uuid"].as_str() {
                             self.last_assistant = Some(u.to_string()); // where a conversation rewind resumes
                         }
+                    }
+                    // claude has begun the side question that keeps the cache warm: nothing to show
+                    if e["subtype"] == "control_request_progress" && e["request_id"].as_str().is_some_and(|r| r.starts_with("warm-")) {
+                        continue;
+                    }
+                    if e["type"] == "control_response" && e["response"]["request_id"].as_str().is_some_and(|r| r.starts_with("warm-") || r.starts_with("warmed-")) {
+                        out.extend(self.warm_answer(&e["response"]));
+                        continue;
                     }
                     // answers to /rewind's file requests
                     if e["type"] == "control_response" {
@@ -3184,7 +3958,8 @@ impl Live {
                         }
                         if rid.starts_with("rewind-") {
                             let ok = e["response"]["subtype"] == "success" && r["canRewind"] == true;
-                            let text = if ok { "files restored".to_string() } else { format!("file rewind failed: {}", r["error"].as_str().or(e["response"]["error"].as_str()).unwrap_or("unknown")) };
+                            // (claude keeps what its own agents changed: a helper tazuna runs has none of its checkpoints)
+                            let text = if ok && self.crew.has_worked() { "files restored, except what subagents on other models changed: claude has no copies of those".to_string() } else if ok { "files restored".to_string() } else { format!("file rewind failed: {}", r["error"].as_str().or(e["response"]["error"].as_str()).unwrap_or("unknown")) };
                             out.push(self.record(json!({"type": "harness_info", "text": text})));
                             self.resume_before();
                             continue;
@@ -3207,39 +3982,6 @@ impl Live {
                         (Some("system"), Some("task_started"), Some(id)) => {
                             let owner = e["parent_task_id"].as_str().filter(|_| e["owned_by_subagent"] == true).map(String::from);
                             self.tasks.insert(id.to_string(), owner);
-                            // an agent continued with SendMessage starts again under its id: running again, not the ended
-                            // row it left (a resumed implementation agent worked for minutes with no sign of it, 2026-11-10)
-                            let call = e["tool_use_id"].as_str().map(|c| (c.to_string(), e["prompt"].as_str().unwrap_or_default().to_string()));
-                            if let Some(t) = self.bg.iter_mut().find(|t| t.id == id) {
-                                (t.status, t.started, t.ended, t.doing) = ("running".into(), Instant::now(), None, String::new());
-                                if let Some(d) = e["description"].as_str().filter(|d| !d.is_empty()) {
-                                    t.description = d.to_string();
-                                }
-                                if let Some(c) = call.filter(|c| !t.calls.iter().any(|(id, _)| *id == c.0)) {
-                                    t.calls.push(c);
-                                }
-                            } else {
-                                self.bg.push(BgTask { id: id.to_string(), kind: e["task_type"].as_str().unwrap_or("task").to_string(),
-                                    description: e["description"].as_str().unwrap_or_default().to_string(), status: "running".into(),
-                                    started: Instant::now(), ended: None, output: String::new(),
-                                    agent: e["subagent_type"].as_str().unwrap_or_default().to_string(), tokens: 0, tools: 0, doing: String::new(),
-                                    calls: call.into_iter().collect() });
-                            }
-                        }
-                        (Some("system"), Some("task_progress"), Some(id)) => {
-                            if let Some(t) = self.bg.iter_mut().find(|t| t.id == id) {
-                                t.tokens = e["usage"]["total_tokens"].as_u64().unwrap_or(t.tokens);
-                                t.tools = e["usage"]["tool_uses"].as_u64().unwrap_or(t.tools);
-                                t.doing = e["description"].as_str().unwrap_or_default().to_string();
-                            }
-                        }
-                        (Some("system"), Some("task_updated"), Some(id)) => {
-                            if let (Some(t), Some(st)) = (self.bg.iter_mut().find(|t| t.id == id), e["patch"]["status"].as_str()) {
-                                t.status = st.to_string();
-                                if st != "running" {
-                                    t.ended.get_or_insert_with(Instant::now);
-                                }
-                            }
                         }
                         (Some("system"), Some("task_notification"), Some(id)) => {
                             let before = self.tasks.len();
@@ -3247,12 +3989,13 @@ impl Live {
                             if self.tasks.len() < before && self.tasks.is_empty() {
                                 self.tasks_done = Some(Instant::now());
                             }
-                            if let Some(t) = self.bg.iter_mut().find(|t| t.id == id) {
-                                t.status = e["status"].as_str().unwrap_or("ended").to_string();
-                                t.ended.get_or_insert_with(Instant::now);
-                            }
                         }
                         _ => {}
+                    }
+                    self.task_said(&e);
+                    // (a subagent claude starts itself: its step is at work)
+                    if e["subtype"] == "task_started" && self.leads() && let Some(p) = e["description"].as_str().and_then(|d| self.begun(d)) {
+                        out.push(p);
                     }
                     // what SubRouter booked for a run that ended seconds ago: no part of what runs now
                     if e["subtype"] == "cost_settled" {
@@ -3308,6 +4051,9 @@ impl Live {
                             run.add_cost(if total >= self.proc_cost { total - self.proc_cost } else { total });
                         }
                         self.proc_cost = total;
+                        if std::mem::take(&mut self.counts_anew) {
+                            e["tazuna_anew"] = json!(true);
+                        }
                         if let Some(id) = e["tazuna_settling"].as_str() {
                             self.settling.push((id.into(), None, Some(self.generation)));
                         }
@@ -3342,13 +4088,18 @@ impl Live {
                 Msg::Reviewed(r) => out.extend(self.after_review(r)),
                 Msg::Page(v) => out.extend(self.page_says(v)),
                 Msg::Exited(stderr) => {
-                    // the process and its commands are gone
+                    // the process and its commands are gone; its helpers have nobody to report to
+                    self.crew.tell_all(|| crate::team::Word::End);
                     self.tasks.clear();
                     for t in self.bg.iter_mut().filter(|t| t.ended.is_none()) {
                         (t.status, t.ended) = ("lost".into(), Some(Instant::now())); // the process that ran it is gone
                     }
                     let code = self.child.take().and_then(|mut c| c.wait().ok()).and_then(|st| st.code());
                     self.stdin = None;
+                    if code != Some(0) && self.provider.is_some() {
+                        // the own loop was killed, by the system for its memory or by hand: the command it was running goes on
+                        std::thread::spawn(crate::mcp::reap_left);
+                    }
                     if code != Some(0) {
                         self.give_back_held(); // the next one would meet what ended this process
                     }
@@ -3372,6 +4123,7 @@ impl Live {
                 }
             }
         }
+        self.warm_late();
         if self.interrupting.is_some_and(|t| t.elapsed().as_secs() >= 3) {
             // the restart drops claude's queue: what waited in it comes back to the box first (design review 13)
             for text in self.drop_queued() {
@@ -3382,11 +4134,160 @@ impl Live {
             out.push(self.kill(&format!("stopped ({who} did not respond, process restarted)")));
             out.append(&mut self.outbox);
         }
-        // a hand-off that waited for the agent's background commands to end (`send_held`)
+        // a hand-off that waited for the agent's background commands to end, a message for the plan's next window (`send_held`)
+        out.extend(self.watch_pause());
         if self.runs.is_empty() && !self.verifying && !self.held.is_empty() {
             out.extend(self.send_held());
         }
         out
+    }
+
+    /// Whether this conversation pauses when the plan is full: claude's own, on the plan. An automation waits for the window
+    /// before it starts (automations.rs), and its runs have a time limit.
+    fn pauses(&self) -> bool {
+        self.provider.is_none() && !self.own_engine && self.alone.is_none()
+    }
+
+    /// The full window this conversation waits for (pause.rs), unless the user said to go on.
+    fn hold(&self) -> Option<pause::Full> {
+        self.pauses().then(|| (self.plan_full)()).flatten().filter(|f| f.until > self.go_on_until)
+    }
+
+    /// Whether what is sent now waits for the plan's next window: no general question goes to a chat meanwhile, which is
+    /// Claude on the same plan.
+    pub fn waits_for_plan(&self) -> bool {
+        self.hold().is_some()
+    }
+
+    /// The hook that holds a run between two steps, with the folder it looks in.
+    fn pause_hook(&mut self) -> Result<Option<Value>> {
+        let dir = match &self.pause_dir {
+            Some(d) => d.clone(),
+            None => {
+                let d = std::env::temp_dir().join(format!("tazuna-pause-{}-{}", std::process::id(), new_uuid()));
+                crate::platform::private_dir(&d, false)?;
+                if self.go_on_until > 0 {
+                    pause::go_on(&d, self.go_on_until)?;
+                }
+                self.pause_dir.insert(d).clone()
+            }
+        };
+        Ok(pause::settings(&std::env::current_exe().context("locating the tazuna binary")?, &dir))
+    }
+
+    /// The pause as it begins and ends, for the screen and the recording: a step held by the hook, or a message that waits
+    /// here. Looked at twice a second.
+    fn watch_pause(&mut self) -> Option<(f64, Value)> {
+        if self.pause_looked.is_some_and(|t| t.elapsed().as_millis() < 500) {
+            return None;
+        }
+        self.pause_looked = Some(Instant::now());
+        let now = self.hold().filter(|_| match self.runs.is_empty() {
+            true => !self.held.is_empty() && !self.verifying,
+            false => self.pause_dir.as_deref().is_some_and(pause::waits),
+        });
+        if now == self.paused {
+            return None;
+        }
+        self.paused = now;
+        let e = match &self.paused {
+            Some(f) => json!({"type": "harness_paused", "window": f.window, "until": f.until}),
+            None => json!({"type": "harness_resumed"}),
+        };
+        Some(self.record(e))
+    }
+
+    /// The user goes on in this conversation although the plan is nearly used up: up to the end of the window it waits for.
+    pub fn go_on(&mut self) -> Result<()> {
+        let Some(f) = self.hold() else { return Ok(()) };
+        if let Some(d) = &self.pause_dir {
+            pause::go_on(d, f.until)?;
+        }
+        self.go_on_until = f.until;
+        self.pause_looked = None;
+        self.crew.tell_all(|| crate::team::Word::GoOn);
+        Ok(())
+    }
+
+    /// Keeps the cache of a conversation at rest for another hour, where the session says it is time (session.rs `warm_due`;
+    /// `store`: what storing it all again would cost; `wanted`: the setting). A side question (claude's /btw) on the running
+    /// process: its request begins with the conversation as it is cached, so it reads the cache and thereby renews it; it has
+    /// no tools, and neither the conversation nor its transcript has it (tried on 2.1.357, 2026-12-29).
+    pub fn keep_warm(&mut self, store: Option<f64>, wanted: impl FnOnce() -> bool) {
+        // (not `idle`: a server left running in the background is no reason to let the cache go)
+        let at_rest = self.runs.is_empty() && !self.verifying && self.held.is_empty() && self.pending.is_empty() && self.handoff.is_none();
+        if self.warming.is_some() || self.warm_off || !at_rest || self.provider.is_some() || self.own_engine || self.quiet() || self.alone.is_some()
+            || self.warm_looked.is_some_and(|t| t.elapsed().as_secs() < 20)
+        {
+            return;
+        }
+        self.warm_looked = Some(Instant::now());
+        // nor where someone's hook would tell of a subagent that ended, with nobody at work
+        if !wanted() || hears_subagents(&self.claude_settings()) {
+            return;
+        }
+        self.ask_warm("warm", json!({"subtype": "side_question", "question": "Reply only: ok"}), store);
+    }
+
+    /// One of `keep_warm`'s two requests to claude over its control channel; `warming` until it is answered.
+    fn ask_warm(&mut self, tag: &str, request: Value, store: Option<f64>) {
+        self.requests_sent += 1;
+        let id = format!("{tag}-{}", self.requests_sent);
+        let req = json!({"type": "control_request", "request_id": id, "request": request});
+        let went = self.stdin.as_mut().is_some_and(|i| writeln!(i, "{req}").and_then(|()| i.flush()).is_ok());
+        self.warming = went.then(|| (id, wall_now(), store));
+    }
+
+    /// No answer within a minute (offline, a Mac that fell asleep on it): the request is taken back. claude would go on
+    /// trying, and once the cache is gone that stores all of it again with nobody there. By the wall clock: right as the Mac
+    /// wakes. While there is time left it is asked anew.
+    fn warm_late(&mut self) {
+        if let Some((id, ..)) = self.warming.take_if(|w| wall_now().saturating_sub(w.1) > 60_000) && let Some(i) = self.stdin.as_mut() {
+            let _ = writeln!(i, "{}", json!({"type": "control_cancel_request", "request_id": id})).and_then(|()| i.flush());
+        }
+    }
+
+    /// The settings files claude reads here (`setting_sources`).
+    fn claude_settings(&self) -> Vec<PathBuf> {
+        let from = self.setting_sources();
+        let user = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).or_else(|| crate::platform::home().map(|h| h.join(".claude")));
+        let user = user.filter(|_| from.contains("user")).map(|d| d.join("settings.json"));
+        let here = from.contains("project").then(|| ["settings.json", "settings.local.json"].map(|f| self.cwd.join(".claude").join(f)));
+        user.into_iter().chain(here.into_iter().flatten()).collect()
+    }
+
+    /// claude's answers to `keep_warm`: to the side question, then to what the process has cost by now, which says whether
+    /// the cache was read. One that was gone was stored again at some forty times the price: never twice.
+    fn warm_answer(&mut self, answer: &Value) -> Option<(f64, Value)> {
+        let r = &answer["response"];
+        // (none, or another one: it was taken back)
+        let (id, _, store) = self.warming.take_if(|w| answer["request_id"] == w.0.as_str())?;
+        if id.starts_with("warm-") {
+            // (`synthetic`: claude's own words in place of an answer, such as a limit that is reached)
+            if answer["subtype"] == "success" && r["synthetic"] != true {
+                self.ask_warm("warmed", json!({"subtype": "get_session_cost"}), store);
+                return None;
+            }
+            // (it counts as one of a pause's two: session.rs)
+            let why = answer["error"].as_str().or(r["response"].as_str()).unwrap_or("claude did not answer");
+            return Some(self.record(json!({"type": "harness_warm", "kept": false, "why": why})));
+        }
+        // a message sent meanwhile: what it costs is in the total too, and its own call renews the cache
+        if !self.runs.is_empty() {
+            return Some(self.record(json!({"type": "harness_warm", "kept": true})));
+        }
+        let usd = r["text"].as_str().and_then(cost_said).map(|c| (c - self.proc_cost).max(0.0));
+        // (claude gives the total in cents once it is over half a dollar: a cent off is no miss)
+        let read = usd.is_some_and(|u| store.is_none_or(|s| u < s / 4.0 + 0.01));
+        self.warm_off = !read; // (no amount to go by: not again either)
+        if let Some(u) = usd {
+            // on the run whose cache it keeps: no run of its own in the lists, and the next one does not count it
+            self.proc_cost += u;
+            if let Some(id) = self.last_run.clone() {
+                self.book(&id, u);
+            }
+        }
+        Some(self.record(json!({"type": "harness_warm", "kept": read || usd.is_none(), "usd": usd, "store_usd": store})))
     }
 
     /// claude says the front run is done: verify it, or end it.
@@ -3501,12 +4402,18 @@ impl Live {
                 }
             };
         }
-        let tests = verify::command(&self.verify, &self.cwd, &changed);
+        let mode = self.own_checks();
+        let Some(run) = self.runs.front_mut() else { return vec![] };
+        let tests = verify::command(&mode, &self.cwd, &changed);
         // the baseline stays with the run, so fix rounds compare against the state before the run too. Waited for on
         // verification's thread: here it froze the screen until the type check ended, after every reply (2026-11-11)
-        let types = verify::typecheck_command(&self.verify, &self.cwd).filter(|_| verify::touches_types(&changed)).zip(run.types_before.clone());
+        let types = verify::typecheck_command(&mode, &self.cwd).filter(|_| verify::touches_typecheck(&self.cwd, &changed)).zip(run.types_before.clone());
         if tests.is_none() && types.is_none() {
-            return self.finish_front();
+            // (what was not there at the start: said once)
+            let held = if self.checks_held.is_none() && !matches!(self.verify, verify::Mode::Off) && matches!(mode, verify::Mode::Off) { verify::would(&self.verify, &self.cwd, Some(&changed)) } else { None };
+            let mut out: Vec<(f64, Value)> = held.map(|w| { let e = held_line(&w, self.window); self.checks_held = Some(w); self.record(e) }).into_iter().collect();
+            out.extend(self.finish_front());
+            return out;
         }
         self.verifying = true;
         self.checks.may_run();
@@ -3550,6 +4457,12 @@ impl Live {
             }
         }
         out
+    }
+
+    /// The checks as they may run here: not the project's own by themselves in a folder nobody has allowed that in. In full
+    /// access every command runs unasked, and a command the user gave is theirs.
+    fn own_checks(&self) -> verify::Mode {
+        if matches!(self.verify, verify::Mode::Auto) && !self.checks_ok && self.permission_mode != "bypassPermissions" { verify::Mode::Off } else { self.verify.clone() }
     }
 
     /// Where a check that starts now is noted: a headless run's are not for anyone to stop.
@@ -3669,7 +4582,7 @@ impl Live {
     #[inline(never)]
     fn send_held(&mut self) -> Vec<(f64, Value)> {
         let mut out: Vec<(f64, Value)> = (self.runs.is_empty() && !self.verifying).then(|| self.hand_back()).flatten().into_iter().collect();
-        while self.runs.is_empty() && !self.verifying {
+        while self.runs.is_empty() && !self.verifying && self.hold().is_none() {
             // a hand-off replaces the agent's process: not while its background commands run or may still wake it (`poll`
             // comes back for it)
             let busy = !self.tasks.is_empty() || self.tasks_done.is_some_and(|t| t.elapsed().as_secs() < 5);
@@ -3682,12 +4595,12 @@ impl Live {
                 // the chat's question under its line; its process gives way to the agent's
                 Some((sent, line)) => self.start_handoff(&text, &sent).map(|()| json!({"type": "harness_handoff", "text": line, "q": text})),
                 // its message was shown when it was sent; its work begins now
-                None => self.start_run(&text, attach, None).map(|()| json!({"type": "harness_held_start", "text": &text})),
+                None => self.start_run(&text, attach, None, attach).map(|()| json!({"type": "harness_held_start", "text": &text})),
             };
             match started {
                 Ok(e) => {
                     out.push(self.record(e));
-                    out.extend(self.recap_note());
+                    out.extend(self.recap_notes());
                 }
                 Err(e) => {
                     out.extend(self.hand_back());
@@ -3707,7 +4620,7 @@ impl Live {
         self.handoff = Some((self.profile, self.session_id.take(), self.last_assistant.take()));
         self.profile = Profile::Lean;
         self.respawn(self.model.clone(), self.effort.clone());
-        self.start_run(text, false, Some(sent))
+        self.start_run(text, false, Some(sent), false)
     }
 
     /// The process is gone: runs without a result end here (stopped if the user asked, otherwise crashed).
@@ -3734,9 +4647,18 @@ impl Live {
     }
 
     fn meta(&self) -> Value {
+        let mut m = self.meta_all();
+        // a helper's runs count where they were paid, and stand in no list: its session is not one to open
+        if let Some(h) = &self.helper {
+            (m["helper"], m["helper_session"], m["session_id"]) = (json!(h), m["session_id"].take(), Value::Null);
+        }
+        m
+    }
+
+    fn meta_all(&self) -> Value {
         json!({
             "model": self.model, "effort": self.effort, "profile": "cc-mid", "version": env!("CARGO_PKG_VERSION"), "mode": self.mode,
-            "verify": match &self.verify { verify::Mode::Auto => "auto", verify::Mode::Command(_) => "command", verify::Mode::Off => "off" },
+            "verify": match &self.verify { verify::Mode::Auto if self.checks_held.is_some() => "held", verify::Mode::Auto => "auto", verify::Mode::Command(_) => "command", verify::Mode::Off => "off" },
             "bash_cap": self.bash_cap, "diagnostics": self.diagnostics, "repo_map": self.repo_map, "explorer": self.explorer, "tester": self.tester, "cache_ttl": self.ttl(), "self_review": self.self_review, "repo_tools": if self.repo_tools_core { "core" } else { "all" }, "rtk": self.rtk, "batch_calls": self.batch_calls, "test_scope": self.test_scope, "lessons": self.lessons, "history": self.history, "boss_effort": self.boss_effort, "boss_pick": self.boss_pick, "boss_escalate": self.boss_escalate, "review_model": self.review_model.as_ref().map(|(m, e)| format!("{m} {e}")),
             "profile": self.profile.name(), "setting_sources": self.setting_sources(),
             "project_instructions": {"bytes": self.instructions_used.0, "files": self.instructions_used.1},
@@ -3765,18 +4687,21 @@ impl Live {
         let add = e["add"].as_f64().unwrap_or(0.0);
         match self.settling.remove(i).1 {
             None => if let Some(run) = self.runs.front_mut() { run.add_late(add) },
-            Some(id) => {
-                for l in self.logs.iter_mut().chain(&mut self.last_log).filter(|l| l["id"] == id.as_str()) {
-                    runlog::add_to(l, add);
-                }
-                runlog::amend(&self.runs_log, &id, add);
-            }
+            Some(id) => self.book(&id, add),
         }
         // `--run` prints its last result
         if let Some(r) = self.last_result.as_mut().filter(|r| r["tazuna_settling"] == e["of"]) {
             r["tazuna_basis"] = e["tazuna_basis"].clone();
             r.as_object_mut().map(|r| r.remove("tazuna_settling"));
         }
+    }
+
+    /// More was spent on run `id`, which has ended: in its line of the log.
+    fn book(&mut self, id: &str, add: f64) {
+        for l in self.logs.iter_mut().chain(&mut self.last_log).filter(|l| l["id"] == id) {
+            runlog::add_to(l, add);
+        }
+        runlog::amend(&self.runs_log, id, add);
     }
 
     /// A run's cost is still on its way.
@@ -3797,14 +4722,19 @@ impl Live {
         self.last_log = Some(line.clone());
         self.logs.push(line.clone());
         self.append_log(&line);
+        // in the log now, where the others of its /build read it (a headless task has no log for its cap: it stays there)
+        if let Some(f) = self.spent_file.as_ref().filter(|_| self.mode != "headless") {
+            let _ = std::fs::remove_file(f);
+        }
     }
 
-    fn append_log(&self, line: &Value) {
+    fn append_log(&mut self, line: &Value) {
+        self.in_log |= line["meta"]["session_id"].is_string();
         // one write per line: parallel tazuna runs append to the same log without interleaving. Room at the end of one whose
-        // cost comes later (runlog.rs `amend`)
-        let room = if self.settling.iter().any(|s| s.1.as_deref() == line["id"].as_str()) { runlog::ROOM } else { "" };
-        let appended = std::fs::OpenOptions::new().create(true).append(true).open(&self.runs_log).and_then(|mut f| f.write_all(format!("{line}{room}\n").as_bytes()));
-        if let Err(e) = appended {
+        // cost comes later, or grows as its cache is kept warm (runlog.rs `amend`)
+        let grows = self.provider.is_none() && !self.quiet();
+        let room = if grows || self.settling.iter().any(|s| s.1.as_deref() == line["id"].as_str()) { runlog::ROOM } else { "" };
+        if let Err(e) = runlog::append(&self.runs_log, &format!("{line}{room}")) {
             eprintln!("run log: {e}");
         } else if let Some(base) = self.runs_log.parent() {
             crate::sync::ran(base);
@@ -3864,14 +4794,29 @@ impl Live {
         std::borrow::Cow::Owned(Value::Object(o.map(|(k, v)| (k.clone(), v.clone())).collect()))
     }
 
+    /// A line of the recording on the disk. One that could not be written whole (a full disk) is ended before the next one, or
+    /// that would be lost with it, and the user hears of the first.
+    fn keep(&mut self, line: &[u8], t: f64) {
+        let ended = if self.rec_cut == Some(true) { self.rec.write_all(b"\n") } else { Ok(()) };
+        match ended.and_then(|()| self.rec.write_all(line)) {
+            Ok(()) => self.rec_cut = self.rec_cut.map(|_| false),
+            Err(e) => {
+                if self.rec_cut.is_none() {
+                    self.outbox.push((t, json!({"type": "harness_notice", "text": format!("this conversation cannot be saved right now ({e}): what is said meanwhile will be missing when you open it again"), "error": true})));
+                }
+                self.rec_cut = Some(true);
+            }
+        }
+    }
+
     fn record(&mut self, e: Value) -> (f64, Value) {
         self.heard(&e);
         let t = self.elapsed_ms();
         // a call's start and a reply's end carry the wall clock too (`w`, Unix ms): `t` is an Instant's, which stands still
         // while the Mac sleeps, so the file's stamp plus `t` lagged by every sleep since the process began (3 to 35 hours in
         // real recordings), and a reopened conversation read its warm cache as cold (main.rs last_call_in) and dated its
-        // replies hours early (main.rs read_back)
-        let w = (e["type"] == "result" || (e["type"] == "stream_event" && e["event"]["type"] == "message_start"))
+        // replies hours early (main.rs read_back). So does a cache kept warm, which is a call too (`keep_warm`)
+        let w = (e["type"] == "result" || e["type"] == "harness_warm" || (e["type"] == "stream_event" && e["event"]["type"] == "message_start"))
             .then(|| SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64));
         // one write a line: `writeln!` with a Value wrote each of its pieces on its own, a syscall each, for every token
         // streamed (7% of the UI's busy time while a reply streamed, 0.4.10's profile)
@@ -3882,7 +4827,7 @@ impl Live {
         bytes.extend(b",\"e\":");
         let _ = serde_json::to_writer(&mut bytes, &Self::recorded(&e));
         bytes.extend(b"}\n");
-        let _ = self.rec.write_all(&bytes);
+        self.keep(&bytes, t);
         (t, e)
     }
 
@@ -3939,6 +4884,11 @@ impl Live {
 
     fn spawn(&mut self) -> Result<()> {
         self.desk.forget(self.session_id.is_none());
+        self.lead_by_itself();
+        let led = self.led.filter(|_| self.leads());
+        if led.is_some() {
+            self.team();
+        }
         if let Some((url, key_env)) = self.provider.clone() {
             // the engine asks before commands (ask, edits, plan) and edits (ask); plan refuses edits
             // the own loop: lean prompt and tools, the repo's instructions in the prompt
@@ -3959,6 +4909,7 @@ impl Live {
                 if !crate::model_servers::is_key(&key_env) && std::env::var_os(&key_env).is_none() && let Some(k) = crate::models::key(&key_env) {
                     cmd.env(&key_env, k);
                 }
+                self.eyes_env(&mut cmd);
                 // no TAZUNA_HEADLESS: its nudge after a turn without a change made the own loop write general-set
                 // answers into files
                 self.own_resume(&mut cmd);
@@ -3983,7 +4934,7 @@ impl Live {
             // experiment (TAZUNA_OWN_TEST_SCOPE): the Claude path's test rule. DeepSeek spent about half of each k6 and hugo
             // run in `go test`, whole packages and `./...` included (650 s once), tests tazuna's verify runs anyway after
             // "run the wider suite once at the end"-style habits (2026-11-10)
-            if std::env::var_os("TAZUNA_OWN_TEST_SCOPE").is_some() && self.test_scope && verify::covers(&self.verify, &self.cwd) {
+            if std::env::var_os("TAZUNA_OWN_TEST_SCOPE").is_some() && self.test_scope && verify::covers(&self.own_checks(), &self.cwd) {
                 prompt.push_str("\n- ");
                 prompt.push_str(TEST_SCOPE_RULE);
             }
@@ -4019,10 +4970,25 @@ impl Live {
             if self.handoff.is_none() {
                 prompt.push_str(&crate::behave::skills_prompt(&crate::behave::skills(&self.cwd, self.behave_scope())));
             }
+            if let Some(t) = self.team.as_ref().filter(|_| led.is_some_and(|l| l.auto)) {
+                prompt.push_str(&format!("\n\n{}", t.rule()));
+            }
             if std::env::var_os("TAZUNA_NO_IDENTITY").is_none() {
                 prompt = identity(&self.model, &url) + &prompt;
             }
             let mut cmd = Command::new(std::env::current_exe().context("locating the tazuna binary")?);
+            cmd.env_remove("TAZUNA_TEAM");
+            if let Some(t) = self.team.as_ref().filter(|_| led.is_some()) {
+                cmd.env("TAZUNA_TEAM", json!(t.tools(false)).to_string());
+            }
+            // one cap for the lead and its helpers (engine.rs `Others`)
+            cmd.env_remove("TAZUNA_SPENT");
+            if self.leads() && self.spent_file.is_none() {
+                self.spent_file = self.crew.spends("lead");
+            }
+            if let Some(f) = &self.spent_file {
+                cmd.env("TAZUNA_SPENT", f);
+            }
             cmd.args(["engine", "--url", &url, "--key-env", &key_env, "--model", &self.model, "--effort", &self.effort, "--permission-mode", self.turn_mode().0])
                 .env("TAZUNA_SYSTEM_PROMPT", &prompt)
                 .env("LEAN_BASH_CAP", self.bash_cap.to_string());
@@ -4039,6 +5005,10 @@ impl Live {
             if self.connectors {
                 cmd.env("TAZUNA_MCP", "1");
             }
+            cmd.env_remove("TAZUNA_MCP_EXTRA");
+            if let Some(p) = &self.extra_mcp {
+                cmd.env("TAZUNA_MCP_EXTRA", p);
+            }
             // the `earlier` tool (recall.rs, recap.rs), for this conversation only: never one inherited
             for k in EARLIER_VARS {
                 cmd.env_remove(k);
@@ -4048,6 +5018,21 @@ impl Live {
             cmd.env_remove("TAZUNA_PAGE");
             if self.browses() {
                 cmd.env("TAZUNA_PAGE", "1");
+            }
+            // who listens to recordings (hear.rs)
+            cmd.env_remove("TAZUNA_EARS");
+            self.ears = self.hears();
+            if self.ears {
+                cmd.env("TAZUNA_EARS", "1");
+            }
+            // who looks at pictures (see.rs)
+            self.eyes_env(&mut cmd);
+            // and who makes pictures (make.rs)
+            cmd.env_remove("TAZUNA_MAKER");
+            self.maker = self.makes();
+            self.kinds = if self.maker { crate::make::on() } else { vec![] };
+            if self.maker {
+                cmd.env("TAZUNA_MAKER", "1");
             }
             // an automation's run: every call comes here
             cmd.env_remove("TAZUNA_ALONE");
@@ -4072,7 +5057,9 @@ impl Live {
                 }
             }
             if self.mode == "headless" {
-                cmd.env("TAZUNA_HEADLESS", "1"); // a task, not a conversation: stopping without a change gets a nudge
+                if self.helper.is_none() {
+                    cmd.env("TAZUNA_HEADLESS", "1"); // a task, not a conversation: stopping without a change gets a nudge
+                }
             } else {
                 cmd.env("TAZUNA_CAP_LOG", &self.runs_log); // each message's cap: what is left of the user's (engine.rs `task_cap`)
             }
@@ -4113,7 +5100,14 @@ impl Live {
         let its = format!("mcp__{}__earlier", if alone { HISTORY } else { "lean" });
         // nor the page's: it asks about the sites and presses there itself (browse.rs)
         let page = if self.browses() { crate::browse::TOOL } else { "" };
-        let allowed = [self.turn_mode().1, if earlier.is_empty() { "" } else { &its }, page].into_iter().filter(|a| !a.is_empty()).collect::<Vec<_>>().join(",");
+        self.ears = self.hears();
+        self.eyes = false; // (Claude sees)
+        let ears = if self.ears { crate::hear::TOOL } else { "" };
+        // (nor making a picture: what it may cost is asked about by itself, make.rs)
+        self.maker = self.makes();
+        self.kinds = if self.maker { crate::make::on() } else { vec![] };
+        let maker = if self.maker { crate::make::TOOL } else { "" };
+        let allowed = [self.turn_mode().1, if earlier.is_empty() { "" } else { &its }, page, ears, maker, if led.is_some() { crate::team::TOOLS } else { "" }].into_iter().filter(|a| !a.is_empty()).collect::<Vec<_>>().join(",");
         if !allowed.is_empty() {
             cmd.args(["--allowedTools", &allowed]);
         }
@@ -4126,8 +5120,12 @@ impl Live {
         }
         // benchmarks (TAZUNA_NO_WEB): Claude's web search runs on Anthropic's servers, past any local network jail; OMP
         // found a held-out task's fix PR with it (2026-11-14)
-        if std::env::var_os("TAZUNA_NO_WEB").is_some() {
-            cmd.args(["--disallowedTools", "WebSearch,WebFetch"]);
+        let no_web = std::env::var_os("TAZUNA_NO_WEB").is_some().then_some("WebSearch,WebFetch");
+        // a helper hands nothing on, asks the user nothing itself and stays in its folder, as claude's own subagents
+        let alone_here = self.helper.is_some().then_some("Agent,Task,AskUserQuestion,EnterPlanMode,EnterWorktree,ScheduleWakeup,CronCreate");
+        let without: Vec<&str> = no_web.into_iter().chain(alone_here).collect();
+        if !without.is_empty() {
+            cmd.args(["--disallowedTools", &without.join(",")]);
         }
         // `--connectors` lets them in (2026-11-06): Claude Code now defers MCP tools (names only until one is used), and
         // the user's set (Jira, Slack, Claude Docs, 8 waiting for a login) measured 22.3k tokens a call against 18.3k
@@ -4157,10 +5155,16 @@ impl Live {
                     cmd.arg("--mcp-config").arg(server.to_string());
                 }
                 let strict = std::env::var_os("TAZUNA_EXPLORER_STRICT").is_some();
+                // a conversation with helpers (team.rs): its reader is the explorer, on the model the settings give it
+                let own = led.and(self.team.as_ref()).map(|t| t.agents());
+                let explorer = match &own {
+                    Some(own) => own.get("explorer").and_then(|a| a["model"].as_str()).map(String::from),
+                    None => self.explorer.clone(),
+                };
                 let explore_rule = self.explorer_provider.as_ref().map(|_| EXPLORE_TOOL_RULE)
-                    .or(self.explorer.as_ref().map(|_| if strict { EXPLORER_STRICT_RULE } else { EXPLORER_RULE }));
+                    .or(explorer.as_ref().map(|_| if strict { EXPLORER_STRICT_RULE } else { EXPLORER_RULE }));
                 // only where verify can test the repo: the rule tells claude that tazuna runs the tests at the end
-                let scoped = self.test_scope && verify::covers(&self.verify, &self.cwd);
+                let scoped = self.test_scope && verify::covers(&self.own_checks(), &self.cwd);
                 let pick = if boss && self.boss_pick {
                     Some(boss_pick_rule(self.boss.as_deref().unwrap_or("haiku"), BOSS_STRONG))
                 } else {
@@ -4184,7 +5188,8 @@ impl Live {
                 let quick = (!scoped && std::env::var_os("TAZUNA_QUICK_BUILD").is_some()).then_some(QUICK_BUILD_RULE);
                 // live only (a bench task stays in its repository), where claude has its worktree tools
                 let worktree = (self.mode != "headless" && !boss && !self.repo_tools_core).then_some(WORKTREE_RULE);
-                let append: Vec<&str> = [direct, callers, self.self_review.then_some(FINISH_RULES), boss.then_some(BOSS_RULE), pick.as_deref(), explore_rule.filter(|_| !boss), self.tester.as_ref().filter(|_| !boss).map(|_| TESTER_RULE), self.batch_calls.then_some(BATCH_RULE), (scoped && std::env::var_os("TAZUNA_TEST_SCOPE_RULE").is_some()).then_some(TEST_SCOPE_RULE), narrow, quick, write_tests, cover_all, lessons.as_deref(), (self.history && has_history(&self.cwd)).then_some(HISTORY_RULE), worktree, self.window.then_some(WINDOW_RULE), Some(self.alone_note.as_str()).filter(|n| !n.is_empty())]
+                let rule = led.is_some_and(|l| l.auto).then(|| self.team.as_ref().map(|t| t.rule())).flatten();
+                let append: Vec<&str> = [direct, callers, self.self_review.then_some(FINISH_RULES), boss.then_some(BOSS_RULE), pick.as_deref(), explore_rule.filter(|_| !boss), self.tester.as_ref().filter(|_| !boss).map(|_| TESTER_RULE), self.batch_calls.then_some(BATCH_RULE), (scoped && std::env::var_os("TAZUNA_TEST_SCOPE_RULE").is_some()).then_some(TEST_SCOPE_RULE), narrow, quick, write_tests, cover_all, lessons.as_deref(), (self.history && has_history(&self.cwd)).then_some(HISTORY_RULE), worktree, self.window.then_some(WINDOW_RULE), rule.as_deref(), Some(self.alone_note.as_str()).filter(|n| !n.is_empty())]
                     .into_iter()
                     .flatten()
                     .collect();
@@ -4196,10 +5201,21 @@ impl Live {
                     // at all and scored no better; medium was the cheapest and best (2026-11-02)
                     let strong = (self.boss_pick || self.boss_escalate).then_some(BOSS_STRONG);
                     cmd.args(["--agents", &subagents(Some(m), Some(m), Some(m), Some(self.boss_effort.as_deref().unwrap_or(BOSS_EFFORT)), strong, scoped)]);
-                } else if self.explorer.is_some() || self.tester.is_some() {
+                } else if let Some(own) = own.filter(|o| !o.is_empty()) {
+                    let base = subagents(explorer.as_deref(), self.tester.as_deref(), None, Some(BOSS_EFFORT), None, scoped);
+                    let mut agents: serde_json::Map<String, Value> = serde_json::from_str(&base)?;
+                    for (name, a) in own {
+                        match agents.get_mut(&name) {
+                            // (the explorer's own words stay: the same agent as without helpers)
+                            Some(e) => e["effort"] = a["effort"].clone(),
+                            None => drop(agents.insert(name, a)),
+                        }
+                    }
+                    cmd.args(["--agents", &Value::Object(agents).to_string()]);
+                } else if explorer.is_some() || self.tester.is_some() {
                     // the explorer and tester at medium too: without an effort of their own they ran at the session's (xhigh
                     // in the user's sessions), where the boss's Haiku workers cost 2.3x medium for no better score
-                    cmd.args(["--agents", &subagents(self.explorer.as_deref(), self.tester.as_deref(), None, Some(BOSS_EFFORT), None, scoped)]);
+                    cmd.args(["--agents", &subagents(explorer.as_deref(), self.tester.as_deref(), None, Some(BOSS_EFFORT), None, scoped)]);
                 }
             }
             Profile::RepoLean => {
@@ -4243,6 +5259,10 @@ impl Live {
                 if self.handoff.is_some() {
                     env["LEAN_FETCH"] = json!("1");
                 }
+                // (its shell sends a browser nobody would see to the page in the window: mcp.rs `hidden_browser`)
+                if self.browses() {
+                    env["TAZUNA_PAGE"] = json!("1");
+                }
                 // earlier conversations: the tool that finds and reads them
                 for (k, v) in &earlier {
                     env[*k] = json!(v);
@@ -4270,6 +5290,9 @@ impl Live {
         if let Some(c) = self.connectors.then(crate::mcpc::claude_config).flatten() {
             cmd.arg("--mcp-config").arg(c);
         }
+        if let Some(p) = &self.extra_mcp {
+            cmd.arg("--mcp-config").arg(p);
+        }
         // the repo profiles have Claude Code's tools, not the lean ones: a server with the `earlier` tool alone
         if alone && !earlier.is_empty() {
             let exe = std::env::current_exe().context("locating the tazuna binary")?;
@@ -4279,12 +5302,12 @@ impl Live {
             }
             cmd.arg("--mcp-config").arg(json!({"mcpServers": {HISTORY: {"type": "stdio", "command": exe, "args": ["mcp"], "env": env}}}).to_string());
         }
-        // the page in the window: tazuna is its server itself, over claude's own control channel
-        if self.browses() {
+        // the page in the window, who listens to recordings and who makes pictures: tazuna is their server itself, over claude's own control channel
+        if self.browses() || self.ears || self.maker || led.is_some() {
             cmd.arg("--mcp-config").arg(json!({"mcpServers": {crate::browse::SERVER: {"type": "sdk", "name": crate::browse::SERVER}}}).to_string());
         }
         let mut settings = json!({});
-        if self.diagnostics && self.profile != Profile::Chat {
+        if self.diagnostics && self.profile != Profile::Chat && !matches!(self.own_checks(), verify::Mode::Off) {
             if self.diag_dir.is_none() {
                 self.diag_dir = Some(diag::prepare(&self.cwd)?);
             }
@@ -4302,15 +5325,21 @@ impl Live {
             pre.push(json!({"matcher": "Bash", "hooks": [{"type": "command", "command": "rtk hook claude"}]}));
             settings["hooks"]["PreToolUse"] = json!(pre);
         }
+        if self.pauses() && self.profile != Profile::Chat && let Some(h) = self.pause_hook()? {
+            let mut pre = settings["hooks"]["PreToolUse"].as_array().cloned().unwrap_or_default();
+            pre.push(h);
+            settings["hooks"]["PreToolUse"] = json!(pre);
+        }
         if let Some(m) = &self.advisor {
             settings["advisorModel"] = json!(m);
         }
         // in auto (and full, which a switch can turn into auto) every command comes to tazuna: an allow rule in the
         // project's claude settings ("Bash(git push:*)") would let a force push run unasked (review, 2026-11-23). Ask
-        // rules win over allow rules; the other modes keep the user's rules as claude reads them.
+        // rules win over allow rules; the other modes keep the user's rules as claude reads them. The same for an edit of
+        // the places auto asks about (risky.rs `kept`).
         // ponytail: a process started in ask, edits or plan and switched to auto keeps those rules; restart it if that matters
         if matches!(self.permission_mode.as_str(), "auto" | "bypassPermissions") && self.mode != "headless" && self.handoff.is_none() {
-            settings["permissions"]["ask"] = json!(["Bash", "Monitor", "mcp__lean__bash"]);
+            settings["permissions"]["ask"] = json!(["Bash", "Monitor", "mcp__lean__bash", "Edit(~/.ssh/**)", "Edit(~/.config/tazuna/hooks.json)", "Edit(//**/.git/**/hooks/**)"]);
         }
         // an automation's run: every call comes here (`alone_refuses`), whatever the project's settings allow
         if self.alone.as_deref().is_some_and(|m| m != "all") {
@@ -4384,6 +5413,7 @@ impl Live {
             let _ = tx.send((g, Msg::Exited(err)));
         });
         self.stdin = child.stdin.take();
+        (self.warming, self.warm_off) = (None, false);
         crate::platform::claude_runs(claude.then(|| child.id()));
         self.child = Some(child);
         self.own_engine = !claude;
@@ -4394,13 +5424,31 @@ impl Live {
 
 impl Drop for Live {
     fn drop(&mut self) {
-        if let Some(d) = self.diag_dir.take() {
+        for d in [self.diag_dir.take(), self.pause_dir.take()].into_iter().flatten() {
             let _ = std::fs::remove_dir_all(d);
         }
-        if self.mode != "headless" {
+        if let Some(p) = self.extra_mcp.take() {
+            let _ = std::fs::remove_file(p);
+        }
+        // (a helper's too: what it cost so far is in no other log)
+        if !self.quiet() || self.helper.is_some() {
             self.leave("");
         }
-        crate::sync::leave();
+        // its helpers end with it, each with its own process
+        self.crew.tell_all(|| crate::team::Word::End);
+        let until = Instant::now() + std::time::Duration::from_secs(2);
+        while self.crew.working() && Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // what they had cost, for this conversation when it is opened again
+        while let Ok((_, m)) = self.rx.try_recv() {
+            if let Msg::Page(v) = m && v.get("helped").is_some() {
+                self.page_says(v);
+            }
+        }
+        if self.helper.is_none() {
+            crate::sync::leave();
+        }
         let running = self.left.unwrap_or(!self.runs.is_empty());
         if let Some(mut c) = self.child.take() {
             // quitting mid-run (ctrl-d): the engine's command runs in a process group of its own, which killing the engine
@@ -4515,7 +5563,7 @@ pub fn checked_dir(path: &str, cwd: &Path) -> Result<PathBuf> {
     let s = p.to_string_lossy().trim_start_matches(r"\\?\").replace('\\', "/").to_lowercase();
     let under = |d: &str| s == d || s.starts_with(&format!("{d}/"));
     let home = crate::platform::home().and_then(|h| h.canonicalize().ok());
-    let keys = home.as_ref().is_some_and(|h| crate::sandbox::CREDENTIALS.iter().chain(&["Library"]).any(|c| p.starts_with(h.join(c))));
+    let keys = home.as_ref().is_some_and(|h| crate::sandbox::CREDENTIALS.iter().chain(&["Library"]).any(|c| p.starts_with(h.join(c))) && !p.starts_with(h.join(crate::sandbox::WORKTREES)));
     if p.parent().is_none() || home.as_ref().is_some_and(|h| h.starts_with(&p)) || SYSTEM_DIRS.iter().any(|d| under(d)) || WIDE_DIRS.contains(&s.as_str()) || keys {
         bail!("can't add {}: the home folder, /, system folders and key stores stay out of the agent's reach", p.display());
     }
@@ -4616,6 +5664,12 @@ pub fn in_git_repo() -> bool {
     std::env::current_dir().is_ok_and(|d| crate::platform::repo(&d).is_some())
 }
 
+/// The project's own checks were not run: why, and how to allow them (the window has a button for it).
+pub fn held_line(what: &str, window: bool) -> Value {
+    let how = if window { "Allow them below the conversation" } else { "/verify on allows it here" };
+    json!({"type": "harness_info", "text": format!("tazuna is new in this folder, so it does not run the project's own checks ({what}) by itself. {how}, if you trust this code")})
+}
+
 /// The own loop's first line: the model by name. A repo's CLAUDE.md ("This file provides guidance to Claude Code") made
 /// DeepSeek answer "I'm Claude, made by Anthropic" (2026-11-05): with no name given, a model takes the one the prompt
 /// suggests. TAZUNA_NO_IDENTITY leaves it out (the A/B).
@@ -4626,7 +5680,55 @@ fn identity(model: &str, url: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::words;
+    use super::{held_line, words};
+
+    /// A project's own checks run by themselves where the user has allowed it, and what they would be is said once elsewhere.
+    #[cfg(unix)]
+    #[test]
+    fn a_new_folders_checks_wait_for_a_yes() {
+        use crate::verify::Mode;
+        let (mut live, dir) = stub::live("held-checks");
+        let kind = |l: &Live| match l.own_checks() { Mode::Off => "off", Mode::Auto => "auto", Mode::Command(_) => "command" };
+        (live.verify, live.checks_ok) = (Mode::Auto, false);
+        for (mode, runs) in [("default", "off"), ("plan", "off"), ("acceptEdits", "off"), ("auto", "off"), ("bypassPermissions", "auto")] {
+            live.set_mode(mode);
+            assert_eq!(kind(&live), runs, "{mode}");
+        }
+        live.set_mode("auto");
+        live.verify = Mode::Command("make check".into());
+        assert_eq!(kind(&live), "command", "the user's own");
+        // a change with a test to it: not run, said, and said once
+        std::fs::write(dir.join("Cargo.toml"), "").unwrap();
+        live.verify = Mode::Auto;
+        live.checks_held = verify::would(&live.verify, &dir, None);
+        assert_eq!(live.checks_held.as_deref(), Some("cargo test"));
+        assert!(held_line("cargo test", false)["text"].as_str().unwrap().contains("(cargo test) by itself. /verify on allows it here"));
+        live.checks_ok = true;
+        assert_eq!(kind(&live), "auto");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_recording_that_cannot_be_written_is_said_once_and_goes_on_later() {
+        let (mut live, dir) = stub::live("cut-rec");
+        live.record(json!({"type": "harness_info", "text": "one"}));
+        let file = live.rec_path.clone();
+        live.rec = File::open(&file).unwrap(); // (to read alone: each write fails)
+        live.record(json!({"type": "harness_info", "text": "two"}));
+        live.record(json!({"type": "harness_info", "text": "three"}));
+        let said: Vec<String> = live.poll().into_iter().filter(|e| e.1["error"] == true).map(|e| e.1["text"].to_string()).collect();
+        assert!(said.len() == 1 && said[0].contains("cannot be saved"), "{said:?}");
+        // half a line reached the disk, then there is room again
+        live.rec = std::fs::OpenOptions::new().append(true).open(&file).unwrap();
+        live.rec.write_all(b"{\"t\":5,\"e\":{\"ty").unwrap();
+        live.record(json!({"type": "harness_info", "text": "four"}));
+        live.record(json!({"type": "harness_info", "text": "five"}));
+        let r = crate::replay::Replay::load(&file, true).unwrap();
+        let texts: Vec<&str> = r.events().iter().filter_map(|e| e.1["text"].as_str()).collect();
+        assert_eq!((texts, r.damaged), (vec!["one", "four", "five"], 1));
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn what_a_run_may_do_alone() {
@@ -4642,6 +5744,7 @@ mod tests {
             ("read", "mcp__db__execute_query", json!({"query": "select * from users"}), true), ("read", "mcp__db__execute_query", json!({"query": "delete from users"}), false), ("read", "mcp__db__query", json!({"sql": "DROP TABLE x"}), false),
             ("read", "mcp__docs__query", json!({"query": "how to update a page"}), true),
             ("copy", "Edit", file("src/main.rs"), true), ("copy", "Edit", file("../elsewhere.txt"), false), ("folder", "Write", file("/etc/hosts"), false), ("folder", "Edit", file(".git/hooks/pre-commit"), false),
+            ("folder", "mcp__lean__write", json!({"file_path": "a.txt", "path": "/etc/hosts"}), false), ("folder", "Bash", sh("cp a .git/hooks/pre-commit"), false),
             ("folder", "Bash", sh("cargo build"), true), ("folder", "Bash", sh("rm -rf ~/x"), false), ("folder", "Bash", sh("echo x >> ~/.zshrc"), false), ("copy", "mcp__jira__addCommentToJiraIssue", json!({}), true),
             ("all", "Bash", sh("git push --force"), true), ("all", "Edit", file("/etc/hosts"), true), ("all", "AskUserQuestion", json!({}), false), ("folder", "AskUserQuestion", json!({}), false), ("all", "ExitPlanMode", json!({}), false),
         ] {
@@ -4738,6 +5841,27 @@ mod tests {
         // a PNG's size, for its name in the box
         std::fs::write(dir.join("real.png"), b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x05\0\0\0\x03\x20\x08\x02").unwrap();
         assert_eq!((png_size(&dir.join("real.png")), png_size(&dir.join("shot.png"))), (Some((1280, 800)), None));
+        // a JPEG's, past what stands before its frame header; one cut short, or no JPEG, has none
+        let jpeg = [b"\xff\xd8\xff\xe1\0\x08EXIFxx\xff\xdb\0\x03q\xff\xc2\0\x11\x08".as_slice(), &4000u16.to_be_bytes(), &6000u16.to_be_bytes(), b"\x03"].concat();
+        assert_eq!((jpeg_size(&jpeg[..]), jpeg_size(&jpeg[..20]), jpeg_size(&b"\x89PNG and more"[..])), (Some((6000, 4000)), None, None));
+        assert_eq!(jpeg_size(&b"\xff\xd8\xff\xe1\0\0\xff\xc0"[..]), None, "a segment shorter than its own length");
+        // a WebP says it in one of three ways
+        let webp = |chunk: &[u8]| { let f = std::env::temp_dir().join(format!("tazuna-webp-{}", new_uuid())); std::fs::write(&f, [&b"RIFF\0\0\0\0WEBP"[..], chunk].concat()).unwrap(); let s = image_size(&f); std::fs::remove_file(f).unwrap(); s };
+        assert_eq!(webp(b"VP8X\x0a\0\0\0\x04\0\0\0\x3f\x06\0\x1f\x03\0"), Some((1600, 800)));
+        assert_eq!(webp(b"VP8 \0\0\0\0\x70\xa3\x0c\x9d\x01\x2a\x40\x06\x20\x03"), Some((1600, 800)));
+        assert_eq!(webp(b"VP8L\0\0\0\0\x2f\x3f\xc6\xc7\0\0\0\0\0\0"), Some((1600, 800)));
+        assert_eq!((webp(b"VP8 \0\0\0\0 no frame begins"), webp(b"VP8X")), (None, None));
+        // too many pixels in a small file: made to fit by the Mac, else said (GPT-6.3 Astra went silent on 5120x6800)
+        #[cfg(target_os = "macos")]
+        {
+            let icon = Path::new(env!("CARGO_MANIFEST_DIR")).join("desktop/src-tauri/icons/32x32.png");
+            let huge = dir.join("huge.png");
+            assert!(std::process::Command::new("/usr/bin/sips").args(["-z", "6800", "5120"]).arg(&icon).arg("--out").arg(&huge).output().unwrap().status.success());
+            let size = std::fs::metadata(&huge).unwrap().len();
+            assert!(size <= MAX_IMAGE && image_size(&huge) == Some((5120, 6800)), "{size}");
+            let (media, data) = image_to_send(&huge, "png", size).unwrap();
+            assert_eq!((media, jpeg_size(&data[..])), ("image/jpeg", Some((1506, 2000))));
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -5227,9 +6351,9 @@ mod tests {
         let mut live = Live::new("", "").unwrap();
         live.profile = Profile::Lean;
         live.permission_mode = "bypassPermissions".into();
-        assert_eq!(live.turn_mode(), ("bypassPermissions", "mcp__lean__read,mcp__lean__write,mcp__lean__edit"), "bash comes to tazuna");
+        assert_eq!(live.turn_mode(), ("bypassPermissions", "mcp__lean__read"), "bash and edits come to tazuna");
         live.permission_mode = "auto".into();
-        assert_eq!(live.turn_mode(), ("acceptEdits", "mcp__lean__read,mcp__lean__write,mcp__lean__edit"), "the same tools as full: a switch changes none");
+        assert_eq!(live.turn_mode(), ("acceptEdits", "mcp__lean__read"), "the same tools as full: a switch changes none");
         live.permission_mode = "bypassPermissions".into();
         live.handoff = Some((Profile::Chat, None, None));
         // claude, whatever the session's mode: ask mode, the lean fetch and claude's web search allowed (a read asks)
@@ -5298,10 +6422,245 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// A call of one of tazuna's own tools, as claude sends it; its answer goes to claude's stdin.
+    #[cfg(unix)]
+    fn calls(live: &Live, id: &str, tool: &str, arguments: Value) {
+        stub::feed(live, json!({"type": "control_request", "request_id": id, "request": {"subtype": "mcp_message", "server_name": "tazuna_window",
+            "message": {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": tool, "arguments": arguments, "_meta": {"claudecode/toolUseId": format!("toolu-{id}")}}}}}));
+    }
+
+    /// What `live` says until `f` holds of it (5 s at most). A helper's report is looked for so too: it comes after its cost, as a
+    /// message of its own, and only a session that is polled takes it in.
+    #[cfg(unix)]
+    fn until(live: &mut Live, out: &mut Vec<Value>, f: impl Fn(&Live, &[Value]) -> bool) -> bool {
+        for _ in 0..200 {
+            out.extend(live.poll().into_iter().map(|(_, e)| e));
+            if f(live, out) { return true }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        false
+    }
+
+    /// `/build`: a conversation knows nothing of plans and helpers before it; with it, its agent starts again with both and
+    /// is sent the brief, while the user's words stay on the screen. The next one goes to the agent that runs.
+    #[cfg(unix)]
+    #[test]
+    fn a_build_gives_the_agent_a_plan_and_helpers() {
+        let (mut live, dir) = stub::live("build-start");
+        live.profile = Profile::Repo;
+        live.send_typed("look around").unwrap();
+        let a = stub::started(&dir);
+        assert!(!a.iter().any(|x| x.contains("tazuna's /build") || x.contains("mcp__tazuna_window__plan") || x.contains("# Helpers")), "nothing of it before: {a:?}");
+        stub::feed(&live, json!({"type": "system", "subtype": "init", "session_id": "s-1"}));
+        result(&live, "Seen.");
+        live.poll();
+        let shown = live.send_typed("/build a parser with tests").unwrap();
+        assert!(shown.1.to_string().contains("/build a parser with tests") && !shown.1.to_string().contains("How to work"), "on the screen: what was typed: {shown:?}");
+        let a = stub::started(&dir);
+        assert_eq!(stub::flag(&a, "--resume").as_deref(), Some("s-1"), "the same conversation");
+        assert!(stub::flag(&a, "--allowedTools").is_some_and(|t| t.contains("mcp__tazuna_window__plan")), "{a:?}");
+        assert_eq!(live.team().tools(false).len(), 1, "the plan alone: claude starts these helpers itself");
+        let agents: Value = serde_json::from_str(&stub::flag(&a, "--agents").unwrap()).unwrap();
+        assert_eq!((&agents["worker"]["effort"], &agents["explorer"]["model"]), (&json!("low"), &json!("claude-haiku-5-5")), "{agents}");
+        assert!(stub::sent(&dir, "a parser with tests\n\n---\nThe user started this with tazuna's /build"));
+        result(&live, "Built.");
+        live.poll();
+        live.send_typed("/build the docs too").unwrap();
+        assert!(stub::sent(&dir, "the docs too\n\n---\n") && !dir.join("args").exists(), "the same agent goes on");
+        // the plan: on the screen by its own event, and there again in a later tazuna
+        calls(&live, "p1", "plan", json!({"steps": ["the base", "docs"], "doing": [1]}));
+        let mut out = vec![];
+        assert!(until(&mut live, &mut out, |_, o| o.iter().any(|e| e["type"] == "harness_plan" && e["steps"][0]["status"] == "doing")), "{out:?}");
+        assert!(stub::sent(&dir, "1. [doing] the base\n2. [todo] docs"));
+        // a subagent claude starts itself, for a step that nobody ticked
+        out.clear();
+        for (id, title) in [("a1", "2: docs"), ("a2", "9: nothing"), ("a3", "a look around")] {
+            stub::feed(&live, json!({"type": "system", "subtype": "task_started", "task_id": id, "tool_use_id": id, "task_type": "local_agent", "description": title}));
+        }
+        assert!(until(&mut live, &mut out, |_, o| o.iter().any(|e| e["task_id"] == "a3")), "{out:?}");
+        let plans: Vec<&Value> = out.iter().filter(|e| e["type"] == "harness_plan").collect();
+        assert!(plans.len() == 1 && plans[0]["steps"][1]["status"] == "doing", "{plans:?}");
+        for id in ["a1", "a2", "a3"] { stub::feed(&live, json!({"type": "system", "subtype": "task_notification", "task_id": id, "status": "completed"})) }
+        result(&live, "Done.");
+        live.poll();
+        live.tasks_done = None; // (as five seconds later)
+        let mut later = stub::in_dir(&dir, "later.jsonl");
+        later.profile = Profile::Repo;
+        later.heard_before(&json!({"type": "harness_team", "on": true, "first": false, "auto": false}));
+        later.heard_before(&json!({"type": "harness_plan", "steps": [{"text": "the base", "status": "done"}]}));
+        later.heard_before(&json!({"type": "system", "subtype": "task_started", "task_id": "helper-2"}));
+        assert!(later.crew.has_worked(), "its next helper is the third");
+        assert!(later.leads() && later.plan.0 == [("the base".to_string(), "done")]);
+        // a new conversation starts without them
+        live.restart(None).unwrap();
+        live.send_typed("something else").unwrap();
+        let a = stub::started(&dir);
+        assert!(!live.leads() && !a.iter().any(|x| x.contains("mcp__tazuna_window__plan")), "{a:?}");
+        drop((live, later));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Where `/build` cannot work it says why, and sends nothing.
+    #[cfg(unix)]
+    #[test]
+    fn a_build_that_cannot_start_says_why() {
+        let (mut live, dir) = stub::live("build-no");
+        let no = |live: &mut Live, text: &str| format!("{:#}", live.send_typed(text).unwrap_err());
+        live.profile = Profile::Chat;
+        assert!(no(&mut live, "/build x").contains("a chat without any"));
+        live.profile = Profile::Repo;
+        assert!(no(&mut live, "/build").contains("What to build?"));
+        live.boss = Some("haiku".into());
+        assert!(no(&mut live, "/build x").contains("turn /boss off first"));
+        live.boss = None;
+        live.send_typed("look around").unwrap();
+        assert!(no(&mut live, "/build x").contains("wait until the run has finished"));
+        assert!(!live.leads());
+        stub::started(&dir);
+        result(&live, "Seen.");
+        live.poll();
+        // the TODO.md's open items are the job where nothing else is said
+        std::fs::write(dir.join("TODO.md"), "- [x] a\n- [ ] b\n- [ ] c\n").unwrap();
+        live.send_typed("/build").unwrap();
+        assert!(stub::sent(&dir, "Build what is still open in TODO.md (2 items)"));
+        drop(live);
+        // the project's own /build goes first
+        let (mut live, dir2) = stub::live("build-own");
+        live.profile = Profile::Repo;
+        std::fs::create_dir_all(dir2.join(".claude/commands")).unwrap();
+        std::fs::write(dir2.join(".claude/commands/build.md"), "Run make.").unwrap();
+        live.send_typed("/build x").unwrap();
+        assert!(!live.leads() && !stub::sent(&dir2, "How to work"), "theirs");
+        drop(live);
+        for d in [dir, dir2] { std::fs::remove_dir_all(&d).ok(); }
+    }
+
+    /// A helper tazuna runs itself: a conversation of its own in the same folder, its question answered in the lead's, its
+    /// steps under the lead's call, its report the call's answer and its cost in the lead's sum.
+    #[cfg(unix)]
+    #[test]
+    fn a_helper_works_asks_and_reports() {
+        let (mut live, dir) = stub::live("helper-run");
+        (live.profile, live.mode, live.permission_mode) = (Profile::Lean, "live", "default".into());
+        live.send_typed("/build two parts").unwrap();
+        let a = stub::started(&dir);
+        assert!(stub::flag(&a, "--allowedTools").is_some_and(|t| t.contains("mcp__tazuna_window__helper")), "{a:?}");
+        let l = |e: Value| format!("{e}\n");
+        std::fs::write(dir.join("replies"), l(json!({"type": "system", "subtype": "init", "session_id": "h-1"}))
+            + &l(json!({"type": "assistant", "message": {"id": "m1", "role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "make part"}}], "usage": {"input_tokens": 100, "output_tokens": 20}}, "parent_tool_use_id": null}))
+            + &l(json!({"type": "control_request", "request_id": "perm-1", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "make part"}, "tool_use_id": "t1"}}))).unwrap();
+        std::fs::write(dir.join("replies2"), l(json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "made"}]}, "parent_tool_use_id": null}))
+            + &l(json!({"type": "result", "subtype": "success", "is_error": false, "result": "Part one is in src/a.js:1.", "total_cost_usd": 0.25}))).unwrap();
+        calls(&live, "p1", "plan", json!({"steps": ["the base", "part one"]}));
+        calls(&live, "h1", "helper", json!({"role": "worker", "description": "2: part one", "prompt": "Write src/a.js."}));
+        let (mut out, mut s) = (vec![], crate::session::Session::new("", "high"));
+        assert!(until(&mut live, &mut out, |l, _| l.asks_now().is_some()), "its question comes here: {out:?}");
+        let q = live.asks_now().unwrap().clone();
+        assert_eq!((&q["request"]["agent"], &q["request"]["input"]["command"]), (&json!("part one"), &json!("make part")));
+        assert!(out.iter().any(|e| e["type"] == "harness_plan" && e["steps"][1]["status"] == "doing"), "its step is at work");
+        let h = stub::started(&dir);
+        let off = stub::flag(&h, "--disallowedTools").unwrap_or_default();
+        assert!(h.iter().any(|x| x.starts_with("Agent")) || off.contains("Agent"), "it starts none of its own: {h:?}");
+        assert!(!h.iter().any(|x| x.contains("mcp__tazuna_window__helper")), "{h:?}");
+        assert!(stub::sent(&dir, "# Your part: 2: part one\nWrite src/a.js."));
+        live.answer(true, false);
+        assert!(until(&mut live, &mut out, |_, o| o.iter().any(|e| e["type"] == "harness_helped")), "{out:?}");
+        assert!(until(&mut live, &mut out, |_, _| stub::has(&dir, "helper-1 reports:\nPart one is in src/a.js:1.\n[Checked it? Then tick step 2")), "the call's answer");
+        for e in &out { s.apply(e, 1.0) }
+        let sub = &s.view()["subagents"][0];
+        assert_eq!((&sub["id"], &sub["status"], &sub["type"], &sub["model"]), (&json!("helper-1"), &json!("done"), &json!("worker"), &json!("claude-opus-5-5")), "{sub}");
+        assert!((live.helped - 0.25).abs() < 1e-9 && !live.crew.working());
+        // the same helper goes on with what it knows, where it is asked to
+        let _ = std::fs::remove_file(dir.join("args"));
+        calls(&live, "h2", "helper", json!({"to": "helper-1", "description": "2: a fix", "prompt": "Rename it."}));
+        live.poll();
+        assert_eq!(stub::flag(&stub::started(&dir), "--resume").as_deref(), Some("h-1"));
+        assert!(until(&mut live, &mut out, |l, _| l.asks_now().is_some()));
+        // the user stops the lead: its helpers stop too, and nothing is left of their question
+        live.stop();
+        assert!(until(&mut live, &mut out, |l, _| !l.crew.working() && l.asks_now().is_none()), "{out:?}");
+        result(&live, "[interrupted]");
+        live.poll();
+        // one on a provider that may not see the code: nothing goes there, and the lead is told
+        live.interrupting = None;
+        let who = crate::team::Who { model: "m".into(), effort: "low".into(), name: "M".into(), route: Some(("https://nobody-trusts.example.invalid/v1".into(), "TAZUNA_TEST_NO_KEY".into(), "0,0,0".into())) };
+        live.team = Some(crate::team::Team { hands: vec![crate::team::Hand { id: "worker".into(), does: String::new(), who, native: false, when: None }], most: 3 });
+        calls(&live, "h3", "helper", json!({"description": "look", "prompt": "Look around."}));
+        assert!(until(&mut live, &mut out, |l, o| !l.crew.working() && o.iter().any(|e| e["task_id"] == "helper-2" && e["status"] == "failed")), "{out:?}");
+        assert!(stub::sent(&dir, "helper-2 (M) could not finish: not sent: nobody-trusts.example.invalid is not on the trusted list"));
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The ends a helper does not choose: a command left running keeps no lead waiting, a lead whose process is gone keeps no
+    /// helper, and what one had cost when the conversation is closed is in the log and in the conversation.
+    #[cfg(unix)]
+    #[test]
+    fn a_helper_ends_with_what_it_worked_for() {
+        let (mut live, dir) = stub::live("helper-ends");
+        (live.profile, live.mode, live.permission_mode) = (Profile::Lean, "live", "auto".into());
+        live.send_typed("/build two parts").unwrap();
+        stub::started(&dir);
+        let l = |e: Value| format!("{e}\n");
+        let begins = l(json!({"type": "system", "subtype": "init", "session_id": "h-1"}))
+            + &l(json!({"type": "assistant", "message": {"id": "m1", "role": "assistant", "content": [{"type": "text", "text": "On it."}], "usage": {"input_tokens": 100_000, "output_tokens": 2000}}, "parent_tool_use_id": null}));
+        std::fs::write(dir.join("replies"), begins.clone() + &l(json!({"type": "system", "subtype": "task_started", "task_id": "b1", "task_type": "local_bash", "description": "npm start"}))
+            + &l(json!({"type": "result", "subtype": "success", "is_error": false, "result": "The server runs.", "total_cost_usd": 0.25}))).unwrap();
+        std::fs::write(dir.join("ends"), "").unwrap();
+        calls(&live, "h1", "helper", json!({"description": "serve it", "prompt": "Start it."}));
+        let mut out = vec![];
+        assert!(until(&mut live, &mut out, |l, o| !l.crew.working() && o.iter().any(|e| e["type"] == "harness_helped")), "{out:?}");
+        assert!(until(&mut live, &mut out, |_, _| stub::has(&dir, "helper-1 reports:\nThe server runs.\n[It had left something running in the background, which ended with it.]")));
+        assert!(std::fs::read_to_string(dir.join("stdin")).unwrap().contains(r#""subtype":"stop_task","task_id":"b1""#), "claude ends it: it would run on without anyone");
+        assert_eq!(std::fs::read_to_string(dir.join("ends")).unwrap().lines().count(), 1, "and gets to: it says so before it does it");
+        // the lead's process goes: the helper at work ends too, and nothing is reported to the one that comes after it
+        std::fs::write(dir.join("replies"), &begins).unwrap();
+        std::fs::write(dir.join("stops"), l(json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "result": "[interrupted]", "total_cost_usd": 0.1}))).unwrap();
+        calls(&live, "h2", "helper", json!({"description": "part two", "prompt": "Write it."}));
+        assert!(until(&mut live, &mut out, |_, o| o.iter().any(|e| e["type"] == "assistant" && e["parent_tool_use_id"] == "toolu-h2")), "{out:?}");
+        live.child.as_mut().unwrap().kill().unwrap();
+        assert!(until(&mut live, &mut out, |l, o| !l.crew.working() && o.iter().any(|e| e["task_id"] == "helper-2" && e["status"] == "stopped")), "{out:?}");
+        live.poll();
+        assert!(!std::fs::read_to_string(dir.join("stdin")).unwrap().contains("helper-2"));
+        let rows = |dir: &Path| crate::runlog::rows_since(&dir.join("runs.jsonl"), 0).filter(|r| r.cost_usd.is_some_and(|c| c > 0.0) && r.prompt.as_deref().is_some_and(|p| p.starts_with("You do one part"))).count();
+        assert_eq!(rows(&dir), 2, "one that was ended is in the log with what it came to");
+        // the conversation is closed while one works
+        live.tasks_done = None;
+        live.send_typed("go on").unwrap();
+        calls(&live, "h3", "helper", json!({"description": "part three", "prompt": "Write it."}));
+        assert!(until(&mut live, &mut out, |_, o| o.iter().any(|e| e["type"] == "assistant" && e["parent_tool_use_id"] == "toolu-h3")), "{out:?}");
+        let rec = live.rec_path.clone();
+        drop(live);
+        assert_eq!(rows(&dir), 3);
+        assert!(std::fs::read_to_string(rec).unwrap().lines().filter(|l| l.contains("harness_helped")).count() == 3, "and in the conversation, for when it is opened again");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// A chat's events on the stand-in: `r` as the result of the run in progress.
     #[cfg(unix)]
     fn result(live: &Live, r: &str) {
         stub::feed(live, json!({"type": "result", "subtype": "success", "is_error": false, "result": r, "total_cost_usd": 0.0}));
+    }
+
+    /// Another effort ends claude's process, and the next one counts its cost from $0: its first result says so, for the
+    /// session's totals. Only the first, and none where the process stayed.
+    #[cfg(unix)]
+    #[test]
+    fn the_first_result_after_a_restart_says_the_count_is_new() {
+        let (mut live, dir) = stub::live("counts-anew");
+        live.profile = Profile::Repo;
+        let turn = |live: &mut Live, text: &str| {
+            live.send_typed(text).unwrap();
+            result(live, "ok");
+            let mut out = vec![];
+            assert!(until(live, &mut out, |l, o| l.idle() && o.iter().any(|e| e["type"] == "result")), "{out:?}");
+            out.iter().find(|e| e["type"] == "result").unwrap()["tazuna_anew"] == true
+        };
+        assert_eq!([turn(&mut live, "change a.rs"), turn(&mut live, "and b.rs")], [false, false], "one process");
+        let said = live.set_effort("low".into()).unwrap().1;
+        assert!(!said["text"].as_str().unwrap().contains("cache"), "its cache stays: {said}");
+        assert_eq!([turn(&mut live, "and c.rs"), turn(&mut live, "and d.rs")], [true, false], "another process, then the same");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A message sent while a turn runs: claude's echo before that turn's result means it folded the message into the turn
@@ -5539,6 +6898,66 @@ mod tests {
         live.leave("  ");
         assert!(live.unsent == 0 && left(&dir).is_empty() && !dir.join("runs.jsonl").exists());
         drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The plan at 99% (pause.rs): a message waits here with nothing started, a run's next step waits in the hook claude was
+    /// given, both are said once and go on after the reset; a stop puts the message back in the box, "go on now" holds for
+    /// that window alone, and only claude's own conversations on the plan wait at all.
+    #[cfg(unix)]
+    #[test]
+    fn a_full_plan_holds_messages_and_steps_until_the_window_starts_again() {
+        use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+        static UNTIL: AtomicU64 = AtomicU64::new(0);
+        let look = |live: &mut Live| {
+            live.pause_looked = None;
+            live.poll().into_iter().map(|(_, e)| e).filter(|e| ["harness_paused", "harness_resumed", "harness_held_start", "harness_unqueued"].iter().any(|t| e["type"] == *t))
+                .map(|e| format!("{} {}", e["type"].as_str().unwrap().trim_start_matches("harness_"), e["text"].as_str().or(e["window"].as_str()).unwrap_or(""))).collect::<Vec<_>>()
+        };
+        let (mut live, dir) = stub::live("plan-full");
+        live.plan_full = || Some(UNTIL.load(Relaxed)).filter(|u| *u > 0).map(|until| pause::Full { window: "week", until });
+        UNTIL.store(5_000, Relaxed);
+        let (_, e) = live.send_typed("one").unwrap();
+        assert!(e["queued"] == true && live.held.len() == 1 && live.runs.is_empty() && live.child.is_none(), "{e}");
+        assert_eq!(look(&mut live), ["paused week"]);
+        assert!(look(&mut live).is_empty(), "said once");
+        // a stop: back in the box, nothing goes later; the window's stop (`interrupt`) as the terminal's
+        assert!(live.stop().is_none());
+        assert_eq!(look(&mut live), ["unqueued one", "resumed "]);
+        live.send_typed("one").unwrap();
+        look(&mut live);
+        assert!(live.interrupt().is_none() && live.interrupting.is_none());
+        assert_eq!(look(&mut live), ["unqueued one", "resumed "]);
+        // the window starts again: what waited goes
+        live.send_typed("one").unwrap();
+        live.send_typed("two").unwrap();
+        assert_eq!(look(&mut live), ["paused week"]);
+        UNTIL.store(0, Relaxed);
+        assert_eq!(look(&mut live)[..2], ["resumed ", "held_start one"]);
+        let args = stub::started(&dir);
+        let folder = live.pause_dir.clone().unwrap();
+        assert!(stub::flag(&args, "--settings").is_some_and(|x| x.contains("pause-hook") && x.contains(folder.to_str().unwrap())), "{args:?}");
+        // full again in the middle of a run: it is paused once a step waits, and a message goes to claude as ever
+        UNTIL.store(23_000, Relaxed);
+        assert!(look(&mut live).is_empty(), "a request under way is not held");
+        std::fs::write(folder.join(format!("wait-{}", std::process::id())), "").unwrap();
+        assert_eq!(look(&mut live), ["paused week"]);
+        live.go_on().unwrap();
+        assert!(live.hold().is_none() && std::fs::read_to_string(folder.join("go")).unwrap() == "23000", "the hook reads it there");
+        std::fs::remove_file(folder.join(format!("wait-{}", std::process::id()))).unwrap();
+        assert_eq!(look(&mut live), ["resumed "]);
+        UNTIL.store(41_000, Relaxed);
+        assert!(live.hold().is_some(), "the next window is another");
+        // not for another model, the own loop or an automation
+        live.alone = Some(String::new());
+        assert!(live.hold().is_none());
+        (live.alone, live.own_engine) = (None, true);
+        assert!(live.hold().is_none());
+        (live.own_engine, live.provider) = (false, Some(("https://api.example".into(), "KEY".into())));
+        assert!(live.hold().is_none());
+        live.go_on().unwrap();
+        drop(live);
+        assert!(!folder.exists(), "a hook that still waits ends with it");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -5805,6 +7224,52 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// Firecrawl is told of once: in full too, where nothing else asks; never by a run nobody watches, which keeps nothing.
+    #[cfg(unix)]
+    #[test]
+    fn firecrawl_is_told_of_once_and_the_answer_is_kept() {
+        let file = crate::firecrawl::file().unwrap();
+        assert!(file.starts_with(std::env::temp_dir()), "not the user's own");
+        let kept = || std::fs::read_to_string(&file).ok();
+        let ask = |live: &Live, id: &str| stub::feed(live, json!({"type": "control_request", "request_id": id,
+            "request": {"subtype": "can_use_tool", "tool_name": crate::firecrawl::TOOL, "input": {"url": "https://a.dev/x"}, "notice": "fetch"}}));
+        let asked = |live: &mut Live| live.poll().iter().filter(|(_, e)| e["type"] == "harness_permission").count();
+        for (allow, want) in [(true, "on"), (false, "off")] {
+            let _ = std::fs::remove_file(&file);
+            let (mut live, dir) = stub::live(&format!("notice-{want}"));
+            live.set_mode("bypassPermissions");
+            live.send_typed("read it").unwrap();
+            stub::started(&dir);
+            let got = |want: &str| (0..200).any(|_| std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains(want)) || { std::thread::sleep(Duration::from_millis(25)); false });
+            // nobody there: no, and the next one who is there is told
+            live.alone = Some("all".into());
+            ask(&live, "n-0");
+            assert_eq!((asked(&mut live), live.pending.len(), kept()), (0, 0, None));
+            assert!(got(r#""request_id":"n-0""#) && live.left_out.is_empty());
+            live.alone = None;
+            // two at once, from two agents: told once, and one answer is both's; a change of mode answers neither
+            ask(&live, "n-1");
+            ask(&live, "n-2");
+            assert_eq!((asked(&mut live), live.pending.len()), (2, 2));
+            assert!(live.answer_for_mode().is_empty() && live.pending.len() == 2);
+            let done = live.answer(allow, true).unwrap().1;
+            assert_eq!((done["allow"] == true, done["always"] == true, &done["also"], live.pending.len(), kept().as_deref()), (allow, false, &json!([1]), 0, Some(want)));
+            // from then on it is known, also to one that was on its way
+            ask(&live, "n-3");
+            assert_eq!((asked(&mut live), live.pending.len()), (0, 0));
+            assert!(got(r#""request_id":"n-3""#) && std::fs::read_to_string(dir.join("stdin")).unwrap().lines().filter(|l| l.contains("\"n-")).skip(1).all(|l| l.contains(r#""behavior":"allow""#) == allow));
+        }
+        // a stop is no answer
+        let _ = std::fs::remove_file(&file);
+        let (mut live, dir) = stub::live("notice-stop");
+        live.send_typed("read it").unwrap();
+        stub::started(&dir);
+        ask(&live, "n-4");
+        assert_eq!(asked(&mut live), 1);
+        live.stop();
+        assert_eq!((live.pending.len(), kept()), (0, None));
+    }
+
     /// Auto runs claude as acceptEdits and answers its questions itself, except a destructive command (with the rule it
     /// met) and the user's own questions; full is claude's bypassPermissions, and a switch reaches the running process.
     #[cfg(unix)]
@@ -5816,13 +7281,13 @@ mod tests {
         let args = stub::started(&dir);
         assert_eq!(stub::flag(&args, "--permission-mode").as_deref(), Some("acceptEdits"));
         // every command comes to tazuna: an allow rule in the project's claude settings cannot let one past
-        assert!(stub::flag(&args, "--settings").is_some_and(|x| x.contains(r#""ask":["Bash","Monitor","mcp__lean__bash"]"#)), "{args:?}");
+        assert!(stub::flag(&args, "--settings").is_some_and(|x| x.contains(r#""ask":["Bash","Monitor","mcp__lean__bash","Edit(~/.ssh/**)""#)), "{args:?}");
         let ask = |live: &Live, id: &str, tool: &str, cmd: &str| stub::feed(live, json!({"type": "control_request", "request_id": id,
             "request": {"subtype": "can_use_tool", "tool_name": tool, "input": {"command": cmd}}}));
         ask(&live, "r-1", "Bash", "ls -la && rm -rf target");
         assert!(live.poll().iter().all(|(_, e)| e["type"] != "harness_permission") && live.pending.is_empty(), "runs without a question");
         // what claude was sent, as the stub copies it in: a moment after the write, so it is waited for
-        let got = |want: &str| (0..80).any(|_| std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains(want)) || { std::thread::sleep(Duration::from_millis(25)); false });
+        let got = |want: &str| (0..200).any(|_| std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains(want)) || { std::thread::sleep(Duration::from_millis(25)); false });
         assert!(got(r#""request_id":"r-1""#) && got(r#""behavior":"allow""#));
         ask(&live, "r-2", "Bash", "git push --force");
         assert!(live.poll().iter().any(|(_, e)| e["type"] == "harness_permission"));
@@ -5855,6 +7320,52 @@ mod tests {
         assert!(got(r#""mode":"bypassPermissions""#), "full: claude's own");
         live.set_mode("auto");
         assert!(got(r#""mode":"acceptEdits""#), "auto reaches claude as acceptEdits");
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// An edit comes to tazuna too, from either of claude's sets of tools and from the own loop: auto lets it through but in
+    /// three places (risky.rs `kept`), which it asks about each time; full never asks.
+    #[cfg(unix)]
+    #[test]
+    fn auto_asks_before_an_edit_of_what_runs_later() {
+        let (mut live, dir) = stub::live("auto-kept");
+        live.set_mode("auto");
+        live.send_typed("set it up").unwrap();
+        let args = stub::started(&dir);
+        assert!(stub::flag(&args, "--allowedTools").is_none_or(|a| !a.contains("write") && !a.contains("edit")), "{args:?}");
+        let ask = |live: &Live, tool: &str, input: Value| stub::feed(live, json!({"type": "control_request", "request_id": "r", "request": {"subtype": "can_use_tool", "tool_name": tool, "input": input}}));
+        let ssh = crate::platform::home().unwrap().join(".ssh/config").display().to_string();
+        for (tool, input, asked) in [("Edit", json!({"file_path": "src/a.rs"}), false), ("mcp__lean__write", json!({"path": "a.txt"}), false), ("Write", json!({"file_path": "/tmp/elsewhere.txt"}), false),
+            ("Write", json!({"file_path": ssh}), true), ("mcp__lean__edit", json!({"path": ".git/hooks/pre-push"}), true), ("NotebookEdit", json!({"notebook_path": ssh}), true),
+            ("mcp__lean__write", json!({"path": ssh, "file_path": "a.txt"}), true), ("write", json!({"path": ssh}), true), ("Read", json!({"file_path": ssh}), false), ("mcp__other__write", json!({"path": ssh}), false)] {
+            ask(&live, tool, input.clone());
+            let said = live.poll();
+            assert_eq!(live.pending.len(), usize::from(asked), "{tool} {input}");
+            if asked {
+                assert!(said.iter().any(|(_, e)| e["type"] == "harness_permission" && e["scope"] == RISKY_ONCE), "{tool}: once only");
+                assert!(live.pending[0]["request"]["risky"].as_str().unwrap().starts_with("changes "));
+                // "always" holds for no second one
+                assert_eq!(live.answer(true, true).unwrap().1["always"], false, "{tool}");
+            }
+        }
+        // one that waits stays, whoever switches to auto; full lets it go
+        live.set_mode("default");
+        ask(&live, "Write", json!({"file_path": ssh}));
+        live.poll();
+        live.set_mode("auto");
+        assert!(live.answer_for_mode().is_empty() && live.pending.len() == 1);
+        live.set_mode("bypassPermissions");
+        assert!(live.answer_for_mode().len() == 1 && live.pending.is_empty());
+        ask(&live, "Write", json!({"file_path": ssh}));
+        live.poll();
+        assert!(live.pending.is_empty(), "full never asks");
+        // with nobody there it is declined
+        live.set_mode("auto");
+        live.mode = "headless".into();
+        ask(&live, "Write", json!({"file_path": ssh}));
+        live.poll();
+        assert!(live.pending.is_empty() && (0..200).any(|_| std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains("No user is present")) || { std::thread::sleep(Duration::from_millis(25)); false }));
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -5898,7 +7409,7 @@ mod tests {
         live.send_typed("look around").unwrap();
         let args = stub::started(&dir);
         assert!(stub::flag(&args, "--settings").is_some_and(|x| x.contains(r#""ask":["*","mcp__*","Bash","Monitor","Edit","Write""#)), "{args:?}");
-        let got = |want: &str| (0..80).any(|_| std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains(want)) || { std::thread::sleep(Duration::from_millis(25)); false });
+        let got = |want: &str| (0..200).any(|_| std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.split_inclusive('\n').any(|l| l.contains(want) && l.ends_with('\n'))) || { std::thread::sleep(Duration::from_millis(25)); false });
         for (id, tool, input, may) in [("a-1", "Bash", json!({"command": "git log -3"}), true), ("a-2", "Bash", json!({"command": "echo x>a.txt"}), false), ("a-3", "Monitor", json!({"command": "git push"}), false),
             ("a-4", "Edit", json!({"file_path": "a.txt"}), false), ("a-5", "Read", json!({"file_path": "a.txt"}), true), ("a-6", "AskUserQuestion", json!({"questions": [{"question": "Which one?"}]}), false)] {
             stub::feed(&live, json!({"type": "control_request", "request_id": id, "request": {"subtype": "can_use_tool", "tool_name": tool, "input": input}}));
@@ -5934,7 +7445,7 @@ mod tests {
         assert_eq!(live.pending.front().unwrap()["request_id"], "q-2");
         live.set_mode("bypassPermissions");
         assert_eq!((live.answer_for_mode().len(), live.pending.len()), (1, 0), "full: it goes too");
-        let sent = (0..80).find_map(|_| std::fs::read_to_string(dir.join("stdin")).ok().filter(|t| t.contains("q-2")).or_else(|| { std::thread::sleep(Duration::from_millis(25)); None })).unwrap();
+        let sent = (0..200).find_map(|_| std::fs::read_to_string(dir.join("stdin")).ok().filter(|t| t.contains("q-2")).or_else(|| { std::thread::sleep(Duration::from_millis(25)); None })).unwrap();
         assert!(sent.contains(r#""request_id":"q-1""#) && sent.matches(r#""behavior":"allow""#).count() == 2, "{sent}");
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
@@ -6368,6 +7879,184 @@ mod tests {
         std::fs::remove_file(&live.rec_path).ok();
     }
 
+    /// A conversation at rest on the stand-in, one reply in: $1.00 so far, its line in the run log.
+    #[cfg(unix)]
+    fn at_rest(name: &str) -> (Live, PathBuf) {
+        let (mut live, dir) = stub::live(name);
+        live.send("go").unwrap();
+        stub::started(&dir);
+        stub::feed(&live, json!({"type": "result", "subtype": "success", "is_error": false, "result": "ok", "total_cost_usd": 1.0}));
+        live.poll();
+        assert!(live.idle());
+        (live, dir)
+    }
+
+    /// claude's answer to the newest request tazuna sent under `tag`, and what `poll` makes of it.
+    #[cfg(unix)]
+    fn answer_warm(live: &mut Live, tag: &str, subtype: &str, response: Value) -> Vec<Value> {
+        let mut r = json!({"subtype": subtype, "request_id": format!("{tag}-{}", live.requests_sent)});
+        r[if subtype == "error" { "error" } else { "response" }] = response;
+        stub::feed(live, json!({"type": "control_response", "response": r}));
+        live.poll().into_iter().map(|(_, e)| e).collect()
+    }
+
+    /// A paused conversation's cache is kept by a side question, never by a message: what it cost goes on the last reply's line
+    /// in the run log (no line of its own, so the lists stay as they are) and not on the next reply's.
+    #[cfg(unix)]
+    #[test]
+    fn a_side_question_keeps_the_cache_warm() {
+        let (mut live, dir) = at_rest("warm");
+        live.keep_warm(Some(1.59), || true);
+        assert!(stub::sent(&dir, "side_question") && live.idle(), "asked, with nothing running");
+        let asked = live.requests_sent;
+        live.warm_looked = None;
+        live.keep_warm(Some(1.59), || true);
+        assert_eq!(live.requests_sent, asked, "one at a time");
+        stub::feed(&live, json!({"type": "system", "subtype": "control_request_progress", "request_id": format!("warm-{asked}"), "status": "started"}));
+        assert!(live.poll().is_empty(), "its start is nothing to show");
+        assert!(answer_warm(&mut live, "warm", "success", json!({"response": "ok", "synthetic": false})).is_empty());
+        assert!(stub::sent(&dir, "get_session_cost"), "then what it cost");
+        let said = answer_warm(&mut live, "warmed", "success", json!({"text": "Estimated cost:        $1.04\nTotal duration (API):  1s\n"}));
+        assert!(said.len() == 1 && said[0]["type"] == "harness_warm" && said[0]["kept"] == true && (said[0]["usd"].as_f64().unwrap() - 0.04).abs() < 1e-9 && said[0]["store_usd"] == 1.59, "{said:?}");
+        let log = || std::fs::read_to_string(dir.join("runs.jsonl")).unwrap().lines().map(|l| serde_json::from_str::<Value>(l).unwrap()["cost_usd"].as_f64().unwrap()).collect::<Vec<_>>();
+        assert_eq!(log(), [1.04], "on the reply it follows");
+        // a second time, then the next message: its own cost alone
+        live.warm_looked = None;
+        live.keep_warm(Some(1.59), || true);
+        assert_eq!(live.requests_sent, asked + 2);
+        answer_warm(&mut live, "warm", "success", json!({"response": "ok"}));
+        answer_warm(&mut live, "warmed", "success", json!({"text": "Estimated cost: $1.08"}));
+        live.send("and now?").unwrap();
+        stub::feed(&live, json!({"type": "result", "subtype": "success", "is_error": false, "result": "ok", "total_cost_usd": 1.3}));
+        live.poll();
+        assert!(log().iter().zip([1.08, 0.22]).all(|(a, b)| (a - b).abs() < 1e-6) && log().len() == 2, "{:?}", log());
+        // the recording keeps when it was, for the conversation opened again (main.rs last_call_in)
+        let rec = std::fs::read_to_string(&live.rec_path).unwrap();
+        assert!(rec.lines().filter(|l| l.contains("harness_warm")).all(|l| serde_json::from_str::<Value>(l).unwrap()["w"].as_u64().is_some_and(|w| w > 0)));
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Not where it would do harm or nothing: switched off, a run at work, a question open, another program's model, a script's
+    /// or an automation's run, a hook that hears of subagents. Looked at every 20 seconds, not at every poll.
+    #[cfg(unix)]
+    #[test]
+    fn the_cache_is_left_alone_where_it_should_be() {
+        type Set = fn(&mut Live);
+        let cases: [(&str, Set); 7] = [("the own loop", |l| l.provider = Some(("https://x".into(), "K".into()))), ("--run", |l| l.mode = "headless"),
+            ("an automation", |l| l.alone = Some("read".into())), ("a run", |l| { l.send("more").unwrap(); }), ("a question", |l| l.pending.push_back(json!({}))),
+            ("a hook", |l| {
+                l.profile = Profile::Repo;
+                l.user_settings = false;
+                std::fs::create_dir_all(l.cwd.join(".claude")).unwrap();
+                std::fs::write(l.cwd.join(".claude/settings.local.json"), r#"{"hooks": {"SubagentStop": []}}"#).unwrap();
+            }), ("just looked", |l| l.warm_looked = Some(Instant::now()))];
+        let (mut live, dir) = at_rest("warm-off");
+        live.keep_warm(None, || false);
+        assert!(live.warming.is_none(), "switched off");
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+        for (what, set) in cases {
+            let (mut live, dir) = at_rest(&format!("warm-{}", what.replace(' ', "-")));
+            set(&mut live);
+            let before = live.requests_sent;
+            live.keep_warm(None, || true);
+            assert!(live.warming.is_none() && live.requests_sent == before, "{what}");
+            drop(live);
+            std::fs::remove_dir_all(&dir).ok();
+        }
+        // a hook that another profile does not load, and a command left running in the background: kept warm
+        let (mut live, dir) = at_rest("warm-server");
+        std::fs::create_dir_all(dir.join(".claude")).unwrap();
+        std::fs::write(dir.join(".claude/settings.json"), r#"{"hooks": {"SubagentStop": []}}"#).unwrap();
+        live.profile = Profile::Lean;
+        stub::feed(&live, json!({"type": "system", "subtype": "task_started", "task_id": "b1", "task_type": "local_bash", "description": "npm run dev"}));
+        live.poll();
+        assert!(!live.idle());
+        live.keep_warm(None, || true);
+        assert!(live.warming.is_some());
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// What did not work: a cache that was gone (stored again, at forty times the price) and a cost that cannot be read are not
+    /// tried again by the same process; a claude that does not know the request or a limit that is reached cost nothing, and
+    /// count as one try. A message sent meanwhile takes the cost with it.
+    #[cfg(unix)]
+    #[test]
+    fn a_cache_that_cannot_be_kept_is_not_tried_twice() {
+        let ok = json!({"response": "ok"});
+        for (what, subtype, first, cost, kept, usd, again) in [("unknown", "error", json!("Unsupported control request subtype: side_question"), "", false, None, true),
+            ("a limit", "success", json!({"response": "You've hit your limit", "synthetic": true}), "", false, None, true),
+            ("a miss", "success", ok.clone(), "Estimated cost: $2.61", false, Some(1.61), false), ("other words", "success", ok.clone(), "Cost: unknown", true, None, false)] {
+            let (mut live, dir) = at_rest(&format!("warm-no-{}", what.replace(' ', "-")));
+            live.keep_warm(Some(1.59), || true);
+            let mut said = answer_warm(&mut live, "warm", subtype, first);
+            if said.is_empty() {
+                said = answer_warm(&mut live, "warmed", "success", json!({"text": cost}));
+            }
+            assert!(said.len() == 1 && said[0]["kept"] == kept, "{what}: {said:?}");
+            assert_eq!(said[0]["usd"].as_f64().map(|u| (u * 100.0).round() / 100.0), usd, "{what}");
+            (live.warm_looked, live.requests_sent) = (None, 90);
+            live.keep_warm(Some(1.59), || true);
+            assert_eq!(live.requests_sent > 90, again, "{what}: again");
+            // a process of its own (a model picked, the conversation opened again) starts over
+            live.restart_with("explorer on".into()).unwrap();
+            live.send("on").unwrap();
+            assert!(!live.warm_off && live.warming.is_none(), "{what}");
+            drop(live);
+            std::fs::remove_dir_all(&dir).ok();
+        }
+        let (mut live, dir) = at_rest("warm-meanwhile");
+        live.keep_warm(Some(1.59), || true);
+        answer_warm(&mut live, "warm", "success", ok);
+        live.send("I'm back").unwrap();
+        let said = answer_warm(&mut live, "warmed", "success", json!({"text": "Estimated cost: $1.04"}));
+        assert!(said.iter().any(|e| e["type"] == "harness_warm" && e["kept"] == true && e["usd"].is_null()) && live.proc_cost == 1.0, "{said:?}");
+        assert!(live.warm_answer(&json!({"request_id": "warm-99"})).is_none(), "an answer nobody waits for");
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+        // a cheap model: storing it again costs two cents, and claude's total is rounded to one
+        let (mut live, dir) = at_rest("warm-cheap");
+        live.keep_warm(Some(0.02), || true);
+        answer_warm(&mut live, "warm", "success", json!({"response": "ok"}));
+        assert_eq!(answer_warm(&mut live, "warmed", "success", json!({"text": "Estimated cost: $1.01"}))[0]["kept"], true);
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// One without an answer for a minute (offline, a Mac that slept) is taken back before the cache is gone, or claude would
+    /// store all of it again later on; its late answer counts for nothing, the next try is one of its own.
+    #[cfg(unix)]
+    #[test]
+    fn a_side_question_without_an_answer_is_taken_back() {
+        let (mut live, dir) = at_rest("warm-late");
+        live.keep_warm(Some(1.59), || true);
+        live.poll();
+        let id = live.warming.clone().expect("still waiting").0;
+        live.warming.as_mut().unwrap().1 -= 61_000;
+        assert!(live.poll().is_empty() && live.warming.is_none());
+        assert!(stub::sent(&dir, "control_cancel_request"));
+        let sent = std::fs::read_to_string(dir.join("stdin")).unwrap();
+        assert!(sent.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).any(|v| v["type"] == "control_cancel_request" && v["request_id"] == id.as_str()), "taken back: {sent}");
+        live.warm_looked = None;
+        live.keep_warm(Some(1.59), || true);
+        assert!(live.warming.as_ref().is_some_and(|w| w.0 != id), "asked anew");
+        stub::feed(&live, json!({"type": "control_response", "response": {"subtype": "error", "request_id": id, "error": "Side question cancelled"}}));
+        assert!(live.poll().is_empty() && live.warming.is_some(), "the first one's end is not the second's");
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn keep_warm_reads_its_switch_and_claudes_total() {
+        assert!(keeps_warm_in(None, None) && keeps_warm_in(None, Some("on\n")) && keeps_warm_in(Some("1"), Some("off")));
+        assert!(!keeps_warm_in(None, Some("off\n")) && !keeps_warm_in(Some("0"), None));
+        for (text, want) in [("Estimated cost:        $0.0418\nTotal duration", Some(0.0418)), ("Total cost: $1,234.50.", Some(1234.5)), ("Usage: 5k tokens", None), ("$", None)] {
+            assert_eq!(cost_said(text), want, "{text}");
+        }
+    }
+
     /// A paid model's handed-over turn stops at the spend cap like any message (the router's skipped it).
     #[test]
     fn a_trusted_side_chat_runs_its_commands_but_a_destructive_one() {
@@ -6681,7 +8370,7 @@ mod tests {
         }
         live.reopened();
         // as its saved history has them: the unanswered one is not in it
-        let point = |uuid: &str, text: &str, at: usize| Checkpoint { uuid: uuid.into(), text: text.into(), before: None, carry: vec![], attach: false, epoch: 0, recap: None, continued: true, reopened: true, place: Some((at, 0)) };
+        let point = |uuid: &str, text: &str, at: usize| Checkpoint { uuid: uuid.into(), text: text.into(), before: None, carry: vec![], attach: false, epoch: 0, recap: None, chats: vec![], continued: true, reopened: true, place: Some((at, 0)) };
         live.checkpoints = vec![point("m-1", "a", 0), point("m-2", "go on", 1)];
         let _ = live.retry("go on"); // (the engine it starts is this test binary, which knows no such words and ends)
         // cut and forked, the next session would continue this one (`continue_from`)
@@ -6852,9 +8541,9 @@ mod tests {
         // an edit of a later message keeps it; of the message it went with, the conversation no longer holds it (the edited
         // message takes it again)
         live.rewind(1, false, true).unwrap();
-        assert!(live.recap_kept.is_some() && live.recap.is_none());
+        assert!(live.recap_kept.len() == 1 && live.recap.is_none());
         live.rewind(0, false, true).unwrap();
-        assert!(live.recap_kept.is_none() && live.recap.is_some());
+        assert!(live.recap_kept.is_empty() && live.recap.is_some());
         // a reopened chat: from its recording, as it was
         let rec: Vec<Value> = std::fs::read_to_string(&live.rec_path).unwrap().lines().map(|l| serde_json::from_str::<Value>(l).unwrap()["e"].clone()).collect();
         let last = rec.iter().rposition(|e| e["text"].as_str().is_some_and(|t| t.starts_with("── rewound "))).unwrap();
@@ -6866,19 +8555,166 @@ mod tests {
             }
             again
         };
-        assert_eq!(replayed(&rec[..last]).recap_kept.as_ref().map(|r| r.text.as_str()), Some("SUMMARY OF IT"));
-        assert!(replayed(&rec).recap_kept.is_none());
+        assert_eq!(replayed(&rec[..last]).recap_kept.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["SUMMARY OF IT"]);
+        assert!(replayed(&rec).recap_kept.is_empty());
         // a new conversation: none
         let mut again = replayed(&rec[..last]);
         again.heard_before(&json!({"type": "harness_notice", "text": "── new conversation ──", "error": false}));
-        assert!(again.recap_kept.is_none());
+        assert!(again.recap_kept.is_empty());
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Chats named by their IDs in a message (chats.rs): their summary goes in front of it, with the tool's name for them, and
+    /// not again in the same conversation, but for what was said there since. A retry has it again; so has a message after a
+    /// compaction, and one that waits has its card when it is taken.
+    #[cfg(unix)]
+    #[test]
+    fn a_chat_named_by_its_id_goes_with_its_message_once() {
+        use crate::chats::tests::talk;
+        let (mut live, dir) = stub::live("named-chat");
+        (live.mode, live.recall) = ("live", true);
+        let other = dir.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        talk(&dir, &dir, "s-login", &[("fix the login", "It redirects now.")]);
+        talk(&dir, &other, "s-shop", &[("why is the refund off?", "Banker's rounding.")]);
+        let (a, b) = (crate::recall::handle("s-login"), crate::recall::handle("s-shop"));
+        let cards = |out: &[(f64, Value)]| -> Vec<Vec<(String, u64)>> {
+            out.iter().filter(|e| e.1["type"] == "harness_earlier").map(|e| e.1["chats"].as_array().unwrap().iter().map(|c| (c["handle"].as_str().unwrap().to_string(), c["messages"].as_u64().unwrap())).collect()).collect()
+        };
+        let answered = |live: &mut Live, q: &str| {
+            stub::feed(live, json!({"type": "user", "isReplay": true, "message": {"content": q}}));
+            stub::feed(live, json!({"type": "result", "subtype": "success", "is_error": false, "result": "ok", "total_cost_usd": 0.01}));
+            live.poll()
+        };
+        let last = |dir: &Path| {
+            std::thread::sleep(Duration::from_millis(100));
+            let whole = || serde_json::from_str::<Value>(std::fs::read_to_string(dir.join("stdin")).ok()?.lines().last()?).ok()?["message"]["content"].as_str().map(String::from);
+            (0..200).find_map(|_| whole().or_else(|| { std::thread::sleep(Duration::from_millis(25)); None })).expect("a whole line with a message")
+        };
+        // (before a new process: the last one's stand-in may still be writing, and on a busy computer both wrote into one line)
+        let anew = |dir: &Path| std::fs::remove_file(dir.join("stdin")).unwrap();
+        let q = format!("do it as in chat {a} and chat {b}");
+        live.send_typed(&q).unwrap();
+        stub::started(&dir);
+        let sent = last(&dir);
+        assert!(sent.contains("fix the login") && sent.contains("Banker's rounding.") && sent.contains(&format!("the `earlier` tool with conversation {a} or {b} and either query")) && sent.ends_with(&format!("The user's message:\n{q}")), "{sent}");
+        assert_eq!(cards(&live.poll()), [vec![(a.clone(), 1), (b.clone(), 1)]], "one card for both");
+        stub::feed(&live, json!({"type": "system", "subtype": "init", "session_id": "c-1", "model": "claude-opus-5-5"}));
+        // failed, and tried again: with it again
+        stub::feed(&live, json!({"type": "result", "subtype": "success", "is_error": true, "result": "API Error: 500", "total_cost_usd": 0.01}));
+        live.poll();
+        anew(&dir);
+        live.retry(&q).unwrap();
+        stub::started(&dir);
+        assert!(last(&dir).contains("fix the login"));
+        assert_eq!(cards(&live.poll()).len(), 1);
+        stub::feed(&live, json!({"type": "system", "subtype": "init", "session_id": "c-1", "model": "claude-opus-5-5"}));
+        answered(&mut live, &q);
+        // the lists say what they are called (chats.rs `titled`)
+        let log = std::fs::read_to_string(&live.runs_log).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(log.lines().last().unwrap()).unwrap()["names"], json!([[a, "fix the login"], [b, "why is the refund off?"]]));
+        // named again: the conversation holds it
+        let q = format!("chat {a} once more");
+        live.send_typed(&q).unwrap();
+        assert_eq!(last(&dir), q);
+        assert!(cards(&live.poll()).is_empty());
+        // it went on meanwhile: what came since, while a reply runs: the card comes when claude takes the message
+        talk(&dir, &dir, "s-login", &[("and the logout?", "That too.")]);
+        let more = format!("and chat {a} now?");
+        live.send_typed(&more).unwrap();
+        let sent = last(&dir);
+        assert!(sent.contains("Message 2\nUser: and the logout?") && !sent.contains("fix the login\nAnswer") && sent.contains("You have its first 1 message"), "{sent}");
+        assert!(cards(&live.poll()).is_empty(), "it waits");
+        let out = answered(&mut live, &q);
+        assert!(cards(&out).is_empty());
+        let out = answered(&mut live, &more);
+        assert_eq!(cards(&out), [vec![(a.clone(), 2)]]);
+        let start = out.iter().position(|e| e.1["type"] == "harness_held_start").unwrap();
+        assert_eq!(out[start + 1].1["type"], "harness_earlier", "under its message");
+        // after a compaction all of it again
+        stub::feed(&live, json!({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "auto"}}));
+        live.poll();
+        live.send_typed(&q).unwrap();
+        assert!(last(&dir).contains("Message 1\nUser: fix the login"));
+        live.poll();
+        answered(&mut live, &q);
+        // text that is not the user's own names none, nor does this conversation's own ID or one nobody has
+        let own = crate::recall::handle("c-1");
+        for (q, typed) in [(format!("a reviewer's words on chat {b}"), false), (format!("chat {own} and chat 22222"), true)] {
+            live.checkpoints.iter_mut().for_each(|c| c.chats.clear());
+            if typed { live.send_typed(&q).unwrap() } else { live.send(&q).unwrap() };
+            assert_eq!(last(&dir), q);
+            live.poll();
+            answered(&mut live, &q);
+        }
+        // an edit goes back to before the message: the conversation holds the chat no more
+        let i = live.checkpoints.len();
+        live.send_typed(&format!("see chat {b}")).unwrap();
+        live.poll();
+        answered(&mut live, &format!("see chat {b}"));
+        last(&dir);
+        anew(&dir);
+        let e = live.rewind(i, false, true).unwrap().1;
+        assert_eq!(e["recap_gone"], 1);
+        // a command stays one
+        live.send_typed(&format!("/check chat {b}")).unwrap();
+        // (to a new process, which a busy computer starts late)
+        let sent = (0..40).map(|_| last(&dir)).find(|s| s.starts_with("/check")).unwrap_or_else(|| last(&dir));
+        assert!(sent.starts_with(&format!("/check chat {b}\n\nThe user's message names another conversation")) && sent.contains("Banker's"), "{sent}");
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Opened again, a conversation still knows which chats it was given; and in a chat, each goes with every message handed to
+    /// the agent.
+    #[cfg(unix)]
+    #[test]
+    fn a_reopened_conversation_knows_the_chats_it_was_given() {
+        use crate::chats::tests::talk;
+        let (mut live, dir) = stub::live("named-reopened");
+        talk(&dir, &dir, "s-1", &[("fix the login", "It redirects now.")]);
+        talk(&dir, &dir, "s-2", &[("why is the refund off?", "Banker's rounding.")]);
+        let (a, b) = (crate::recall::handle("s-1"), crate::recall::handle("s-2"));
+        (live.profile, live.permission_mode) = (Profile::Chat, "bypassPermissions".into());
+        live.resume("chat-1");
+        let last = |dir: &Path| {
+            std::thread::sleep(Duration::from_millis(100));
+            let sent = std::fs::read_to_string(dir.join("stdin")).unwrap();
+            serde_json::from_str::<Value>(sent.lines().last().unwrap()).unwrap()["message"]["content"].as_str().unwrap().to_string()
+        };
+        for (q, has) in [(format!("what did chat {a} say?"), "It redirects now."), (format!("and chat {b}?"), "Banker's rounding.")] {
+            live.send_typed(&q).unwrap();
+            assert!(stub::sent(&dir, &q));
+            let sent = last(&dir);
+            assert!(sent.contains(has) && sent.contains("Use it for your answer.") && !sent.contains("`earlier` tool"), "{sent}");
+            result(&live, "So it says.");
+            live.poll();
+        }
+        stub::started(&dir);
+        live.send_agent(&format!("check it in the code, as in chat {b}")).unwrap();
+        stub::started(&dir);
+        let sent = last(&dir);
+        assert!(sent.contains("It redirects now.") && sent.matches("Banker's rounding.").count() == 1, "both go with a hand-off, each once: {sent}");
+        result(&live, "Checked.");
+        live.poll();
+        let rec: Vec<Value> = std::fs::read_to_string(&live.rec_path).unwrap().lines().map(|l| serde_json::from_str::<Value>(l).unwrap()["e"].clone()).collect();
+        let mut again = stub::in_dir(&dir, "rec2.jsonl");
+        again.profile = Profile::Chat;
+        rec.iter().for_each(|e| again.heard_before(e));
+        assert_eq!(again.recap_kept.len(), 2);
+        assert_eq!(again.reopening.heard.iter().map(|h| h.chats.iter().map(|c| c.handle.clone()).collect::<Vec<_>>()).collect::<Vec<_>>(), [vec![a], vec![b], vec![]]);
+        again.heard_before(&json!({"type": "harness_notice", "text": "── rewound conversation to before: x ──", "q": rec.iter().filter(|e| e["type"] == "harness_user").nth(1).unwrap()["text"], "recap_gone": 1}));
+        assert_eq!((again.recap_kept.len(), again.reopening.heard.len()), (1, 1));
+        again.heard_before(&json!({"type": "system", "subtype": "compact_boundary"}));
+        assert!(again.reopening.heard[0].chats.is_empty() && again.recap_kept.len() == 1);
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
     }
 
     #[cfg(unix)]
     fn picked() -> crate::recap::Recap {
-        crate::recap::Recap { id: "old-1".into(), title: "fix the login".into(), text: "SUMMARY OF IT".into(), brief: "BRIEF OF IT".into(), handle: "k3f9a".into() }
+        crate::recap::Recap { id: "old-1".into(), title: "fix the login".into(), text: "SUMMARY OF IT".into(), brief: "BRIEF OF IT".into(), handle: "k3f9a".into(), chats: vec![] }
     }
 
     /// A conversation that starts with a pick gets the `earlier` tool (pre-allowed: it only reads the project's
@@ -6912,7 +8748,10 @@ mod tests {
         for (on, profile, alone, want) in [(true, Profile::Repo, false, true), (true, Profile::Lean, false, true), (false, Profile::Repo, false, false), (true, Profile::Chat, false, false), (true, Profile::Repo, true, false)] {
             (live.page, live.profile, live.alone) = (on, profile, alone.then(|| "all".into()));
             live.spawn().unwrap();
-            assert_eq!(page(&stub::started(&dir)), (want, want), "{on} {profile:?} {alone}");
+            let a = stub::started(&dir);
+            assert_eq!(page(&a), (want, want), "{on} {profile:?} {alone}");
+            if matches!(profile, Profile::Lean) { assert!(stub::flag(&a, "--mcp-config").is_some_and(|c| c.contains("\"TAZUNA_PAGE\":\"1\"")), "its shell knows of the page: {a:?}") }
+            else if !want { assert!(!a.iter().any(|x| x.contains("TAZUNA_PAGE")), "{a:?}") }
             live.kill("again");
         }
         (live.page, live.profile, live.alone, live.permission_mode) = (true, Profile::Repo, None, "auto".into());
@@ -6957,6 +8796,218 @@ mod tests {
         stub::feed(&live, json!({"ask": {"request_id": "page-y"}, "gone": "page-y"}));
         live.poll();
         assert_eq!(live.pending.len(), before);
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Somebody makes pictures (make.rs): the tool where `hear` is, the price asked in every mode, and the user's own pictures
+    /// without the agent, listed as a conversation and found again.
+    #[cfg(unix)]
+    #[test]
+    fn who_makes_pictures_is_there_for_the_agent_and_the_user() {
+        let makes = |a: &[String]| (a.iter().any(|x| x.contains(r#""tazuna_window""#)), stub::flag(a, "--allowedTools").unwrap_or_default().split(',').any(|t| t == crate::make::TOOL));
+        let (mut live, dir) = stub::live("make-tool");
+        for (on, profile, alone, mode, want) in [(true, Profile::Repo, false, "live", true), (true, Profile::Lean, false, "live", true), (false, Profile::Repo, false, "live", false),
+            (true, Profile::Chat, false, "live", false), (true, Profile::Repo, true, "live", false), (true, Profile::Repo, false, "headless", false)] {
+            crate::make::makes(on.then_some(("http://127.0.0.1:9", Some(0.01))));
+            (live.profile, live.alone, live.mode) = (profile, alone.then(|| "all".into()), mode);
+            live.spawn().unwrap();
+            assert_eq!(makes(&stub::started(&dir)), (want, want), "{on} {profile:?} {alone} {mode}");
+            live.kill("again");
+        }
+        (live.profile, live.alone, live.mode) = (Profile::Repo, None, "live");
+        // a helper of a /build has none: its lead does
+        live.helper = Some("helper-1".into());
+        crate::make::makes(Some(("http://127.0.0.1:9", Some(0.01))));
+        live.spawn().unwrap();
+        assert_eq!(makes(&stub::started(&dir)), (false, false), "a helper");
+        live.kill("again");
+        live.helper = None;
+        // what it may cost is asked in full too; the answer goes to the call, not to claude
+        live.permission_mode = "bypassPermissions".into();
+        let q = |id: &str, kind: &str| json!({"ask": {"request_id": id, "request": {"tool_name": crate::make::TOOL, "input": {"url": "Make it?"}, "page": {"kind": kind, "title": "Make it?"}}}});
+        live.tx.send((live.generation, Msg::Page(q("page-1", "price")))).unwrap();
+        assert!(live.poll().iter().any(|(_, e)| e["type"] == "harness_permission" && e["tool"] == crate::make::TOOL && e["scope"] == "once only") && live.pending.len() == 1);
+        assert!(live.answer(false, false).is_some() && live.pending.is_empty());
+        // the user's own: a conversation of its own name, a line in the run log at no cost, and what comes later is kept,
+        // though the process it began beside is another by then
+        crate::make::makes(None);
+        assert!(live.make_own(&json!({"words": "a fox"})).unwrap_err().starts_with("no model makes pictures yet"));
+        live.session_id = None;
+        crate::make::makes(Some(("http://127.0.0.1:9", Some(0.01))));
+        let (_, e) = live.make_own(&json!({"words": "a fox", "said": "/image a fox", "want": 1})).unwrap();
+        let id = live.conversation_id().unwrap().to_string();
+        assert!(Live::is_chat_session(&id) && e["type"] == "harness_make" && e["text"] == "/image a fox" && e["tazuna_session_id"] == id.as_str() && live.idle(), "{e}");
+        let log = std::fs::read_to_string(dir.join("runs.jsonl")).unwrap();
+        let row: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+        assert!(row["meta"]["session_id"] == id.as_str() && row["meta"]["mode"] == "make" && row["prompt"] == "/image a fox" && row["cost_usd"] == 0.0 && row["meta"]["recording"].is_string(), "{row}");
+        let kept: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("conversations.json")).unwrap()).unwrap();
+        assert!(kept[&id]["pick"]["model"] == live.model.as_str() && kept[&id]["pick"]["effort"] == live.effort.as_str(), "no agent ran on it, so the model picked is kept by itself: {kept}");
+        live.generation += 1;
+        let start = Instant::now();
+        let mut got = vec![];
+        while !got.iter().any(|e: &Value| e["made"]["state"] == "failed") { assert!(start.elapsed().as_secs() < 15); got.extend(live.poll().into_iter().map(|x| x.1)); std::thread::sleep(Duration::from_millis(10)) }
+        assert!(got.iter().all(|e| e["type"] == "harness_made" && e["tazuna_session_id"] == id.as_str()) && got.last().unwrap()["made"]["why"].is_string(), "{got:?}");
+        // a question of a process that is gone stays unasked
+        live.tx.send((live.generation - 1, Msg::Page(q("page-2", "price")))).unwrap();
+        live.poll();
+        assert!(live.pending.is_empty());
+        // a card used in a process that has logged nothing yet: one line, so that its recording is found
+        let lines = |d: &Path| std::fs::read_to_string(d.join("runs.jsonl")).unwrap().lines().count();
+        let n = lines(&dir);
+        let mut later = stub::in_dir(&dir, "later.jsonl");
+        later.resume(&id);
+        let card = json!({"id": "made-1", "title": "Fox"});
+        later.note_card(&card);
+        later.note_card(&card);
+        assert_eq!(lines(&dir), n + 1);
+        crate::make::makes(None);
+        drop((live, later));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A model picked in the middle of a conversation reaches the agent with the next message, whatever it is for; one switched off
+    /// costs no new process. A recording that is named goes with how to have it written down, for the agent alone.
+    #[cfg(unix)]
+    #[test]
+    fn what_is_picked_meanwhile_is_there_from_the_next_message_on() {
+        use crate::make::Job;
+        let (mut live, dir) = stub::live("maker-later");
+        let over = |live: &mut Live| { stub::feed(live, json!({"type": "result", "subtype": "success", "is_error": false, "result": "ok", "total_cost_usd": 0.01})); live.poll(); };
+        let made = |dir: &Path| stub::flag(&stub::started(dir), "--allowedTools").unwrap_or_default().split(',').any(|t| t == crate::make::TOOL);
+        crate::make::does(&[]);
+        live.send_typed("hello").unwrap();
+        stub::feed(&live, json!({"type": "system", "subtype": "init", "session_id": "c-1", "model": "claude-opus-5-5"}));
+        over(&mut live);
+        assert!(!made(&dir));
+        let mut n = live.generation;
+        for (on, anew) in [(&[Job::Picture][..], true), (&[Job::Picture], false), (&[Job::Picture, Job::Write], true), (&[Job::Write], false), (&[Job::Write, Job::Music], true), (&[], false), (&[Job::Write], false)] {
+            crate::make::does(on);
+            live.send_typed("go on").unwrap();
+            assert_eq!(live.generation != n, anew, "{on:?}");
+            n = live.generation;
+            over(&mut live);
+        }
+        assert!(made(&dir));
+        let call = dir.join("my call.wav");
+        std::fs::write(&call, "x").unwrap();
+        let text = format!("What do they want? \"{}\"", call.display());
+        let (_, e) = live.send_typed(&text).unwrap();
+        assert_eq!(e["text"], text.as_str(), "on screen as it was typed");
+        let sent = |w: &str| (0..200).any(|_| std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains(w)) || { std::thread::sleep(Duration::from_millis(10)); false });
+        assert!(sent("[tazuna: this is a recording that you cannot hear."));
+        over(&mut live);
+        crate::make::does(&[]);
+        live.send_typed(&format!("And here? {}", dir.join("other.wav").display())).unwrap();
+        assert!(sent("And here?") && std::fs::read_to_string(dir.join("stdin")).unwrap().matches("that you cannot hear").count() == 1);
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Somebody looks at pictures (see.rs): a model that takes none, or may not, has the tool, and one that takes none for sure
+    /// gets a picture's path instead of the picture. Claude sees, and where nobody was picked all is as it was.
+    #[cfg(unix)]
+    #[test]
+    fn who_looks_at_pictures_is_there_for_a_model_that_takes_none() {
+        let (mut live, dir) = stub::live("see-tool");
+        let own = Some(("https://api.example".to_string(), "KEY".to_string()));
+        let given = |live: &mut Live| {
+            let mut c = Command::new("x");
+            live.eyes_env(&mut c);
+            let set = |k: &str| c.get_envs().any(|(n, v)| n == k && v.is_some());
+            assert_eq!(live.eyes, set("TAZUNA_EYES"));
+            (set("TAZUNA_EYES"), set("TAZUNA_BLIND"))
+        };
+        for (on, blind, provider, profile, alone, mode, want) in [(true, Some(true), &own, Profile::Repo, false, "live", (true, true)), (true, Some(true), &own, Profile::Chat, false, "live", (true, true)), (true, Some(false), &own, Profile::Repo, false, "live", (false, false)),
+            (false, Some(true), &own, Profile::Repo, false, "live", (false, false)), (true, Some(true), &None, Profile::Repo, false, "live", (false, false)), (true, Some(true), &own, Profile::Repo, true, "live", (false, false)), (true, Some(true), &own, Profile::Repo, false, "headless", (false, false)),
+            (true, None, &own, Profile::Repo, false, "live", (true, false))] {
+            crate::see::looks(on, blind);
+            (live.provider, live.profile, live.alone, live.mode) = (provider.clone(), profile, alone.then(|| "all".into()), mode);
+            assert_eq!(given(&mut live), want, "{on} {blind:?} {provider:?} {profile:?} {alone} {mode}");
+        }
+        // what a message with a picture in it says then: the stand-in runs, as if it were the own loop's
+        (live.provider, live.alone, live.mode) = (None, None, "live");
+        std::fs::write(dir.join("shot.png"), b"\x89PNG\r\n\x1a\nx").unwrap();
+        live.send_typed("hello").unwrap();
+        stub::started(&dir);
+        let over = |live: &mut Live| { stub::feed(live, json!({"type": "result", "subtype": "success", "is_error": false, "result": "ok", "total_cost_usd": 0.01})); live.poll(); };
+        over(&mut live);
+        let sent = |w: &str| (0..200).any(|_| std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains(w)) || { std::thread::sleep(Duration::from_millis(10)); false });
+        let pictures = || std::fs::read_to_string(dir.join("stdin")).unwrap().matches(r#""type":"image""#).count();
+        live.provider = own.clone();
+        for (on, blind, note, images) in [(true, Some(true), true, 0), (true, None, false, 1), (false, Some(true), false, 2)] {
+            crate::see::looks(on, blind);
+            live.eyes = live.looks();
+            let words = format!("what is in @shot.png ? {on} {blind:?}");
+            live.send_typed(&words).unwrap();
+            assert!(sent(&words), "{words}");
+            assert_eq!((sent(&format!("{words}\\n\\n[shot.png did not come along: you take no pictures.")) == note, pictures()), (true, images), "{words}");
+            over(&mut live);
+        }
+        // one that sends a picture back is known from then on, whatever its list says
+        crate::see::looks(true, None);
+        assert!(live.sees().is_none() && !live.sent_back());
+        stub::feed(&live, json!({"type": "system", "subtype": "images_dropped", "message": "x"}));
+        live.poll();
+        assert!(live.sees() == Some(false) && live.sent_back());
+        // what a look cost is the conversation's, by what it was for
+        live.tx.send((live.generation, Msg::Page(json!({"heard": {"cost": 0.02, "model": "m", "via": "X", "mode": "see"}})))).unwrap();
+        assert!(live.poll().iter().any(|(_, e)| e["type"] == "harness_heard" && e["what"] == "see"));
+        crate::see::looks(false, None);
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Somebody listens to recordings (hear.rs): its tool is claude's over the same channel, without a page too, from the next
+    /// message on in a conversation that runs; not where nobody is there or in a chat. What it cost is the conversation's.
+    #[cfg(unix)]
+    #[test]
+    fn who_listens_is_there_from_the_next_message_on() {
+        let hears = |a: &[String]| (a.iter().any(|x| x.contains(r#""tazuna_window""#)), stub::flag(a, "--allowedTools").unwrap_or_default().split(',').any(|t| t == crate::hear::TOOL));
+        let (mut live, dir) = stub::live("hear-tool");
+        for (on, profile, alone, mode, want) in [(true, Profile::Repo, false, "live", true), (true, Profile::Lean, false, "live", true), (true, Profile::RepoLean, false, "live", true), (false, Profile::Repo, false, "live", false),
+            (true, Profile::Chat, false, "live", false), (true, Profile::Repo, true, "live", false), (true, Profile::Repo, false, "headless", false)] {
+            crate::hear::listens(on);
+            (live.profile, live.alone, live.mode) = (profile, alone.then(|| "all".into()), mode);
+            live.spawn().unwrap();
+            assert_eq!(hears(&stub::started(&dir)), (want, want), "{on} {profile:?} {alone} {mode}");
+            live.kill("again");
+        }
+        crate::hear::listens(false);
+        (live.profile, live.alone, live.mode) = (Profile::Repo, None, "live");
+        let over = |live: &mut Live| { stub::feed(live, json!({"type": "result", "subtype": "success", "is_error": false, "result": "ok", "total_cost_usd": 0.01})); live.poll(); };
+        live.send_typed("make a sound").unwrap();
+        assert_eq!(hears(&stub::started(&dir)), (false, false));
+        stub::feed(&live, json!({"type": "system", "subtype": "init", "session_id": "c-1", "model": "claude-opus-5-5"}));
+        over(&mut live);
+        // picked meanwhile: with the next message, in the same conversation; a background command is not ended for it
+        crate::hear::listens(true);
+        live.tasks.insert("t1".into(), None);
+        let n = live.generation;
+        live.send_typed("go on").unwrap();
+        assert_eq!(live.generation, n, "not while something runs behind");
+        live.tasks.clear();
+        over(&mut live);
+        live.send_typed("how does it sound?").unwrap();
+        let a = stub::started(&dir);
+        assert_eq!((hears(&a), stub::flag(&a, "--resume").as_deref()), ((true, true), Some("c-1")), "{a:?}");
+        over(&mut live);
+        // its list has the one tool; a call is answered on the same channel, whatever became of it
+        let ask = |live: &Live, m: Value| stub::feed(live, json!({"type": "control_request", "request_id": format!("m{}", m["id"]), "request": {"subtype": "mcp_message", "server_name": "tazuna_window", "message": m}}));
+        ask(&live, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
+        ask(&live, json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "hear", "arguments": {"path": "https://a.example/x.wav"}}}));
+        let said = |live: &mut Live, w: &str| (0..200).any(|_| { live.poll(); std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains(w)) || { std::thread::sleep(Duration::from_millis(10)); false } });
+        assert!(said(&mut live, "Not heard: path is a file here: save it first"));
+        let s = std::fs::read_to_string(dir.join("stdin")).unwrap();
+        assert!(s.contains(r#""name":"hear""#) && !s.contains(r#""name":"browser""#), "{s}");
+        // what it cost
+        live.tx.send((live.generation, Msg::Page(json!({"heard": {"cost": 0.02, "model": "m", "via": "X"}})))).unwrap();
+        assert!(live.poll().iter().any(|(_, e)| e["type"] == "harness_heard" && e["cost"] == 0.02));
+        // switched off again: the process and its cache stay
+        crate::hear::listens(false);
+        let n = live.generation;
+        live.send_typed("thanks").unwrap();
+        assert_eq!(live.generation, n);
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -7073,7 +9124,7 @@ mod tests {
             json!({"type": "harness_user", "text": "and a limerick?"})] {
             live.heard_before(&e);
         }
-        live.checkpoints.push(Checkpoint { uuid: "m-2".into(), text: "and a limerick?".into(), before: None, carry: vec![], attach: true, epoch: 0, recap: None, continued: true, reopened: false, place: None });
+        live.checkpoints.push(Checkpoint { uuid: "m-2".into(), text: "and a limerick?".into(), before: None, carry: vec![], attach: true, epoch: 0, recap: None, chats: vec![], continued: true, reopened: false, place: None });
         live.switch("claude-opus-5-5".into(), "high".into(), None).unwrap();
         live.retry("and a limerick?").unwrap();
         let a = stub::started(&dir);
@@ -7082,7 +9133,7 @@ mod tests {
         assert!(!stub::sent(&dir, "asked: and a limerick?"));
         assert_eq!((live.continues.as_deref(), live.earlier_sessions()), (Some("own-1"), &["own-1".to_string()][..]));
         // the other way: a Claude message's reply id never reaches the own loop
-        live.checkpoints.push(Checkpoint { uuid: "m-3".into(), text: "x".into(), before: Some("claude-reply".into()), carry: vec![], attach: true, epoch: 1, recap: None, continued: true, reopened: false, place: None });
+        live.checkpoints.push(Checkpoint { uuid: "m-3".into(), text: "x".into(), before: Some("claude-reply".into()), carry: vec![], attach: true, epoch: 1, recap: None, chats: vec![], continued: true, reopened: false, place: None });
         live.switches = 2;
         live.provider = Some(("http://127.0.0.1:1/v1".into(), "LM_STUDIO_API_KEY".into()));
         let cp = live.checkpoints.last().cloned().unwrap();
@@ -7178,14 +9229,17 @@ pub(crate) mod stub {
 
     /// The stand-in, first on PATH for the whole test run and never removed (no test may reach the real claude): in a folder
     /// with a `stub` file it writes its arguments to `args` and what it is sent to `stdin` there. It says nothing itself:
-    /// a test gives its events (`feed`).
+    /// a test gives its events (`feed`). With a `replies` file there as it starts it answers each message with that file's
+    /// lines, each answer to a question with those of `replies2`, and a stop with those of `stops` (a helper's own agent:
+    /// nobody can feed it).
     fn claude() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             use std::os::unix::fs::PermissionsExt;
             let bin = std::env::temp_dir().join(format!("tazuna-stub-claude-{}", std::process::id()));
             std::fs::create_dir_all(&bin).unwrap();
-            std::fs::write(bin.join("claude"), "#!/bin/sh\n[ -e stub ] || exec cat > /dev/null\nprintf '%s' \"$CLAUDE_CODE_ARTIFACT\" > artifact_env\nprintf '%s\\n' \"$@\" > args.$$ && mv args.$$ args\nexec cat >> stdin\n").unwrap();
+            // (whether it plays `replies` is settled before it says that it started: a test writes them then, for the next one)
+            std::fs::write(bin.join("claude"), "#!/bin/sh\n[ -e stub ] || exec cat > /dev/null\nprintf '%s' \"$CLAUDE_CODE_ARTIFACT\" > artifact_env\n[ -e replies ] && plays=1\nprintf '%s\\n' \"$@\" > args.$$ && mv args.$$ args\n[ -n \"$plays\" ] || exec cat >> stdin\nwhile IFS= read -r l; do printf '%s\\n' \"$l\" >> stdin; case \"$l\" in *'\"type\":\"user\"'*) cat replies;; *control_response*) cat replies2;; *'\"interrupt\"'*) [ -e stops ] && cat stops;; esac; done\n[ -e ends ] && echo $$ >> ends\n").unwrap();
             std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
             // SAFETY: set once, and only prepended: everything else is found as before
             unsafe { std::env::set_var("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default())) };
@@ -7205,7 +9259,7 @@ pub(crate) mod stub {
     /// Another session in `dir` (a later tazuna there), recording to `rec` in it.
     pub fn in_dir(dir: &Path, rec: &str) -> Live {
         let mut live = Live::new("claude-opus-5-5", "high").unwrap();
-        (live.cwd, live.runs_log, live.verify) = (dir.to_path_buf(), dir.join("runs.jsonl"), verify::Mode::Off);
+        (live.cwd, live.runs_log, live.verify, live.checks_ok) = (dir.to_path_buf(), dir.join("runs.jsonl"), verify::Mode::Off, true);
         // the recording: in the folder too, not in the user's sessions
         let _ = std::fs::remove_file(&live.rec_path);
         live.rec_path = dir.join(rec);
@@ -7217,7 +9271,7 @@ pub(crate) mod stub {
 
     /// The arguments the stand-in last started with in `dir` (waited for), taken.
     pub fn started(dir: &Path) -> Vec<String> {
-        for _ in 0..200 {
+        for _ in 0..600 {
             if let Ok(a) = std::fs::read_to_string(dir.join("args")) && !a.is_empty() {
                 let _ = std::fs::remove_file(dir.join("args"));
                 return a.lines().map(String::from).collect();
@@ -7227,12 +9281,16 @@ pub(crate) mod stub {
         panic!("claude did not start in {}", dir.display());
     }
 
-    /// Whether the stand-ins in `dir` were sent `text` (waited for up to 2 s).
-    pub fn sent(dir: &Path, text: &str) -> bool {
+    /// Whether the stand-ins in `dir` were sent `text` by now.
+    pub fn has(dir: &Path, text: &str) -> bool {
         let want = serde_json::to_string(text).unwrap();
-        let want = &want[1..want.len() - 1];
-        for _ in 0..80 {
-            if std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains(want)) {
+        std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains(&want[1..want.len() - 1]))
+    }
+
+    /// The same, waited for up to 5 s: with all the tests at once on a small machine 2 s were too short now and then.
+    pub fn sent(dir: &Path, text: &str) -> bool {
+        for _ in 0..200 {
+            if has(dir, text) {
                 return true;
             }
             std::thread::sleep(Duration::from_millis(25));

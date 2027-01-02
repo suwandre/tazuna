@@ -9,6 +9,8 @@ import { editPiece, wordMarks } from "./unidiff";
 export type Row = { n: number | null; code: string; path?: string; plain?: boolean };
 
 /** A text's lines, CRLF or LF, without the newline that ends the last one. */
+/** A call that starts a subagent: claude's own, and tazuna's `helper` on a model of the user's (team.rs). */
+export const asksHelper = (name: string) => /^(Agent|Task|helper|mcp__tazuna_window__helper)$/.test(name);
 export const linesOf = (text: string) => text.replace(/\r?\n$/, "").split(/\r?\n/);
 const trim = (p?: string | null) => (p ?? "").replace(/[/\\]+$/, "");
 /** The home folder, as far as the project's folder tells it. */

@@ -17,8 +17,12 @@ export type Thread = { id: string; title: string; project?: string; running?: bo
   messages?: number;
   /** what tells it from a row with the same title (the model, else its length), said on its second line (review 16) */
   twin?: string;
+  /** its computer's name, where conversations of several stand together; `shut`: that one is offline and this is not kept here */
+  pc?: string; shut?: boolean;
   /** kept at the top of the list since then (milliseconds) */
-  pinned?: number };
+  pinned?: number;
+  /** its ID, to name it in a message (lib/chats.tsx); null: it is on another computer, and cannot be read from here */
+  handle?: string | null };
 export type Project = { name: string; path?: string;
   /** before its name in a list of folders: what tells it from another of that name, or the folder it is in (lib/folders.ts) */
   before?: string; open: boolean; pending?: number; threads: Thread[];
@@ -28,6 +32,8 @@ export type Project = { name: string; path?: string;
  * the model said between steps (`said`: its `text`, a quiet line in the fold; only prose after the last step is the answer). */
 export type ToolStep = {
   verb: string; target: string; detail?: string; secs: number; ok: boolean; running?: boolean;
+  /** when a running one began, Unix ms (newer cores) */
+  since?: number;
   /** cut off when its reply was stopped: it has no result */
   stopped?: boolean;
   /** you said no to it: neither done nor failed (its result is the sentence written for the model, not shown) */
@@ -38,6 +44,8 @@ export type ToolStep = {
   unclear?: boolean;
   /** still open while a question to you is: it has not started (it read "Running … 3.0 s" while the card asked) */
   waiting?: boolean;
+  /** still open while its conversation waits until the plan has room again: it has not started either */
+  paused?: boolean;
   /** the call's id: a subagent's own conversation is asked for by it */
   id?: string;
   kind?: "tool" | "thinking" | "said"; name?: string; input?: Record<string, unknown> | null; result?: string; text?: string;
@@ -56,7 +64,8 @@ export type ToolStep = {
   why?: string;
 };
 export type ChangedFile = { path: string; added: number | null; removed: number | null; status: string;
-  /** another conversation at work in the folder may have written it: on the card, and Undo leaves it alone */ shared?: boolean };
+  /** another conversation at work in the folder may have written it: on the card, and Undo leaves it alone */ shared?: boolean;
+  /** over 10 MB and not in git: there is no copy of it, and Undo leaves it alone (`shared` is said too) */ big?: boolean };
 /** What one turn changed (the core's git snapshots before and after it). */
 export type Change = { turn: number; files: ChangedFile[]; undone: boolean; canUndo: boolean;
   /** undone, and Redo takes it back now (the newest undo, nothing sent since; newer cores) */
@@ -73,7 +82,10 @@ export type Checked = { cmd: string; state: "running" | "passed" | "failed" | "s
 /** `model`, `role`: the call's own, where the core sends them; only then is `cost` the call's price as charged (else an
  * estimate at the conversation's prices of now: not shown). `cost` null: not known (no usage reported, or cut off by a stop) */
 export type Call = { tools: string; fresh: number; cached: number; out: number; cost: number | null; firstMs: number | null; tps: number | null; totalMs: number | null;
-  model?: string; role?: string | null; /** `cost` is at list prices, not as charged */ estimate?: boolean };
+  model?: string; role?: string | null; /** `cost` is at list prices, not as charged */ estimate?: boolean; /** it found next to nothing in the provider's cache, and why (Receipt.tsx `lostSaid`) */ lost?: Lost };
+/** Why a call read next to nothing from the cache: the step before was too long ago (`pause`), ran on another model or went
+ * to another provider, or none of these (`gone`); and how long after it the call began. */
+export type Lost = { why: "pause" | "model" | "provider" | "gone"; idleMs: number | null };
 /** How one turn was paid, as the core says it ran: on the Claude plan (not billed), or to a provider, at `perM` dollars per
  * million input, cached input and output tokens (a cache write's surcharge not in them). `providers`: a turn whose calls
  * went to more than one, in order (then no `provider` and no `perM`). Where the core does not say, there is no Billing at
@@ -94,6 +106,8 @@ export function demoBilling() {
  * billed that are not in it; `unknownCalls`: calls whose cost is not known, not in it either */
 export type Meta = { /** when the reply ended, Unix ms */ endedAt?: number; cost: number | null; tokens: number; in?: number; cached?: number; out?: number; cachedPct?: number; secs: number; calls?: Call[]; billing?: Billing; subCalls?: number;
   estimate?: boolean; uncounted?: number; unknownCalls?: number;
+  /** what recordings listened to on the way cost, by who was paid: in `cost`, in none of `calls`, and paid on a plan too */ heard?: [who: string, cost: number, /** "see": a picture looked at, "make": something made, else a recording listened to */ what?: string][];
+  /** what subagents on other models cost (`/build`), by who was paid, and whether that is a plan (not billed): as `heard` */ helped?: [string, number, boolean][];
   /** on a provider that names neither who answered nor the cost: what the balance went down by, or its cheapest price (`rest_next`: the rest is in the next turn's) */ basis?: "balance" | "at_least" | "rest_next";
   /** the turn compacted the conversation: all it did ("only": a /compact), or beside its other work ("also": claude's or
    * the own loop's own compaction mid-turn). Its receipt says what the cost went into */
@@ -122,11 +136,15 @@ export type Message =
   | { role: "user"; text: string; queued?: boolean; edit?: { cp: number; block: number };
       /** the earlier conversation's summary that went in front of it (`@`, "Continue from…"): its card */
       earlier?: { title: string; text: string; tokens: number };
+      /** the summaries of the chats it names by their IDs, which went in front of it too (lib/chats.tsx) */
+      named?: { chats: string[]; text: string; tokens: number };
       /** waiting in the window behind the reply (App's queue): "Send now" can stop the reply and send it at once */
       held?: boolean;
       /** the queue does not go on by itself, and why ("the last reply failed") */
       hold?: string }
   | { role: "agent"; prose: string[]; tools?: ToolStep[]; change?: Change; checked?: Checked; meta?: Meta; routedChat?: boolean; ask?: string;
+      /** what models for single jobs made on the way: each a card over the answer (lib/making.ts) */
+      made?: { id: string; m: import("./making").Made }[];
       /** a plain chat's answer: "Send to agent" beside Copy */
       chat?: boolean;
       /** the agent answered in the chat's place: why ("needed to look something up"; empty when you sent it there) */
@@ -164,7 +182,7 @@ export type Usage = { contextPct: number; contextUsed: string; contextMax: strin
   threadCost: number; threadTurns: number; cachedPct: number; saved: number; today: number; todayTurns: number; todaySeries: number[];
   /** SubRouter's balance in dollars, where a key is set */
   balance?: number | null };
-export type Session = { model: string; effort: string; mode: string; branch: string; changed: number; lastCost: number };
+export type Session = { model: string; effort: string; mode: string; branch: string; changed: number; lastCost: number; /** its model sent a picture back: it takes none */ blind?: boolean };
 
 // how a maker writes its own name; a short word in UPPER is an acronym (a quantisation, "vision-language")
 const BRAND: Record<string, string> = { deepseek: "DeepSeek", gpt: "GPT", glm: "GLM", qwen: "Qwen", gemini: "Gemini", gemma: "Gemma", grok: "Grok",
@@ -229,8 +247,8 @@ export const MODEL_NAMES: [string, string][] = [
   ["~anthropic/claude-opus-latest", "Claude Opus (latest)"], ["~openai/gpt-latest", "GPT (latest)"],
 ];
 export function demoTitles() {
-  const got = [titleFrom("github.com/acme/app/pull/1476 good to approve now?"), titleFrom("https://acme.atlassian.net/browse/T-1214\nwhat is this about?"), titleFrom("acme.atlassian.net/T-1214")];
-  if (got.join("|") !== "app PR #1476 good to approve now?|Jira T-1214: what is this about?|Jira T-1214") throw new Error(`titles: ${got.join("|")}`);
+  const got = [titleFrom("github.com/acme/app/pull/1476 good to approve now?"), titleFrom("https://acme.atlassian.net/browse/T-1214\nwhat is this about?"), titleFrom("acme.atlassian.net/T-1214"), titleFrom("/image a kite"), titleFrom("/image")];
+  if (got.join("|") !== "app PR #1476 good to approve now?|Jira T-1214: what is this about?|Jira T-1214|a kite|/image") throw new Error(`titles: ${got.join("|")}`);
   const short: [string, string][] = [
     ["can you please check my laptop and see if i can save some storage somehow? e.g. caches", "Check my laptop and see if i can save some storage somehow?"],
     ["The retry test fails on CI but passes locally. Can you find out why and fix it?", "The retry test fails on CI but passes locally"],
@@ -288,15 +306,17 @@ export function linkName(u: string): string {
  * typed, so a list of pasted links read "https://github.com/acme/a…" eight times (design review 5). */
 /** An image file, by its name. */
 export const IMAGE_FILE = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
+/** A recording, by its name. */
+export const SOUND_FILE = /\.(m4a|mp3|wav|aac|ogg|oga|opus|flac|aiff?|caf|amr|weba)$/i;
 
 /** The files the box attached to a message, as the message carries them: paths after its text (quoted where they hold a
- * space, src/components/Composer.tsx quotePath) or `@path` (the terminal's ctrl-v). Trailing images, and trailing quoted
+ * space, src/components/Composer.tsx quotePath) or `@path` (the terminal's ctrl-v). Trailing images and recordings, and trailing quoted
  * paths, come off the text; a plain path someone typed at the end ("look at /etc/hosts") stays in it. */
 export function attachments(text: string): { text: string; files: string[] } {
   const files: string[] = [];
   let rest = text.trimEnd();
   const tail = /(?:^|\s)(?:"((?:[A-Za-z]:\\|\/|~\/)[^"\n]+)"|@?((?:[A-Za-z]:\\|\/|~\/)\S+))$/;
-  for (let m = rest.match(tail); m && (m[1] || IMAGE_FILE.test(m[2])); m = rest.match(tail)) {
+  for (let m = rest.match(tail); m && (m[1] || IMAGE_FILE.test(m[2]) || SOUND_FILE.test(m[2])); m = rest.match(tail)) {
     files.unshift(m[1] ?? m[2]);
     rest = rest.slice(0, m.index).trimEnd();
   }
@@ -312,15 +332,23 @@ export function attachmentsDemo() {
   eq(attachments("what is wrong in @/tmp/paste-1.png"), { text: "what is wrong in", files: ["/tmp/paste-1.png"] });
   eq(attachments("look at /etc/hosts"), { text: "look at /etc/hosts", files: [] });
   eq(attachments('notes "/Users/me/My Notes/plan.md"'), { text: "notes", files: ["/Users/me/My Notes/plan.md"] });
+  eq(attachments("make this a list /tmp/call.m4a"), { text: "make this a list", files: ["/tmp/call.m4a"] });
   eq(attachments("/tmp/only.png"), { text: "", files: ["/tmp/only.png"] });
   return "ok";
+}
+
+/** What tazuna told the model with a message ("[tazuna: ...]" before it, one or more), and the message as it was written. */
+export function notesOf(text: string): { notes: string[]; text: string } {
+  const notes: string[] = [];
+  for (let m; (m = /^\[tazuna: ([\s\S]*?)\]\n\n/.exec(text)); text = text.slice(m[0].length)) notes.push(m[1]);
+  return { notes, text };
 }
 
 export function titleFrom(text?: string | null): string {
   // the files a message carries are not its title: their paths come off, an image alone is named by its file
   const { text: words, files } = attachments(text ?? "");
   text = words || (files[0] ? files[0].slice(Math.max(files[0].lastIndexOf("/"), files[0].lastIndexOf("\\")) + 1) : text);
-  const lines = (text ?? "").replace(/^\[tazuna: [^\]]*\]\n\n/, "").split("\n").map((l) => l.trim()).filter(Boolean);
+  const lines = notesOf(text ?? "").text.replace(/^\/image\s+(?=\S)/, "").split("\n").map((l) => l.trim()).filter(Boolean);
   if (!lines.length) return "";
   // a link pasted without its scheme ("github.com/acme/app/pull/1476") reads as one too (design review 7)
   const said = (l: string) => l.replace(/(?:https?:\/\/|\b(?=(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|ai|dev|de)\/))[^\s<>()]+/gi,
@@ -452,6 +480,18 @@ export function panelState(a: { project: boolean; width: number; choice?: boolea
   if (a.choice) return { open: true, tab: tab && over, over, left, w, max };
   return { open: false, tab, over, left, w, max };
 }
+/** What stands at the right on one ground (lib/chrome.ts GROUND) floats there and takes no column. The conversation gives way by
+ * what its text is missing and no more: not at all in a wide window, then as far to the left as it can go, then it gets
+ * narrower, to 560 px; with less than that the piece lies over it (`over`). `width`: the sheet's; `left`, `rim`: what the text
+ * keeps free at the left and the piece at the right. `l`, `r`: the room the conversation's column leaves at its sides. */
+export function dockState(a: { width: number; left: number; rim: number; want: number; /** a scrollbar that takes room (Windows) */ bar?: number; /** the least its text is left */ least?: number }): { over: boolean; w: number; max: number; l: number; r: number } {
+  // (the conversation's scrollbar stays at the window's edge, the piece beside it; once the conversation gives way its bar comes
+  // with it, and would lie under the piece unless it goes all the way)
+  if (a.bar) { const d = dockState({ ...a, bar: 0, rim: a.rim + a.bar + 6, least: 566 + a.bar }); return d.r ? { ...d, r: Math.max(d.r, d.w + a.rim + a.bar + 8) } : d; }
+  const GAP = 24, fits = Math.floor(Math.min(a.width * 0.6, a.width - a.left - a.rim - GAP - (a.least ?? 560))), over = fits < 320, max = Math.max(PANEL.min, fits);
+  const w = Math.round(over ? a.want : Math.min(max, Math.max(PANEL.min, Number.isFinite(a.want) ? a.want : PANEL.base))), side = w + a.rim + GAP, whole = a.width - a.left - side >= 700;
+  return { over, w, max, l: over || whole ? 0 : Math.max(0, a.left - 28), r: over ? 0 : Math.max(0, whole ? 2 * (side + 350) - a.width : side - 28) };
+}
 /** The choice a click leaves for a conversation: open, or none (shut: its tab, where it has one). */
 export const panelChoice = (open: boolean): boolean | undefined => (open ? undefined : true);
 /** What Esc shuts, the innermost first: an open menu, popover or dialog (each shuts itself), then the work panel over the
@@ -480,6 +520,8 @@ export function demoPanel() {
     ["1440 px, the sidebar dragged to 400: over", st({ project: true, width: 1440, choice: true, side: 400 }), "open+tab+over"],
     ["the sidebar: 248 at first, held between 208 and 400 or a third of the window", [[0, 1440], [100, 1440], [900, 1440], [900, 1020], [NaN, 1440]].map(([k, w]) => sideSize(k, w).w).join(" "), "248 208 400 340 248"],
     ["the terminal at the foot: 280 at first, 300 px of conversation left over it", [[0, 900], [50, 900], [2000, 900], [2000, 400]].map(([k, h]) => termSize(k, h).h).join(" "), "280 120 556 120"],
+    ...([[1560, 300, "300 moves 0"], [1560, 440, "440 moves 66"], [1400, 380, "380 moves 106"], [1240, 300, "300 moves 106"], [1560, 720, "720 moves 626"], [1400, 720, "720 narrower 28+715"], [960, 300, "300 narrower 28+295"], [940, 300, "over"]] as const).map(([width, want, said]): [string, string, string] => {
+      const d = dockState({ width, left: 56, rim: -1, want }); return [`on one ground, a sheet of ${width} px and ${want} at its right`, d.over ? "over" : d.l ? `${d.w} narrower ${d.l}+${d.r}` : `${d.w} moves ${d.r}`, said]; }),
     ["1440 px, shut: centred 214 px in", `${panelState({ project: true, width: 1440 }).left}`, "214"],
     ["1600 px: beside, centred 144 px in", st({ project: true, width: 1600, choice: true }), "open@144"],
     ["1372 px: an 816 px sheet, still beside, centred 30 px in", st({ project: true, width: 1372, choice: true }), "open@30"],

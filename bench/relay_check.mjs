@@ -2,24 +2,13 @@
 // client. What phone_check.mjs has about the conversations is not looked at again: here is only what lies in between.
 //
 //     (cd relay && npm install) && cargo build && node bench/relay_check.mjs [target/debug/tazuna]
-import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { Line, connectNew, whereIs } from "../desktop/phone/net.ts";
 import { makeMe, unb64 } from "../desktop/phone/seal.ts";
-import { MODEL, ok, sleep, stage, until, wrong } from "./phone_stage.mjs";
+import { MODEL, ok, relayHere, sleep, stage, until, wrong } from "./phone_stage.mjs";
 
-const PORT = 8787, SITE = `ws://127.0.0.1:${PORT}`, relay = path.resolve("relay");
-if (!fs.existsSync("desktop/dist-phone/index.html")) throw new Error("first: npm --prefix desktop run phone");
-let worker = null;
-const windows = process.platform === "win32", kept = fs.mkdtempSync(path.join(windows ? os.tmpdir() : "/tmp", "tazuna-relay-"));
-/** Wrangler's own processes are ended with it: a group of their own. */
-const up = async () => {
-  worker = spawn(process.execPath, [path.join(relay, "node_modules/wrangler/bin/wrangler.js"), "dev", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", kept], { cwd: relay, detached: !windows, stdio: "ignore", env: { ...process.env, WRANGLER_SEND_METRICS: "false" } });
-  await until("the relay is up", () => fetch(`http://127.0.0.1:${PORT}/`).then((r) => r.ok, () => false), 40000);
-};
-const down = async () => { const w = worker; worker = null; if (!w) return; const end = new Promise((r) => w.once("exit", r)); if (windows) execFileSync("taskkill", ["/T", "/F", "/PID", String(w.pid)], { stdio: "ignore" }); else process.kill(-w.pid, "SIGTERM"); await Promise.race([end, sleep(5000)]); };
+const PORT = 8787, SITE = `ws://127.0.0.1:${PORT}`, { kept, up, down, clean } = relayHere(PORT);
 // (a stand-in for Tailscale: the real one would make a certificate, which names this computer in public)
 const tail = path.join(kept, "tailscale");
 fs.writeFileSync(tail, `#!/bin/sh
@@ -34,7 +23,7 @@ try {
   await up();
   const w = openWindow();
   await until("the window is up", () => w.view);
-  const show = async () => { w.phone = null; w.say({ op: "phone", do: "pair", req: 1 }); return (await until("a code", () => w.phone?.code?.link && w.phone.off === null && w.phone)).code; };
+  const show = async () => { w.phone = null; w.say({ op: "phone", do: "pair", req: 1 }); const p = await until("a code", () => w.phone?.code?.link && w.phone.off === null && w.phone); if (!p) throw new Error(`the window heard ${JSON.stringify(w.phone)}`); return p.code; };
   const allow = async (yes = true) => { const p = await until("the computer asks", () => w.phone?.asks); w.say({ op: "phone", do: "allow", phone: p.id, yes, req: 2 }); return p.number; };
 
   // scanned
@@ -51,7 +40,9 @@ try {
   await until("it is connected through the relay", () => f.home?.pc);
 
   // typed: the relay finds the computer by the first half
-  const second = await show(), url = await whereIs(SITE, second.code);
+  // (nobody types it the moment it is shown: the computer tells the relay at the same time)
+  const second = await show(); await sleep(500);
+  const url = await whereIs(SITE, second.code);
   ok("a typed code finds its computer", url === `${SITE}/ws?r=${room}`, url);
   ok("another beginning finds none", (await said(whereIs(SITE, second.code[0] === "A" ? "BBBBAAAA" : "AAAABBBB"))).startsWith("No computer"));
   const me2 = await makeMe(), typed = connectNew(url, me2, "Typed", new TextEncoder().encode(second.code), true, () => {});
@@ -121,7 +112,7 @@ try {
   }
 
   // Tailscale instead: a phone that is not here keeps the relay open until it has heard where (its stand-in is a shell script)
-  if (!windows) {
+  if (process.platform !== "win32") {
   const at = "wss://pc.a-b.ts.net:7443/ws";
   g.line.close();
   await until("one phone is gone", () => (w.say({ op: "phone", do: "look", req: 19 }), w.phone?.phones?.filter((p) => p.here).length === 1));
@@ -165,7 +156,7 @@ try {
 } finally {
   await down();
   await stop();
-  fs.rmSync(kept, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  clean();
 }
 console.log(wrong.length ? `${wrong.length} wrong` : "all right");
 process.exit(wrong.length ? 1 : 0);

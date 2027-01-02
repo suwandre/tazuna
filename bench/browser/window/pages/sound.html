@@ -1,0 +1,12 @@
+<!doctype html><title>Sounds</title>
+<button id=a>Click</button><button id=b>Tone</button><button id=c>Music</button><button id=d>Noise</button><button id=s>Stop</button>
+<!-- one of the same site, and another site's: the same server by its other name -->
+<iframe src="tone.html" width=300 height=80></iframe><iframe src="http://127.0.0.1:4871/tone.html?hz=523" width=420 height=320></iframe>
+<script>
+let ctx, master, buf, music; const go = async () => { if (ctx) return; ctx = new AudioContext(); master = ctx.createGain(); master.gain.value = 0.8; master.connect(ctx.destination); buf = await ctx.decodeAudioData(await (await fetch("click.wav")).arrayBuffer()); };
+a.onclick = async () => { await go(); const s = ctx.createBufferSource(), g = ctx.createGain(); s.buffer = buf; g.gain.value = 0.5; s.connect(g).connect(master); s.start(); };
+b.onclick = async () => { await go(); const o = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter(), t = ctx.currentTime; o.type = "square"; o.frequency.setValueAtTime(440, t); o.frequency.linearRampToValueAtTime(220, t + 0.1); g.gain.setValueAtTime(0.3, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.2); f.type = "lowpass"; f.frequency.value = 800; o.connect(f).connect(g).connect(master); o.start(); o.stop(t + 0.2); };
+c.onclick = () => { if (!music) { music = new Audio("theme.wav"); for (const k of ["loadedmetadata", "playing", "waiting", "stalled", "pause", "error"]) music.addEventListener(k, () => (document.body.dataset.music = `${document.body.dataset.music ?? ""} ${k} ${music.currentTime.toFixed(1)}`)); } music.loop = true; music.volume = 0.5; music.play(); };
+d.onclick = async () => { await go(); const x = ctx.createBuffer(1, 4410, 44100), y = x.getChannelData(0); for (let i = 0; i < y.length; i++) y[i] = (Math.random() * 2 - 1) * (1 - i / y.length) * 0.6; const s = ctx.createBufferSource(); s.buffer = x; s.playbackRate.value = 1.5; s.connect(ctx.destination); s.start(); };
+s.onclick = () => music?.pause();
+</script>

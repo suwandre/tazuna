@@ -2,8 +2,8 @@
 //! (`cdp`), which presses, types and draws without the user's pointer, keyboard or screen. All of it on the main thread; what
 //! answers later does so through a `Sender`.
 use serde_json::{json, Value};
-use std::{cell::{Cell, RefCell}, collections::HashSet, sync::mpsc::Sender};
-use webview2_com::{take_pwstr, AcceleratorKeyPressedEventHandler, ContentLoadingEventHandler, CallDevToolsProtocolMethodCompletedHandler, FocusChangedEventHandler, Microsoft::Web::WebView2::Win32::*, NavigationCompletedEventHandler,
+use std::{cell::{Cell, RefCell}, collections::{HashMap, HashSet}, sync::mpsc::Sender};
+use webview2_com::{take_pwstr, AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler, IsDocumentPlayingAudioChangedEventHandler, ContentLoadingEventHandler, CallDevToolsProtocolMethodCompletedHandler, FocusChangedEventHandler, Microsoft::Web::WebView2::Win32::*, NavigationCompletedEventHandler,
     NavigationStartingEventHandler, ScriptDialogOpeningEventHandler};
 use windows::{core::{Interface, HSTRING, PWSTR}, Win32::{Foundation::HWND, Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn}, UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT}}}};
 use wry::{dpi::{LogicalPosition, LogicalSize}, Rect, WebContext, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
@@ -32,13 +32,20 @@ thread_local! {
 }
 
 /// The page, in the window, on its way to `url`.
-pub fn build(b: WebViewBuilder<'_>, main: &tauri::WebviewWindow, url: &str) -> Result<wry::WebView, String> {
+pub fn build(b: WebViewBuilder<'_>, main: &tauri::WebviewWindow, url: &str, from: Option<&str>) -> Result<wry::WebView, String> {
     let w = b.build_as_child(main).map_err(|e| e.to_string())?;
     told(&w).map_err(|e| e.message())?;
     // (the page thinks it has the keyboard, as the one in front does: what opens on focus opens for the agent too)
     cdp(&w, "Emulation.setFocusEmulationEnabled", json!({"enabled": true}), |_| {});
     LOADING.with(|l| l.borrow_mut().insert(id(&w)));
-    w.load_url(url).map_err(|e| e.to_string())?;
+    if from.is_some() {
+        // (Edge takes the script in a moment later: the page is opened once it is there)
+        let (v, url) = (w.webview(), HSTRING::from(url));
+        // SAFETY: Edge's own object, on the thread it was made on
+        follow(&w, from, move || { let _ = unsafe { v.Navigate(&url) }; });
+    } else {
+        w.load_url(url).map_err(|e| e.to_string())?;
+    }
     Ok(w)
 }
 
@@ -120,9 +127,57 @@ fn ask(v: &ICoreWebView2, what: &str, with: Value, done: impl FnOnce(Result<Valu
     let _ = unsafe { v.CallDevToolsProtocolMethod(&HSTRING::from(what), &HSTRING::from(with.to_string()), &handler) };
 }
 
-/// `code`, the body of an async function in tazuna's own world on the page: what it returns, as text, once it does.
-pub fn run(w: &wry::WebView, code: &str, done: impl FnOnce(Result<String, String>) + 'static) {
+thread_local! { /** page/sound.js as a view has it: its name there, by the view */ static FOLLOWS: RefCell<HashMap<usize, String>> = RefCell::default(); }
+
+/// `code` (page/sound.js) at the start of every page and frame from now on, among its own scripts; None: no more.
+pub fn follow(w: &wry::WebView, code: Option<&str>, done: impl FnOnce() + 'static) {
+    let (v, id) = (w.webview(), id(w));
+    // SAFETY: Edge's own object, on the thread it was made on
+    unsafe {
+        if let Some(was) = FOLLOWS.with(|f| f.borrow_mut().remove(&id)) { let _ = v.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(was)); }
+        let Some(code) = code else { return done() };
+        let there = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |_, name| { FOLLOWS.with(|f| f.borrow_mut().insert(id, name)); done(); Ok(()) }));
+        let _ = v.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(code), &there);
+    }
+}
+
+/// The page is not heard, whatever it plays.
+pub fn quiet(w: &wry::WebView, on: bool) {
+    // SAFETY: as above
+    if let Ok(v) = w.webview().cast::<ICoreWebView2_8>() { let _ = unsafe { v.SetIsMuted(on) }; }
+}
+
+/// `said`: whenever the page begins to play something, or stops.
+pub fn hears(w: &wry::WebView, said: impl Fn(bool) + 'static) {
+    let (Ok(v), mut t) = (w.webview().cast::<ICoreWebView2_8>(), 0) else { return };
+    // SAFETY: as above
+    let _ = unsafe {
+        v.add_IsDocumentPlayingAudioChanged(&IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |v, _| {
+            let (Some(v), mut on) = (v.and_then(|v| v.cast::<ICoreWebView2_8>().ok()), windows::core::BOOL(0)) else { return Ok(()) };
+            v.IsDocumentPlayingAudio(&mut on)?;
+            said(on.as_bool());
+            Ok(())
+        })), &mut t)
+    };
+}
+
+/// What a run of code came to, in Edge's words for it.
+fn returned(r: Result<Value, String>) -> Result<String, String> {
+    match r {
+        Ok(r) if r["exceptionDetails"].is_object() => {
+            let e = &r["exceptionDetails"];
+            Err(e["exception"]["description"].as_str().or(e["text"].as_str()).unwrap_or_default().lines().next().unwrap_or_default().to_string())
+        }
+        Ok(r) => Ok(r["result"]["value"].as_str().unwrap_or("null").to_string()),
+        Err(_) => Err("gone".into()),
+    }
+}
+
+/// `code`, the body of an async function in tazuna's own world on the page, or among the page's own scripts: what it returns,
+/// as text, once it does.
+pub fn run(w: &wry::WebView, code: &str, among: bool, done: impl FnOnce(Result<String, String>) + 'static) {
     let (v, code) = (w.webview(), format!("(async () => {{ {code}\n}})()"));
+    if among { return ask(&v, "Runtime.evaluate", json!({"expression": code, "awaitPromise": true, "returnByValue": true}), move |r| done(returned(r))) }
     let v2 = v.clone();
     // (the world is made once for a page and is the same one every time it is asked for by its name)
     ask(&v, "Page.getFrameTree", json!({}), move |t| {
@@ -130,14 +185,7 @@ pub fn run(w: &wry::WebView, code: &str, done: impl FnOnce(Result<String, String
         let v3 = v2.clone();
         ask(&v2, "Page.createIsolatedWorld", json!({"frameId": t["frameTree"]["frame"]["id"], "worldName": "tazuna"}), move |c| {
             let Ok(c) = c else { return done(Err("gone".into())) };
-            ask(&v3, "Runtime.evaluate", json!({"expression": code, "contextId": c["executionContextId"], "awaitPromise": true, "returnByValue": true}), move |r| done(match r {
-                Ok(r) if r["exceptionDetails"].is_object() => {
-                    let e = &r["exceptionDetails"];
-                    Err(e["exception"]["description"].as_str().or(e["text"].as_str()).unwrap_or_default().lines().next().unwrap_or_default().to_string())
-                }
-                Ok(r) => Ok(r["result"]["value"].as_str().unwrap_or("null").to_string()),
-                Err(_) => Err("gone".into()),
-            }));
+            ask(&v3, "Runtime.evaluate", json!({"expression": code, "contextId": c["executionContextId"], "awaitPromise": true, "returnByValue": true}), move |r| done(returned(r)));
         });
     });
 }
@@ -268,10 +316,32 @@ pub fn round(w: &wry::WebView, radius: f64) {
     unsafe { SetWindowRgn(w.hwnd(), if r > 0 { Some(CreateRoundRectRgn(0, 0, size.width + 1, size.height + 1, r, r)) } else { None }, true) };
 }
 
+/// After a picture during which the page was laid out: Edge puts back the size the page had when the picture began, and one
+/// that is given again as it is changes nothing. So it goes by way of another.
+pub fn settle(w: &wry::WebView) {
+    let (c, mut r) = (w.controller(), windows::Win32::Foundation::RECT::default());
+    // SAFETY: plain calls on the main thread
+    unsafe {
+        if c.Bounds(&mut r).is_err() || r.bottom - r.top < 2 { return }
+        let _ = c.SetBounds(windows::Win32::Foundation::RECT { bottom: r.bottom - 1, ..r });
+        let _ = c.SetBounds(r);
+    }
+}
+
 /// A picture of the page (`part`: x, y, width, height of it alone), `scale` pixels for each of the page's.
 /// `light`: for the eye alone, a tenth of the size (JPEG); else every pixel as it is (PNG).
 pub fn picture(w: &wry::WebView, part: Option<[f64; 4]>, scale: f64, light: bool, done: Sender<Result<super::Shot, String>>) {
     let (v, (zoom, dense)) = (w.webview(), scales(w));
+    // The page as it is on the screen, to stand for it there: pixel for pixel. (With a scale of its own the page itself is made
+    // larger for a moment, in sight, and is left at a wrong size where the window is resized meanwhile.)
+    if light && part.is_none() {
+        // SAFETY: a plain read on the main thread
+        let size = w.bounds().map(|b| b.size.to_physical::<u32>(dense)).map_or((0, 0), |s| (s.width, s.height));
+        return ask(&v, "Page.captureScreenshot", json!({"format": "jpeg", "quality": 90}), move |r| {
+            let bytes = r.map(|r| super::unbase64(r["data"].as_str().unwrap_or_default())).unwrap_or_default();
+            let _ = done.send(if bytes.is_empty() { Err("the page could not be drawn".into()) } else { Ok(super::Shot { bytes, size }) });
+        });
+    }
     let v2 = v.clone();
     // (a part is told from the page's own top left, wherever it is scrolled to)
     ask(&v, "Page.getLayoutMetrics", json!({}), move |m| {

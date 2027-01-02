@@ -1,8 +1,11 @@
-import { Suspense, createContext, lazy, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Suspense, createContext, lazy, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { Bot, ChevronDown, ChevronLeft, ChevronRight, Columns3, Copy, Folder, FolderOpen, FolderPlus, GitBranch, Globe, Layers, LoaderCircle, Lock, LogOut, MessagesSquare, PanelLeft, PanelRight, SquareArrowOutUpRight, SquareTerminal, Terminal, X } from "lucide-react";
+import { Bot, ChevronDown, ChevronLeft, ChevronRight, Columns3, Copy, Folder, FolderOpen, FolderPlus, GitBranch, Globe, Layers, LoaderCircle, Lock, LogOut, MessagesSquare, PanelLeft, PanelRight, SquareArrowOutUpRight, SquareTerminal, Terminal, Volume2, X } from "lucide-react";
 import { AgentPanel } from "./components/AgentPanel";
 import { Approval } from "./components/Approval";
+import { MakeAsk } from "./components/MakeAsk";
+import { COST, JOBS_TAB } from "./components/Jobs";
+import { JobsCtx, type Jobs } from "./lib/making";
 import { Composer, MODES, PICK_MODEL, type Completions } from "./components/Composer";
 import { DRAFT, NEW, QUEUE, addDraft, hasDraft, joined, keep, keptDraft, moveDraft, recover, saveFlights, startedKey, takeQueue, type Flight } from "./lib/drafts";
 import { DiffView } from "./components/DiffView";
@@ -12,6 +15,7 @@ import { ReviewView } from "./components/ReviewView";
 import { MAYS, mayOf, nameFrom, whenOf, whenWords, type AutoRun, type Automation, type Automations, type Draft, type When } from "./lib/automations";
 import { Palette, Shortcuts, type Action } from "./components/Palette";
 import { OPEN_EARLIER, type OpenEarlier } from "./components/Earlier";
+import { ask, ChatsCtx, KNOWN, titled as withTitles, useAsked, type ChatRef } from "./lib/chats";
 import { messageAt } from "./lib/earlier";
 import { creatorMessage, dryRun, summary, widgetData, widgetId, widgets, type UserWidget } from "./lib/widgets";
 import { footprint, load, onPaletteChange, pluginActions, safeMode, setActions, setData, unload } from "./lib/plugins";
@@ -27,39 +31,46 @@ import { checksOf as prChecks, kept, prChip, type Pr } from "./lib/pr";
 import { checkUpdate, setCommands, setReplying, watchUpdates } from "./lib/update";
 import { routeLine } from "./lib/route";
 import { lastDays, today as todayOf, type Row } from "./lib/usage";
-import { PANEL, capital, filesApp, generated, tilde, unDot, usd, type ChangedFile, type Message, escFor, keysOf, panelState, sideSize, termSize } from "./lib/types";
+import { PANEL, capital, filesApp, generated, tilde, unDot, usd, type ChangedFile, type Message, dockState, escFor, keysOf, panelState, sideSize, termSize } from "./lib/types";
 import { askTerminal, atWork, keyOf, useAllTerms, useTerms } from "./lib/terms";
 import { BROWSE, browser, onFirstPage, pageInFront, usePage } from "./lib/browser";
-import { withPicks } from "./lib/onpage";
+import { isBrowser, withPicks } from "./lib/onpage";
 import { Sep } from "./components/Sep";
 import type { Turn } from "./components/Receipt";
 import { PanelEdge, Rail, UserPanel, WorkCtx, openUsage, type Work } from "./components/Rail";
 import { Guard, Slot, slots } from "./lib/slots";
-import { SubOpen, SubPart } from "./lib/subs";
+import { meetSubs, SubOpen, SubPart } from "./lib/subs";
+import { QuietCard, QuietDots, type RailChat } from "./components/Quiet";
+import { PlanComing, PlanPill } from "./components/Plan";
 import { FOCUSABLE } from "./lib/dialog";
-import { Sidebar, age, copyPath, macOverlay, standing, stopsOf, type Spot } from "./components/Sidebar";
+import { copyId, Sidebar, age, copyPath, macOverlay, standing, stopsOf, type Open as SidebarOpen, type Spot } from "./components/Sidebar";
 import { Coming, SWAP_OFF, Transcript } from "./components/Transcript";
 import { CoreFailed, Start, type StartItem } from "./components/Start";
 import { ConvNumbers, NumbersSoon } from "./components/Stats";
 import { StatusBar } from "./components/StatusBar";
 import { getVersion } from "@tauri-apps/api/app";
 import * as demo from "./lib/demo";
-import { askedBefore, checksFail, asked, askedInput, batchOf, changedCount, clockOf, coreGone, failedLast, heldTurn, landed, messages as viewMessages, promptsIn, queued, readableError, replyOut, resetIn, sessionIds, shown, standingAt, there, unsaved, usage as viewUsage, went, type Clock, short } from "./lib/fromView";
+import { askedBefore, atRest, checksFail, asked, askedInput, batchOf, changedCount, clockOf, coreGone, failedLast, heldTurn, landed, messages as viewMessages, promptsIn, queued, readableError, replyOut, resetIn, sessionIds, shown, standingAt, there, unsaved, usage as viewUsage, went, type Clock, short } from "./lib/fromView";
 import { keyId } from "./lib/keys";
+import { cacheOf } from "./lib/live";
 import { modelLabel, shortTitle, titleFrom, type Usage, type Thread as ListRow } from "./lib/types";
 import { base, folderNames, isWorktree } from "./lib/folders";
+import { away, bare, farHome, farOf, OnCtx, opens, shortName, type Computer, type Computers } from "./lib/computers";
+import type { Far } from "./components/Browser";
+import { AsksHere, OnComputer, ReadOnly, THIS } from "./components/Computers";
 import { isFree, price, priceSaid } from "./components/ModelPicker";
 import { choiceKey, dearer, nextFree, priceOf } from "./lib/routes";
 import { Leave, type Going } from "./components/Leave";
 import { ModelServers } from "./components/ModelServers";
 import { MarkdownPeekCtx } from "./lib/markdown";
+import { farPage, FarPagesCtx, farSaid, pagesMade, strays, thereOf, type Pc } from "./lib/farpages";
 import { PicturesCtx, type Source as PictureSource } from "./components/Pictures";
 import { share, useShared } from "./lib/picture";
 import { dismiss, dismissKey, toast } from "./lib/toast";
 import { clockIs } from "./lib/clock";
 import { FIND } from "./components/FindBar";
 import { afterGit, deskOf, doneSaid, ENDS, gitAtWork, onLeft, setDesk, STEPS, useAtWork, type Desk } from "./lib/commit";
-import { dueConsoles, items as accountItems, mine as accountOf, trackedOnly, withLive } from "./lib/health";
+import { dueConsoles, goesOnAt, items as accountItems, mine as accountOf, trackedOnly, withLive } from "./lib/health";
 import { Parts } from "./components/Sep";
 
 /** What is open over the window or the box that Esc should shut before the work panel over the conversation: menus and
@@ -70,7 +81,7 @@ const MENUS = ".tz-pop:not([data-panel]):not(.tz-out), [role=menu], [role=listbo
 const PANEL_W = "tazuna.panel-width", PANEL_OPEN = "tazuna.panel-open", PAGE_W = "tazuna.browser-width";
 // the sidebar's width and whether it shows, where the terminal is ("bottom", under the conversation, or "side", in the work
 // panel) and its height there
-const SIDE_W = "tazuna.sidebar-width", SIDE_OPEN = "tazuna.sidebar-open", TERM_AT = "tazuna.terminal-at", TERM_H = "tazuna.terminal-height";
+const SIDE_W = "tazuna.sidebar-width", SIDE_OPEN = "tazuna.sidebar-open", TERM_AT = "tazuna.terminal-at", TERM_H = "tazuna.terminal-height", TERM_W = "tazuna.terminal-wide";
 const onWindows = typeof navigator !== "undefined" && navigator.userAgent.includes("Windows");
 // the editor last picked in "Open in": a file's preview opens there too (it was the first one found on the machine)
 const EDITOR = "tazuna.editor";
@@ -80,10 +91,12 @@ const editorOf = (apps: string[]) => { const all = apps.filter((a) => a !== "fil
 // plan running low, Claude signed out, a model not restored
 const ROUTE_LINE = typeof localStorage !== "undefined" && localStorage.getItem("tazuna.route-line") === "on";
 const NO_USAGE: Usage = { contextPct: 0, contextUsed: "0", contextMax: "", plan5h: null, plan5hReset: "", planWeek: null, threadCost: 0, threadTurns: 0, cachedPct: 0, saved: 0, today: 0, todayTurns: 0, todaySeries: [], balance: null };
-import { ACCENT, ACCENTS, NUMBERS, THEME, accentNow, applyLooks, darkNow, look, stepZoom, useLook } from "./lib/chrome";
+import { ACCENT, ACCENTS, GROUND, NUMBERS, THEME, groundNow, SIDEBAR, GROUND_AS, GROUND_AT, accentNow, applyLooks, darkNow, groundAs, groundAt, sidebarNow, look, stepZoom, useLook } from "./lib/chrome";
 import { HOTKEY, composed, core, defaultHotkey, inTauri, menuKeys, mergeAgent, mergeSub, type SubFull, type Accounts, type ClaudeSetup, type Diff, type ModelChoice, type Models, type SendDraft, type SessionRow, type Sessions, type UsageSource, type View } from "./lib/tazuna";
 import { keepPick, savedPick, startPick, type StartPick, withEffort, withModel } from "./lib/startPick";
+import { once } from "./lib/once";
 import { listen } from "@tauri-apps/api/event";
+import { Branches, type BranchPlace, type Start as StartBranch } from "./components/Branches";
 import { CheckRow, MenuRule, PopMenu, Segmented, accentButton, menuItem, quietButton } from "./components/Controls";
 // the work panel's Terminal tab: xterm.js and its shells load the first time it shows (components/Terminal.tsx)
 const TerminalPane = lazy(() => import("./components/Terminal"));
@@ -130,7 +143,8 @@ const keepRecents = (folder: string | null, now: StartItem[]) => {
 /** One removed from the list is out of them at once: it stood there for a moment at the next start. */
 const dropRecent = (id: string) => { for (const [dir, rows] of Object.entries(allRecents())) if (Array.isArray(rows) && rows.some((r) => r.id === id)) keepRecents(dir || null, rows.filter((r) => r.id !== id)); };
 
-const startModel = (folder: string | null) => startPick(savedPick(folder ? "project" : "chat"), savedPick(folder ? "chat" : "project"), claudeSignedOut);
+/** (On another computer they start on what they start on there.) */
+const startModel = (folder: string | null) => farOf(folder) ? null : startPick(savedPick(folder ? "project" : "chat"), savedPick(folder ? "chat" : "project"), claudeSignedOut);
 
 /** The work panel's checks, newest first; a check of a turn whose change was undone says so (review 16: "Passed" stood
  * for a change no longer there). */
@@ -160,7 +174,7 @@ export type Thread = { tid: string; folder: string | null; view: View | null; er
 type Held = { text: string; agent: boolean; draft?: SendDraft };
 /** The core of a conversation ended by itself (a crash, killed from outside). */
 const STOPPED = "tazuna stopped in this conversation. Everything up to here is kept.", REOPENING = "Opening it again…";
-const busyView = (v: View | null) => !!v && !["Ready", "Done"].includes(v.activity);
+const busyView = (v: View | null) => !!v && !atRest(v);
 /** How its last reply ended ("checks": it did, and tazuna's checks of it fail); null: you stopped it. */
 function endOf(v: View): "new" | "failed" | "checks" | null {
   let at = v.blocks.length - 1;
@@ -201,6 +215,10 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   // saved conversations with words of yours that never went, from the window before this one, until each is opened
   const [waiting, setWaiting] = useState<string[]>([]), [, sayTimes] = useState(0);
   const [home, setHome] = useState<string | null>(null);
+  // the user's other computers (lib/computers.ts), and whose conversations the sidebar lists (null: this one's). It goes with
+  // the conversation on screen; looking at another's list opens nothing
+  const [pcs, setPcs] = useState<Computers | null>(null), [pcAt, setPcAt] = useState<string | null>(null);
+  useEffect(() => { if (!inTauri) return; const off = core.onComputers((c) => setPcs((old) => (JSON.stringify(old) === JSON.stringify(c) ? old : c))); return () => { void off.then((f) => f()); }; }, []);
   const live = useRef<Record<string, Thread>>({});
   // an update waits for every running reply (lib/update.ts)
   setReplying(() => Object.values(live.current).some((t) => busyView(t.view)) || gitAtWork());
@@ -242,7 +260,9 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   const inFlight = (tid: string) => !!flights.current[tid]?.length;
   const fly = (tid: string, list: Flight[]) => { if (list.length) flights.current[tid] = list; else delete flights.current[tid]; saveFlights(tid, list); };
   const settle = (tid: string, v = live.current[tid]?.view ?? null) => {
-    const all = flights.current[tid], left = all?.filter((f) => !landed(v, f, Date.now()));
+    const all = flights.current[tid];
+    if (v && !atRest(v)) for (const f of all ?? []) f.ran = true;
+    const left = all?.filter((f) => !landed(v, f, Date.now()));
     if (left && left.length < all.length) fly(tid, left);
   };
   /** One that did not go (refused, or its core gone): those sent after it have one fewer of yours before them. */
@@ -269,7 +289,8 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
       // where Claude can't run and no model was ever picked, the window picks a new conversation's once it has the list (the
       // effect with `autoPicked`): a message sent before that waits for it. The core refused it, having no model yet, and
       // it was back in the box without a word (review 56)
-      if (t && !t.resume && claudeMayBeOut() && !startModel(t.folder)?.url && !picksDone.current.has(tid) && !t.view?.blocks.some((b) => b.kind === "prompt") && !text.startsWith("/"))
+      // (a chat on another computer has its model from there)
+      if (t && !t.resume && !farOf(t.folder) && claudeMayBeOut() && !startModel(t.folder)?.url && !picksDone.current.has(tid) && !t.view?.blocks.some((b) => b.kind === "prompt") && !text.startsWith("/"))
         await new Promise<void>((ok, no) => { firstPicks.current[tid] = (bills) => (bills ? no(`${bills} bills your key: seen first`) : ok()); setTimeout(ok, 10000); }).finally(() => { delete firstPicks.current[tid]; });
       await (o.draft ? core.sendDraft(tid, text, o.draft, o.agent) : core.sendIn(tid, text, o.agent ?? false));
     } catch (e) { unfly(tid, f); throw e; }
@@ -314,6 +335,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   const modelsBy = useRef<Record<string, Models>>({});
   const show = (tid: string) => {
     core.use(tid); setActiveTid(tid); setModels(modelsBy.current[tid] ?? null); patch(tid, { used: Date.now() });
+    if (live.current[tid]) setPcAt(farOf(live.current[tid].folder));
     setNews((m) => { if (!m[tid]) return m; const { [tid]: _, ...rest } = m; return rest; });
     if (!modelsBy.current[tid] && live.current[tid]?.view) core.opIn(tid, { op: "models" }).catch(() => {});
   };
@@ -325,9 +347,15 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   const called = (tid: string, v: View) => {
     // by every session the conversation has been (a change of model or a Retry goes on in a new one), as nameOf has it
     const named = [...sessionIds(v, earlier.current[tid]), live.current[tid]?.resume].map((id) => (id ? namesRef.current.get(id) : undefined)).find(Boolean);
-    return named || shortTitle(asked(v, refusedIn(tid, v))[0]) || "A conversation";
+    return named || shortTitle(withTitles(asked(v, refusedIn(tid, v))[0], KNOWN.chats)) || "A conversation";
   };
+  // the plan's window its conversations were told to wait for: said once for all of them, when you are elsewhere
+  const pausedTold = useRef(0);
   const tell = (tid: string, v: View) => {
+    if (v.paused && v.paused.until !== pausedTold.current) {
+      pausedTold.current = v.paused.until;
+      if (!document.hasFocus()) core.notify("Claude is paused", `99% of your ${v.paused.window} is used. Your chats go on by themselves ${goesOnAt(v.paused.until * 1000)}.`).catch(() => {});
+    }
     if (live.current[tid]?.side) return;
     const now = v.asking ? "asking" : busyView(v) ? "working" : "idle", before = was.current[tid];
     was.current[tid] = now;
@@ -465,7 +493,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   /** A new conversation in a folder (null: a chat), or `resume` an earlier one: on screen at once, in a thread of its
    * own; an earlier conversation already open is shown, not opened twice. */
   const open = (path: string | null, resume?: string, opts: { creator?: "new" | "edit"; keepActive?: boolean; then?: (tid: string) => void; busyStart?: boolean } = {}) => {
-    if (path && !opts.creator) keepFolders((p) => [path, ...p.filter((x) => x !== path)].slice(0, FOLDERS));
+    if (path && !opts.creator && !farOf(path)) keepFolders((p) => [path, ...p.filter((x) => x !== path)].slice(0, FOLDERS));
     // (one that could not start, or is still on its way, by the id it was to open: a second copy opened beside it, and what
     // had been sent to the first was out of sight for good)
     const already = !opts.creator && !opts.keepActive && Object.values(live.current).find((t) => resume ? idsOf(t).includes(resume) || t.resume === resume
@@ -485,7 +513,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     // the one on screen goes when it is idle (unless `keepActive` protects a sibling lane/fork booting in parallel; review 25, D5)
     const was = live.current[activeRef.current];
     if (!opts.keepActive && was && !was.creator && !was.side && !was.error && !unsaved(was.view, refusedIn(was.tid, was.view)) && !unsentIn(was.tid) && (!was.view || (!keepsWorking(was.view) && !was.view.asking))) close(was.tid);
-    show(tid);
+    show(tid); setPcAt(farOf(path));
     core.start(tid, path ?? undefined, path ? undefined : "chat", starts)
       .then((dir) => { if (!path) setHome(dir); if (resume) return core.resumeIn(tid, resume, page?.view.mode).then(() => opts.then?.(tid)); opts.then?.(tid); })
       .catch((e) => patch(tid, { error: String(e), coming: false }));
@@ -582,14 +610,21 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     const key = (e: KeyboardEvent) => {
       if (menuKeys || !(e.metaKey || e.ctrlKey) || e.shiftKey || (e.target as Element | null)?.closest?.(".xterm")) return;
       const k = e.key.toLowerCase();
-      if (k === "n") { e.preventDefault(); open(null); }
+      if (k === "n") { e.preventDefault(); newHere.current(); }
       if (k === "o") { e.preventDefault(); pick(); }
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, []);
+  // whose list is shown: New chat (and ⌘N) starts there
+  const pc = pcs?.list.find((c) => !c.here && c.id === pcAt) ?? null;
+  const newHere = useRef(() => {});
+  newHere.current = () => { if (!pc) open(null); else if (opens(pc) && !away(pc) && pc.may === "write") open(pc.home); else toast(`${shortName(pc.name)} ${away(pc) && opens(pc) ? "is offline" : "does not take new chats from here"}: ${THIS} is one click away in the sidebar`, { key: "far" }); };
   const cur = threads[active];
   const view = cur?.view ?? null, folder = cur?.folder ?? null, error = cur?.error ?? null;
+  // (new conversations another computer starts here begin on what they begin on in this window)
+  const together = (pcs?.list.length ?? 0) > 1;
+  useEffect(() => { if (together) core.phoneStart(); }, [together]);
   // the catalog for the picker and the model's name: again after each switch, so the current row is right
   // (of the core that has it: one still on its way has its page, and nothing to answer with yet)
   const up = !!view && !cur?.coming;
@@ -598,14 +633,15 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   // folder. Until design review 12 by the view's `turns`, its model calls: the last refresh came during the reply's last
   // call, before the run log had the turn, and a new conversation left the sidebar when its first reply ended
   const turns = endedKey(Object.values(threads));
+  const farDirs = (pcs?.list ?? []).filter(opens).flatMap((c) => [c.home, ...c.folders]);
   const refreshSessions = () => {
-    const dirs = [home, ...projects].filter((d): d is string => !!d);
+    const dirs = [home, ...projects, ...farDirs].filter((d): d is string => !!d);
     if (inTauri && dirs.length) core.sessions(dirs, false, full).catch(() => {});
   };
   // also once the conversation on screen has its view: one opened before its core answered (a project picked right after
   // launch) skipped the fetch, and the sidebar and start page stayed empty until another switch (desktop 0.1.76); and once
   // a core that was gone is back (its last reply ended with nobody to ask)
-  useEffect(() => { if (up) refreshSessions(); }, [turns, folder, home, projects.length, active, up, full.length, !error]);
+  useEffect(() => { if (up) refreshSessions(); }, [turns, folder, home, projects.length, active, up, full.length, !error, farDirs.join(), pcs?.rev]);
   // (after the lists: they are read in 20 ms, and waited for this one, half a megabyte, with the sidebar empty: review 55)
   useEffect(() => { if (inTauri && model) core.models().catch(() => {}); }, [model]);
   // the removed ones: once there is a core to ask, for another folder, and after a removal or a put back (not after every
@@ -702,9 +738,9 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     const v = t.view, behind = held[t.tid]?.length ?? 0;
     if (t.error || !(v?.asking || keepsWorking(v) || inFlight(t.tid) || (behind && !failedLast(v)))) return [];
     const p = t.side ? threads[t.side] : t, name = p?.view ? called(p.tid, p.view) : "A conversation";
-    return [{ key: t.tid, name: t.side ? `Side chat: ${name}` : name, state: v?.asking ? "asking" as const : "working" as const, since: sinceOf(t.tid), behind }];
+    return [{ key: t.tid, name: t.side ? `Side chat: ${name}` : name, state: v?.asking ? "asking" as const : v?.paused ? "paused" as const : "working" as const, since: v?.paused ? v.paused.until * 1000 : sinceOf(t.tid), behind }];
   });
-  return { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads: list, active, show: bring, close, restart, reopen, goOn, deliver, firstPicks, picksDone, waiting, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), flying: (flights.current[active] ?? []).filter((f) => !view || !shown(view, f)), busyStart: !!cur?.busyStart, hold, unhold, removeHeld, sendHeldNow, swapIn, noSwap, listedId, refusedIn, nameOf, sinceOf, going, news, up, comingRow };
+  return { pcs, setPcs, farDirs, pc, pcAt, setPcAt, newHere, view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads: list, active, show: bring, close, restart, reopen, goOn, deliver, firstPicks, picksDone, waiting, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), flying: (flights.current[active] ?? []).filter((f) => !view || !shown(view, f)), busyStart: !!cur?.busyStart, hold, unhold, removeHeld, sendHeldNow, swapIn, noSwap, listedId, refusedIn, nameOf, sinceOf, going, news, up, comingRow };
 }
 
 /** Light or dark: the choice in Settings (lib/chrome.ts keeps it; until desktop 0.1.87 a flip lasted until the window
@@ -780,7 +816,7 @@ export default function App() {
   }, [editing]);
   type ReviewTarget = { scope: string; turn?: number; path?: string };
   const [reviewTarget, setReviewTarget] = useState<{ tid: string; target: ReviewTarget } | null>(null);
-  const { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads, active, show, close, restart, reopen, goOn, deliver, firstPicks, picksDone, waiting, creator, draftKey, restoreDraft, resuming, side, openSide, closeSide, forget, held, flying, busyStart, hold, unhold, removeHeld, sendHeldNow, swapIn, noSwap, listedId, refusedIn, nameOf, sinceOf, going: goingIn, news, up, comingRow } = useCore((draft) => setDraft({ ...draft, n: Date.now() + Math.random() }));
+  const { pcs, setPcs, farDirs, pc, pcAt, setPcAt, newHere, view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads, active, show, close, restart, reopen, goOn, deliver, firstPicks, picksDone, waiting, creator, draftKey, restoreDraft, resuming, side: sideChat, openSide, closeSide, forget, held, flying, busyStart, hold, unhold, removeHeld, sendHeldNow, swapIn, noSwap, listedId, refusedIn, nameOf, sinceOf, going: goingIn, news, up, comingRow } = useCore((draft) => setDraft({ ...draft, n: Date.now() + Math.random() }));
   // Never show the previous thread's diff (or its Send button) in a different conversation.
   const reviewing = reviewTarget?.tid === active ? reviewTarget.target : null;
   const setReviewing = (target: ReviewTarget | null) => { if (target) setAuto(null); setReviewTarget(target && { tid: active, target }); };
@@ -788,6 +824,12 @@ export default function App() {
   const toCommit = (scope: "uncommitted" | "branch" = "uncommitted") => { setDesk(active, { open: true }); setReviewing({ scope }); };
   const sideCloseRequest = useRef<(() => void) | null>(null);
   const discardSide = () => closeSide(active);
+  // a side chat put aside for what stands at the right instead (the panel's button, its own): it goes on behind its button in the
+  // header, which brings it back. Only its × ends it. (Until 2027-01-01 it held the column, and the panel's button was away.)
+  const [asides, setAsides] = useState<Record<string, true>>({});
+  const side = sideChat && !asides[sideChat.tid] ? sideChat : undefined;
+  const showSide = () => { if (sideChat) setAsides(({ [sideChat.tid]: _, ...rest }) => rest); };
+  const putAside = () => { if (sideChat) setAsides((a) => ({ ...a, [sideChat.tid]: true })); };
   // Quick File Peek sheet (review 24, S1): listens for clickable PathLabel & inline file:line spans
   const [peek, setPeek] = useState<PeekRequest | null>(null);
   useEffect(() => {
@@ -805,14 +847,20 @@ export default function App() {
   useEffect(() => { if (inTauri && active) core.automations().catch(() => {}); }, [active]);
   // a page, PDF or picture a link in an answer names, in its app (open_local checks it is one; a relative path is the project's)
   const dirs = useRef({ folder, extra: view?.add_dirs ?? [] });
+  /** The same for a file of the other computer that this conversation runs on: here, in the Browser tab (set where it is known). */
+  const openThere = useRef((_path: string) => {}), linkThere = useRef((_url: string, _outside: boolean) => {});
   dirs.current = { folder, extra: view?.add_dirs ?? [] };
+  // the folder if it is on this computer; `far`: the conversation runs on another one, and what only works beside its files is not offered
+  const far = farOf(folder), folderHere = far ? null : folder;
   // where an answer's pictures come from; none in a browser, where they are their words
-  const pictures = useMemo<PictureSource | null>(() => (inTauri ? { file: (p) => core.imageData(p, folder ?? undefined), web: core.webImage,
-    open: (path) => window.dispatchEvent(new CustomEvent("tazuna-open-local", { detail: { path } })) } : null), [folder]);
+  const picture = useCallback((p: string) => (farOf(folder) ? core.farImage(p) : core.imageData(p, folder ?? undefined)), [folder, active]);
+  const pictures = useMemo<PictureSource | null>(() => (inTauri ? { file: picture, web: core.webImage, sound: (path) => (farOf(folder) ? core.farSound(path) : core.soundData(path, folder ?? undefined, dirs.current.extra)), secs: (path) => core.soundSecs(path, folder ?? undefined),
+    open: (path) => window.dispatchEvent(new CustomEvent("tazuna-open-local", { detail: { path } })) } : null), [picture]);
   useEffect(() => {
     const on = (e: Event) => {
       const { path } = (e as CustomEvent<{ path: string }>).detail;
-      if (inTauri) core.openLocal(path, dirs.current.folder, dirs.current.extra).catch((err) => toast(`Could not open ${path}: ${String(err).replace(/^Error:\s*/, "")}`, { kind: "error" }));
+      if (farOf(dirs.current.folder)) openThere.current(path);
+      else if (inTauri) core.openLocal(path, dirs.current.folder, dirs.current.extra).catch((err) => toast(`Could not open ${path}: ${String(err).replace(/^Error:\s*/, "")}`, { kind: "error" }));
     };
     window.addEventListener("tazuna-open-local", on);
     return () => window.removeEventListener("tazuna-open-local", on);
@@ -958,7 +1006,7 @@ export default function App() {
   const mine = shownPick?.tid === active ? shownPick : null;
   // (a new conversation's saved pick likewise, until its core took it in)
   const starts = mine ? null : threads.find((t) => t.tid === active)?.starts ?? null;
-  const sameChoice = (a: Pick<ModelChoice, "model" | "url" | "key_env">, b: StartPick) => a.model === b.model && (a.url ?? null) === (b.url ?? null) && (a.key_env ?? null) === (b.key_env ?? null);
+  const sameChoice = (a: ModelChoice, b: StartPick) => (a.seller_model ?? a.model) === b.model && (a.url ?? null) === (b.url ?? null) && (a.key_env ?? null) === (b.key_env ?? null);
   useEffect(() => {
     if (!shownPick) return;
     const t = setTimeout(() => setShownPick((p) => (p?.at === shownPick.at ? null : p)), 6000);
@@ -973,8 +1021,8 @@ export default function App() {
   }, [models, view?.effort]);
   /** A model picked by hand: new conversations of this kind start on it, at the effort it runs at here (START_MODEL). */
   const pickModel = (c: ModelChoice) => {
-    keepPick(folder ? "project" : "chat", withModel(c));
-    core.phoneStart();
+    // (one picked for another computer is one of that computer's: nothing starts on it here)
+    if (!farOf(folder)) { keepPick(folder ? "project" : "chat", withModel(c)); core.phoneStart(); }
     setShownPick({ tid: active, at: Date.now(), choice: c });
     // Two saved servers can serve the same ID at the same effort; the view's model name won't change on that switch.
     return core.setModel(c).then(() => core.opIn(active, { op: "models" }));
@@ -993,7 +1041,7 @@ export default function App() {
   /** An effort picked by hand: kept for new conversations of this kind too (`withEffort`). */
   const pickEffort = (e: string) => {
     const kind = folder ? "project" : "chat", on = mine?.choice ?? choice, next = on && withEffort(savedPick(kind), on, e);
-    if (next) { keepPick(kind, next); core.phoneStart(); }
+    if (next && !farOf(folder)) { keepPick(kind, next); core.phoneStart(); }
     setShownPick((p) => ({ tid: active, at: Date.now(), choice: p?.tid === active ? p.choice : undefined, effort: e }));
     return core.setEffort(e);
   };
@@ -1025,7 +1073,9 @@ export default function App() {
   // (a model server of your own runs them too: with one saved, "No model can run yet" stood under it, review 55)
   const noneRuns = !!models && !models.choices.some((c) => !c.why_not);
   // (the one a message goes to: a pick is on its way to the core before the list says so, and sending at once went unasked)
-  const goesTo = mine?.choice ?? choice;
+  // The catalog row is still Any seller. A pin has its own token price, regardless of the preview's $/answer.
+  const pin = choice?.sellers?.find((s) => s.model === choice.seller_model);
+  const goesTo = mine?.choice ?? (choice && pin ? { ...choice, model: pin.model, price: pin.price } : choice);
   const line = inTauri ? routeLine(goesTo, view, rows, models?.choices ?? []) : null;
   // where the conversation's numbers stand (Settings › Appearance): the composer's strip under the box (the default) or
   // above it, the status bar, or nowhere; each number once (design review 14, M-A of mockups/v13.html)
@@ -1072,7 +1122,7 @@ export default function App() {
   };
   useEffect(() => { if (!inTauri) return; const off = core.onPr((p, tid) => gotPr(tid, p)); return () => { off.then((f) => f()); }; }, []);
   const replies = view ? view.blocks.reduce((n, b) => n + (b.kind === "done" ? 1 : 0), 0) : 0;
-  useEffect(() => { if (inTauri && folder && up) askPr(active); }, [active, folder, up, replies]);
+  useEffect(() => { if (inTauri && folderHere && up) askPr(active); }, [active, folderHere, up, replies]);
   const pr = prs[active];
   // a commit or a push from the review: the header's branch and the pull request again
   const [gitDone, setGitDone] = useState(0);
@@ -1097,8 +1147,8 @@ export default function App() {
   const [branchOf, setBranch] = useState<{ dir: string; name: string | null } | null>(null), branch = branchOf?.dir === folder ? branchOf?.name ?? null : null;
   const termBack = useTerms(keyOf(folder)).back;
   useEffect(() => {
-    if (!inTauri || !folder) return;
-    const read = () => { const set = (name: string | null) => setBranch({ dir: folder, name }); core.gitBranch(folder).then(set).catch(() => set(null)); };
+    if (!inTauri || !folderHere) return;
+    const read = () => { const set = (name: string | null) => setBranch({ dir: folderHere, name }); core.gitBranch(folderHere).then(set).catch(() => set(null)); };
     read();
     window.addEventListener("focus", read);
     return () => window.removeEventListener("focus", read);
@@ -1126,14 +1176,23 @@ export default function App() {
   // 430 px and the composer's pills wrapped; design review, 2026-11-18)
   const [width, height] = useSize();
   const narrow = width < 1000;
+  // on one ground (lib/chrome.ts GROUND) everything keeps one distance from the window's edge: the pieces' edges on the line of
+  // the Mac's traffic lights (20 px), their words 10 px further in. The sidebar's pieces stand 10 px into it and the panel's 7,
+  // so the grid keeps the rest free (styles.css `--rim`), and the widths are worked out from what is left
+  useLook(GROUND); useLook(GROUND_AS); useLook(GROUND_AT); useLook(SIDEBAR);
+  const ground = groundNow(), quiet = ground !== "sheet", rim = quiet && !narrow ? 20 : 0, free = { l: rim && rim - 10, r: rim && rim - 7 }, room = width - free.l - free.r;
+  // the sidebar there: slim (a rail of icons that lies over the conversation with its words, its whole list opens in it), or a
+  // column of its own as on the sheet (Settings, Appearance: Sidebar)
+  const slim = quiet && !narrow && sidebarNow() === "slim", [listOn, setListOn] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const navDialog = useRef<HTMLDialogElement>(null);
   // the sidebar's width, dragged by its edge, and whether it shows (⌘B): the window's, kept like the panel's (review 55: 248
   // px for good, titles cut on a 2560 px screen too). Under 1000 px it is the sheet over the conversation, whatever was chosen
-  const [sideOn, setSideOn] = useState(() => localStorage.getItem(SIDE_OPEN) !== "0"), [sideKept, setSideKept] = useState(() => Number(localStorage.getItem(SIDE_W)) || 0);
-  const bar = sideSize(sideKept, width), noSide = narrow || !sideOn;
+  const [sideWas, setSideOn] = useState(() => localStorage.getItem(SIDE_OPEN) !== "0"), sideOn = sideWas && !slim, [sideKept, setSideKept] = useState(() => Number(localStorage.getItem(SIDE_W)) || 0);
+  const bar = sideSize(sideKept, room), noSide = narrow || !sideOn;
   const foldSide = (on = !sideOn) => {
     if (narrow) { setNavOpen((o) => !o); return; }
+    if (slim) { setListOn((o) => !o); return; }
     const had = !!document.activeElement?.closest("aside[aria-label=Conversations]");
     setSideOn(on); localStorage.setItem(SIDE_OPEN, on ? "1" : "0");
     // the keyboard goes on from what brings it back, not from the page
@@ -1158,7 +1217,11 @@ export default function App() {
   const [pageW, setPageW] = useState(() => Number(localStorage.getItem(PAGE_W)) || 720);
   const sizePanel = (w: number) => { if (panelTab === "web") { setPageW(w); localStorage.setItem(PAGE_W, String(w)); } else { setPanelW(w); localStorage.setItem(PANEL_W, String(w)); } };
   // where scrollbars always show the transcript's takes its width from the text (lib/chrome.ts measures it)
-  const col = panelState({ project: !!folder, width, side: sideOn ? bar.w : 0, choice: panelOn || undefined, panel: panelTab === "web" ? pageW : panelW, sbw: parseFloat(document.documentElement.style.getPropertyValue("--tz-sbw")) || 0 });
+  // on one ground it floats at the right and takes no column (lib/types.ts `dockState`): the sheet's own width there, and what
+  // the rail keeps of it
+  const sbw = parseFloat(document.documentElement.style.getPropertyValue("--tz-sbw")) || 0, sheetW = width - (sideOn ? free.l + bar.w : free.l + 8) - free.r - 8, dockOf = (want: number) => dockState({ width: sheetW, left: slim ? 56 : 28, rim: -1, want, bar: sbw });
+  const dock = quiet && !narrow ? dockOf(panelTab === "web" ? pageW : panelW) : null;
+  const col = { ...panelState({ project: !!folder, width: room, side: sideOn ? bar.w : 0, choice: panelOn || undefined, panel: panelTab === "web" ? pageW : panelW, sbw }), ...(dock && (dock.over ? { over: true } : { over: false, w: dock.w, max: dock.max })) };
   useLayoutEffect(() => { document.documentElement.style.setProperty("--tz-panel", `${col.w}px`); }, [col.w]);
   const panelOpen = col.open && (!col.over || panelAsked);
   // the control pressed (the tab, the header's button), where focus goes back when the panel over the conversation shuts:
@@ -1167,8 +1230,12 @@ export default function App() {
   const togglePanel = (e?: { currentTarget: EventTarget | null }, tab: PanelTab = "work") => {
     opener.current = (e?.currentTarget as HTMLElement | undefined) ?? (document.activeElement as HTMLElement | null);
     if (!panelOpen) setPanelTab(tab);
-    setPanel(!panelOpen);
+    if (panelOpen && !side && !agentHere) setPanel(false); else { clearRight(); setPanel(true); }
   };
+  /** What holds the right side gives it to the panel: a subagent's sheet shuts, a side chat goes behind its button. */
+  const clearRight = () => { setAgent(null); putAside(); };
+  /** The panel on this tab, whatever stood there (`asked` false: nobody did, so a side chat stays in front of it). */
+  const showPanel = (tab: PanelTab, asked = true) => { if (asked) clearRight(); else setAgent(null); if (panelOpen) { setPanelTab(tab); setPanelAsked(true); } else { opener.current = document.activeElement as HTMLElement | null; setPanelTab(tab); setPanel(true); } };
   /** The panel's tabs pressed: Terminal (while it is there) asks for a terminal in this folder (one starts there if it has none; nothing else
    * starts one). */
   const chooseTab = (t: PanelTab, byKey?: boolean) => { if (t === "term") askTerminal(keyOf(folder), !byKey); setPanelTab(t); };
@@ -1176,24 +1243,24 @@ export default function App() {
   // Shut when the window starts, wherever it is (one kept open started a shell at every launch)
   const [termAt, setTermAt] = useState<"side" | "bottom">(() => (localStorage.getItem(TERM_AT) === "side" ? "side" : "bottom"));
   const [termOn, setTermOn] = useState(false), [termSeen, setTermSeen] = useState(false), [termKept, setTermKept] = useState(() => Number(localStorage.getItem(TERM_H)) || 0);
+  const [termWide, setTermWide] = useState(() => localStorage.getItem(TERM_W) === "1");
   const term = termSize(termKept, height), termOpen = termAt === "bottom" ? termOn : panelOpen && panelTab === "term";
   useLayoutEffect(() => { document.documentElement.style.setProperty("--tz-term-h", `${term.h}px`); }, [term.h]);
   const toBox = () => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus({ preventScroll: true });
-  /** The terminal in this conversation's folder ("Open terminal here", ⌘J, the header's button). In the panel, a subagent's
-   * sheet gives the column back; a side chat keeps it (the item is not offered then: closing it would end it). */
+  /** The terminal in this conversation's folder ("Open terminal here", ⌘J, the header's button). In the panel, what
+   * stands at the right gives it the place (`clearRight`). */
   const openTerminal = () => {
     askTerminal(keyOf(folder));
     if (termAt === "bottom") { setTermSeen(true); setTermOn(true); return; }
-    setAgent(null);
-    if (panelOpen) setPanelTab("term"); else togglePanel(undefined, "term");
+    showPanel("term");
   };
   /** The Browser tab: the panel opens on it where it is shut. */
-  const openBrowser = () => { setAgent(null); if (panelOpen) setPanelTab("web"); else togglePanel(undefined, "web"); };
+  const openBrowser = (asked = true) => showPanel("web", asked);
   const browse = useRef(openBrowser); browse.current = openBrowser;
   // the agent's first page in a conversation opens the tab by itself, once that conversation is in front. Where the panel would
   // float over the conversation it stays shut: the step says "Watch"
   const firstPage = useRef(new Set<string>()), showFirst = useRef((_: string) => {});
-  showFirst.current = (tid) => { if (tid !== active) firstPage.current.add(tid); else if (!col.over && !(panelOpen && panelTab === "term")) openBrowser(); };
+  showFirst.current = (tid) => { if (tid !== active) firstPage.current.add(tid); else if (!col.over && !(panelOpen && panelTab === "term")) openBrowser(false); };
   useEffect(() => onFirstPage((tid) => showFirst.current(tid)), []);
   useEffect(() => { if (firstPage.current.delete(active)) showFirst.current(active); }, [active]);
   useEffect(() => { const open = () => browse.current(); window.addEventListener(BROWSE, open); return () => window.removeEventListener(BROWSE, open); }, []);
@@ -1207,16 +1274,14 @@ export default function App() {
   const moveTerminal = (to: "side" | "bottom") => {
     setTermAt(to); localStorage.setItem(TERM_AT, to);
     setTermOn(to === "bottom"); setTermSeen(to === "bottom");
-    if (to === "side") { setAgent(null); setPanel(true); }
+    if (to === "side") { clearRight(); setPanel(true); }
     setPanelTab(to === "side" ? "term" : "work");
   };
-  /** The Subagents tab, on one's detail or the list (`id` null): the panel opens on it where it is shut, and a subagent's
-   * sheet gives the column back; the keyboard goes to the detail's Back (a click asked for it, `focus`). Not while a side
-   * chat holds the column (closing it would end it): nothing offers it then. */
+  /** The Subagents tab, on one's detail or the list (`id` null): the panel opens on it where it is shut; the keyboard
+   * goes to the detail's Back (a click asked for it, `focus`). */
   const openSubs = (id: string | null) => {
     setSubOpen({ tid: active, id, focus: true });
-    setAgent(null);
-    if (panelOpen) setPanelTab("subs"); else togglePanel(undefined, "subs");
+    showPanel("subs");
   };
   const dismissNow = useRef(dismissSheet);
   dismissNow.current = dismissSheet;
@@ -1232,12 +1297,12 @@ export default function App() {
     dockedOpen.current = false;
   }, [active, col.over]);
   // a click on one of the composer's numbers: the panel open at Stats over its scope (Stats.tsx `openStats`), the number
-  // the focus goes back to; nothing while a side chat or a subagent has the column (it opened by itself when they shut)
+  // the focus goes back to
   const [statsAsk, setStatsAsk] = useState<{ scope: "turn" | "all"; n: number }>({ scope: "all", n: 0 });
   useEffect(() => {
     const open = (e: Event) => {
       const { scope, from } = (e as CustomEvent<{ scope: "turn" | "all"; from: HTMLElement }>).detail;
-      if (paneOwns.current) return;
+      clearing.current();
       opener.current = from;
       setPanel(true);
       setPanelTab("work");
@@ -1246,8 +1311,8 @@ export default function App() {
     window.addEventListener("tazuna-stats", open);
     return () => window.removeEventListener("tazuna-stats", open);
   }, [active]);
-  // a side chat or a subagent's sheet has the column: the panel's key does nothing then (it flipped the hidden panel)
-  const paneOwns = useRef(false);
+  const clearing = useRef(clearRight);
+  clearing.current = clearRight;
   /** A message of yours from anywhere but the box (review comments, the work panel, the pull request, "send to agent"): to
    * the agent, and during a reply it waits in the window's queue as the box's do (it jumped ahead of them, and Stop did not
    * bring it back) */
@@ -1265,6 +1330,24 @@ export default function App() {
   const chooseModel = () => window.dispatchEvent(new Event(PICK_MODEL));
   // the palette's actions that have a place of their own too (the model picker, the where-it-runs menu: design review 14)
   const worktreeNew = () => { core.worktreeNew(null).catch(() => {}); };
+  // the start page's "a new branch from main": which branch, by folder, until its first message goes; that message waits for
+  // the worktree and is the first one there
+  const [startFrom, setStartFrom] = useState<Record<string, StartBranch>>({}), firstThere = useRef<{ tid: string; folder: string; from: StartBranch; draft: SendDraft; text: string; mode?: string; dirs: string[] } | null>(null);
+  /** No worktree after all: what was written is back in its box, to be sent again or elsewhere. */
+  const backFromThere = () => {
+    const f = firstThere.current;
+    firstThere.current = null;
+    if (!f) return;
+    setStartFrom((m) => ({ ...m, [f.folder]: f.from }));
+    restoreDraft(f.tid, f.draft);
+  };
+  const backFromThereNow = useRef(backFromThere);
+  backFromThereNow.current = backFromThere;
+  useEffect(() => {
+    if (!inTauri) return;
+    const off = core.onExit((tid) => { if (firstThere.current?.tid === tid) { backFromThereNow.current(); setWt(null); } });
+    return () => { off.then((f) => f()); };
+  }, []);
   // the folder menu's Add folder… (the native picker, as Open folder's) and its folders' ×; the core refuses what is too wide
   const addFolder = () => { core.pickFolder().then((p) => p && core.addDir(p)).catch(() => {}); };
   const removeFolder = (p: string) => { core.addDir(p, true).catch(() => {}); };
@@ -1275,19 +1358,21 @@ export default function App() {
     checks: checksOf(view),
     pr: pr ?? null, folder,
     review: inTauri && folder ? (path?: string) => setReviewing({ scope: "uncommitted", path }) : undefined,
-    openPr: inTauri && folder ? () => setShowPr(true) : undefined,
-    commit: inTauri && folder ? () => toCommit() : undefined, newPr: inTauri && folder ? () => toCommit("branch") : undefined,
+    openPr: inTauri && folderHere ? () => setShowPr(true) : undefined,
+    commit: inTauri && folderHere ? () => toCommit() : undefined, newPr: inTauri && folderHere ? () => toCommit("branch") : undefined,
     ask: inTauri ? (text) => say(text) : undefined,
-    view, active, statsAsk,
+    view, active, statsAsk, openSub: (id) => openSubs(id),
   };
   // the tab's count, live: the files the finished turns changed and those the running reply has edited so far (it said
   // "Changes 0" while the fold said "Edited main.rs": a turn's changes come from git when it ends)
   // (a folder whose pull request reply has an empty branch is not a git repository; gh missing says nothing either way)
-  const changes = changedCount(view, folder, work.files.map((f) => f.path), !(pr && pr.branch === "" && !pr.headRefName));
+  const changes = changedCount(view, folder && bare(folder), work.files.map((f) => f.path), !(pr && pr.branch === "" && !pr.headRefName));
   // worktrees (src/worktree.rs): a new conversation in a worktree of this project; its setup script runs on the user's word
-  const [wt, setWt] = useState<{ ask?: boolean; script?: string; id?: string; error?: string; remove?: { path: string; dirty?: string } } | null>(null);
+  const [wt, setWt] = useState<{ /** the branch one is being made from, for a first message */ making?: string; from?: StartBranch; ask?: boolean; script?: string; id?: string; error?: string; remove?: { path: string; dirty?: string } } | null>(null);
   const [wtNotes, setWtNotes] = useState<Record<string, string>>({});
-  const inWorktree = !!folder && isWorktree(folder);
+  /** the folders whose checks are left alone for now ("Not now"): asked again the next time tazuna starts */
+  const [uncheckedLater, setUncheckedLater] = useState<string[]>([]);
+  const inWorktree = !!folderHere && isWorktree(folderHere);
   // best-of-N (components/BestOf.tsx): the lanes of one task, and the models still waiting for their worktree (made one
   // after another by the conversation they were started from)
   // (null: shut; else the models it opens with, from the picker's pins)
@@ -1317,11 +1402,13 @@ export default function App() {
     if (!inTauri) return;
     const offs = [
       core.onWorktree((w) => {
-        if (w.ask_setup) { setWt({ ask: true, script: w.script, id: w.id }); return; }
+        if (w.ask_setup) { setWt({ ask: true, script: w.script, id: w.id, from: w.from ? { name: w.from, far: w.far } : undefined }); return; }
         if (w.error || !w.path) {
           // a lane's worktree failed: the lanes not started yet are dropped
           if (laneQueue.current.length) { laneQueue.current = []; setLanes((ls) => ls && { ...ls, lanes: ls.lanes.filter((l) => l.tid) }); }
-          setWt({ error: w.error ?? "no worktree made" }); return;
+          setWt({ error: w.error ?? "no worktree made" });
+          backFromThereNow.current();
+          return;
         }
         setWt(null);
         const parts = [`Branch ${w.branch}`, `ports ${w.port}-${(w.port ?? 0) + 9} (TAZUNA_PORT)`, w.copied?.length ? `copied ${w.copied.join(", ")}` : "no local files to copy"];
@@ -1342,7 +1429,14 @@ export default function App() {
           if (laneQueue.current.length) core.opIn(ls.origin, { op: "worktree_new", run_setup: false }).catch(() => {});
           return;
         }
-        open(w.path);
+        const first = firstThere.current;
+        firstThere.current = null;
+        open(w.path, undefined, first ? { then: (tid) => {
+          // (as it was set on the start page: what it may do, and the folders added. Its model is the project's pick)
+          if (first.mode) core.modeIn(tid, first.mode).catch(() => {});
+          for (const path of first.dirs) core.opIn(tid, { op: "add_dir", path }).catch(() => {});
+          deliver(tid, first.text, { draft: first.draft }).catch((e) => { restoreDraft(tid, first.draft); notSent(e); });
+        } } : {});
       }),
       core.onWorktreeRemoved((r) => {
         if (r.error) { setWt({ remove: { path: r.path, dirty: r.error } }); return; }
@@ -1384,6 +1478,14 @@ export default function App() {
     return () => window.removeEventListener("tazuna-agent", open);
   }, [active]);
   const tasks = view?.tasks ?? [], subs = view?.subagents ?? [];
+  meetSubs(subs);
+  /** The header's side chat button: a new one, the one put aside back, or the one in front aside (one with nothing in it shuts). */
+  const pressSide = () => {
+    if (!sideChat) openSide(active);
+    else if (!side || agentHere) { setAgent(null); showSide(); }
+    else if (sideChat.draft?.text.trim() || busyView(sideChat.view) || (sideChat.view && viewMessages(sideChat.view).length)) putAside();
+    else sideCloseRequest.current?.();
+  };
   const agentHere = agent?.tid === active ? agent : null, agentTask = agentHere ? tasks.find((t) => t.calls.includes(agentHere.call)) : undefined;
   const agentSub = agentHere ? subs.find((s) => s.calls.includes(agentHere.call)) : undefined;
   // a subagent's detail in the Subagents tab (design review 15: in the tab, with Back), per conversation: opened from the
@@ -1433,7 +1535,8 @@ export default function App() {
       if (e.key !== "Escape" || (e.target as Element).closest?.(".xterm, [data-esc-own]") || escFor({ menu: !!document.querySelector(MENUS), over: true }) !== "panel") return;
       e.stopPropagation(); dismissNow.current();
     };
-    const away = (e: MouseEvent) => { if (!(e.target as Element).closest?.("[data-panel]")) dismissNow.current(); };
+    // (a menu opened in it is drawn outside of it: the press on its item shut the panel, and nothing was picked, 2026-12-28)
+    const away = (e: MouseEvent) => { if (!(e.target as Element).closest?.("[data-panel], [role=menu]")) dismissNow.current(); };
     // A timeline jump reveals the conversation, not a target left under this floating panel. The docked rail stays put.
     const jump = (e: Event) => { const i = Number((e as CustomEvent).detail); if (Number.isInteger(i) && i >= 0) dismissNow.current(); };
     window.addEventListener("keydown", key, true); window.addEventListener("mousedown", away, true);
@@ -1445,7 +1548,6 @@ export default function App() {
       if (before?.isConnected && (!now || now === document.body || pop?.contains(now))) before.focus({ preventScroll: true });
     };
   }, [floating]);
-  paneOwns.current = !!side || !!agentHere;
   // a subagent with no task of its own (one that ran inside the reply) runs as long as its step does
   const agentStep = agentHere && (view?.blocks.find((b) => b.kind === "tool" && b.id === agentHere.call) as { running?: boolean; input?: Record<string, unknown> | null } | undefined);
   const agentRunning = agentSub ? agentSub.status === "running" : agentTask ? agentTask.running : !!agentStep?.running;
@@ -1469,8 +1571,20 @@ export default function App() {
   const sendNow = (typed: string, draft: SendDraft) => {
     const text = taking(typed);
     // /create: part of the window (a panel or plugin) or something tazuna does (a command, skill or tool): asked first
-    if (text.startsWith("/create ")) { setCreateAsk(text.slice(8).trim()); return; }
+    if (text.startsWith("/create ")) {
+      if (far) { setDraft({ text, append: true, n: Date.now() }); toast("Commands, tools and panels are made in a chat on this computer", { key: "far-create" }); return; }
+      setCreateAsk(text.slice(8).trim()); return;
+    }
     if (!busy && creator === "edit" && !view?.blocks.some(went)) { post(creatorMessage(text, true), true, draft); return; }
+    // to a new branch in a folder of its own: made first, then it goes there (`onWorktree`)
+    const from = fresh && branches?.from;
+    if (from) {
+      firstThere.current = { tid: active, folder: branches.folder, from, text, draft, mode: view?.mode, dirs: view?.add_dirs ?? [] };
+      branches.onFrom(null);
+      setWt({ making: from.name });
+      core.worktreeNew(null, undefined, from).catch((e) => { setWt(null); backFromThere(); notSent(e); });
+      return;
+    }
     if (busy || !editing) { post(text, false, draft); return; }
     const { cp, keep } = editing, tid = active;
     setEditing(null);
@@ -1491,8 +1605,8 @@ export default function App() {
   if (view) try { own = viewMessages(view, refused); } catch (e) { unread = e; }
   const messages: Message[] = [...own, ...onWay, ...held.map((text) => ({ role: "user" as const, text, queued: true, held: true, hold: onHold }))];
   // a conversation the agent looked up (components/Earlier.tsx), opened at the message it was about. It is named as the tool
-  // names it; one older than the list goes back to is asked for with all of its folder's, and found once they are here. Also one
-  // found by ⌘K's search inside messages
+  // names it; one that stands in no list is asked for by its ID (lib/chats.tsx). Also one found by ⌘K's search inside messages
+  const byId = useAsked();
   const [lookBack, setLookBack] = useState<(OpenEarlier & { id?: string; at: number }) | null>(null);
   useEffect(() => {
     const on = (e: Event) => setLookBack({ ...(e as CustomEvent<OpenEarlier>).detail, at: Date.now() });
@@ -1502,11 +1616,12 @@ export default function App() {
   useEffect(() => {
     if (!lookBack) return;
     if (lookBack.id == null) {
-      const hit = Object.entries(sessions).flatMap(([dir, rows]) => rows.map((r) => ({ dir, id: r.id, handle: r.handle }))).find((r) => r.handle === lookBack.handle) ?? pinned.find((r) => r.handle === lookBack.handle);
+      const hit = Object.entries(sessions).flatMap(([dir, rows]) => rows.map((r) => ({ dir, id: r.id, handle: r.handle }))).find((r) => r.handle === lookBack.handle) ?? pinned.find((r) => r.handle === lookBack.handle) ?? byId.found.get(lookBack.handle);
       if (hit) { open(hit.dir === home ? null : hit.dir, hit.id); setLookBack({ ...lookBack, id: hit.id }); return; }
-      const dir = folder ?? home;
-      if (dir) setFull((f) => (f.includes(dir) ? f : [...f, dir]));
-      const t = setTimeout(() => { setLookBack(null); toast("That conversation is not in your list any more", { kind: "error" }); }, 4000);
+      const gone = () => { setLookBack(null); toast("That conversation is not on this computer any more", { kind: "error" }); };
+      if (byId.none.has(lookBack.handle)) { gone(); return; }
+      ask([lookBack.handle]);
+      const t = setTimeout(gone, 4000);
       return () => clearTimeout(t);
     }
     // (gone elsewhere meanwhile: it does not jump the next time it is opened)
@@ -1515,7 +1630,7 @@ export default function App() {
     const at = lookBack.n ? messageAt(messages, lookBack.n, lookBack.asked) : -1;
     if (at >= 0) window.dispatchEvent(new CustomEvent("tazuna-jump", { detail: at }));
     setLookBack(null);
-  }, [lookBack, sessions, pinned, active, messages.length]);
+  }, [lookBack, sessions, pinned, byId, active, messages.length]);
   /** Stop: the reply ends, and what waited behind it goes back into the box (it went to the agent at once). */
   // your Stop or Send now, until the reply ends: "Stopping…" at once, not only once the core's view says so (a stop of
   // 8.7 s looked like clicks that did nothing, 2026-12-12)
@@ -1618,7 +1733,7 @@ export default function App() {
     ...(planView?.limits ? { plan5h: Math.round(planView.limits[0]), planWeek: Math.round(planView.limits[1]), plan5hReset: resetIn(planView.limits_reset) } : {}) };
   const accts = accountItems(accountsNow, { plan5h: usage.plan5h, planWeek: usage.planWeek, resetAt: planView?.limits_reset, balance: view?.balance });
   const hereAccts = accountOf(accts, models?.choices.find((c) => c.current), view?.model ?? "");
-  const busy = !!view && !["Ready", "Done"].includes(view.activity);
+  const busy = busyView(view);
   useEffect(() => { if (!busy) setStopAsked(null); }, [busy, active]);
   const stopping = busy && (!!view?.stopping || stopAsked === active);
   // when the reply now running began, less the time questions held it: from every view of its conversation, so the fold's
@@ -1627,11 +1742,77 @@ export default function App() {
   // its output so far, on its Working row (design review 13, D1)
   const liveOut = busy ? replyOut(view) : 0;
   const session = view
-    ? { model: mine?.choice?.model ?? (starts ? starts.model ?? "" : view.model || "default"), effort: mine?.effort ?? mine?.choice?.effort ?? (starts ? starts.model ? starts.effort ?? "" : "" : view.effort || ""), mode: view.mode, branch: "", changed: 0, lastCost: lastCost(view) }
+    ? { model: mine?.choice?.model ?? (starts ? starts.model ?? "" : view.model || "default"), effort: mine?.effort ?? mine?.choice?.effort ?? (starts ? starts.model ? starts.effort ?? "" : "" : view.effort || ""), mode: view.mode, branch: "", changed: 0, lastCost: lastCost(view), blind: view.blind }
     : inTauri ? { model: comingRow?.model ?? starts?.model ?? "", effort: (starts?.model && starts.effort) || "", mode: "", branch: "", changed: 0, lastCost: 0 } : demo.session;
   // (the folder on screen too: it can be off the list)
-  const folderNamed = useMemo(() => folderNames(projects), [projects]), placeName = (dir: string) => folderNamed.get(dir)?.place ?? base(dir);
-  const place = inTauri ? (folder ? placeName(folder) : "Chat") : "api-gateway";
+  const folderNamed = useMemo(() => folderNames(projects), [projects]),
+    farNamed = useMemo(() => new Map((pcs?.list ?? []).map((c) => [c.id, folderNames(c.folders)])), [pcs]),
+    placeName = (dir: string) => (farHome(dir) ? "chat" : (farNamed.get(farOf(dir) ?? "") ?? folderNamed).get(dir)?.place ?? base(dir));
+  // every chat of the lists by its ID (lib/chats.tsx), a removed one too, and those asked for: words of yours or of the agent's
+  // name it
+  const chats = useMemo(() => {
+    const all = new Map<string, ChatRef>(), add = (dir: string, rows: SessionRow[]) => { for (const r of rows) if (r.handle && !all.has(r.handle)) {
+      const far = farOf(dir), w = age(r.last_at);
+      all.set(r.handle, { handle: r.handle, id: r.id, title: titles(r).title, place: dir === home || farHome(dir) ? "" : placeName(dir), when: /^\d+[mhd]$/.test(w) ? `${w} ago` : w, pc: far ? pcs?.list.find((c) => c.id === far)?.name : undefined });
+    } };
+    for (const [dir, rows] of Object.entries(sessions)) add(dir, rows);
+    for (const r of pinned) add(r.dir, [r]);
+    for (const [dir, rows] of Object.entries(removed)) add(dir, rows);
+    for (const r of byId.found.values()) add(r.dir, [r]);
+    return all;
+  }, [sessions, pinned, removed, byId, folderNamed, farNamed, home]);
+  KNOWN.chats = chats;
+  // the other computer the conversation on screen is on: named in its header, on its questions and where nothing can be sent
+  // (one that is not linked any more is still named by what it was, while its conversation is on screen)
+  const pcWas = useRef<Computer | null>(null), pcHere = farOf(folder) ? pcs?.list.find((c) => !c.here && c.id === farOf(folder)) ?? (pcWas.current?.id === farOf(folder) ? { ...pcWas.current!, may: "off" as const, on: false } : null) : null;
+  useEffect(() => { if (pcHere) pcWas.current = pcHere; });
+  // what the Browser and the Terminal tab need of it (before it is known, it is as one out of reach: nothing of this computer's
+  // stands in its place)
+  const onPc = useMemo<Pc | undefined>(() => (!far ? undefined : !pcHere ? { id: far, name: "that computer", full: "That computer", windows: false, off: true, may: "off", term: "no" }
+    : { id: far, name: shortName(pcHere.name), full: pcHere.name, windows: /^windows/i.test(pcHere.system), off: away(pcHere), may: pcHere.may === "write" || pcHere.may === "read" ? pcHere.may : "off", term: pcHere.term ?? "old", note: pcHere.term_note }), [far, pcHere]);
+  const made = useMemo(() => (onPc ? pagesMade(view?.blocks) : []), [onPc, view?.blocks]);
+  /** A page of that computer's, by what was clicked or typed: a file, a port, an address there. False: it is none of its. */
+  const openPc = (typed: string): boolean => {
+    const what = thereOf(typed);
+    if (what) openAt(what);
+    return !!what;
+  };
+  const openAt = (what: NonNullable<ReturnType<typeof thereOf>>, outside?: boolean) => {
+    const tid = active;
+    if (onPc && folder) core.farPage(onPc.id, "file" in what ? { dir: folder, file: what.file } : what).then((url) => (outside ? core.openLink(url) : browser.go(tid, url))).catch((e) => toast(String(e).replace(/^Error:\s*/, ""), { kind: "error", key: "far-page" }));
+  };
+  /** One of them by its address here, once more: that lets one browser in, and may be gone since. */
+  const againPc = (url: string, outside?: boolean) => {
+    const at = farSaid(url), u = new URL(url);
+    if (at) openAt(at.page.server ? { server: at.page.server, path: u.pathname + u.search + u.hash } : { file: at.whole + at.after }, outside);
+  };
+  openThere.current = (file) => { browse.current(); openAt({ file }); };
+  // a link its agent wrote, or a program in its terminal: what is on that computer comes from there, the rest is the web's
+  linkThere.current = (url, outside) => {
+    const what = thereOf(url);
+    if (!outside) browse.current();
+    if (what) openAt(what, outside); else if (outside) void core.openLink(url).catch(() => {}); else void browser.go(active, url);
+  };
+  // the same for one followed on a page of its: "localhost" there is that computer too, not this one
+  const strayed = onPc ? strays(webPage.url) : null;
+  useEffect(() => { if (strayed) openAt(strayed); }, [active, strayed && webPage.url]);
+  const termAsk = useMemo(() => ({ onAsk: () => void core.computers({ do: "term", id: far! }).catch(() => {}), onLeave: () => void core.computers({ do: "term_leave", id: far! }).catch(() => {}) }), [far]);
+  const pcPanel = onPc && { far: { pc: onPc, made, open: openPc, again: againPc }, term: termAsk };
+  const farPages = useMemo(() => (onPc ? { name: onPc.name, made, open: (path: string) => openThere.current(path), link: (url: string, outside: boolean) => linkThere.current(url, outside) } : null), [onPc?.name, made]);
+  // a page of its shown here follows what changes there: once a step that may have written a file is done, and when the computer
+  // is back in reach
+  const wrote = onPc ? view?.blocks.filter((b) => b.kind === "tool" && !b.running && !isBrowser(b.name)).length ?? 0 : 0, wroteWas = useRef({ tid: "", n: 0, off: false });
+  useEffect(() => {
+    const was = wroteWas.current; wroteWas.current = { tid: active, n: wrote, off: !!onPc?.off };
+    const at = farPage(webPage.url);
+    if (!onPc || onPc.off || !at || was.tid !== active) return;
+    if (was.off) { if (webPage.failed) againPc(webPage.url); else void browser.reload(active); }
+    else if (wrote > was.n && at.root) core.farChanged(at).then((yes) => { if (yes) void browser.reload(active); }, () => {});
+  }, [active, wrote, onPc?.off]);
+  const pcShut = pcHere && (away(pcHere) || pcHere.may !== "write"),
+    // (a computer that went out of reach in the middle of a reply left a step without an end)
+    wasBusy = !!pcHere && away(pcHere) && !!view?.blocks.length && view.blocks.at(-1)!.kind !== "done";
+  const place = inTauri ? (folder && !farHome(folder) ? placeName(folder) : "Chat") : "api-gateway";
   const actions = (): Action[] => {
     const a: Action[] = [
       { id: "new", group: "Start", label: "New chat", keys: "⌘N", run: () => open(null) },
@@ -1640,43 +1821,46 @@ export default function App() {
       ...(autos?.list ?? []).map((a) => ({ id: `au:${a.id}`, group: "Automations", label: a.name, hint: whenWords(a.when), keywords: "automation schedule", run: () => openAuto({ id: a.id }) })),
       ...projects.map((p) => ({ id: `p:${p}`, group: "Folders", label: placeName(p), hint: tilde(p, home), keywords: "open project folder", run: () => open(p) })),
       ...[...(home ? (sessions[home] ?? []).map((r) => [r, null] as const) : []), ...projects.flatMap((p) => (sessions[p] ?? []).map((r) => [r, p] as const))].sort(([a], [b]) => b.last_at - a.last_at)
-        .map(([r, dir]) => ({ id: `s:${r.id}`, group: "Conversations", label: shortTitle(r.first, r.named) || "(no message)", hint: dir ? placeName(dir) : "chat", keywords: `resume continue ${r.first}`, run: () => open(dir, r.id) })),
+        .map(([r, dir]) => ({ id: `s:${r.id}`, group: "Conversations", label: titles(r).title, hint: dir ? placeName(dir) : "chat", keywords: `resume continue ${r.first}`, code: r.handle, run: () => open(dir, r.id) })),
+      ...(pcs?.list ?? []).filter(opens).flatMap((c) => [c.home, ...c.folders].flatMap((d) => (sessions[d] ?? []).map((r) => [r, d] as const)).sort(([a], [b]) => b.last_at - a.last_at)
+        .map(([r, d]) => ({ id: `s:${r.id}`, group: `On ${shortName(c.name)}`, label: titles(r).title, hint: placeName(d), keywords: `resume continue ${r.first}`, unavailable: !away(c) || c.kept.includes(r.id) ? undefined : `${shortName(c.name)} is offline`, run: () => open(d, r.id) }))),
     ];
     if (busy) a.unshift({ id: "stop", group: "This conversation", label: "Stop the reply", keys: "Esc", run: stop });
     const undo = view?.changes?.find((c) => c.can_undo);
     if (undo && !busy) a.push({ id: "undo", group: "This conversation", label: `Undo the last turn's changes`, hint: `${undo.files.length} file${undo.files.length === 1 ? "" : "s"}`, run: () => core.undo(undo.turn) });
-    if (view && folder) a.push({ id: "worktree", group: "This project", label: "New conversation in a worktree", hint: "a branch and folder of its own", keywords: "worktree branch parallel", run: worktreeNew },
+    if (view && folderHere) a.push({ id: "worktree", group: "This project", label: "New conversation in a worktree", hint: "a branch and folder of its own", keywords: "worktree branch parallel", run: worktreeNew },
       { id: "pr", group: "This project", label: "Pull request: checks and reviews", keywords: "pr github gh checks ci", run: () => setShowPr(true) },
       { id: "best-of", group: "This project", label: "Try on several models…", hint: "one task, a worktree each, compared", keywords: "best of n compare lanes models parallel",
         run: tryModels });
     if (lanes) a.push({ id: "lanes", group: "This project", label: "Compare the lanes", hint: `${lanes.lanes.length} models`, keywords: "best of n lanes", run: () => setShowLanes(true) });
     if (inWorktree) a.push({ id: "worktree-remove", group: "This project", label: "Remove this worktree", hint: "its branch stays", run: () => setWt({ remove: { path: folder! } }) });
-    if (view?.session_id && !side) a.push({ id: "side", group: "This conversation", label: "Side chat", hint: "ask about it; nothing goes back", keywords: "btw aside question fork", run: () => openSide(active) });
+    if (view?.session_id && !side && !far) a.push({ id: "side", group: "This conversation", label: sideChat ? "Show the side chat" : "Side chat", hint: "ask about it; nothing goes back", keywords: "btw aside question fork", run: () => pressSide() });
+    if (idHere) a.push({ id: "copy-id", group: "This conversation", label: "Copy this chat's ID", hint: "to name it in another chat", keywords: "reference link share id", run: copyIdHere });
     if (side) a.push({ id: "side-close", group: "This conversation", label: "Close the side chat", run: () => sideCloseRequest.current?.() });
     if (view && folder) a.push(
       { id: "review-uncommitted", group: "Review", label: "Review uncommitted changes", keys: "⌃⇧G", keywords: "diff stage revert hunk", run: () => setReviewing({ scope: "uncommitted" }) },
       { id: "review-branch", group: "Review", label: "Review the branch against its base", keywords: "diff pr", run: () => setReviewing({ scope: "branch" }) },
-      { id: "commit", group: "Review", label: "Commit…", hint: "what changed here", keywords: "git save push stage", run: () => toCommit() },
-      ...(pr?.number && pr.state === "OPEN" ? [] : [{ id: "pr-new", group: "Review", label: "Open a pull request…", hint: "from this branch", keywords: "pr github push merge request new", run: () => toCommit("branch") }]));
+      ...(far ? [] : [{ id: "commit", group: "Review", label: "Commit…", hint: "what changed here", keywords: "git save push stage", run: () => toCommit() }]),
+      ...(far || pr?.number && pr.state === "OPEN" ? [] : [{ id: "pr-new", group: "Review", label: "Open a pull request…", hint: "from this branch", keywords: "pr github push merge request new", run: () => toCommit("branch") }]));
     if (view) {
       // each mode with what it does (the palette listed bare "auto, ask, edits", review 3); a plain chat's too (its
       // hand-offs ask, see ModePill)
-      a.push(...MODES.map(([m, about]) => ({ id: `m:${m}`, group: "Permission mode", label: capital(m), hint: m === view.mode ? `${about} (now)` : about, keywords: `mode permission ${m}`, run: () => core.setMode(m) })));
+      a.push(...MODES.filter(([m]) => !far || m !== "full").map(([m, about]) => ({ id: `m:${m}`, group: "Permission mode", label: capital(m), hint: m === view.mode ? `${about} (now)` : about, keywords: `mode permission ${m}`, run: () => core.setMode(m) })));
       const cur = models?.choices.find((c) => c.current);
       a.push(...(cur?.efforts ?? []).map((e) => ({ id: `e:${e}`, group: "Effort", label: capital(e), hint: e === view.effort ? "current" : undefined, keywords: "effort thinking", run: () => pickEffort(e) })));
       a.push(...(models?.choices ?? []).filter((c) => !c.why_not).map((c) => ({ id: `mo:${c.model}|${c.url}|${c.key_env}|${c.label}`, group: "Model", label: modelLabel(c.model), hint: c.current ? "current" : unDot(c.place ?? ""), keywords: `model ${c.provider}`, run: () => pickModel(c) })));
     }
-    a.push({ id: "create-behaviour", group: "Creator mode", label: "Make a command, skill or tool…", hint: "/create what it should do", keywords: "skill command mcp tool creator",
+    if (!far) a.push({ id: "create-behaviour", group: "Creator mode", label: "Make a command, skill or tool…", hint: "/create what it should do", keywords: "skill command mcp tool creator",
         run: () => setDraft({ text: "/create ", n: Date.now() }) });
-    a.push({ id: "create-panel", group: "Creator mode", label: "Create a panel…", hint: "/create what it should show", keywords: "widget creator customize",
-        run: () => setDraft({ text: "/create ", n: Date.now() }) },
-      ...userWidgets.map((w) => ({ id: `edit-panel:${w.id}`, group: "Creator mode", label: `Change the panel "${w.title}"`, keywords: "widget edit", run: () => editPanel(w.id) })));
+    if (!far) a.push({ id: "create-panel", group: "Creator mode", label: "Create a panel…", hint: "/create what it should show", keywords: "widget creator customize",
+        run: () => setDraft({ text: "/create ", n: Date.now() }) });
+    a.push(...userWidgets.map((w) => ({ id: `edit-panel:${w.id}`, group: "Creator mode", label: `Change the panel "${w.title}"`, keywords: "widget edit", run: () => editPanel(w.id) })));
     void paletteTick;
     a.push(...pluginActions().map((p) => ({ id: p.id, group: "Plugins", label: p.label, hint: p.hint, run: p.run })));
-    a.push({ id: "sidebar", group: "Window", label: noSide ? "Show the sidebar" : "Hide the sidebar", keys: "⌘B", keywords: "conversations list left column", run: () => foldSide() },
-      { id: "terminal", group: "Window", label: termOpen ? "Hide the terminal" : "Open the terminal", keys: "⌘J", keywords: "shell console command line", run: () => act("terminal") },
+    a.push({ id: "sidebar", group: "Window", label: slim ? (listOn ? "Hide all conversations" : "Show all conversations") : noSide ? "Show the sidebar" : "Hide the sidebar", keys: "⌘B", keywords: "conversations list left column", run: () => foldSide() },
+      ...([{ id: "terminal", group: "Window", label: termOpen ? "Hide the terminal" : "Open the terminal", keys: "⌘J", hint: onPc ? `on ${onPc.name}` : undefined, keywords: "shell console command line", run: () => act("terminal") },
       { id: "terminal-at", group: "Window", label: termAt === "bottom" ? "Terminal in the work panel" : "Terminal under the conversation", keywords: "shell console move dock side bottom", run: () => { askTerminal(keyOf(folder)); moveTerminal(termAt === "bottom" ? "side" : "bottom"); } },
-      { id: "browser", group: "Window", label: "Open the browser", keys: "⌘⇧B", keywords: "web page site localhost internet url address", run: openBrowser },
+      { id: "browser", group: "Window", label: "Open the browser", keys: "⌘⇧B", keywords: "web page site localhost internet url address", run: openBrowser }]),
       { id: "panel", group: "Window", label: panelOpen ? "Close the work panel" : "Open the work panel", keys: "⌘\\", keywords: "right column changes checks stats", run: () => act("panel") });
     a.push({ id: "update", group: "Window", label: "Check for updates", keywords: "upgrade version new", run: () => checkUpdate(true) });
     a.push({ id: "usage", group: "Window", label: "Usage: cost by day and model, cache, plan", keys: "⌘⇧U", keywords: "spend money tokens stats", run: () => setTimeout(() => setOverlay("usage")) });
@@ -1726,7 +1910,7 @@ export default function App() {
   useEffect(() => {
     // (an earlier conversation keeps the model it ran on, also when Claude is out)
     const settled = (bills?: string) => { picksDone.current.add(active); firstPicks.current[active]?.(bills); };
-    if (!(fresh || firstPicks.current[active]) || !view || !models || !claude || autoPicked.current.has(active) || threads.find((t) => t.tid === active)?.resume) return;
+    if (farOf(folder) || !(fresh || firstPicks.current[active]) || !view || !models || !claude || autoPicked.current.has(active) || threads.find((t) => t.tid === active)?.resume) return;
     const why = claude.claude === null ? "Claude Code isn't installed" : claude.claude_login === false ? "Claude isn't signed in" : "";
     if (!why || choice?.url || !/^(claude-)?(opus|sonnet|haiku|fable)/.test(view.model)) return settled();
     // the one last picked for this kind of conversation, or for the other (this core started before it was known that Claude
@@ -1751,6 +1935,35 @@ export default function App() {
   }, [fresh, view?.model, models, claude, active]);
   // the subagents: the pill's batch (since your last message) and the tab's body (every one of the conversation)
   const batch = batchOf(view, refused);
+  // one ground for the whole window; the rail where the sidebar is folded, the card where there is room for it beside the column
+  const over = !!reviewing || !!auto;
+  // what stands at the right on one ground, and how far the conversation gives way to it (`--shift-l`, `--shift-r`)
+  // (under a whole page, Review or Automations, it is out of sight and as wide as it was: nothing of it is laid out anew)
+  const put = !dock || col.over ? null : agentHere ? dockOf(440) : side ? dockOf(380) : panelOpen ? dock : null, piece = over ? null : put;
+  // (`--haze-l`: how far its haze may reach towards the words, to 12 px beside them, where the picture is clear. It lay on their last letters)
+  const beside = (d: { w: number; l: number; r: number }) => sheetW - d.w + 1 - (sbw ? sbw + 6 : 0) - Math.min((d.l + sheetW - d.r) / 2 + 350, sheetW - d.r - 28);
+  const giveWay = (d: { w: number; l: number; r: number } | null) => { for (const [k, v] of [["--shift-l", d?.l], ["--shift-r", d?.r], ["--haze-l", d ? Math.round(Math.min(96, Math.max(0, beside(d) - 12))) : 96]] as const) document.documentElement.style.setProperty(k, `${v ?? 0}px`); };
+  useLayoutEffect(() => giveWay(piece), [piece?.l, piece?.r, piece?.w, sheetW, sbw]);
+  // the rail's list lies over the conversation's words: it shuts on a click beside it, on Esc, and as a conversation is
+  // chosen. Where it lies beside them it stays until it is shut
+  const textAt = Math.max((piece?.l ?? 0) + 28, ((piece?.l ?? 0) + sheetW - (piece?.r ?? 0)) / 2 - 350) + free.l + 8, tight = slim && textAt < 332, listOver = listOn && slim && (over || tight);
+  // (and as what opens at the right moves the words under it)
+  useEffect(() => { if (listOver) setListOn(false); }, [active, !!auto, !!side, !!agentHere, panelOpen]);
+  useEffect(() => {
+    if (!listOver) return;
+    const away = (e: MouseEvent) => { if (!(e.target as Element).closest?.("[data-slim], [role=menu], [role=dialog], dialog")) setListOn(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key !== "Escape" || document.querySelector(`${MENUS}, .tz-dragging`) || (e.target as Element).closest?.("[data-slim] input")) return; e.stopPropagation(); e.preventDefault(); setListOn(false); };
+    window.addEventListener("mousedown", away, true); window.addEventListener("keydown", esc, true);
+    return () => { window.removeEventListener("mousedown", away, true); window.removeEventListener("keydown", esc, true); };
+  }, [listOver]);
+  // (a terminal as wide as the window ends what floats over it)
+  const footWide = (termOpen && termAt === "bottom" && termWide) || undefined;
+  // what stands at the right is not said at the message box too: the figures while Work shows them in its Stats, the subagents'
+  // pill while the card or their own tab lists them
+  const atRight = piece && !side && !agentHere ? panelTab : null, statsSeen = atRight === "work" && !!(view?.calls?.length || busy);
+  const quietCard = quiet && batch.length > 0 && !narrow && !fresh && !failed && !!view && !panelOpen && !side && !agentHere && !over && width - (sideOn ? bar.w + free.l : 0) - 2 * sbw >= 1300;
+  /** The subagents' pill over the message box: not while the right side lists them (on one ground folded, so that it can glide). */
+  const pillAway = quietCard || atRight === "subs", pilled = batch.length > 0 && (quiet || !pillAway);
   // on the Claude plan, as the last turn that says so ran: a subagent's slip says "not billed" under its price
   const paidBy = [...(view?.blocks ?? [])].reverse().find((b) => b.kind === "done" && b.plan != null);
   const planned = paidBy?.kind === "done" && paidBy.plan === true;
@@ -1780,13 +1993,20 @@ export default function App() {
   useEffect(() => { if (fresh && view) core.usage().catch(() => {}); }, [fresh, active, day, !!view]);
   useEffect(() => { const t = setTimeout(() => setDay((n) => n + 1), new Date().setHours(24, 0, 1, 0) - Date.now()); return () => clearTimeout(t); }, [day]);
   // in a project, its own conversations; in a chat, everything by when it last ran
-  const startRecent: StartItem[] = Object.entries(sessions).filter(([dir]) => !folder || dir === folder).flatMap(([dir, rows]) => rows.map((r) => ({ id: r.id, title: shortTitle(r.first, r.named) || "(no message)", full: titleFrom(r.first),
+  const startRecent: StartItem[] = Object.entries(sessions).filter(([dir]) => (farHome(folder) ? farOf(dir) === pcHere?.id : folder ? dir === folder : !farOf(dir))).flatMap(([dir, rows]) => rows.filter((r) => !pcHere || !away(pcHere) || pcHere.kept.includes(r.id)).map((r) => ({ id: r.id, ...titles(r),
     place: dir === home ? "chat" : placeName(dir), dir: dir === home ? null : dir, at: r.last_at, unsent: waiting.includes(r.id) }))).sort((a, b) => b.at - a.at).slice(0, 3);
   // (until the lists are read, as they were the last time: they came in a moment after the page, and moved all of it up)
   const listsRead = !!Object.keys(sessions).length && (!folder || !!sessions[folder]);
   const recents = listsRead ? startRecent : lastRecents(folder);
   useEffect(() => { if (fresh && listsRead) keepRecents(folder, startRecent); });
-  const where = { label: folder ? placeName(folder) : "Chat", folder: !!folder, path: folder, branch, pickFolder: pick,
+  const branches: BranchPlace | undefined = inTauri && folderHere && branch ? { folder: folderHere, ready: !!view, name: placeName(folderHere), from: startFrom[folderHere] ?? null,
+    working: Object.values(threads).filter((t) => t.tid !== active && t.folder === folderHere && keepsWorking(t.view)).length,
+    onFrom: (b) => { setStartFrom(({ [folderHere]: _, ...m }) => (b ? { ...m, [folderHere]: b } : m)); if (b && view?.blocks.some((x) => x.kind === "prompt")) open(folderHere); },
+    onSwitched: () => setGitDone((n) => n + 1), onOpen: (path) => open(path), onReview: () => setReviewing({ scope: "uncommitted" }) } : undefined;
+  const where = pcHere ? { label: farHome(folder) ? "Chat" : placeName(folder!), folder: !farHome(folder), path: folder, pickFolder: undefined,
+    choices: [{ label: "Chat", hint: `no folder, on ${shortName(pcHere.name)}`, path: pcHere.home as string | null }, ...pcHere.folders.slice(0, 6).map((p) => ({ label: placeName(p), hint: bare(p), path: p as string | null }))],
+    pick: (path: string | null) => { if (path !== folder) open(path); }, worktree: undefined }
+    : { label: folder ? placeName(folder) : "Chat", folder: !!folder, path: folder, branch, branches, pickFolder: pick,
     choices: [{ label: "Chat", hint: "No folder: a general question", path: null as string | null }, ...projects.slice(0, 6).map((p) => ({ label: placeName(p), hint: tilde(p, home), path: p as string | null }))],
     pick: (path: string | null) => { if (path !== folder) open(path); }, worktree: inTauri && view && folder ? worktreeNew : undefined };
   // the terminal's panels and switches, typed in the box (or taken from its `/` menu), open the window's own. Before, the
@@ -1794,15 +2014,28 @@ export default function App() {
   // it finds any conversation by its title, not only each folder's newest: all of them are asked for when it opens
   useEffect(() => { if (overlay === "palette") setFull((f) => { const all = [home, ...projects].filter((d): d is string => !!d); return all.every((d) => f.includes(d)) ? f : all; }); }, [overlay, home, projects.length]);
   const settingsAt = (tab: string) => { localStorage.setItem(TAB, tab); setOverlay("settings"); };
+  // the models for single jobs, as the settings last said them (the box and an automation offer what is picked)
+  const [jobs, setJobs] = useState<Jobs | null>(null);
+  useEffect(() => { if (!inTauri) return; const off = core.onSettings((s) => setJobs(s.jobs ?? null)), now = core.onJobs(setJobs), at = () => settingsAt(JOBS_TAB); window.addEventListener("tazuna-jobs", at); return () => { void off.then((f) => f()); void now.then((f) => f()); window.removeEventListener("tazuna-jobs", at); }; }, []);
+  // (asked as a conversation opens, not only in Settings; one of another computer makes nothing here)
+  useEffect(() => { if (inTauri && active && !far) core.askJobs().catch(() => {}); }, [active, !!far]);
   const find = (q: string) => { setPaletteQ(q); setOverlay("palette"); };
-  const windowCommands: Record<string, [string, () => void]> = inTauri ? {
+  // the ID of the chat on screen, once it is saved
+  const idHere = view ? [...(sessions[folder ?? home ?? ""] ?? []), ...pinned].find((r) => [view.session_id, ...(view.earlier_sessions ?? [])].includes(r.id))?.handle : undefined;
+  const copyIdHere = () => (idHere ? void copyId(idHere) : toast("This chat has no ID yet: it gets one with its first reply"));
+  const windowCommands: Record<string, [string, (words?: string) => void]> = inTauri ? {
     new: ["A fresh conversation", () => open(folder)],
-    resume: ["Continue an earlier conversation", () => find("resume")],
+    id: ["Copy this chat's ID, to name it in another chat", copyIdHere],
+    resume: ["Continue an earlier conversation", (words) => find(words ?? "resume")],
     mcp: ["Your MCP servers for every model", () => settingsAt("Tools & plugins")],
     login: ["Save a provider's API key", () => settingsAt("Providers")],
     data: ["Which providers may see your code", () => settingsAt("Privacy & spend")],
     route: ["Whether general questions may go to a chat", () => settingsAt("General")],
     recall: ["Whether the agent may look up earlier conversations", () => settingsAt("General")],
+    "keep-warm": ["Whether Claude's cache is kept while you are away", () => settingsAt("General")],
+    firecrawl: ["Whether Firecrawl reads pages that block tazuna", () => settingsAt("Privacy & spend")],
+    "pause-at-limit": ["Whether Claude pauses at 99% of the plan and goes on after the reset", () => settingsAt("General")],
+    subagents: ["Which models help with a big job, and when", () => settingsAt("Subagents")],
     phone: ["Your conversations on your phone", () => settingsAt("Phone")],
     usage: ["Cost by day and model, cache, plan", () => setOverlay("usage")],
     keys: ["All keyboard shortcuts", () => setOverlay("shortcuts")],
@@ -1815,15 +2048,16 @@ export default function App() {
   /** Compact (the strip's or the status bar's): /compact to the core as it is, never through the box's ways (an
    * edit's rewind, a refusal put back in the draft); none while an earlier message is being edited */
   const compact = inTauri && !modelRestore && !editing ? () => core.send("/compact") : undefined;
+  work.compact = compact;
   // the project's earlier conversations for the box's `@` (a summary of the one picked goes with the message, core recap.rs),
   // not the one on screen
   const here = new Set([view?.session_id, ...(view?.earlier_sessions ?? [])].filter(Boolean));
   const earlierHere = inTauri ? (sessions[folder ?? home ?? ""] ?? []).filter((r) => !here.has(r.id))
-    .map((r) => { const w = age(r.last_at); return { id: r.id, title: shortTitle(r.first, r.named) || "(no message)", ago: /^\d+[mhd]$/.test(w) ? `${w} ago` : w }; }) : undefined;
+    .map((r) => { const w = age(r.last_at); return { id: r.id, title: titles(r).title, ago: /^\d+[mhd]$/.test(w) ? `${w} ago` : w }; }) : undefined;
   // this conversation's messages that wait for their time, over its box
   const laterHere = view?.session_id ? (autos?.list ?? []).filter((a) => a.on && a.talk?.id === view.session_id) : [];
   const sendLater = (text: string, when: When | null | "repeat") => {
-    const talk = view?.session_id && view.blocks.length ? { id: view.session_id, title: given ?? titleOf(asked(view, refusedIn(active, view))[0]) } : null;
+    const talk = view?.session_id && view.blocks.length ? { id: view.session_id, title: given ?? titleOf(withTitles(asked(view, refusedIn(active, view))[0], chats)) } : null;
     const on = models?.choices.find((c) => c.current);
     const d: Draft = { name: nameFrom(text), prompt: text, dir: folder, url: on?.url ?? null, key_env: on?.key_env ?? null, talk: when === "repeat" ? null : talk, when: when === "repeat" ? { kind: "weekday", time: "09:00" } : when ?? whenOf("once"), only_if: null, may: mayOf(session.mode, folder), model: session.model, effort: session.effort };
     if (when === null || when === "repeat") { openAuto({ draft: d, talk }); return; }
@@ -1906,7 +2140,7 @@ export default function App() {
     const under = !!document.querySelector("[aria-modal=true]:not(.tz-out)");
     if (under && /^(next|previous|sidebar|panel|terminal|review|\d)$/.test(id)) return;
     switch (id) {
-      case "new-chat": open(null); break;
+      case "new-chat": newHere.current(); break;
       case "open-folder": pick(); break;
       case "palette": case "shortcuts": setOverlay((o) => (o === id ? null : id)); break;
       case "settings": case "usage": setOverlay(id); break;
@@ -1915,10 +2149,10 @@ export default function App() {
       case "find": window.dispatchEvent(new Event(FIND)); break;
       case "close": closeTop(); break;
       case "sidebar": foldSide(); break;
-      case "panel": if (!paneOwns.current) togglePanel(); break;
-      case "browser": if (panelOpen && panelTab === "web") togglePanel(); else openBrowser(); break;
+      case "panel": togglePanel(); break;
+      case "browser": if (panelOpen && panelTab === "web" && !side && !agentHere) togglePanel(); else openBrowser(); break;
       case "close-page": if (panelOpen) togglePanel(); break;
-      case "terminal": if (termOpen) hideTerminal(); else if (termAt === "bottom" || !side) openTerminal(); break;
+      case "terminal": if (termOpen) hideTerminal(); else openTerminal(); break;
       case "review":
         if (reviewing) setReviewing(null);
         else if (folder && view) setReviewing({ scope: "uncommitted" });
@@ -1959,17 +2193,17 @@ export default function App() {
   }, []);
   const page = fresh ? "start" : `view:${active}${resuming && !view ? ":soon" : ""}`, pageIn = useRef({ page: "", how: "" });
   if (pageIn.current.page !== page) pageIn.current = { page, how: fresh ? "" : pageIn.current.page === "start" ? "tz-come" : "tz-swap" };
-  const composer = (
-        <Part key={active} name="The message box" note="What you wrote is kept."><Composer key={active} earlier={earlierHere} picks={webPage.picks} onUnpick={(id) => void browser.unpick(active, id)} readOnly={!inTauri} asking={!!view?.asking} sendBlocked={!!modelRestore} commands={windowCommands} where={fresh ? where : undefined} chat={inTauri && !folder} noModel={noneRuns && claudeOut} draftKey={draftKey} session={session} threadCost={usage.threadCost} busy={busy} stopping={stopping}
+  const composer = pcShut ? <ReadOnly c={pcHere} fresh={fresh} busy={wasBusy} onHere={() => open(null)} /> : (
+        <Part key={active} name="The message box" note="What you wrote is kept."><Composer key={active} earlier={earlierHere} picks={webPage.picks} onUnpick={(id) => void browser.unpick(active, id)} readOnly={!inTauri} asking={!!view?.asking} sendBlocked={!!modelRestore} commands={windowCommands} where={fresh ? where : undefined} chat={inTauri && (!folder || farHome(folder))} noModel={noneRuns && claudeOut && !pcHere} draftKey={draftKey} session={session} threadCost={usage.threadCost} busy={busy} paused={!!view?.paused} stopping={stopping}
             onSendNow={inTauri ? (text, draft) => {
               if (asksPaid()) { setPaidAsk({ text, draft, now: true }); return; }
               const whole = taking(text); hold(active, whole); sendHeldHere(whole);
             } : undefined}
-            onLater={inTauri ? (text, when) => sendLater(taking(text), when) : undefined} resetAt={(planView?.limits_reset ?? 0) * 1000 > Date.now() ? planView!.limits_reset! : undefined}
+            onLater={inTauri && !far && !(fresh && branches?.from) ? (text, when) => sendLater(taking(text), when) : undefined} resetAt={(planView?.limits_reset ?? 0) * 1000 > Date.now() ? planView!.limits_reset! : undefined}
             onSend={inTauri ? (text, draft) => {
               if (asksPaid()) { setPaidAsk({ text, draft }); return; }
               sendNow(text, draft);
-            } : undefined} cache={fresh ? null : view?.cache}
+            } : undefined} cache={fresh ? null : cacheOf(view)}
             below={modelRestore ? (
               <div role="status" className={`text-[11.5px] ${modelRestore.waiting ? "text-muted" : "text-warn"}`}>
                 {modelRestore.waiting ? `Restoring ${modelLabel(modelRestore.model)}…` : `Couldn’t restore ${modelLabel(modelRestore.model)}. Choose a model to send.`}
@@ -1990,7 +2224,7 @@ export default function App() {
               </div>
             )}
             draft={draft} numbersTop={numbersAt === "above"}
-            numbers={!fresh && view && (numbersAt === "under" || numbersAt === "above") ? <ConvNumbers view={view} choice={choice} busy={busy} turns={turnsOf(messages)} top={numbersAt === "above"}
+            numbers={!fresh && view && (numbersAt === "under" || numbersAt === "above") ? <ConvNumbers view={view} choice={choice} busy={busy} turns={turnsOf(messages)} top={numbersAt === "above"} away={statsSeen}
               onCompact={compact} /> : resuming && !view && (numbersAt === "under" || numbersAt === "above") ? <NumbersSoon top={numbersAt === "above"} /> : null}
             above={paidAsk?.tid === active ? (
               <div className="mx-auto mb-2 flex max-w-[700px] items-center gap-3 rounded-lg border border-line-strong bg-card px-3.5 py-2 text-[12.5px] text-ink-2">
@@ -2019,12 +2253,12 @@ export default function App() {
             onPickFiles={inTauri ? core.pickFiles : undefined} onPasteImage={inTauri ? core.pasteImage : undefined} onCopiedFiles={inTauri ? core.copiedFiles : undefined} onDrop={inTauri ? core.onDrop : undefined}
             onPasteClipboardImage={inTauri && navigator.userAgent.includes("Linux") ? core.pasteClipboardImage : undefined}
             complete={complete[active] ?? null} onComplete={inTauri ? () => { core.complete().catch(() => {}); } : undefined}
-            onImage={inTauri ? (p) => core.imageData(p, folder ?? undefined) : undefined} onBestOf={inTauri && view && folder ? tryModels : undefined} /></Part>
+            onImage={inTauri ? (p) => core.imageData(p, folderHere ?? undefined) : undefined} onBestOf={inTauri && view && folderHere ? tryModels : undefined} /></Part>
   );
   const data = widgetData(view);
   // the header: the short title, then the first message in full where it is longer (variant A of mockups/v6.html)
   // (a message the core refused and gave back is no title)
-  const firstAsked = titleFrom(asked(view, refused)[0]);
+  const firstAsked = titleFrom(withTitles(asked(view, refused)[0], chats));
   const given = nameOf(threads.find((t) => t.tid === active));
   // (the whole first sentence: cut at 60 characters, the rest after the dash began mid-phrase, "(day, topic,… — exercise),
   // then…", review 16; the header's own ellipsis cuts it where the room ends)
@@ -2090,30 +2324,50 @@ export default function App() {
   // how many other conversations wait for you, for the narrow window's button: its list is out of sight there
   const waits = threads.filter((t) => t.tid !== active && (t.error || t.view?.asking)).length;
   const needYou = waits ? `${waits} need${waits === 1 ? "s" : ""} you` : "";
+  // what is going on at a computer: the conversations open in this window, and the others it told of
+  const farLive = (pcs?.live ?? []).filter((c) => !threads.some((t) => listedId(t) === c.id));
+  const nowAt = (id: string | null) => {
+    const all = [...threads.filter((t) => farOf(t.folder) === id).map((t) => (t.view?.asking ? "asking" : busyView(t.view) && !t.view?.paused ? "working" : "")), ...farLive.filter((c) => farOf(c.dir) === id).map((c) => c.state)];
+    return { asking: all.filter((s) => s === "asking").length, working: all.filter((s) => s === "working").length };
+  };
+  // (its name goes on a row only where that is not the computer whose list this is)
+  const pcName = (dir: string | null) => { const id = farOf(dir); return id === pcAt ? undefined : id === null ? THIS : pcs?.list.find((c) => c.id === id)?.name; };
+  const farRows = (dir: string, place?: string) => listRows(sessions[dir], place, dir).map((r) => ({ ...r, shut: !!pc && away(pc) && !pc.kept.includes(r.id) }));
   const listRows = (...of: Parameters<typeof rowsOf>) => rowsOf(...of).map((r) => (waiting.includes(r.id) ? { ...r, unsent: true } : newsOf.has(r.id) ? { ...r, news: newsOf.get(r.id) } : r));
   // the sidebar's rows, and the same for the keys that go through them (`goTo`)
   const sideRows: Parameters<typeof standing>[0] = {
-    chats: inTauri ? listRows(home ? sessions[home] : undefined) : demo.chats,
-    projects: inTauri ? [...folderNamed].map(([p, f]) => ({ name: f.name, before: f.before, path: p, open: p === folder, threads: listRows(sessions[p], f.place, p), groups: groups[p] ?? [] })) : demo.projects,
-    pinned: inTauri ? pinned.flatMap((r) => listRows([r], r.dir === home ? undefined : placeName(r.dir), r.dir === home ? undefined : r.dir)) : undefined,
-    open: inTauri ? threads.filter((t) => t.tid === active || asked(t.view, refusedIn(t.tid, t.view)).length).map((t) => ({ tid: t.tid, id: listedId(t), model: t.view?.model, title: nameOf(t) ?? titleOf(asked(t.view, refusedIn(t.tid, t.view))[0]), place: t.folder ? placeName(t.folder) : "chat",
-      state: t.error ? "stopped" : t.view?.asking ? "asking" : busyView(t.view) ? "working" : "idle", blank: !t.error && !asked(t.view, refusedIn(t.tid, t.view)).length })) : [],
+    chats: pc ? opens(pc) ? farRows(pc.home) : [] : inTauri ? listRows(home ? sessions[home] : undefined) : demo.chats,
+    projects: pc ? (opens(pc) ? [...farNamed.get(pc.id) ?? []] : []).map(([p, f]) => ({ name: f.name, before: f.before, path: p, open: p === folder, threads: farRows(p, f.place), groups: [] }))
+      : inTauri ? [...folderNamed].map(([p, f]) => ({ name: f.name, before: f.before, path: p, open: p === folder, threads: listRows(sessions[p], f.place, p), groups: groups[p] ?? [] })) : demo.projects,
+    pinned: pc ? [] : inTauri ? pinned.flatMap((r) => listRows([r], r.dir === home ? undefined : placeName(r.dir), r.dir === home ? undefined : r.dir)) : undefined,
+    // a question is shown whatever the list: it holds work up, on any computer
+    open: inTauri ? [...threads.filter((t) => (farOf(t.folder) === pcAt || t.view?.asking) && (t.tid === active || asked(t.view, refusedIn(t.tid, t.view)).length)).map((t): SidebarOpen => ({ tid: t.tid, pc: pcName(t.folder), far: !!farOf(t.folder), id: listedId(t), model: t.view?.model, title: nameOf(t) ?? titleOf(withTitles(asked(t.view, refusedIn(t.tid, t.view))[0], chats)), place: t.folder ? placeName(t.folder) : "chat",
+      state: t.error ? "stopped" : t.view?.asking ? "asking" : t.view?.paused ? "paused" : busyView(t.view) ? "working" : "idle", blank: !t.error && !asked(t.view, refusedIn(t.tid, t.view)).length })),
+      ...farLive.filter((c) => farOf(c.dir) === pcAt || c.state === "asking").map((c): SidebarOpen => ({ tid: `far:${c.id}`, id: c.id, pc: pcName(c.dir), title: c.title, place: placeName(c.dir), state: c.state }))].sort((a, b) => Number(!!a.pc) - Number(!!b.pc)) : [],
     activeTid: active,
   };
+  // a chat keeps its place in the rail for as long as it is open
+  const railOrder = useRef<string[]>([]), placeIn = (tid: string) => { const at = railOrder.current.indexOf(tid); return at >= 0 ? at : railOrder.current.push(tid) - 1; };
+  // the rail's: what runs, waits or ended unread, the one on screen, and the three used before it (the way back)
+  const lastUsed = threads.filter((t) => t.tid !== active).sort((a, b) => b.used - a.used).slice(0, 3).map((t) => t.tid);
+  const railChats: RailChat[] = (sideRows.open ?? []).filter((o) => !o.blank && (o.state !== "idle" || o.tid === active || news[o.tid] || lastUsed.includes(o.tid))).slice(0, 8)
+    .sort((a, b) => placeIn(a.tid) - placeIn(b.tid))
+    .map((o) => ({ key: o.tid, title: o.title, place: o.place ?? "Chat", state: o.state === "idle" && news[o.tid] && o.tid !== active ? "news" : o.state as RailChat["state"], active: o.tid === active && !auto, go: () => { setAuto(null); show(o.tid); } }));
   const sidebar = <AutomationsCtx.Provider value={{ open: inTauri ? () => openAuto() : undefined, shown: !!auto, unread: autos?.list.flatMap((a) => a.runs).filter((r) => r.unread).length, running: autos?.list.some((a) => a.runs[0]?.how === "running") }}><Part name="The sidebar"><Sidebar home={home} active={auto ? "" : inTauri ? listedId(threads.find((t) => t.tid === active)) ?? folder ?? "" : "t1"}
-    chats={sideRows.chats} chatGroups={inTauri && home ? groups[home] ?? [] : []}
-    onMove={inTauri ? moveChat : undefined} onGroup={inTauri ? groupOp : undefined}
+    computers={pcs && pcs.list.length > 1 ? { list: pcs.list, at: pcAt, now: nowAt, onPick: setPcAt, onAsk: () => void core.computers({ do: "ask", id: pcAt! }).catch(() => {}), onLeave: () => void core.computers({ do: "leave", id: pcAt! }).catch(() => {}) } : undefined}
+    chats={sideRows.chats} chatGroups={inTauri && home && !pc ? groups[home] ?? [] : []}
+    onMove={inTauri && !pc ? moveChat : undefined} onGroup={inTauri && !pc ? groupOp : undefined}
     totals={inTauri ? totals : undefined} onMore={inTauri ? (dir) => setFull((f) => (f.includes(dir) ? f : [...f, dir])) : undefined}
-    onNewChatIn={inTauri ? (dir, group) => open(dir === home ? null : dir, undefined, { then: (tid) => { fileLater.current[tid] = { dir, group }; } }) : undefined}
+    onNewChatIn={pc ? (!away(pc) && pc.may === "write" ? (dir) => open(dir) : undefined) : inTauri ? (dir, group) => open(dir === home ? null : dir, undefined, { then: (tid) => { fileLater.current[tid] = { dir, group }; } }) : undefined}
     // by name: when they were last used is what the days above are for, and a list that moved with every conversation opened
     // had to be read anew each time (review 32)
     projects={sideRows.projects} pinned={sideRows.pinned}
-    onPin={inTauri ? (t, on) => { core.pin(t.id, t.project ?? home ?? "", on).then(() => { refreshSessions(); toast(on ? `Pinned “${cut(t.title)}”` : `Unpinned “${cut(t.title)}”`, { kind: "ok", key: "moved" }); }).catch(couldNot(on ? "pin it" : "unpin it")); } : undefined}
-    onForget={inTauri ? (path) => { const i = projects.indexOf(path); forget(path); toast(`Took “${cut(placeName(path))}” off the list`, { key: "moved", action: { label: "Undo", run: () => unforget(path, i) } }); } : undefined}
-    onNewChat={inTauri ? () => { setAuto(null); open(null); } : undefined} onOpenFolder={inTauri ? pick : undefined} onOpenProject={inTauri ? (p) => { if (p.path) { setAuto(null); open(p.path); } } : undefined}
-    onOpenThread={inTauri ? (t) => { setAuto(null); open(t.project ?? null, t.id); } : undefined} onSearch={() => setOverlay("palette")} onSettings={inTauri ? () => setOverlay("settings") : undefined} onFold={narrow ? undefined : () => foldSide(false)}
+    onPin={inTauri && !pc ? (t, on) => { core.pin(t.id, t.project ?? home ?? "", on).then(() => { refreshSessions(); toast(on ? `Pinned “${cut(t.title)}”` : `Unpinned “${cut(t.title)}”`, { kind: "ok", key: "moved" }); }).catch(couldNot(on ? "pin it" : "unpin it")); } : undefined}
+    onForget={inTauri && !pc ? (path) => { const i = projects.indexOf(path); forget(path); toast(`Took “${cut(placeName(path))}” off the list`, { key: "moved", action: { label: "Undo", run: () => unforget(path, i) } }); } : undefined}
+    onNewChat={inTauri && (!pc || (!away(pc) && pc.may === "write")) ? () => { setAuto(null); newHere.current(); } : undefined} onOpenFolder={inTauri ? pick : undefined} onOpenProject={inTauri ? (p) => { if (p.path) { setAuto(null); open(p.path); } } : undefined}
+    onOpenThread={inTauri ? (t) => { setAuto(null); open(t.project ?? null, t.id); } : undefined} onSearch={() => setOverlay("palette")} onSettings={inTauri ? () => (pc && !opens(pc) ? settingsAt("Sync") : setOverlay("settings")) : undefined} onFold={narrow ? undefined : () => foldSide(false)} slim={slim ? { open: listOn, toggle: () => foldSide(), chats: railChats } : undefined}
     open={sideRows.open}
-    activeTid={auto ? "" : active} onSwitch={(tid) => { setAuto(null); show(tid); }}
+    activeTid={auto ? "" : active} onSwitch={(tid) => { setAuto(null); const f = farLive.find((c) => tid === `far:${c.id}`); if (f) open(f.dir, f.id); else show(tid); }}
     // the one on screen closed: the open one used before it takes its place (review 18: a blank "New conversation" did, and
     // the closed one seemed to survive a delete); with none, a new one in its folder
     onClose={(tid) => {
@@ -2121,23 +2375,23 @@ export default function App() {
       close(tid);
       if (tid === active) { if (next) show(next.tid); else open(t?.folder ?? null); }
     }}
-    onRename={inTauri ? (t, title) => core.rename(t.id, title).then(refreshSessions) : undefined}
+    onRename={inTauri && (!pc || (!away(pc) && pc.may === "write")) ? (t, title) => farOf(t.project) ? core.renameFar(farOf(t.project)!, t.id, title).then(() => {}, couldNot("rename it")) : core.rename(t.id, title).then(refreshSessions) : undefined}
     // a new conversation in its folder (null for a plain chat, never home), holding the earlier one as a chip. Kept under
     // its key, not only handed to the box on screen: an empty one already open is shown in the same render, and its box
     // mounts with the draft already there and takes it for an old one (the chip went missing, 2026-12-18)
-    onContinue={inTauri ? (t) => open(t.project ?? null, undefined, { then: (tid) => restoreDraft(tid, { text: "", earlier: { id: t.id, title: t.title } }) }) : undefined}
-    onOpenCli={inTauri ? (t) => toTerminal(t.project ?? null, t.id) : undefined}
-    onReveal={openApps.includes("files") ? (path) => { core.openIn(path, "files").catch((e) => console.error(e)); } : undefined}
+    onContinue={inTauri && !pc ? (t) => open(t.project ?? null, undefined, { then: (tid) => restoreDraft(tid, { text: "", earlier: { id: t.id, title: t.title } }) }) : undefined}
+    onOpenCli={inTauri && !pc ? (t) => toTerminal(t.project ?? null, t.id) : undefined}
+    onReveal={openApps.includes("files") && !pc ? (path) => { core.openIn(path, "files").catch((e) => console.error(e)); } : undefined}
     // the conversation removed is closed where it is open: it stayed on screen, and a message sent there brought it back to
     // the list (the user, 2026-11-24); on screen, a new one in its place takes over
-    onHide={inTauri ? (t) => core.hide(t.id).then(() => {
+    onHide={inTauri && (!pc || (!away(pc) && pc.may === "write")) ? (t) => (farOf(t.project) ? core.hideFar(farOf(t.project)!, t.id) : core.hide(t.id)).then(() => {
       const shown = threads.find((x) => listedId(x) === t.id);
       const was = !!shown && shown.tid === active;
       if (shown) { close(shown.tid); if (was) open(shown.folder ?? null); }
       refreshSessions(); refreshRemoved(); dropRecent(t.id);
       // a way back (review 18: Remove had no Undo): listed again, and on screen again if it was; later, from Removed
       toast(`Removed “${t.title}”`, { key: "removed", action: { label: "Undo", run: () => {
-        core.unhide(t.id).then(() => { refreshSessions(); refreshRemoved(); if (was) open(t.project ?? null, t.id); }).catch(() => {});
+        (farOf(t.project) ? core.hideFar(farOf(t.project)!, t.id, false) : core.unhide(t.id)).then(() => { refreshSessions(); refreshRemoved(); if (was) open(t.project ?? null, t.id); }).catch(couldNot("put it back"));
       } } });
     }).catch((e) => toast(`Could not remove it: ${e}`, { kind: "error" })) : undefined}
     // the removed ones of every folder listed, newest first: put back (listed again), and opened where asked
@@ -2150,15 +2404,16 @@ export default function App() {
     onDismiss={narrow ? () => setNavOpen(false) : undefined}
     planLeft={view?.limits ? `${Math.round(100 - view.limits[0])}% left` : inTauri ? "" : "Max, 62% left"} /></Part></AutomationsCtx.Provider>;
   return (
-    <PicturesCtx.Provider value={pictures}>
+    <JobsCtx.Provider value={jobs}><ChatsCtx.Provider value={chats}><FarPagesCtx.Provider value={farPages}><PicturesCtx.Provider value={pictures}><OnCtx.Provider value={pcHere ? shortName(pcHere.name) : null}>
     {/* paper on the desk (design review 10; subtle tactile desk fiber grain since review 24, S4): the window is the desk;
         the conversation (and a side chat or subagent beside it) is a smooth sheet on it */}
-    <div className="tz-desk-grain tz-frame flex h-screen flex-col bg-desk">
+    <div data-quiet={quiet ? ground : undefined} data-near={(slim && textAt < 118) || undefined} data-tight={tight || undefined} data-still={reviewing ? "review" : auto ? "auto" : undefined} style={quiet ? { "--rim": `${rim}px`, "--free-l": `${free.l}px`, "--free-r": `${free.r}px`, "--top-r": rim ? "3px" : "16px", "--sb": sbw ? `${sbw + 6}px` : "0px" } as CSSProperties : undefined} className="tz-desk-grain tz-frame flex h-screen flex-col bg-desk">
+    {(ground === "dots" || ground === "own") && <QuietDots left={sideOn && !narrow ? bar.w + free.l : 0} own={ground === "own" ? { as: groundAs(), at: groundAt() } : undefined} />}
     {/* no level of its own: a dialog in it has to lie over the status bar too */}
     <div data-tauri-drag-region className="tz-frame relative grid min-h-0 flex-1"
       // the right column is always a track (0 px when shut), so it slides: a track that came and went was a jump cut
-      // SideChat and AgentPanel float over <main> when col.over (<1372 px with sidebar) so the reading column isn't crushed
-      style={{ gridTemplateColumns: [narrow ? null : sideOn ? "var(--tz-side)" : "0px", "minmax(0, 1fr)", reviewing || auto || col.over ? "0px" : agentHere ? "440px" : side ? "380px" : panelOpen ? "var(--tz-panel)" : "0px"].filter(Boolean).join(" "), transition: "grid-template-columns .18s cubic-bezier(.2, 0, 0, 1)" }}>
+      // SideChat and AgentPanel float over <main> when col.over (<1372 px with sidebar, 1395 on one ground) so the reading column isn't crushed
+      style={{ gridTemplateColumns: [narrow ? null : sideOn ? "var(--tz-side)" : "0px", "minmax(0, 1fr)", dock || reviewing || auto || col.over ? "0px" : agentHere ? "440px" : side ? "380px" : panelOpen ? "var(--tz-panel)" : "0px"].filter(Boolean).join(" "), transition: "grid-template-columns .18s cubic-bezier(.2, 0, 0, 1)" }}>
       {narrow ? <dialog ref={navDialog} id="conversation-drawer" aria-label="Conversations"
         onCancel={(e) => { e.preventDefault(); setNavOpen(false); }}
         onClick={(e) => { if (e.target === e.currentTarget) setNavOpen(false); }}
@@ -2167,22 +2422,25 @@ export default function App() {
       </dialog> : /* its ground lies under the sheet's shadow, what is on it over it (z-[1]): with that shadow drawn over its
         list the Mac kept the sheet, and every level over it, as pictures of their own once the list scrolled: 113 MB for the
         start page, 76 this way (review 55) */
-      <div inert={!sideOn} className="tz-frame relative flex min-h-0 min-w-0 justify-end bg-desk"><div className="relative z-[1] flex w-[var(--tz-side)] flex-none">{sidebar}</div>
+      slim ? <div className="min-w-0">{sidebar}</div> : <div inert={!sideOn} className="tz-frame relative flex min-h-0 min-w-0 justify-end bg-desk"><div className="relative z-[1] flex w-[var(--tz-side)] flex-none">{sidebar}</div>
         {sideOn && <PanelEdge of="side" w={bar.w} max={bar.max} onSize={(w) => { setSideKept(w); localStorage.setItem(SIDE_W, String(w)); }} className="right-0 w-2 before:right-0" />}</div>}
       {/* relative: the review is a pane over the conversation (header and box too), not a dialog over the window. tz-keep: the
           reading column centred in the sheet, gliding with the work panel's slide, its text on the box's edges where
           scrollbars always show (design review 14; styles.css .tz-col); a side chat or a subagent's sheet beside it centres
           it in what is left, as before. --tz-lights: where the Mac's traffic lights end on its top row, with no sidebar beside it */}
-      <div className="flex min-h-0 min-w-0 flex-col" style={{ "--tz-lights": noSide && macOverlay ? "calc(92 * var(--tz-pt) - 8px)" : "0px" } as CSSProperties}>
-      <main className={`tz-frame relative mr-2 mt-[calc(8*var(--tz-pt))] flex min-h-0 min-w-0 flex-1 flex-col rounded-xl bg-main shadow-sheet transition-[margin] duration-[.18s] ease-calm ${noSide ? "ml-2" : ""} ${side || agentHere ? "" : "tz-keep"}`}>
+      {quietCard && <QuietCard files={work.files} onReview={work.review ? () => work.review!() : undefined}
+        subs={subs.length > 0 && <Suspense fallback={null}><SubPart part="SubFloat" subs={subs} onOpen={openSubs} onStop={(id) => { core.taskStopIn(active, id).catch(() => {}); }} /></Suspense>} />}
+      <div className="flex min-h-0 min-w-0 flex-col" style={{ "--tz-lights": noSide && macOverlay ? "calc(92 * var(--tz-pt) - 8px - var(--free-l, 0px))" : "0px" } as CSSProperties}>
+      <main className={`tz-frame relative mr-2 mt-[calc(8*var(--tz-pt))] flex min-h-0 min-w-0 flex-1 flex-col rounded-xl bg-main shadow-sheet transition-[margin] duration-[.18s] ease-calm ${noSide ? "ml-2" : ""} ${(side || agentHere) && !dock ? "" : "tz-keep"}`}>
         {/* the window's top row (design review 12, A2): 40 points, centred on the traffic lights' line whatever the text size
             (`--tz-pt`, styles.css); with no sidebar on a Mac the lights sit on it, so it starts after them. A drag region,
             its title too */}
         <header data-tauri-drag-region="deep" className="flex h-[calc(40*var(--tz-pt)+1px)] flex-none items-center justify-between gap-3 border-b border-line-soft pl-[max(28px,var(--tz-lights))] pr-4 transition-[padding] duration-[.18s] ease-calm">
           <div className="flex min-w-0 flex-1 items-center gap-2 font-medium">
-            {noSide && <button data-side-show onClick={(e) => { e.currentTarget.focus(); if (narrow) setNavOpen(true); else foldSide(true); }} aria-label={needYou ? `Conversations, ${needYou}` : "Conversations"} {...(narrow ? { "aria-haspopup": "dialog", "aria-controls": "conversation-drawer" } as const : {})}
+            {noSide && !slim && <button data-side-show onClick={(e) => { e.currentTarget.focus(); if (narrow) setNavOpen(true); else foldSide(true); }} aria-label={needYou ? `Conversations, ${needYou}` : "Conversations"} {...(narrow ? { "aria-haspopup": "dialog", "aria-controls": "conversation-drawer" } as const : {})}
               title={`${needYou ? `Conversations: ${needYou}` : narrow ? "Conversations" : "Show the sidebar"} (${keysOf("⌘B")})`} className={`${macOverlay ? "" : "-ml-3"} relative grid size-7 flex-none place-items-center rounded-md text-muted hover:text-ink`}><PanelLeft size={16} strokeWidth={1.5} />{needYou && <span aria-hidden="true" className="absolute right-0.5 top-0.5 size-[7px] rounded-full bg-warn shadow-[0_0_0_2px_var(--main)]" />}</button>}
-            {inTauri && folder ? <FolderPlace path={folder} name={placeName(folder)} branch={branch} apps={openApps} home={home} title={title} context={view ? { profile: view.profile, untrusted: view.untrusted, info: ctxBy[active] ?? null, onSettings: settingsAt } : undefined} onTerminal={side && termAt === "side" ? undefined : openTerminal}
+            {pcHere && <OnComputer name={pcHere.name} off={away(pcHere)} icon />}
+            {inTauri && folder && !pcHere ? <FolderPlace path={folder} name={placeName(folder)} branch={branch} branches={fresh ? undefined : branches} apps={openApps} home={home} title={title} context={view ? { profile: view.profile, untrusted: view.untrusted, info: ctxBy[active] ?? null, onSettings: settingsAt } : undefined} onTerminal={openTerminal}
               onOpenCli={() => toTerminal(folder)}
               dirs={view?.add_dirs ?? []} onAddDir={side ? undefined : addFolder} onRemoveDir={side ? undefined : removeFolder} />
               : <span className="flex-none text-muted">{place}</span>}
@@ -2195,9 +2453,9 @@ export default function App() {
             {lanes && <LanesChip lanes={lanes} views={Object.fromEntries(threads.map((t) => [t.tid, t.view]))} activeTid={active} onSwitch={show} onCompare={() => setShowLanes(true)} />}
             <HeaderCtx.Provider value={{ modelLabel: modelLabel(models?.choices.find((c) => c.current)?.model ?? session.model), effort: session.effort,
               branch: session.branch, changed: session.changed, review: inTauri && folder ? () => setReviewing({ scope: "uncommitted" }) : undefined,
-              side: inTauri && view?.session_id ? () => (side ? sideCloseRequest.current?.() : openSide(active)) : undefined, sideOpen: !!side,
-              terminal: inTauri && view && (termAt === "bottom" || !side) ? () => (termOpen ? hideTerminal() : openTerminal()) : undefined, terminalOpen: termOpen, terminalBusy: !termOpen && (allTerms[keyOf(folder)]?.list ?? []).some((x) => x.running),
-              pr: pr ? prChip(pr) : null, openPr: () => setShowPr(true), cost: usage.threadCost, panelOpen: panelOpen && !side && !agentHere, togglePanel: side || agentHere ? undefined : togglePanel,
+              side: inTauri && view?.session_id && !far ? pressSide : undefined, sideOpen: !!side && !agentHere, sideKept: !sideChat || (side && !agentHere) ? undefined : sideChat.view?.asking ? "asks" : busyView(sideChat.view) ? "works" : "waits",
+              terminal: inTauri && view ? () => (termOpen ? hideTerminal() : openTerminal()) : undefined, terminalOpen: termOpen, terminalBusy: !termOpen && (allTerms[keyOf(folder)]?.list ?? []).some((x) => x.running),
+              pr: pr ? prChip(pr) : null, openPr: () => setShowPr(true), cost: usage.threadCost, panelOpen: panelOpen && !side && !agentHere, togglePanel,
               files: changes }}>
               <Slot name="header.actions" props={{ data, folder }} />
             </HeaderCtx.Provider>
@@ -2211,38 +2469,38 @@ export default function App() {
             one conversation to another a short fade, over the copy of what was there (lib/glide.ts) */}
         <div key={page} className={`${pageIn.current.how} flex min-h-0 flex-1 flex-col`}>
         {failed ? <CoreFailed error={error!} folder={folder} onRetry={restart} onChat={() => open(null)} onPick={pick} />
-        : fresh ? <Part name="The start page"><Start home={home} place={folder ? placeName(folder) : null} composer={composer} recent={recents}
+        : fresh ? <Part name="The start page"><Start home={home} place={folder && !farHome(folder) ? placeName(folder) : null} on={pcHere ? shortName(pcHere.name) : undefined} away={away(pcHere)} composer={composer} recent={recents}
             onSuggest={(text) => { setDraft({ text, append: true, n: Date.now() }); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus()); }} onResume={(r) => open(r.dir, r.id)} onFolder={pick}
             // the day's ledger is the whole machine's: on a project's page it read as that project's (review 18), which the run
             // log's rows cannot tell apart; the project's page says what it is for instead
             today={folder ? null : rows ? todayOf(rows) : "soon"} onUsage={() => setOverlay("usage")}
-            projects={projects.filter((p) => p !== folder).slice(0, 3).map((p) => ({ path: p, name: placeName(p), count: Object.values(totals[p] ?? {}).reduce((a, b) => a + b, 0) || (sessions[p]?.length ?? 0) }))} onProject={(p) => open(p)} /></Part>
+            projects={(pcHere?.folders ?? projects).filter((p) => p !== folder).slice(0, 3).map((p) => ({ path: p, name: placeName(p), count: Object.values(totals[p] ?? {}).reduce((a, b) => a + b, 0) || (sessions[p]?.length ?? 0) }))} onProject={(p) => open(p)} /></Part>
         : resuming && !view ? <Coming sent={held} />
         // keyed by the conversation, not its session: a change of model goes on in a new session with the same messages (core
         // C5), and the transcript stays where it was
-        : <MarkdownPeekCtx.Provider value={inTauri && !!folder}><SubOpen.Provider value={side ? undefined : openSubs}><Part key={active} name="This conversation" note="It is saved as it was.">{unread ? <Unread error={unread} /> : <Transcript key={active} place={side ? undefined : draftKey} onTop={(on) => setTopSeen(on ? active : null)} messages={messages} editFrom={editing?.cp} onSendNow={inTauri ? sendHeldHere : undefined}
+        : <MarkdownPeekCtx.Provider value={inTauri && !!folderHere}><SubOpen.Provider value={openSubs}><Part key={active} name="This conversation" note="It is saved as it was.">{unread ? <Unread error={unread} /> : <Transcript key={active} place={side ? undefined : draftKey} onTop={(on) => setTopSeen(on ? active : null)} messages={messages} editFrom={editing?.cp} onSendNow={inTauri ? sendHeldHere : undefined}
           onEditHeld={inTauri ? (text) => { removeHeld(active, text); setDraft({ text, append: true, n: Date.now() }); } : undefined}
           onRemoveHeld={inTauri ? (text) => removeHeld(active, text) : undefined}
-          onFork={inTauri && view?.session_id ? forkFrom : undefined}
+          onFork={inTauri && view?.session_id && !far ? forkFrom : undefined}
           onEdit={inTauri && !error ? (e, text) => {
             const files = new Set((view?.changes ?? []).filter((c) => c.at_block > e.block && !c.undone).flatMap((c) => c.files.filter((f) => !f.shared).map((f) => f.path))).size;
             setEditing({ ...e, files, keep: files > 0 }); setDraft({ text, n: Date.now() });
           } : undefined} busy={busy} stopping={stopping} activity={view?.asking ? undefined : view?.compacting ? "Compacting" : view?.activity} asking={!!view?.asking}
           // a compaction's own time while it runs (claude's own mid-turn: "Compacting the conversation 12 s", then the reply's again)
           since={view?.compacting && view.compacting_since ? view.compacting_since : since} out={liveOut} live={busy ? view?.live : null} onSendToAgent={inTauri ? (text) => say(text) : undefined} onRetry={inTauri && !error ? () => { core.retry().catch(() => {}); } : undefined}
-          onImage={inTauri ? (p) => core.imageData(p, folder ?? undefined) : undefined}
+          onImage={inTauri ? picture : undefined}
           onDiff={inTauri ? (turn, path) => setReviewing({ scope: "turn", turn, path }) : undefined} onReview={inTauri ? (turn) => setReviewing({ scope: "turn", turn }) : undefined}
           onUndo={inTauri ? (turn) => core.undo(turn) : undefined} onRedo={inTauri ? (turn) => { core.redo(turn).catch(() => {}); } : undefined}
           onStop={inTauri ? stop : undefined} onChangeModel={inTauri ? () => { stop(); chooseModel(); } : undefined} onChooseModel={inTauri ? chooseModel : undefined}
           otherFree={otherFree} onOtherFree={inTauri ? goOnWith : undefined}
           // (a model server of your own has its key in its dialog, not among the providers: review 55)
           onProviders={inTauri ? (p) => { const own = p == null && choice?.model_server && models?.servers?.find((s) => s.url === choice.url); if (own) { setManageServers(own.url); return; } setKeyFocus(p ?? null); settingsAt("Providers"); } : undefined}
-          waiting={busy ? view?.waiting : null} quietSince={busy ? view?.quiet_since : null} provider={choice?.provider} />}</Part></SubOpen.Provider></MarkdownPeekCtx.Provider>}
+          paused={view?.paused} onGoOn={inTauri ? () => { core.goOn().catch(couldNot("go on")); } : undefined} waiting={busy ? view?.waiting : null} quietSince={busy ? view?.quiet_since : null} provider={choice?.provider} />}</Part></SubOpen.Provider></MarkdownPeekCtx.Provider>}
         </div>
         {diff && <Part name="The diff" onClose={() => setDiff(null)}><DiffView diff={diff} onClose={() => setDiff(null)} /></Part>}
         {reviewing && <Part name="Review" onClose={() => setReviewing(null)}><ReviewView draftKey={view?.session_id ?? active} start={reviewing} turns={(view?.changes ?? []).filter((c) => !c.undone).map((c) => c.turn)}
           work={`${busy} ${view?.changes?.length ?? 0} ${view?.blocks.length ?? 0}`} onClose={() => setReviewing(null)} onSend={(text) => say(text)}
-          git={folder ? { id: active, folder, branch, busy, pr: pr ?? null, onDone: (step) => { setGitDone((n) => n + 1); if (step !== "commit") askPr(active); }, openPr: () => setShowPr(true) } : undefined}
+          git={folderHere ? { id: active, folder: folderHere, branch, busy, pr: pr ?? null, onDone: (step) => { setGitDone((n) => n + 1); if (step !== "commit") askPr(active); }, openPr: () => setShowPr(true) } : undefined}
           foot={view?.asking && <Approval keys={false} asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always, view.asking?.id)} onChoices={(answers) => core.answerWith(answers, view.asking?.id)} />} /></Part>}
         {auto && <Part name="Automations" onClose={() => setAuto(null)}><AutomationsView key={JSON.stringify(auto)} data={autos} start={auto} models={models} onModels={() => { core.models().catch(() => {}); }} onClose={() => setAuto(null)}
           places={[{ label: "Chat", hint: "No folder: a general question", path: null }, ...projects.map((p) => ({ label: placeName(p), hint: tilde(p, home), path: p }))]}
@@ -2258,9 +2516,16 @@ export default function App() {
         <div data-foot className="tz-col flex flex-none flex-col">
           {view?.untrusted && (
             <div className="mx-auto mb-2 flex w-full max-w-[756px] items-center gap-3 px-7 text-[12.5px] text-ink-2">
-              <span className="flex-1">This folder's settings run code ({view.untrusted}). tazuna works here without them until you trust it.</span>
+              <span className="flex-1">This folder's settings run code ({view.untrusted}). tazuna works {far ? "there" : "here"} without them until you trust it{far ? `, on ${shortName(pcHere?.name ?? "that computer")} itself` : ""}.</span>
               {/* (its core starts again with the folder's settings: not under a reply or a commit, and what was said is read again) */}
-              <button disabled={busy || resuming || commits.some((c) => c.key === active)} title={busy ? "Once the reply has ended: tazuna starts again here with the folder's settings" : undefined} onClick={() => { core.trust().then(() => (fresh ? restart() : reopen(active))).catch(couldNot("trust it")); }} className={`${quietButton} font-medium`}>Trust folder</button>
+              {!far && <button disabled={busy || resuming || commits.some((c) => c.key === active)} title={busy ? "Once the reply has ended: tazuna starts again here with the folder's settings" : undefined} onClick={() => { core.trust().then(() => (fresh ? restart() : reopen(active))).catch(couldNot("trust it")); }} className={`${quietButton} font-medium`}>Trust folder</button>}
+            </div>
+          )}
+          {view?.unchecked && !view.untrusted && !uncheckedLater.includes(view.cwd) && (
+            <div className="mx-auto mb-2 flex w-full max-w-[756px] items-center gap-3 px-7 text-[12.5px] text-ink-2">
+              <span className="flex-1">tazuna is new in this folder. May it check its changes with the project's own commands ({view.unchecked})?</span>
+              <button onClick={() => { core.allowChecks().catch(couldNot("allow them")); }} title="They run after a change, and what they find goes back to the agent. Only for code you trust: a project's checks can do anything on this computer" className={`${quietButton} font-medium`}>Allow checks</button>
+              <button onClick={() => setUncheckedLater((l) => [...l, view.cwd])} className={quietButton}>Not now</button>
             </div>
           )}
           {error && !failed && <div role="alert" className={`mx-auto mb-2 flex w-full max-w-[756px] items-center gap-3 px-7 text-[12.5px] ${error === REOPENING ? "text-muted" : "text-bad"}`}><span className="flex-1">{error}</span>
@@ -2291,12 +2556,13 @@ export default function App() {
               {wt.ask && <><span className="flex-1">This project has <span className="font-mono">.tazuna/setup.sh</span>. Run it in the new worktree (installs and the like)?
                 {wt.script != null && <pre className="mt-1.5 max-h-60 overflow-auto whitespace-pre-wrap rounded bg-field px-2 py-1.5 font-mono text-[11.5px] text-ink">{wt.script}</pre>}
                 <span className="mt-1 block text-[11.5px] text-muted">This is the whole script; exactly this runs.</span></span>
-                <button onClick={() => core.worktreeNew(true, wt.id).catch(() => {})} className={accentButton}>Run it</button>
-                <button onClick={() => core.worktreeNew(false).catch(() => {})} className={quietButton}>Skip</button></>}
+                <button onClick={() => { core.worktreeNew(true, wt.id, wt.from).catch(() => {}); if (wt.from) setWt({ making: wt.from.name }); }} className={accentButton}>Run it</button>
+                <button onClick={() => { core.worktreeNew(false, undefined, wt.from).catch(() => {}); if (wt.from) setWt({ making: wt.from.name }); }} className={quietButton}>Skip</button></>}
               {wt.error && <span className="flex-1 text-bad">The worktree was not made: {wt.error}</span>}
               {wt.remove && <><span className="flex-1">{wt.remove.dirty ? `It has changes that are not committed: ${wt.remove.dirty.slice(0, 160)}` : "Remove this worktree? Its folder goes; its branch and commits stay."}</span>
                 <button onClick={() => core.worktreeRemove(wt.remove!.path, !!wt.remove!.dirty).catch(() => {})} className={`${quietButton} font-medium text-bad!`}>{wt.remove.dirty ? "Remove anyway" : "Remove"}</button></>}
-              <button onClick={() => setWt(null)} className={quietButton}>{wt.ask ? "Cancel" : "Close"}</button>
+              {wt.making ? <span role="status" className="flex-1"><span className="tz-live">Making a folder for a new branch from {wt.making}…</span></span>
+                : <button onClick={() => { setWt(null); if (wt.ask) backFromThere(); }} className={quietButton}>{wt.ask ? "Cancel" : "Close"}</button>}
             </div>
           )}
           {inTauri && safeMode() && userWidgets.some((w) => w.kind === "plugin") && (
@@ -2328,9 +2594,16 @@ export default function App() {
           )}
           {/* the subagents since your last message (S1 a of mockups/v15.html): centred over the box, in the flow; it stays
               until the next message goes */}
-          {batch.length > 0 && !fresh && !failed && <Guard id="window: subagents" source="tazuna"><Suspense fallback={null}><SubPart part="SubPill" subs={batch} all={subs.length} onOpen={side ? undefined : openSubs} onAll={side ? undefined : () => openSubs(null)}
-            onStop={(id) => { core.taskStopIn(active, id).catch(() => {}); }} /></Suspense></Guard>}
-          {view?.asking && !reviewing && <Part name="The question" note="tazuna waits for your answer."><Approval tid={active} asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always, view.asking?.id)} onChoices={(answers) => core.answerWith(answers, view.asking?.id)}
+          {/* (on one ground its row folds as the figures in the box do, in the same time: at once, it threw the conversation 40 px
+              up and the figures let it down again) */}
+          {(pilled || !!view?.plan?.length || !!view?.planning) && !fresh && !failed && <div data-away={(pillAway && !view?.plan?.length && !view?.planning) || undefined} className={`mx-auto mb-2 flex w-[calc(100%-56px)] max-w-[700px] justify-center gap-2 ${quiet ? "tz-pillrow" : ""}`}>
+            {view?.planning && busy && <PlanComing />}
+            {!!view?.plan?.length && <PlanPill plan={view.plan} subs={subs} live={busy} onSub={openSubs} />}
+            {pilled && <div inert={pillAway} className={quiet ? "tz-pillfold flex min-w-0" : "contents"} data-away={pillAway || undefined}><Guard id="window: subagents" source="tazuna"><Suspense fallback={null}><SubPart part="SubPill" subs={batch} all={subs.length} onOpen={openSubs} onAll={() => openSubs(null)}
+            onStop={(id) => { core.taskStopIn(active, id).catch(() => {}); }} /></Suspense></Guard></div>}
+          </div>}
+          {view?.asking?.make && !reviewing && !pcShut && <Part name="The question" note="tazuna waits for your answer."><MakeAsk key={view.asking.make.id} ask={view.asking.make} from={jobs?.ask_from ?? 0} onLimit={() => settingsAt(`${JOBS_TAB}/${COST}`)} onAnswer={(yes, how) => { void core.make("answer", view.asking!.make!.id, { yes, ...how }); }} /></Part>}
+          {view?.asking && !view.asking.make && !reviewing && !pcShut && <Part name="The question" note="tazuna waits for your answer."><Approval tid={active} on={pcHere ? shortName(pcHere.name) : undefined} asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always, view.asking?.id)} onChoices={(answers) => core.answerWith(answers, view.asking?.id)}
             onShow={() => { setOverlay(null); setKeyFocus(null); setShowPr(false); setManageServers(false); setBestOf(null); setShowLanes(false); setPeek(null); setNavOpen(false); }} /></Part>}
           {laterHere.length > 0 && <Later list={laterHere} onNow={(a) => { core.automationRemove(a.id).then(() => deliver(active, a.prompt, { draft: { text: a.prompt }, prompts: null })).catch(notSent); }}
             onChange={(a) => openAuto({ id: a.id })} onRemove={(a) => { core.automationRemove(a.id).then(() => setDraft({ text: a.prompt, append: true, n: Date.now() })).catch(couldNot("take it back")); }} />}
@@ -2340,22 +2613,22 @@ export default function App() {
       {/* the terminal, a sheet of its own under the conversation's (its button moves it to the work panel): it comes up from
           the window's foot at its whole height, so its lines do not break anew as it slides. Kept once opened: put away, what
           runs in it goes on. Shown at once as it opens: what is still hidden does not take the keyboard */}
-      {inTauri && termAt === "bottom" && termSeen && <div data-term inert={!termOn} style={{ height: termOn ? "calc(var(--tz-term-h) + 8px)" : "0px" }}
-        className={`relative flex-none duration-[.18s] ease-calm ${termOn ? "transition-[height]" : "invisible transition-[height,visibility]"}`}>
+      {inTauri && termAt === "bottom" && termSeen && <div data-term={termWide ? "wide" : ""} inert={!termOpen} style={{ height: termOpen ? "calc(var(--tz-term-h) + var(--term-gap, 8px))" : "0px", "--in-l": noSide ? "8px" : "0px" } as CSSProperties}
+        className={`relative flex-none duration-[.18s] ease-calm ${termOpen ? "transition-[height]" : "invisible transition-[height,visibility]"}`}>
         <section aria-label="Terminal" className={`absolute inset-x-0 top-2 mr-2 tz-frame flex h-[var(--tz-term-h)] flex-col rounded-t-xl bg-term shadow-sheet transition-[margin] duration-[.18s] ease-calm ${noSide ? "ml-2" : ""}`}>
-          <Part name="The terminal"><Suspense fallback={null}><TerminalPane folder={folder} at="bottom" onMove={moveTerminal} onHide={hideTerminal} /></Suspense></Part></section>
+          <Part name="The terminal"><Suspense fallback={null}><TerminalPane folder={folder} pc={onPc} {...termAsk} at="bottom" onMove={moveTerminal} onHide={hideTerminal} wide={termWide} onWide={dock ? () => setTermWide((w) => { localStorage.setItem(TERM_W, w ? "0" : "1"); return !w; }) : undefined} /></Suspense></Part></section>
         {termOn && <PanelEdge of="term" w={term.h} max={term.max} onSize={(h) => { setTermKept(h); localStorage.setItem(TERM_H, String(h)); }} className="top-0 h-3 before:top-[3.5px]" />}
       </div>}
       </div>
-      {agentHere && !col.over ? <div data-fades="under" className="tz-frame flex min-h-0 min-w-0 justify-end"><Part name="The subagent’s panel" onClose={() => setAgent(null)}><AgentPanel key={agentHere.call} view={agentViews[agentHere.call] ?? null} task={agentTask} sub={agentSub} running={agentRunning}
+      {agentHere && !col.over ? <div data-fades={dock ? "" : "under"} data-foot={footWide} style={put ? { width: put.w } : undefined} className={dock ? "tz-dock" : "tz-frame flex min-h-0 min-w-0 justify-end"}><Part name="The subagent’s panel" onClose={() => setAgent(null)}><AgentPanel key={agentHere.call} view={agentViews[agentHere.call] ?? null} task={agentTask} sub={agentSub} running={agentRunning}
           title={agentSub?.title || agentTask?.description || String(agentStep?.input?.description ?? "")} onClose={() => setAgent(null)}
           onStop={agentSub || agentTask ? () => { core.taskStopIn(agentHere.tid, (agentSub ?? agentTask)!.id).catch(() => {}); } : undefined} /></Part></div>
-        : side && !col.over ? <div data-fades="under" className="tz-frame flex min-h-0 min-w-0 justify-end"><Part name="The side chat"><SideChat key={side.tid} view={side.view} draft={side.draft!} closeRequest={sideCloseRequest} onClose={discardSide} onStop={() => core.interruptIn(side.tid)}
+        : side && !col.over ? <div data-fades={dock ? "" : "under"} data-foot={footWide} style={put ? { width: put.w } : undefined} className={dock ? "tz-dock" : "tz-frame flex min-h-0 min-w-0 justify-end"}><Part name="The side chat"><SideChat key={side.tid} view={side.view} draft={side.draft!} closeRequest={sideCloseRequest} onClose={discardSide} onStop={() => core.interruptIn(side.tid)}
           onSend={(text) => core.sendIn(side.tid, text)} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always, id: side.view?.asking?.id })} onChoices={(answers) => core.opIn(side.tid, { op: "answer", answers, id: side.view?.asking?.id })} /></Part></div>
-        : panelOpen && !col.over && <div data-fades="under" className="relative flex min-h-0"><div className="tz-frame flex min-h-0 min-w-0 flex-1 justify-end"><WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} tid={active} onAsk={(text) => setDraft({ text, n: Date.now() })} subs={subsTab} narrow={col.w < 300} onMoveTerm={termAt === "side" ? moveTerminal : undefined}>
+        : panelOpen && !col.over && <div data-fades={dock ? "" : "under"} data-foot={footWide} data-tall={panelTab === "web" || panelTab === "term" || undefined} className={dock ? "tz-dock" : "relative flex min-h-0"}><div className={dock ? "flex min-h-0 flex-col" : "tz-frame flex min-h-0 min-w-0 flex-1 justify-end"}><WorkPanel onShut={dock ? () => togglePanel() : undefined} tab={panelTab} onTab={chooseTab} folder={folder} tid={active} pc={pcPanel} onAsk={(text) => setDraft({ text, n: Date.now() })} subs={subsTab} narrow={col.w < 300} onMoveTerm={termAt === "side" ? moveTerminal : undefined}>
             <WorkCtx.Provider value={work}><Part name="The work panel"><Rail usage={usage} data={data} messages={messages} /></Part></WorkCtx.Provider></WorkPanel></div>
           {/* its edge over the desk between it and the sheet (a near miss there moved the window) */}
-          {!reviewing && !auto && <PanelEdge w={col.w} max={col.max} onSize={sizePanel} className="-left-2 w-3 before:left-[3.5px]" />}</div>}
+          {!reviewing && !auto && <PanelEdge w={col.w} max={col.max} onSize={sizePanel} live={dock ? (w) => giveWay(dockOf(w)) : undefined} className="-left-2 w-3 before:left-[3.5px]" />}</div>}
       {/* narrow windows: SideChat and AgentPanel float as lifted sheets over the conversation too */}
       {agentHere && col.over && !reviewing && !auto && <Part name="The subagent’s panel" onClose={() => setAgent(null)}><AgentPanel over key={agentHere.call} view={agentViews[agentHere.call] ?? null} task={agentTask} sub={agentSub} running={agentRunning}
           title={agentSub?.title || agentTask?.description || String(agentStep?.input?.description ?? "")} onClose={() => setAgent(null)}
@@ -2365,15 +2638,16 @@ export default function App() {
       {/* the panel over the conversation, under its tab (design review 12, B2 of mockups/v9.html): where the sheet beside a
           300 px panel would be under 816 px; as wide as the panel beside (to 45% of the window); nothing under it moves */}
       {floating && <div ref={popRef} data-panel tabIndex={-1} aria-label="The work panel" className={`tz-pop fixed right-5 top-[calc(48*var(--tz-pt)+47px)] z-30 flex max-h-[calc(100vh-48*var(--tz-pt)-88px)] w-[var(--tz-panel,300px)] flex-col overflow-hidden rounded-xl border border-line-strong outline-none ${panelTab === "term" || panelTab === "web" ? "h-[calc(100vh-48*var(--tz-pt)-88px)]" : ""}`}>
-        <WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} tid={active} onAsk={(text) => setDraft({ text, n: Date.now() })} over subs={subsTab} narrow={col.w < 300} onMoveTerm={termAt === "side" ? moveTerminal : undefined}><WorkCtx.Provider value={work}><Part name="The work panel"><Rail usage={usage} data={data} messages={messages} over /></Part></WorkCtx.Provider></WorkPanel>
+        <WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} tid={active} pc={pcPanel} onAsk={(text) => setDraft({ text, n: Date.now() })} over subs={subsTab} narrow={col.w < 300} onMoveTerm={termAt === "side" ? moveTerminal : undefined}><WorkCtx.Provider value={work}><Part name="The work panel"><Rail usage={usage} data={data} messages={messages} over /></Part></WorkCtx.Provider></WorkPanel>
         <PanelEdge w={col.w} max={col.max} onSize={sizePanel} className="left-0 w-1.5 before:left-0" /></div>}
       <Slot name="overlay" props={{ data }} />
+      {pcs?.asks && inTauri && <AsksHere key={pcs.asks.ask} asks={pcs.asks} onAnswer={(yes, may) => { const ask = pcs.asks!.ask; setPcs((p) => p && { ...p, asks: null }); core.computers({ do: "answer", ask, yes, may }).catch(couldNot("answer it")); }} />}
       {overlay === "palette" && <Part name="The search" onClose={() => setOverlay(null)}><Palette actions={actions()} query={paletteQ}
-        searchDirs={[home, ...projects].filter((d): d is string => !!d)} placeName={(d) => (d === home ? "chat" : placeName(d))} home={home}
+        searchDirs={[home, ...projects, ...farDirs].filter((d): d is string => !!d)} placeName={(d) => (d === home ? "chat" : placeName(d))} home={home}
         onOpenHit={inTauri ? (dir, h) => { open(dir, h.id); if (h.n) setLookBack({ handle: "", id: h.id, n: h.n, asked: h.asked ?? undefined, at: Date.now() }); } : undefined} onClose={() => setOverlay(null)} /></Part>}
-      {peek && inTauri && folder && <Part name="The preview" onClose={() => setPeek(null)}><FilePeek req={peek} cwd={folder} extraDirs={view?.add_dirs ?? []}
+      {peek && inTauri && folderHere && <Part name="The preview" onClose={() => setPeek(null)}><FilePeek req={peek} cwd={folderHere} extraDirs={view?.add_dirs ?? []}
         editor={editorOf(openApps) && APP_NAMES[editorOf(openApps)!]}
-        onOpenEditor={(abs, line) => { const ed = editorOf(openApps); if (ed) core.openFile(abs, line, ed, folder, view?.add_dirs ?? []).catch((e) => toast(`Could not open file: ${e}`, { kind: "error" })); }}
+        onOpenEditor={(abs, line) => { const ed = editorOf(openApps); if (ed) core.openFile(abs, line, ed, folderHere, view?.add_dirs ?? []).catch((e) => toast(`Could not open file: ${e}`, { kind: "error" })); }}
         onClose={() => setPeek(null)} /></Part>}
       {overlay === "shortcuts" && <Shortcuts readOnly={!inTauri} onClose={() => setOverlay(null)} />}
       <SharedReceipt />
@@ -2392,16 +2666,16 @@ export default function App() {
       {overlay === "setup" && inTauri && <Part name="The setup" onClose={() => { localStorage.setItem(SETUP, "1"); setOverlay(null); }}><Setup onSettings={(tab = "Providers") => { localStorage.setItem(SETUP, "1"); localStorage.setItem(TAB, tab); setOverlay("settings"); }}
         // closed at the first start: the focus goes to the box, where the first message is typed (it fell to the page)
         onClose={() => { localStorage.setItem(SETUP, "1"); setOverlay(null); setTimeout(() => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus(), 50); }} /></Part>}
-      {overlay === "settings" && inTauri && <Part name="Settings" onClose={() => { setKeyFocus(null); setOverlay(null); }}><SettingsView onClose={() => { setKeyFocus(null); setOverlay(null); }} focus={keyFocus} items={userWidgets} onEdit={editPanel} chat={!folder}
+      {overlay === "settings" && inTauri && <Part name="Settings" onClose={() => { setKeyFocus(null); setOverlay(null); }}><SettingsView onClose={() => { setKeyFocus(null); setOverlay(null); }} focus={keyFocus} items={userWidgets} onEdit={editPanel} chat={!folder} models={models} onModels={() => { core.models().catch(() => {}); }}
         onModelServers={() => { setKeyFocus(null); setOverlay(null); setManageServers(true); }}
         onBack={() => setOverlay("settings")} running={working} onEnable={(w, on) => widgets.enable(w.id, w.print!, on).finally(reloadWidgets)} onRemove={removeWidget} onChanged={reloadWidgets} /></Part>}
     </div>
-    {inTauri ? <Guard id="window: status bar" source="tazuna"><StatusBar usage={usage} version={appVersion} idle={fresh || failed} numbers={numbersAt === "bar"} accounts={accts} here={hereAccts} turns={turnsOf(messages)} busy={busy} cache={view?.cache}
+    {inTauri ? <Guard id="window: status bar" source="tazuna"><StatusBar usage={usage} version={appVersion} idle={fresh || failed} numbers={numbersAt === "bar"} accounts={accts} here={hereAccts} turns={turnsOf(messages)} busy={busy} cache={cacheOf(view)}
       canCompact={view?.compact} compacting={view?.compacting} blocks={view?.blocks.length} onCompact={compact} thread={active}
       onRefresh={haveView ? () => readAccounts() : undefined} refreshing={acct.busy} readAt={readAt} /></Guard>
       : <footer aria-label="Demo status" className="flex h-7 flex-none items-center bg-desk px-3.5 text-[12px] text-muted">Example data, not live usage</footer>}
     </div>
-    </PicturesCtx.Provider>
+    </OnCtx.Provider></PicturesCtx.Provider></FarPagesCtx.Provider></ChatsCtx.Provider></JobsCtx.Provider>
   );
 }
 
@@ -2412,7 +2686,7 @@ function turnsOf(messages: Message[]): Turn[] {
   let asked = "";
   for (const m of messages) {
     if (m.role === "user") asked = m.text;
-    else if (m.role === "agent" && m.meta) out.push({ ...m.meta, title: shortTitle(asked) || "(no message)", calls: m.meta.calls?.length, models: m.meta.calls?.flatMap((c) => c.model ?? []), in: m.meta.in ?? 0, out: m.meta.out ?? 0 });
+    else if (m.role === "agent" && m.meta) out.push({ ...m.meta, title: shortTitle(withTitles(asked, KNOWN.chats)) || "(no message)", calls: m.meta.calls?.length, models: m.meta.calls?.flatMap((c) => c.model ?? []), in: m.meta.in ?? 0, out: m.meta.out ?? 0 });
   }
   return out;
 }
@@ -2453,7 +2727,9 @@ function changedFiles(v: View | null): ChangedFile[] {
   return [...all.values()];
 }
 
-const rowsOf = (rows?: SessionRow[], place = "chat", project?: string) => (rows ?? []).map((r) => ({ id: r.id, title: shortTitle(r.first, r.named) || "(no message)", full: titleFrom(r.first),
+/** A saved conversation's name, worked out once for each row as it comes: at every piece of a reply it was all of them again. */
+const titles = once((r: SessionRow) => ({ title: shortTitle(r.first, r.named) || "(no message)", full: titleFrom(r.first) }));
+const rowsOf = (rows?: SessionRow[], place = "chat", project?: string) => (rows ?? []).map((r) => ({ id: r.id, handle: r.handle, ...titles(r),
   // its project after its folder: "tazuna › UI/UX"
   place: r.project ? `${place} › ${r.project}` : place, group: r.project ?? undefined, project, at: r.last_at, model: r.model, messages: r.messages, pinned: r.pinned ?? undefined }));
 
@@ -2461,7 +2737,7 @@ const rowsOf = (rows?: SessionRow[], place = "chat", project?: string) => (rows 
 const titleOf = (first?: string) => shortTitle(first) || "New conversation";
 
 /** The header's built-in chips read this (and a plugin replacing one can too). */
-export const HeaderCtx = createContext<{ modelLabel: string; effort: string; branch: string; changed: number; review?: () => void; side?: () => void; sideOpen?: boolean;
+export const HeaderCtx = createContext<{ modelLabel: string; effort: string; branch: string; changed: number; review?: () => void; side?: () => void; sideOpen?: boolean; /** a side chat put aside: it writes, asks, or only waits */ sideKept?: "works" | "asks" | "waits";
   /** the terminal's button: whether it shows, and whether a command runs in it out of sight */
   terminal?: () => void; terminalOpen?: boolean; terminalBusy?: boolean;
   pr?: string | null; openPr?: () => void; cost?: number; panelOpen?: boolean; togglePanel?: (e?: { currentTarget: EventTarget | null }) => void;
@@ -2481,10 +2757,11 @@ function ReviewChip() {
   return h.review ? <button onClick={h.review} className="rounded-full border border-line px-2.5 py-1 text-[12px] text-ink-2 hover:bg-hover">Review</button> : null;
 }
 function SideChip() {
-  const h = useContext(HeaderCtx);
-  // an icon like the panel's button beside it (it was the header's one text pill)
-  return h.side ? <button onClick={h.side} aria-pressed={h.sideOpen} aria-label="Side chat" title="Side chat: ask about this conversation; nothing in it goes back"
-    className={`grid size-7 place-items-center rounded-md ${h.sideOpen ? "bg-field text-ink hover:bg-hover" : "text-muted hover:text-ink"}`}><MessagesSquare size={16} strokeWidth={1.5} /></button> : null;
+  const h = useContext(HeaderCtx), kept = h.sideKept && { works: "it is answering", asks: "it asks you something", waits: "still open" }[h.sideKept];
+  // an icon like the panel's button beside it (it was the header's one text pill); one put aside has a dot, and comes back whole
+  return h.side ? <button onClick={h.side} aria-pressed={!!h.sideOpen} aria-label={kept ? `Side chat: ${kept}` : "Side chat"} title={h.sideOpen ? "Put the side chat aside: it stays open behind this button" : kept ? `Show the side chat: ${kept}` : "Side chat: ask about this conversation; nothing in it goes back"}
+    className={`relative grid size-7 place-items-center rounded-md ${h.sideOpen ? "bg-field text-ink hover:bg-hover" : "text-muted hover:text-ink"}`}><MessagesSquare size={16} strokeWidth={1.5} />
+    {h.sideKept && <span aria-hidden="true" className={`absolute right-0.5 top-0.5 size-[7px] rounded-full ${h.sideKept === "asks" ? "bg-warn" : h.sideKept === "works" ? "bg-live" : "bg-muted"} shadow-[0_0_0_2px_var(--main)]`} />}</button> : null;
 }
 slots.register({ id: "header.side", slot: "header.actions", order: 40, source: "tazuna", render: SideChip });
 function TerminalChip() {
@@ -2500,7 +2777,9 @@ const APP_NAMES: Record<string, string> = { files: filesApp.replace(/^the f/, "F
  * button whose menu holds the path, the work panel's terminal there, the file manager, Copy path and the other apps it
  * opens in (the header's "Open in" until then). A short header drops the branch first: when the folder's name would be cut,
  * or the title cut under 120 px. */
-function FolderPlace({ path, name, branch, apps, home, title, context, onTerminal, onOpenCli, dirs = [], onAddDir, onRemoveDir }: { path: string; name: string; branch: string | null; apps: string[]; home: string | null; title: string; onTerminal?: () => void;
+function FolderPlace({ path, name, branch, branches, apps, home, title, context, onTerminal, onOpenCli, dirs = [], onAddDir, onRemoveDir }: { path: string; name: string; branch: string | null; apps: string[];
+  /** every branch of its repository, a page of its own in the menu (the start page has them in its sentence) */
+  branches?: BranchPlace; home: string | null; title: string; onTerminal?: () => void;
   /** what goes with each message here (`ContextInfo`), a page of its own in the menu */
   context?: Omit<Parameters<typeof ContextInfo>[0], "home" | "onBack" | "onSettings"> & { onSettings: (tab: string) => void };
   /** resume this conversation in the user's external terminal CLI (review 24, S6) */
@@ -2508,7 +2787,7 @@ function FolderPlace({ path, name, branch, apps, home, title, context, onTermina
   /** the folders added to the conversation (the core's `add_dirs`), Add folder… and a folder's × */
   dirs?: string[]; onAddDir?: () => void; onRemoveDir?: (path: string) => void }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null), button = useRef<HTMLButtonElement>(null), chip = useRef<HTMLSpanElement>(null);
-  const [inside, setInside] = useState(false), tokens = (context?.info?.instructions_tokens ?? 0) + (context?.info?.mcp_tokens ?? 0);
+  const [inside, setInside] = useState<"" | "context" | "branches">(""), tokens = (context?.info?.instructions_tokens ?? 0) + (context?.info?.mcp_tokens ?? 0);
   useLayoutEffect(() => {
     // (the title, too: a new one, or another conversation's, cuts or frees the header with no resize)
     const c = chip.current, head = c?.closest("header"), h1 = head?.querySelector("h1"), label = c?.previousElementSibling;
@@ -2525,17 +2804,23 @@ function FolderPlace({ path, name, branch, apps, home, title, context, onTermina
   const ico = { size: 14, strokeWidth: 1.5, className: "flex-none text-muted" };
   const others = [...apps.filter((a) => a !== "files" && a !== "terminal"), ...apps.filter((a) => a === "terminal")];
   return <>
-    <button ref={button} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setInside(false); setAt(at ? null : { x: r.left, y: r.bottom + 6 }); }} aria-haspopup="menu" aria-expanded={!!at} title={tilde(path, home)}
+    <button ref={button} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setInside(""); setAt(at ? null : { x: r.left, y: r.bottom + 6 }); }} aria-haspopup="menu" aria-expanded={!!at} title={tilde(path, home)}
       className={`-ml-1.5 flex h-7 min-w-0 max-w-[45%] flex-none items-center gap-1.5 rounded-md pl-1.5 pr-1 ${at ? "bg-hover text-ink-2" : "text-muted hover:text-ink-2"}`}>
       <Folder size={14} strokeWidth={1.5} className="flex-none text-faint" /><span className="truncate">{name}</span>
       {branch && <span ref={chip} className="flex h-[22px] min-w-0 flex-none items-center gap-[5px] rounded-full border border-line px-2 text-[12px] font-normal text-ink-2 [&[hidden]]:hidden">
         <GitBranch size={12} strokeWidth={1.75} className="flex-none text-faint" /><span className="max-w-[160px] truncate">{branch}</span></span>}
       <ChevronDown size={13} strokeWidth={1.5} className="flex-none text-faint" /></button>
-    {at && inside && context && <PopMenu key="context" at={at} label="Instructions and tools" anchor={button.current} onClose={() => setAt(null)}>
-      <ContextInfo {...context} home={home} onBack={() => setInside(false)} onSettings={(tab) => { setAt(null); context.onSettings(tab); }} /></PopMenu>}
-    {at && !(inside && context) && <PopMenu key="folder" at={at} label="Folder" anchor={button.current} onClose={() => setAt(null)}>
+    {at && inside === "branches" && branches && <PopMenu key="branches" at={at} label="Branches" anchor={button.current} onClose={() => setAt(null)}>
+      <div className="flex w-[318px] flex-col">
+        <button role="menuitem" onClick={() => setInside("")} className={`${menuItem} text-muted`}><ChevronLeft size={14} strokeWidth={1.5} className="flex-none text-muted" />Branches</button>
+        <MenuRule /><Branches place={branches} inChat onClose={() => setAt(null)} /></div></PopMenu>}
+    {at && inside === "context" && context && <PopMenu key="context" at={at} label="Instructions and tools" anchor={button.current} onClose={() => setAt(null)}>
+      <ContextInfo {...context} home={home} onBack={() => setInside("")} onSettings={(tab) => { setAt(null); context.onSettings(tab); }} /></PopMenu>}
+    {at && !(inside === "context" && context) && !(inside === "branches" && branches) && <PopMenu key="folder" at={at} label="Folder" anchor={button.current} onClose={() => setAt(null)}>
       <div className="truncate px-3 pb-1.5 pt-1 font-mono text-[11.5px] text-faint" title={path}>{tilde(path, home)}</div>
       <MenuRule />
+      {branches && branch && <><button role="menuitem" onClick={() => setInside("branches")} className={menuItem}><GitBranch {...ico} /><span className="flex-1">Branches</span>
+        <span className="max-w-[150px] truncate font-mono text-[11.5px] text-faint">{branch}</span><ChevronRight size={13} strokeWidth={1.5} className="-mr-1 flex-none text-faint" /></button><MenuRule /></>}
       {onTerminal && item(<SquareTerminal {...ico} />, "Open terminal here", onTerminal)}
       {onOpenCli && item(<Terminal {...ico} />, "Open conversation in CLI", onOpenCli)}
       {apps.includes("files") && item(<FolderOpen {...ico} />, `Open in ${filesApp}`, () => { core.openIn(path, "files").catch((e) => console.error(e)); })}
@@ -2549,7 +2834,7 @@ function FolderPlace({ path, name, branch, apps, home, title, context, onTermina
       </div>)}
       {onAddDir && item(<FolderPlus {...ico} />, "Add folder…", onAddDir)}
       {context && <><MenuRule />
-        <button role="menuitem" title="What goes to the model with each message here" onClick={() => setInside(true)} className={menuItem}><Layers {...ico} /><span className="flex-1">Instructions and tools</span>
+        <button role="menuitem" title="What goes to the model with each message here" onClick={() => setInside("context")} className={menuItem}><Layers {...ico} /><span className="flex-1">Instructions and tools</span>
           {tokens > 0 && <span className="text-[11.5px] tabular-nums text-faint">~{short(tokens)} tokens</span>}<ChevronRight size={13} strokeWidth={1.5} className="-mr-1 flex-none text-faint" /></button></>}
       {others.length > 0 && <MenuRule />}
       {others.map((a) => item(<SquareArrowOutUpRight {...ico} />, `Open in ${APP_NAMES[a] ?? a}`, () => { if (a !== "terminal") localStorage.setItem(EDITOR, a); core.openIn(path, a).catch((e) => console.error(e)); }))}
@@ -2608,30 +2893,34 @@ function WorktreeOnly({ path, home, onLeave }: { path: string; home: string | nu
 type PanelTab = "work" | "term" | "web" | "subs";
 /** The work panel (design review 14, S2-a of mockups/v14.html): its tabs on the window's top row, Work (its sections),
  * Terminal (where it was moved here: `onMoveTerm` moves it back under the conversation) and Subagents (design review 15), a
- * dot on Terminal while a command runs there out of sight and on Subagents while one works out of sight; one width for every
+ * dot on Terminal while a command runs there out of sight and on Subagents while one works out of sight, a speaker for the
+ * globe while a page plays out of sight; one width for every
  * tab (under 300 px the tabs drop their icons). A new tab is one more option and one more body here. */
-function WorkPanel({ tab: asked, onTab, folder, tid, onAsk, over, subs, narrow, onMoveTerm, children }: { tab: PanelTab; onTab: (t: PanelTab, byKey?: boolean) => void; folder: string | null;
-  /** the conversation whose page the Browser tab shows, and words for its message box */ tid: string; onAsk: (text: string) => void; over?: boolean; narrow?: boolean; onMoveTerm?: (to: "side" | "bottom") => void;
+function WorkPanel({ tab: asked, onTab, folder, tid, onAsk, over, subs, narrow, onMoveTerm, pc, onShut, children }: { tab: PanelTab; onTab: (t: PanelTab, byKey?: boolean) => void; folder: string | null;
+  /** the other computer the conversation runs on, for the two tabs */ pc?: { far: Far; term: { onAsk: () => void; onLeave: () => void } };
+  /** the conversation whose page the Browser tab shows, and words for its message box */ tid: string; onAsk: (text: string) => void; over?: boolean; narrow?: boolean; /** it floats on one ground: its own way to shut it, and only the tab shown says its name */ onShut?: () => void; onMoveTerm?: (to: "side" | "bottom") => void;
   /** the Subagents tab's body, and whether one works */
   subs: { body: ReactNode; busy: boolean }; children: ReactNode }) {
   const busy = useTerms(keyOf(folder)).list.some((s) => s.running), tab = asked === "term" && !onMoveTerm ? "work" : asked;
-  const pad = over ? "px-4" : "pl-2.5 pr-4", { holder } = usePage(tid);
+  const pad = over ? "px-4" : "pl-2.5 pr-4", { holder, sound } = usePage(tid);
   const icon = (I: typeof Bot) => <I size={14} strokeWidth={1.5} className="flex-none [.tz-narrow_&]:hidden" />;
+  const tip = (w: string) => (onShut ? w : undefined), word = (w: string) => <span className="tz-tabword">{w}</span>;
   const dot = (title: string, waits?: boolean) => <span role="img" aria-label={title} title={title} className={`size-1.5 flex-none rounded-full ${waits ? "bg-warn" : "bg-live shadow-[0_0_0_3px_var(--live-soft)]"}`} />;
   return (
     <div className={`flex min-h-0 flex-col ${narrow ? "tz-narrow" : ""} ${over ? "h-full w-full" : "w-[var(--tz-panel,300px)] flex-none"}`}>
-      <div className={`flex h-7 flex-none items-center ${pad} ${over ? "mt-3.5" : "mt-[calc(28*var(--tz-pt)-14px)]"}`}>
+      <div className={`tz-dockhead flex h-7 flex-none items-center ${pad} ${over ? "mt-3.5" : "mt-[calc(28*var(--tz-pt)-14px)]"}`}>
         <Segmented value={tab} onChange={onTab} label="The work panel shows" tabs="tz-panel" options={[
-          ["work", <span className="flex items-center gap-1.5">{icon(PanelRight)}Work</span>],
-          ...(onMoveTerm ? [["term", <span className="flex items-center gap-1.5">{icon(SquareTerminal)}Terminal{busy && tab !== "term" && dot("A command is running")}</span>] as const] : []),
-          ["web", <span className="flex items-center gap-1.5">{icon(Globe)}Browser{tab !== "web" && (holder === "agent" ? dot("tazuna works on a page") : holder === "login" || holder === "taken" ? dot("The page waits for you", true) : null)}</span>],
-          ["subs", <span className="flex items-center gap-1.5">{icon(Bot)}Subagents{subs.busy && tab !== "subs" && dot("A subagent is working")}</span>],
+          ["work", <span title={tip("Work")} className="flex items-center gap-1.5">{icon(PanelRight)}{word("Work")}</span>],
+          ...(onMoveTerm ? [["term", <span title={tip("Terminal")} className="flex items-center gap-1.5">{icon(SquareTerminal)}{word("Terminal")}{busy && tab !== "term" && dot("A command is running")}</span>] as const] : []),
+          ...([["web", <span title={tip("Browser")} className="flex items-center gap-1.5">{tab !== "web" && sound === "on" ? <span role="img" aria-label="The page plays a sound" title="The page plays a sound" className="flex-none"><Volume2 size={14} strokeWidth={1.5} /></span> : icon(Globe)}{word("Browser")}{tab !== "web" && (holder === "agent" ? dot("tazuna works on a page") : holder === "login" || holder === "taken" ? dot("The page waits for you", true) : null)}</span>] as const]),
+          ["subs", <span title={tip("Subagents")} className="flex items-center gap-1.5">{icon(Bot)}{word("Subagents")}{subs.busy && tab !== "subs" && dot("A subagent is working")}</span>],
         ]} />
+        {onShut && <button onClick={onShut} title={`Close (${keysOf("⌘\\")})`} aria-label="Close the work panel" className="ml-auto grid size-7 flex-none place-items-center rounded-md text-faint hover:bg-hover hover:text-ink"><X size={15} strokeWidth={1.5} /></button>}
       </div>
       <div role="tabpanel" id={`tz-panel-${tab}`} aria-labelledby={`tz-panel-tab-${tab}`} className={`flex min-h-0 flex-1 flex-col ${tab === "term" || tab === "web" ? `${tab === "web" ? "pt-2.5" : "pt-3.5"} ${pad}` : ""}`}>
         {tab === "work" ? children : tab === "subs" ? <div className={`@container tz-tiles min-h-0 flex-1 overflow-y-auto pt-3.5 ${over ? "px-2.5 [--ring:var(--pop)]" : "pl-1 pr-2.5 [--ring:var(--desk)]"} [scrollbar-width:none]`}>{subs.body}</div>
-          : tab === "web" ? <Part name="The browser"><Suspense fallback={null}><BrowserPane tid={tid} onAsk={onAsk} /></Suspense></Part>
-          : inTauri ? <Part name="The terminal"><Suspense fallback={null}><TerminalPane folder={folder} onMove={onMoveTerm} /></Suspense></Part> : <p className="text-[12.5px] text-muted">The terminal runs in the desktop app.</p>}</div>
+          : tab === "web" ? <Part name="The browser"><Suspense fallback={null}><BrowserPane tid={tid} onAsk={onAsk} far={pc?.far} /></Suspense></Part>
+          : inTauri ? <Part name="The terminal"><Suspense fallback={null}><TerminalPane folder={folder} pc={pc?.far.pc} {...pc?.term} onMove={onMoveTerm} /></Suspense></Part> : <p className="text-[12.5px] text-muted">The terminal runs in the desktop app.</p>}</div>
     </div>
   );
 }

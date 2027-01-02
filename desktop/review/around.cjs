@@ -58,6 +58,8 @@ async function open(browser, { w = 1440, h = 900, theme = 'light', ua = LINUX, r
 }
 const LIVE = 'The retry test fails on CI', ASKS = 'Bump the TLS library';
 
+/** The window is one ground (the look since the dots), not sheets on a desk. */
+const ground = (t) => t.core(() => !!document.querySelector('[data-quiet]'));
 const tests = {
   // the red button, ⌘W and ⌘Q: nothing runs, no word; a reply runs, it asks, and each answer does what it says
   async leave(b) {
@@ -87,7 +89,7 @@ const tests = {
   // the sidebar, the next conversation, the nth, and what ⌘W shuts first
   async keys(b) {
     const t = await open(b, { row: 'Fix the flaky retry test' }), main = () => t.rect('main'), M = 'Control';
-    const x0 = (await main()).x; await t.k.press(`${M}+b`); await t.wait(400); same('the sidebar hides: the sheet has the window', (await main()).x, 8);
+    const x0 = (await main()).x; await t.k.press(`${M}+b`); await t.wait(400); same('the sidebar hides: the sheet has the window', (await main()).x, await ground(t) ? 18 : 8);
     await t.p.locator('[data-side-show]').click(); await t.wait(400); same('its button in the header has it back', (await main()).x, x0);
     const edge = await t.rect("[role=separator][aria-label='Width of the sidebar']"); await t.m.move(edge.x + edge.w - 1, 420); await t.m.down(); await t.m.move(edge.x + 40, 420, { steps: 3 }); await t.m.move(332, 420, { steps: 4 }); await t.wait(60); await t.m.up(); await t.wait(150);
     check('dragged wider', Math.abs((await main()).x - 332) <= 3, await main()); await t.p.reload(); await t.box.waitFor(); await t.wait(500); check('and so after a restart', Math.abs((await main()).x - 332) <= 3, await main());
@@ -105,7 +107,7 @@ const tests = {
   // the terminal along the foot, as wide as the conversation; its button moves it into the work panel and back
   async terminal(b) {
     const t = await open(b, { row: 'Fix the flaky retry test' }), term = t.p.locator('[data-term]'), M = 'Control';
-    await t.k.press(`${M}+j`); await t.wait(900); const m = await t.rect('main'), r = await t.rect('[data-term] section'); check('at the foot, as wide as the sheet', Math.abs(r.w - m.w) <= 1 && r.h === 280 && r.y > m.y + m.h - 1, [r, m]);
+    await t.k.press(`${M}+j`); await t.wait(900); const m = await t.rect('main'), r = await t.rect('[data-term] section'); const wide = await ground(t) ? await t.rect('[data-composer]') : m; check('at the foot, as wide as the sheet (on one ground: as the message box)', Math.abs(r.w - wide.w) <= 1 && Math.abs(r.x - wide.x) <= 1 && r.h === 280 && r.y > m.y + m.h - 1, [r, wide]);
     same('the keyboard is in it', await t.core(() => !!document.activeElement?.closest('.xterm')), true);
     await t.k.press('Control+`'); await t.wait(500); check('put away: the keyboard in the box, the sheet whole', await t.at() === 'Message' && (await t.rect('main')).h > 800, [await t.at(), await t.rect('main')]);
     // what runs in it goes on out of sight, and its end moves nothing (its tab's new name was brought into view, the whole
@@ -398,6 +400,29 @@ const tests = {
     check('a low window: all of it in sight', await d.evaluate((e) => { const c = e.querySelector('canvas').getBoundingClientRect(), r = e.getBoundingClientRect(); return c.bottom <= r.bottom && r.top >= 0 && r.bottom <= innerHeight; })); same('the switch stayed as picked', await sw.getAttribute('aria-checked'), 'true'); check('the conversation’s', /^This conversation cost/.test(await pic.getAttribute('aria-label')), await pic.getAttribute('aria-label'));
     await t.k.press('Escape'); await t.wait(300); same('back on what opened it', await t.core(() => !!document.activeElement?.closest('[data-opens-slip]')), true);
     await t.done();
+  },
+  // a long conversation while a reply is written: what stands above it is not drawn again with every piece, and still says
+  // what is true now (2026-12-28: 500 steps were drawn anew 20 times a second)
+  async rows(b) {
+    const init = `if (window === window.top) { const R = Date; window.__later = 0; window.Date = class extends R { constructor(...a) { if (a.length) super(...a); else super(R.now() + window.__later); } static now() { return R.now() + window.__later; } };
+      window.__draws = 0; const seen = (f, was) => { for (let n = f; n; n = n.sibling) { const p = n.alternate; if ([0, 11, 14, 15].includes(n.tag) && (n.flags & 1) && (!p || p.memoizedProps !== n.memoizedProps || p.memoizedState !== n.memoizedState || p.child !== n.child)) window.__draws++; if (!p || n.child !== p.child) seen(n.child); } };
+      window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = { supportsFiber: true, renderers: new Map(), inject: () => 1, onCommitFiberUnmount() {}, onPostCommitFiberRoot() {}, onCommitFiberRoot: (_, r) => seen(r.current.child) }; }`;
+    const t = await open(b, { row: 'Fix the flaky retry test', init });
+    // `turns` finished replies of `steps` steps, then one being written after as many: `words` of it, `out` what the first
+    // command printed. A `piece` carries what is new alone, as the core sends it
+    const put = (turns, steps, words, { out = 'ok', piece = false } = {}) => t.core(({ turns, steps, words, out, piece }) => { const A = window.__A, tid = window.__tid ??= Object.keys(A.views).at(-1), u = { input: 1, cache_write: 0, cache_read: 1, output: 1 }, at = Date.now() - window.__later - 60e3;
+      const did = (i) => Array.from({ length: steps }, (_, k) => ({ kind: 'tool', id: `s${i}.${k}`, name: 'Bash', input: { command: `npm test -- ${i}.${k}` }, result: i + k ? 'ok' : out, error: false, secs: 1, running: false }));
+      const old = [...Array.from({ length: turns }, (_, i) => [{ kind: 'prompt', text: `Question ${i}` }, ...did(i), { kind: 'text', text: `Answer ${i}`, live: false },
+        { kind: 'done', ok: true, stopped: false, secs: 12, turns: 2, cost: 0.05, usage: u, run_cost: 0.01, run_usage: u, model: 'claude-opus-5-5', plan: false, provider: null, price_m: null, ended_at: at }]).flat(), { kind: 'prompt', text: 'Go on' }, ...did(turns)];
+      const { from: _, ...top } = window.__top ??= A.views[tid], now = { kind: 'text', text: words, live: true };
+      window.__TAURI_INTERNALS__.emit('tazuna-view', { tid, msg: { ...top, changes: [], calls: [], subagents: [], asking: null, activity: 'Writing', from: piece ? old.length : 0, blocks: piece ? [now] : [...old, now] } }); }, { turns, steps, words, out, piece });
+    const cost = async (turns, steps) => { await put(turns, steps, 'One'); await t.wait(500); const n = []; for (const w of ['One two', 'One two three', 'One two three four']) { await t.core(() => { window.__draws = 0; }); await put(turns, steps, w, { piece: true }); await t.wait(150); n.push(await t.core(() => window.__draws)); } return Math.min(...n); };
+    const few = await cost(2, 3), many = await cost(30, 60); check('a piece of a reply draws as much after 30 long replies as after 2 short ones', few > 0 && many <= few + 10, { few, many });
+    const times = () => t.p.locator('main time').allInnerTexts(); const today = await times(); check('a reply says when it was', today.length > 0 && today.every((x) => /^\d/.test(x)), today.slice(0, 3));
+    await t.core(() => { window.__later = 864e5; }); await put(30, 60, 'One two three four five', { piece: true }); await t.wait(200); const next = await times(); check('past midnight: with its day', next.length === today.length && next.every((x) => /^[A-Z][a-z]{2} \d/.test(x)), next.slice(0, 3));
+    // (what a step far up printed comes later, as a command in the background does)
+    await put(3, 2, 'One'); await t.wait(200); await t.p.locator('main [data-msg="1"] button').first().click(); await t.wait(300); const step = t.p.locator('main [data-msg="1"]').getByText('npm test -- 0.0').first(); await step.click(); await t.wait(300);
+    await put(3, 2, 'One two', { out: 'it ended later' }); await t.wait(250); check('a step far up that changed is drawn again', /it ended later/.test(await t.text(t.p.locator('main [data-msg="1"]'))), await t.text(t.p.locator('main [data-msg="1"]'))); await t.done();
   },
   // times as this computer writes them, wherever they stand
   async clock(b) {

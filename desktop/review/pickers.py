@@ -86,6 +86,20 @@ def effort():   # (Opus 5.6 starts at low since 0.15: the level below it is the 
         ck(f"{n}: the price is whole before the second enter", "Enter again to switch" in s and price, t); ck(f"{n}: every level is there", all(re.search(rf"[› ] {l}\b", t.text()) for l in ("low", "medium", "high", "xhigh", "max")), t)
         t.key(DOWN, .2); ck(f"{n}: another level takes the question back", "Enter again" not in squash(t), t); t.key(ESC, .3); ck(f"{n}: esc changes nothing", " low " in t.text().split("\n")[0] + " " and "╭ model" not in t.text(), t); t.close()
     each(at, [(40, 12), (60, 20), (80, 24), (100, 30)])
+def listen():
+    """/listen: who can listen to recordings, by the providers there are a key for; off and on are kept; a number names one of the
+    list that was shown. (A pick plays a real test sound: bench/hearing does that.)"""
+    def at(c, r, keys):
+        n = f"/listen {c}x{r}{' keys' if keys else ''}"; t = term(c, r, keys=keys); kept = lambda: json.loads((t.cfg / "ears.json").read_text()) if (t.cfg / "ears.json").exists() else None
+        opened(t, "/listen 1", "listen"); ck(f"{n}: no number counts before the list was seen", "This is the list" in squash(t) and kept() is None, t); t.key(ESC, .4)
+        opened(t, "/listen", "listen"); s = squash(t); ck(f"{n}: what it is for", "Claude and most other models cannot hear." in s, t)
+        if keys: ck(f"{n}: who can, how well, for how much", re.search(r"1 GPT-6\.3 Astra through \w+ 31 of 32 details right, (about|under) \$[\d.]+ a recording", s), t)
+        else: ck(f"{n}: nobody can: how to get one", "/login adds one" in s, t)
+        t.key(ESC, .4); ck(f"{n}: esc closes it", "╭ listen" not in t.text(), t)
+        opened(t, "/listen on", "listen"); ck(f"{n}: on is kept, and nobody listens yet", kept() == {"on": True} and "Nobody listens to recordings yet" in squash(t), t); t.key(ESC, .4)
+        opened(t, "/listen 99", "listen"); ck(f"{n}: a number that is not there", "There is no 99 in the list." in squash(t), t); t.key(ESC, .4)
+        opened(t, "/listen off", "listen"); ck(f"{n}: off is kept", kept() == {"on": False} and "cannot hear" in squash(t), t); t.close()
+    each(at, [(40, 24, None), (80, 24, None), (100, 34, {"OPENROUTER_API_KEY": "sk-stand-in"}), (200, 50, {"OPENROUTER_API_KEY": "sk-stand-in"})])
 def login():
     kept = lambda t: json.loads((t.cfg / "keys.json").read_text()) if (t.cfg / "keys.json").exists() else {}
     trusts = lambda t: (t.cfg / "trusted-providers").read_text().split() if (t.cfg / "trusted-providers").exists() else []
@@ -164,7 +178,7 @@ def rewind():
         s = squash(t); ck(f"{n}: what each key undoes is told", all(w in s for w in ("files + conversation", "f files", "c conversation", "esc closes")), t); mouse(t, spot(t, "1. message")); m = marked(t); ck(f"{n}: a click marks a message", any("message number 0" in x for x in m), t)
         mouse(t, spot(t, "1. message")); ck(f"{n}: a second click undoes nothing", "╭ rewind" in t.text() and any("message number 0" in x for x in marked(t)), t); t.key(ESC, .3); ck(f"{n}: esc leaves it all", "╭ rewind" not in t.text() and "message number 2" in t.text(), t); t.close()
     each(at, [(40, 14), (60, 20), (100, 30)])
-CASES = {f.__name__: f for f in (model, modelmouse, effort, login, resume, rewind)}
+CASES = {f.__name__: f for f in (model, modelmouse, effort, listen, login, resume, rewind)}
 def run(n):
     try: CASES[n]()
     except Exception as e: BAD.append(n); print(f"✗ {n}: {type(e).__name__} {e} line {e.__traceback__.tb_next and e.__traceback__.tb_next.tb_lineno}", flush=True)

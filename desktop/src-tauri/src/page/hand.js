@@ -6,7 +6,10 @@ const T = globalThis.__tz ??= (() => {
   const T = { ids: new WeakMap(), els: new Map(), n: 0, mine: 0, tell: null }, wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const AT = "a[href],button,input,textarea,select,summary,label,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=radio],[role=switch],[role=combobox],[role=option],[contenteditable='']", calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const words = (s, n = 120) => { const t = (s ?? "").replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
-  T.name = (e, n) => words(e.getAttribute("aria-label") || (e.getAttribute("aria-labelledby") ?? "").split(/\s+/).map((i) => i && e.getRootNode().getElementById?.(i)?.innerText).filter(Boolean).join(" ") || e.labels?.[0]?.innerText || e.placeholder || e.innerText || e.title || e.alt || (e.localName === "input" && /^(submit|button|reset)$/.test(e.type) && e.value) || e.querySelector?.("img[alt]")?.alt || e.querySelector?.("svg title")?.textContent, n);
+  // The labels of a field or a button. (Not `e.labels`: on a Mac its live list can outlast the page, and WebKit then ends the next
+  // page's process as it clears the old one away: nothing answers there until yet another page is opened.)
+  const labels = (e) => /^(button|input|meter|output|progress|select|textarea)$/.test(e.localName) ? [...new Set([e.closest("label"), ...(e.id ? e.getRootNode().querySelectorAll(`label[for="${CSS.escape(e.id)}"]`) : [])])].filter((l) => l?.control === e) : [];
+  T.name = (e, n) => words(e.getAttribute("aria-label") || (e.getAttribute("aria-labelledby") ?? "").split(/\s+/).map((i) => i && e.getRootNode().getElementById?.(i)?.innerText).filter(Boolean).join(" ") || labels(e)[0]?.innerText || e.placeholder || e.innerText || e.title || e.alt || (e.localName === "input" && /^(submit|button|reset)$/.test(e.type) && e.value) || e.querySelector?.("img[alt]")?.alt || e.querySelector?.("svg title")?.textContent, n);
   T.el = (k) => { const e = T.els.get(+k)?.deref(); return e?.isConnected ? e : null; };
   /** Where it lies in the window, whatever frame of the same site it is in. */
   T.box = (e) => { let r = (e.getClientRects()[0] ?? e.getBoundingClientRect()), x = r.x, y = r.y; for (let f = e.ownerDocument.defaultView?.frameElement; f; f = f.ownerDocument.defaultView?.frameElement) { const q = f.getBoundingClientRect(); x += q.x + f.clientLeft; y += q.y + f.clientTop; } return { x, y, w: r.width, h: r.height }; };
@@ -14,11 +17,33 @@ const T = globalThis.__tz ??= (() => {
   /** What can only be seen, not read: "frame" (another site's), "drawing" (by script); "" for all else. And what it is called. */
   T.blind = (e) => { if (e.localName === "canvas") return "drawing"; if (e.localName !== "iframe") return ""; try { if (e.contentDocument) return ""; } catch {} return "frame"; };
   T.title = (e) => { if (e.localName !== "iframe") return T.name(e, 60); try { return new URL(e.src || "about:blank", location).host; } catch { return ""; } };
+  /** Whether it lies in a layer over the page: a dialog, by its role or by how it is laid. */
+  const layer = (e) => { for (let p = e; p; p = p.parentElement ?? p.getRootNode().host) if (p.matches("dialog,[role=dialog],[role=alertdialog],[aria-modal=true],[popover]") || getComputedStyle(p).position === "fixed") return true; return false; };
+  /** Whether a link leads to no other page: a button drawn as one ("#" and a script), or one that sends (data-method). */
+  const stays = (e) => {
+    if (!/^(a|area)$/.test(e.localName)) return false; if (e.matches("[data-method],[data-turbo-method],[hx-post],[hx-put],[hx-patch],[hx-delete]")) return true;
+    const h = (e.getAttribute("href") ?? "").trim(); if (/^(#!?)?$|^javascript:/i.test(h)) return true; let to, id; try { to = new URL(e.href, e.ownerDocument.baseURI); id = decodeURIComponent(to.hash.slice(1)); } catch { return false; }
+    // (a place on this page, or a view of an app that keeps its address behind the #, is somewhere to go)
+    return to.href.split("#")[0] === e.ownerDocument.location.href.split("#")[0] && !!to.hash && !/^!?\//.test(id) && !e.ownerDocument.getElementById(id) && !e.ownerDocument.getElementsByName(id).length;
+  };
+  /** What has the keyboard, in frames of the same site and in shadow roots too. */
+  T.own = () => { let e = document.activeElement; for (let i; e; e = i) { i = e.shadowRoot?.activeElement ?? (e.localName === "iframe" && !T.blind(e) ? e.contentDocument.activeElement : null); if (!i) break; } return e && e !== e.ownerDocument.body && e !== e.ownerDocument.documentElement ? e : null; };
+  /** The same of it as `find` says, with its number, and the button Enter presses for it (`sends`). */
+  T.focus = () => {
+    const e = T.own(); if (!e) return { none: true }; const f = e.form, b = f && [...e.getRootNode().querySelectorAll("button,input")].find((x) => x.form === f && /^(submit|image)$/.test(x.type));
+    return { ...T.what(e), on: T.number(e), sends: b && !b.disabled ? { ...T.what(b), on: T.number(b) } : null };
+  };
+  /** Which of these addresses the page has loaded by itself. */
+  T.loaded = (all) => {
+    const has = new Set(performance.getEntriesByType("resource").map((r) => r.name)), add = (u) => { try { has.add(new URL(u, document.baseURI).href); } catch {} };
+    for (const e of document.querySelectorAll("[src],[poster],link[href]")) { if (e.src) add(e.src); if (e.currentSrc) add(e.currentSrc); if (e.poster) add(e.poster); if (e.localName === "link") add(e.href); }
+    return all.map((u) => has.has(u));
+  };
   /** What a number names, before anything is done to it: its words, what it is, where it leads, what stands around it. */
-  T.find = (k) => {
-    const e = T.el(k); if (!e) return { gone: true };
+  T.find = (k) => { const e = T.el(k); return e ? T.what(e) : { gone: true }; };
+  T.what = (e) => {
     const over = e.closest("dialog,[role=dialog],[role=alertdialog],[aria-modal=true],form"), t = e.localName, type = t === "input" ? e.type : "";
-    return { name: T.blind(e) ? T.title(e) : T.name(e), blind: T.blind(e), tag: t, type, role: e.getAttribute("role") ?? "", edits: e.isContentEditable, href: e.href?.baseVal ?? e.href ?? "", method: e.form?.method ?? "", submits: !!e.form && (type === "submit" || type === "image" || (t === "button" && e.type === "submit")), around: over ? words(over.innerText, 400) : "", off: !!e.disabled || e.getAttribute("aria-disabled") === "true" };
+    return { dialog: layer(e), stays: stays(e), name: T.blind(e) ? T.title(e) : T.name(e), blind: T.blind(e), tag: t, type, role: e.getAttribute("role") ?? "", edits: e.isContentEditable, href: e.href?.baseVal ?? e.href ?? "", method: e.form?.method ?? "", submits: !!e.form && (type === "submit" || type === "image" || (t === "button" && e.type === "submit")), around: over ? words(over.innerText, 400) : "", off: !!e.disabled || e.getAttribute("aria-disabled") === "true" };
   };
   /** What a press at a point of the window reaches, in frames of the same site and in shadow roots too. */
   const hits = (x, y) => { let h = document.elementFromPoint(x, y); for (let f; h?.localName === "iframe" && !T.blind(h) && (f = h.contentDocument); ) { const q = h.getBoundingClientRect(); x -= q.x; y -= q.y; h = f.elementFromPoint(x, y); } while (h?.shadowRoot) { const i = h.shadowRoot.elementFromPoint(x, y); if (!i || i === h) break; h = i; } return h; };
@@ -38,7 +63,7 @@ const T = globalThis.__tz ??= (() => {
     let r = T.box(e); const H = innerHeight, W = innerWidth, out = () => r.y < 64 || r.y + Math.min(r.h, H - 140) > H - 64 || r.x < 0 || r.x + Math.min(r.w, W) > W + 1;
     if (out()) { e.scrollIntoView({ block: "center", inline: "nearest", behavior: slow && !calm ? "smooth" : "instant" }); for (let last = NaN, n = 0; n < 24; n++) { await wait(slow ? 40 : 16); r = T.box(e); if (r.y === last) break; last = r.y; } }
     if (!r.w || !r.h) return { ...r, name: T.name(e), covered: "it has no size on the page right now" };
-    const mine = (h) => { for (let p = h; p; p = p.parentNode ?? p.host) if (p === e || (e.labels && [...e.labels].includes(p))) return true; return h ? e.contains(h) : false; };
+    const its = labels(e), mine = (h) => { for (let p = h; p; p = p.parentNode ?? p.host) if (p === e || its.includes(p)) return true; return h ? e.contains(h) : false; };
     if (to) { for (let n = 0; n < 2 && (r.y + to[1] < 0 || r.y + to[1] > H); n++) { scrollBy({ top: r.y + to[1] - H / 2, behavior: "instant" }); await wait(32); r = T.box(e); } const x = r.x + to[0], y = r.y + to[1], h = hits(x, y); return { ...r, w: 0, h: 0, px: x, py: y, name: T.name(e), ...(mine(h) ? {} : { covered: h ? T.said(h) : "it is out of sight" }) }; }
     let over = null; for (const [a, b] of [[0.5, 0.5], [0.2, 0.5], [0.8, 0.5], [0.5, 0.2], [0.5, 0.8]]) { const x = r.x + r.w * a, y = r.y + r.h * b; if (x < 0 || y < 0 || x > W || y > H) continue; const h = hits(x, y); if (mine(h)) return { ...r, px: x, py: y, name: T.name(e) }; over ??= h; }
     return { ...r, px: r.x + r.w / 2, py: r.y + r.h / 2, name: T.name(e), covered: over ? `${T.said(over)}${T.name(over, 60) && ` “${T.name(over, 60)}”`}` : "" };
@@ -82,6 +107,13 @@ const T = globalThis.__tz ??= (() => {
   T.round = (r, c) => css(T.ring, { transform: `translate(${r.x - 5}px,${r.y - 5}px)`, width: `${r.w + 10}px`, height: `${r.h + 10}px`, border: `2px solid ${rgb(c)}`, background: rgb(c, 0.11), "box-shadow": c === WARN ? `0 0 0 4px ${rgb(WARN, 0.22)}` : "none", opacity: "1" });
   /** The pointer glides to a point, its target ringed; ends when it is there. `quick`: more follows in the same go. */
   T.go = async (r, quick) => { T.hand(); css(T.tip, { opacity: "1" }); const ms = calm ? 0 : Math.min(quick ? 170 : 280, 90 + Math.hypot(r.px - T.x, r.py - T.y) * 0.35), a = T.tip.animate([{ transform: `translate(${T.x}px,${T.y}px)` }, { transform: `translate(${r.px}px,${r.py}px)` }], { duration: ms, easing: "cubic-bezier(.3,.1,.1,1)" }); T.x = r.px; T.y = r.py; css(T.tip, { transform: `translate(${T.x}px,${T.y}px)` }); if (r.w) T.round(r, LIVE); await wait(ms + 20); a.cancel(); };
+  /** Armed on `e` before it is pressed: `T.landed` is there once the page has the press, and says whether it leads to another
+   * page or a file. (A press goes its own way to the page. What came of it was waited for from when it was sent, and on a slow
+   * computer that was over before it came.) */
+  T.arm = (e) => { const w = e?.ownerDocument.defaultView; T.landed = !w || /^(iframe|frame|object|embed)$/.test(e.localName) ? Promise.resolve(false) : new Promise((r) => {
+    let z = 0; const end = (v) => { clearTimeout(z); w.removeEventListener("pointerdown", down, true); w.removeEventListener("click", on, true); r(v); }, down = () => { clearTimeout(z); z = setTimeout(end, 150, false); };
+    const on = (x) => { const a = x.composedPath().find((n) => n.localName === "a" && n.href), to = a && /^(https?|blob|data):/.test(a.href) && !/^_(blank|new)$/.test(a.target) && a.href.split("#")[0] !== a.ownerDocument.location.href.split("#")[0]; setTimeout(() => end(!!to && !x.defaultPrevented)); };
+    z = setTimeout(end, 800, false); w.addEventListener("pointerdown", down, true); w.addEventListener("click", on, true); }); };
   T.press = () => { T.wave?.animate([{ transform: "scale(.25)", opacity: 0.5 }, { transform: "scale(1.25)", opacity: 0 }], { duration: 420, easing: "ease-out" }); if (T.ring) setTimeout(() => { if (!T.on) css(T.ring, { opacity: "0" }); }, 160); };
   const spot = (r) => (T.to ? { x: r.x + T.to[0] - 14, y: r.y + T.to[1] - 14, w: 28, h: 28 } : r);
   const again = () => { const e = T.on?.deref(); if (e?.isConnected) { const r = spot(T.box(e)); T.round(r, WARN); css(T.tip, { transform: `translate(${(T.x = r.x + r.w / 2)}px,${(T.y = r.y + r.h / 2)}px)` }); } };

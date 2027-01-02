@@ -62,8 +62,10 @@ pub fn keep(url: String, key: seal::Key, tx: &Sender<Ev>, next: &Arc<AtomicUsize
         let (mut tries, mut skew) = (0, 0);
         while !ended.load(Ordering::Relaxed) {
             let began = Instant::now();
+            let mut on = false;
             let why = match open(&url, &key, &mut skew) {
                 Ok((w, r)) => {
+                    on = true;
                     let _ = tx.send(Ev::Relay(None));
                     talk(w, r, &rx, &back, &tx, &next, &ended)
                 }
@@ -72,7 +74,7 @@ pub fn keep(url: String, key: seal::Key, tx: &Sender<Ev>, next: &Arc<AtomicUsize
             if ended.load(Ordering::Relaxed) || tx.send(Ev::Relay(Some(why.clone()))).is_err() {
                 return;
             }
-            tries = if began.elapsed() > EACH { 0 } else { (tries + 1).min(6) };
+            tries = super::line::tries(tries, began.elapsed(), on);
             let wait = match why.as_str() {
                 SLEPT => Duration::ZERO,
                 TAKEN => Duration::from_secs(300),
