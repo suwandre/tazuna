@@ -16,6 +16,14 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.42.1 (2027-01-02): a chat from your phone or another computer keeps its tools
+
+- **A chat begun on your phone or another computer has its tools when you open it on this one.** The desktop app opens everything outside a project as a plain chat, which has no tools. Such a chat had been an agent's, and here it suddenly said that it can no longer run commands or has no browser, also with full access. It goes on with the agent now, the browser included, in the mode you left it in. Its side chats do too, and chats that were already opened the wrong way are right again. A new chat is a plain one, as before.
+- **A plain chat that says it has no browser or cannot run commands hands your message to the agent.** It should do so by itself, and now and then it answered instead. Tried on 1,926 recorded chat answers and 1,825 of the benchmark: 28 more are handed over, all of them asked for something on the computer or the web, and none of the 1,198 ordinary benchmark answers is.
+- **On your phone or another computer the agent says where the browser is.** It has none there, since no window could show the page. Asked for it, it now tells you to open the chat in the desktop app on the computer it runs on, where it told you to set up another browser before.
+
+About 70 tokens more a request, cached, in chats begun on the phone or another computer. Everything else is sent as before.
+
 ## 0.42.0 (2027-01-02): all conversations in a window of their own
 
 In the desktop app:
